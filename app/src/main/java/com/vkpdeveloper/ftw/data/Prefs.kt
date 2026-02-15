@@ -44,6 +44,7 @@ class Prefs(context: Context) {
     private val SHOWN_ON_DAY_OF_YEAR = "SHOWN_ON_DAY_OF_YEAR"
     private val EXCHANGE_RATES_JSON = "EXCHANGE_RATES_JSON"
     private val EXCHANGE_RATES_LAST_UPDATED = "EXCHANGE_RATES_LAST_UPDATED"
+    private val URL_TITLE_CACHE = "URL_TITLE_CACHE"
 
     private val APP_NAME_1 = "APP_NAME_1"
     private val APP_NAME_2 = "APP_NAME_2"
@@ -478,4 +479,8 @@ class Prefs(context: Context) {
     var exchangeRatesLastUpdated: Long
         get() = prefs.getLong(EXCHANGE_RATES_LAST_UPDATED, 0L)
         set(value) = prefs.edit { putLong(EXCHANGE_RATES_LAST_UPDATED, value).apply() }
+
+    var urlTitleCache: String
+        get() = prefs.getString(URL_TITLE_CACHE, "{}").toString()
+        set(value) = prefs.edit { putString(URL_TITLE_CACHE, value).apply() }
 }

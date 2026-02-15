@@ -27,10 +27,12 @@ import com.vkpdeveloper.ftw.databinding.AdapterAppDrawerBinding
 import com.vkpdeveloper.ftw.databinding.ItemContactBinding
 import com.vkpdeveloper.ftw.databinding.ItemCurrencyBinding
 import com.vkpdeveloper.ftw.databinding.ItemWebSearchBinding
+import com.vkpdeveloper.ftw.databinding.ItemUrlTitleBinding
 import com.vkpdeveloper.ftw.databinding.ItemCalculatorBinding
 import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.UrlTitleHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showKeyboard
@@ -48,6 +50,7 @@ class AppDrawerAdapter(
     private val contactClickListener: (SearchResult.Contact) -> Unit,
     private val calculatorClickListener: (SearchResult.Calculator) -> Unit,
     private val currencyClickListener: (SearchResult.Currency) -> Unit,
+    private val urlClickListener: (String) -> Unit,
     private val webSearchClickListener: (String) -> Unit,
     private val appInfoListener: (AppModel) -> Unit,
     private val appDeleteListener: (AppModel) -> Unit,
@@ -62,6 +65,7 @@ class AppDrawerAdapter(
         const val VIEW_TYPE_CALCULATOR = 2
         const val VIEW_TYPE_WEB_SEARCH = 3
         const val VIEW_TYPE_CURRENCY = 4
+        const val VIEW_TYPE_URL_TITLE = 5
 
         val DIFF_CALLBACK = object : DiffUtil.ItemCallback<SearchResult>() {
             override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean {
@@ -76,6 +80,8 @@ class AppDrawerAdapter(
                         oldItem.query == newItem.query
                     oldItem is SearchResult.Currency && newItem is SearchResult.Currency ->
                         oldItem.fromCurrency == newItem.fromCurrency && oldItem.toCurrency == newItem.toCurrency && oldItem.fromAmount == newItem.fromAmount
+                    oldItem is SearchResult.UrlTitle && newItem is SearchResult.UrlTitle ->
+                        oldItem.url == newItem.url
                     else -> false
                 }
             }
@@ -94,6 +100,7 @@ class AppDrawerAdapter(
 
     private var searchJob: Job? = null
     private var lastQuery: String = ""
+    private val urlTitleHelper = UrlTitleHelper(context)
 
     override fun getItemViewType(position: Int): Int {
         return when (searchResults.getOrNull(position)) {
@@ -102,6 +109,7 @@ class AppDrawerAdapter(
             is SearchResult.Calculator -> VIEW_TYPE_CALCULATOR
             is SearchResult.WebSearch -> VIEW_TYPE_WEB_SEARCH
             is SearchResult.Currency -> VIEW_TYPE_CURRENCY
+            is SearchResult.UrlTitle -> VIEW_TYPE_URL_TITLE
             else -> VIEW_TYPE_APP
         }
     }
@@ -122,6 +130,9 @@ class AppDrawerAdapter(
             )
             VIEW_TYPE_CURRENCY -> CurrencyViewHolder(
                 ItemCurrencyBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_URL_TITLE -> UrlTitleViewHolder(
+                ItemUrlTitleBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             else -> AppViewHolder(
                 AdapterAppDrawerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
@@ -159,6 +170,9 @@ class AppDrawerAdapter(
                 is CurrencyViewHolder -> (item as? SearchResult.Currency)?.let {
                     holder.bind(it, currencyClickListener)
                 }
+                is UrlTitleViewHolder -> (item as? SearchResult.UrlTitle)?.let {
+                    holder.bind(it, urlClickListener)
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -193,6 +207,12 @@ class AppDrawerAdapter(
 
                     CurrencyHelper.parseAndConvert(query, context)?.let {
                         results.add(it)
+                    }
+
+                    if (urlTitleHelper.isUrl(query)) {
+                        val normalizedUrl = urlTitleHelper.normalizeUrl(query)
+                        val cachedTitle = urlTitleHelper.getCachedTitle(query)
+                        results.add(SearchResult.UrlTitle(normalizedUrl, cachedTitle, cachedTitle == null))
                     }
 
                     val filteredApps = appsList.filter { app ->
@@ -425,6 +445,39 @@ class AppDrawerAdapter(
         fun bind(currency: SearchResult.Currency, clickListener: (SearchResult.Currency) -> Unit) = with(binding) {
             currencyResult.text = "= ${currency.result} ${currency.toCurrency.uppercase()}"
             root.setOnClickListener { clickListener(currency) }
+        }
+    }
+
+    inner class UrlTitleViewHolder(private val binding: ItemUrlTitleBinding) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(urlTitle: SearchResult.UrlTitle, clickListener: (String) -> Unit) = with(binding) {
+            val displayText = urlTitle.title ?: urlTitle.url
+            urlTitleText.text = displayText
+
+            if (urlTitle.isLoading) {
+                urlTitleShimmer.startShimmer()
+                urlTitleShimmer.visibility = View.VISIBLE
+                urlTitleShimmerText.text = urlTitle.url
+                urlTitleText.visibility = View.GONE
+                CoroutineScope(Dispatchers.Main).launch {
+                    val fetchedTitle = urlTitleHelper.fetchTitle(urlTitle.url)
+                    val updatedItem = SearchResult.UrlTitle(urlTitle.url, fetchedTitle, false)
+                    val position = bindingAdapterPosition
+                    if (position != RecyclerView.NO_POSITION && position < searchResults.size) {
+                        val currentItem = searchResults[position]
+                        if (currentItem is SearchResult.UrlTitle && currentItem.url == urlTitle.url) {
+                            searchResults[position] = updatedItem
+                            notifyItemChanged(position)
+                        }
+                    }
+                }
+            } else {
+                urlTitleShimmer.stopShimmer()
+                urlTitleShimmer.visibility = View.GONE
+                urlTitleText.visibility = View.VISIBLE
+                urlTitleText.text = urlTitle.title ?: urlTitle.url
+            }
+
+            root.setOnClickListener { clickListener(urlTitle.url) }
         }
     }
 }

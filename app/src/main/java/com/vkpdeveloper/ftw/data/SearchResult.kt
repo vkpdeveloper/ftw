@@ -44,4 +44,12 @@ sealed class SearchResult {
     ) : SearchResult() {
         override val label: String = "${fromAmount.toLong()} $fromCurrency = $result ${toCurrency.uppercase()}"
     }
+
+    data class UrlTitle(
+        val url: String,
+        val title: String?,
+        val isLoading: Boolean
+    ) : SearchResult() {
+        override val label: String = title ?: url
+    }
 }

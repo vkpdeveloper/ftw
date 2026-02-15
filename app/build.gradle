@@ -66,4 +66,10 @@ dependencies {
     //Material dependency
     implementation libs.material
 
+    // Shimmer
+    implementation 'com.facebook.shimmer:shimmer:0.5.0'
+
+    // OkHttp for HTTP requests
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
 }

@@ -185,6 +185,9 @@ class AppDrawerFragment : Fragment() {
             currencyClickListener = { currency ->
                 copyToClipboard(currency.result)
             },
+            urlClickListener = { url ->
+                requireContext().openUrl(url)
+            },
             webSearchClickListener = { query ->
                 requireContext().openSearch(query)
             },
