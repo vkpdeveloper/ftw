@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.helper
 
 import android.content.Context
+import android.os.Build
+import android.webkit.WebSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -30,6 +32,10 @@ class UrlTitleHelper(private val context: Context) {
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    private val userAgent: String by lazy {
+        WebSettings.getDefaultUserAgent(context)
+    }
 
     fun isUrl(query: String): Boolean {
         val trimmed = query.trim()
@@ -65,15 +71,24 @@ class UrlTitleHelper(private val context: Context) {
         }
     }
 
+    private fun buildRequest(url: String): Request {
+        return Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Accept-Encoding", "gzip, deflate")
+            .header("Connection", "keep-alive")
+            .header("Upgrade-Insecure-Requests", "1")
+            .build()
+    }
+
     private fun fetchWithRedirects(url: String): String {
         var currentUrl = url
         var redirectCount = 0
 
         while (redirectCount < MAX_REDIRECTS) {
-            val request = Request.Builder()
-                .url(currentUrl)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                .build()
+            val request = buildRequest(currentUrl)
 
             val response: Response = client.newCall(request).execute()
             val responseCode = response.code
@@ -81,7 +96,7 @@ class UrlTitleHelper(private val context: Context) {
             if (responseCode in 300..399) {
                 val newLocation = response.header("Location")
                 if (newLocation != null) {
-                    currentUrl = newLocation
+                    currentUrl = resolveRedirectUrl(currentUrl, newLocation)
                     redirectCount++
                     response.close()
                     continue
@@ -93,15 +108,23 @@ class UrlTitleHelper(private val context: Context) {
             return parseTitle(html)
         }
 
-        val request = Request.Builder()
-            .url(currentUrl)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-            .build()
-
+        val request = buildRequest(currentUrl)
         val response = client.newCall(request).execute()
         val html = response.body?.string() ?: ""
         response.close()
         return parseTitle(html)
+    }
+
+    private fun resolveRedirectUrl(currentUrl: String, location: String): String {
+        return if (location.startsWith("http://") || location.startsWith("https://")) {
+            location
+        } else if (location.startsWith("/")) {
+            val baseUrl = Regex("^(https?://[^/]+)").find(currentUrl)?.groupValues?.get(1) ?: currentUrl
+            "$baseUrl$location"
+        } else {
+            val baseUrl = currentUrl.substringBeforeLast("/")
+            "$baseUrl/$location"
+        }
     }
 
     private fun parseTitle(html: String): String {
