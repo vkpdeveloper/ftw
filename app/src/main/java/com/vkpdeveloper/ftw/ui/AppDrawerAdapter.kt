@@ -16,6 +16,7 @@ import android.widget.Filter
 import android.widget.Filterable
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.TextViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -452,6 +453,9 @@ class AppDrawerAdapter(
         fun bind(urlTitle: SearchResult.UrlTitle, clickListener: (String) -> Unit) = with(binding) {
             val displayText = urlTitle.title ?: urlTitle.url
             urlTitleText.text = displayText
+
+            TextViewCompat.setAutoSizeTextTypeWithDefaults(urlTitleText, TextViewCompat.AUTO_SIZE_TEXT_TYPE_UNIFORM)
+            TextViewCompat.setAutoSizeTextTypeWithDefaults(urlTitleShimmerText, TextViewCompat.AUTO_SIZE_TEXT_TYPE_UNIFORM)
 
             if (urlTitle.isLoading) {
                 urlTitleShimmer.startShimmer()
