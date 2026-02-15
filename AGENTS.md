@@ -1,0 +1,114 @@
+# AGENTS.md - FTW Launcher Development Guidelines
+
+## Project Overview
+
+**FTW (For The Win)** is a minimalist, ad-free Android launcher app focused on digital minimalism and reducing screen time.
+
+- **Package:** `com.vkpdeveloper.ftw`
+- **Platform:** Android (minSdk 24, targetSdk 35)
+- **Language:** Kotlin
+- **Architecture:** MVVM with Single Activity
+
+---
+
+## Tech Stack
+
+| Component | Technology |
+|-----------|------------|
+| Language | Kotlin |
+| UI Framework | Android View Binding |
+| Navigation | Jetpack Navigation Component |
+| Background Tasks | WorkManager |
+| Async Operations | Kotlin Coroutines |
+| Build System | Gradle (Kotlin DSL) |
+
+---
+
+## Design Philosophy & Rules
+
+1. **Minimalist Design** - Text-based UI (apps displayed as text, not icons)
+2. **Gesture-based Navigation** - Swipes, taps, long presses
+3. **Full-screen Immersive Mode** - Hides status bar by default
+4. **Dynamic Theming** - Dark/light/system support
+5. **E-ink Display Support** - For e-readers
+6. **Tablet Support** - With landscape orientation
+
+---
+
+## Code Conventions
+
+- Follow existing package structure in `app/src/main/java/com/vkpdeveloper/ftw/`
+- Use MVVM pattern with ViewModel and LiveData
+- Use Kotlin Coroutines for async operations
+- Follow existing code style (no comments unless necessary)
+- Use Android View Binding for UI
+
+---
+
+## Package Structure
+
+```
+app/src/main/java/com/vkpdeveloper/ftw/
+├── MainActivity.kt                 # Main entry point
+├── MainViewModel.kt                # ViewModel for business logic
+├── data/                          # Data layer (models, prefs)
+├── ui/                            # Fragments and adapters
+├── helper/                        # Utility classes
+└── listener/                      # Touch listeners
+```
+
+---
+
+## Key Dependencies
+
+- `kotlin-stdlib`
+- `androidx.core.ktx`
+- `androidx.appcompat`
+- `androidx.recyclerview`
+- `androidx.lifecycle` (ViewModel, LiveData)
+- `androidx.navigation` (Fragment KTX)
+- `androidx.work-runtime-ktx` (WorkManager)
+- `com.google.android.material`
+
+---
+
+## Important Rules
+
+1. **Never introduce secrets or keys** - Do not log or commit API keys, tokens, or credentials
+2. **Maintain backward compatibility** - Consider existing users when adding features
+3. **Follow the roadmap** - Prioritize features from Phase 1 (Quick Wins) when adding new functionality
+4. **Keep it minimal** - Do not add unnecessary features that deviate from the core philosophy
+5. **Test thoroughly** - Ensure changes work on different Android versions (24-35)
+6. **Respect permissions** - Only request necessary permissions, explain why each is needed
+
+---
+
+## Git Workflow
+
+After completing any work:
+
+1. Stage all changes with `git add .`
+2. Create a commit with a proper multiline commit message
+3. Push changes to the remote repository
+4. Display the commit ID to the user
+
+---
+
+## Features Priority (from Roadmap)
+
+### Phase 1 - Quick Wins (Start Here)
+- Smart Search (calculator, define, convert)
+- Quick Actions (app shortcuts)
+- Clipboard History
+- Pull-down Quick Settings
+- Usage-based Auto-Sorting
+- Quick Note Widget
+- Calendar Widget
+
+### Phase 2 - Core Features
+- AI App Predictor
+- App Pairs/Folders
+- Mini Music Player
+- Live Search Results
+- Gesture Trails
+- URL Shortener
