@@ -423,7 +423,9 @@ class AppDrawerAdapter(
     inner class ContactViewHolder(private val binding: ItemContactBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(contact: SearchResult.Contact, clickListener: (SearchResult.Contact) -> Unit) = with(binding) {
             contactName.text = contact.name
+            contactName.gravity = appLabelGravity
             contactPhone.text = contact.phoneNumber
+            contactPhone.gravity = appLabelGravity
             root.setOnClickListener { clickListener(contact) }
         }
     }
@@ -431,6 +433,7 @@ class AppDrawerAdapter(
     inner class CalculatorViewHolder(private val binding: ItemCalculatorBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(calculator: SearchResult.Calculator, clickListener: (SearchResult.Calculator) -> Unit) = with(binding) {
             calculatorResult.text = "= ${calculator.result}"
+            calculatorResult.gravity = appLabelGravity
             root.setOnClickListener { clickListener(calculator) }
         }
     }
@@ -438,6 +441,7 @@ class AppDrawerAdapter(
     inner class WebSearchViewHolder(private val binding: ItemWebSearchBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(webSearch: SearchResult.WebSearch, clickListener: (String) -> Unit) = with(binding) {
             webSearchQuery.text = "${webSearch.query}"
+            webSearchQuery.gravity = appLabelGravity
             root.setOnClickListener { clickListener(webSearch.query) }
         }
     }
@@ -445,6 +449,7 @@ class AppDrawerAdapter(
     inner class CurrencyViewHolder(private val binding: ItemCurrencyBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(currency: SearchResult.Currency, clickListener: (SearchResult.Currency) -> Unit) = with(binding) {
             currencyResult.text = "= ${currency.result} ${currency.toCurrency.uppercase()}"
+            currencyResult.gravity = appLabelGravity
             root.setOnClickListener { clickListener(currency) }
         }
     }
@@ -453,6 +458,8 @@ class AppDrawerAdapter(
         fun bind(urlTitle: SearchResult.UrlTitle, clickListener: (String) -> Unit) = with(binding) {
             val displayText = urlTitle.title ?: urlTitle.url
             urlTitleText.text = displayText
+            urlTitleText.gravity = appLabelGravity
+            urlTitleShimmerText.gravity = appLabelGravity
 
             TextViewCompat.setAutoSizeTextTypeWithDefaults(urlTitleText, TextViewCompat.AUTO_SIZE_TEXT_TYPE_UNIFORM)
             TextViewCompat.setAutoSizeTextTypeWithDefaults(urlTitleShimmerText, TextViewCompat.AUTO_SIZE_TEXT_TYPE_UNIFORM)
