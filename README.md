@@ -32,3 +32,4 @@ Dev: [X/twitter](https://x.com/tanujnotes) • [Bluesky](https://bsky.app/profil
 - [Note to Self](https://play.google.com/store/apps/details?id=com.makenotetoself) - Free and [open source](https://github.com/jeerovan/ntsapp) notes app with chat like interface and end-to-end encryption.
 
 - [Pentastic](https://play.google.com/store/apps/details?id=app.pentastic) - Minimal todo lists. Free and [open source](https://github.com/tanujnotes/Pentastic).
+# ftw
