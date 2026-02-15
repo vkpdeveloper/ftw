@@ -19,6 +19,7 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.SingleLiveEvent
 import com.vkpdeveloper.ftw.helper.WallpaperWorker
+import com.vkpdeveloper.ftw.helper.ExchangeRatesWorker
 import com.vkpdeveloper.ftw.helper.formattedTimeSpent
 import com.vkpdeveloper.ftw.helper.getAppsList
 import com.vkpdeveloper.ftw.helper.hasBeenMinutes
@@ -284,5 +285,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 e.printStackTrace()
             }
         }
+    }
+
+    fun setExchangeRatesWorker() {
+        if (ExchangeRatesWorker.shouldFetchRates(prefs)) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            
+            val initialDelay = calculateInitialDelayTo6AM()
+            
+            val workRequest = PeriodicWorkRequestBuilder<ExchangeRatesWorker>(24, java.util.concurrent.TimeUnit.HOURS)
+                .setInitialDelay(initialDelay, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .setConstraints(constraints)
+                .build()
+            
+            WorkManager
+                .getInstance(appContext)
+                .enqueueUniquePeriodicWork(
+                    Constants.EXCHANGE_RATES_WORKER_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    workRequest
+                )
+        }
+    }
+
+    private fun calculateInitialDelayTo6AM(): Long {
+        val now = Calendar.getInstance()
+        val targetTime = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 6)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (before(now)) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+        return targetTime.timeInMillis - now.timeInMillis
     }
 }

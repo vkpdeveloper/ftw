@@ -1,9 +1,41 @@
 package com.vkpdeveloper.ftw.helper
 
+import android.content.Context
+import com.vkpdeveloper.ftw.data.Prefs
+import org.json.JSONObject
 import java.text.DecimalFormat
 
 object CurrencyHelper {
-    private val exchangeRates = mapOf(
+    private val currencyNames = mapOf(
+        "USD" to "US Dollar", "EUR" to "Euro", "GBP" to "British Pound", "INR" to "Indian Rupee",
+        "JPY" to "Japanese Yen", "CNY" to "Chinese Yuan", "AUD" to "Australian Dollar",
+        "CAD" to "Canadian Dollar", "CHF" to "Swiss Franc", "SGD" to "Singapore Dollar",
+        "AED" to "UAE Dirham", "SAR" to "Saudi Riyal", "KRW" to "South Korean Won",
+        "MXN" to "Mexican Peso", "BRL" to "Brazilian Real", "RUB" to "Russian Ruble",
+        "ZAR" to "South African Rand", "THB" to "Thai Baht", "NZD" to "New Zealand Dollar",
+        "HKD" to "Hong Kong Dollar", "SEK" to "Swedish Krona", "NOK" to "Norwegian Krone",
+        "DKK" to "Danish Krone", "PLN" to "Polish Zloty", "TRY" to "Turkish Lira",
+        "IDR" to "Indonesian Rupiah", "MYR" to "Malaysian Ringgit", "PHP" to "Philippine Peso",
+        "VND" to "Vietnamese Dong", "PKR" to "Pakistani Rupee", "BDT" to "Bangladeshi Taka",
+        "EGP" to "Egyptian Pound", "NGN" to "Nigerian Naira", "GHS" to "Ghanaian Cedi",
+        "KES" to "Kenyan Shilling", "TZS" to "Tanzanian Shilling", "UGX" to "Ugandan Shilling",
+        "LKR" to "Sri Lankan Rupee", "NPR" to "Nepalese Rupee", "MMK" to "Myanmar Kyat",
+        "KHR" to "Cambodian Riel", "LAK" to "Lao Kip", "BND" to "Brunei Dollar",
+        "FJD" to "Fijian Dollar", "PGK" to "Papua New Guinean Kina", "SBD" to "Solomon Islands Dollar",
+        "TOP" to "Tongan Paanga", "VUV" to "Vanuatu Vatu", "WST" to "Samoan Tala",
+        "XPF" to "CFP Franc", "IQD" to "Iraqi Dinar", "IRR" to "Iranian Rial",
+        "SYP" to "Syrian Pound", "YER" to "Yemeni Rial", "MAD" to "Moroccan Dirham",
+        "TND" to "Tunisian Dinar", "DZD" to "Algerian Dinar", "CZK" to "Czech Koruna",
+        "HUF" to "Hungarian Forint", "RON" to "Romanian Leu", "BGN" to "Bulgarian Lev",
+        "HRK" to "Croatian Kuna", "RSD" to "Serbian Dinar", "MKD" to "Macedonian Denar",
+        "BAM" to "Bosnia Mark", "UAH" to "Ukrainian Hryvnia", "KZT" to "Kazakhstani Tenge",
+        "GEL" to "Georgian Lari", "AMD" to "Armenian Dram", "AZN" to "Azerbaijani Manat",
+        "BYN" to "Belarusian Ruble", "UZS" to "Uzbek Som", "KGS" to "Kyrgystani Som",
+        "TJS" to "Tajik Somoni", "TMT" to "Turkmenistani Manat", "MNT" to "Mongolian Tugrik",
+        "AFN" to "Afghan Afghani"
+    )
+
+    private val fallbackRates = mapOf(
         "USD" to 1.0,
         "EUR" to 0.92,
         "GBP" to 0.79,
@@ -61,7 +93,6 @@ object CurrencyHelper {
         "MAD" to 10.05,
         "TND" to 3.12,
         "DZD" to 134.50,
-        "MAD" to 10.05,
         "CZK" to 22.75,
         "HUF" to 355.0,
         "RON" to 4.58,
@@ -84,49 +115,9 @@ object CurrencyHelper {
         "AFN" to 73.50,
     )
 
-    private val currencySymbols = mapOf(
-        "USD" to "$", "EUR" to "€", "GBP" to "£", "INR" to "₹", "JPY" to "¥",
-        "CNY" to "¥", "AUD" to "A$", "CAD" to "C$", "CHF" to "CHF", "SGD" to "S$",
-        "AED" to "AED", "SAR" to "SAR", "KRW" to "₩", "MXN" to "MX$", "BRL" to "R$",
-        "RUB" to "₽", "ZAR" to "R", "THB" to "฿", "NZD" to "NZ$", "HKD" to "HK$",
-        "SEK" to "kr", "NOK" to "kr", "DKK" to "kr", "PLN" to "zł", "TRY" to "₺",
-        "IDR" to "Rp", "MYR" to "RM", "PHP" to "₱", "VND" to "₫", "PKR" to "₨",
-        "BDT" to "৳", "EGP" to "E£", "NGN" to "₦", "GHS" to "₵", "KES" to "KSh",
-        "TZS" to "TSh", "UGX" to "USh", "LKR" to "Rs", "NPR" to "Rs", "MMK" to "K",
-        "KHR" to "៛", "LAK" to "₭", "BND" to "B$", "FJD" to "FJ$", "PGK" to "K",
-        "SBD" to "SI$", "TOP" to "T$", "VUV" to "VT", "WST" to "WS$", "XPF" to "₣"
-    )
+    private var cachedRates: Map<String, Double>? = null
 
-    private val currencyNames = mapOf(
-        "USD" to "US Dollar", "EUR" to "Euro", "GBP" to "British Pound", "INR" to "Indian Rupee",
-        "JPY" to "Japanese Yen", "CNY" to "Chinese Yuan", "AUD" to "Australian Dollar",
-        "CAD" to "Canadian Dollar", "CHF" to "Swiss Franc", "SGD" to "Singapore Dollar",
-        "AED" to "UAE Dirham", "SAR" to "Saudi Riyal", "KRW" to "South Korean Won",
-        "MXN" to "Mexican Peso", "BRL" to "Brazilian Real", "RUB" to "Russian Ruble",
-        "ZAR" to "South African Rand", "THB" to "Thai Baht", "NZD" to "New Zealand Dollar",
-        "HKD" to "Hong Kong Dollar", "SEK" to "Swedish Krona", "NOK" to "Norwegian Krone",
-        "DKK" to "Danish Krone", "PLN" to "Polish Zloty", "TRY" to "Turkish Lira",
-        "IDR" to "Indonesian Rupiah", "MYR" to "Malaysian Ringgit", "PHP" to "Philippine Peso",
-        "VND" to "Vietnamese Dong", "PKR" to "Pakistani Rupee", "BDT" to "Bangladeshi Taka",
-        "EGP" to "Egyptian Pound", "NGN" to "Nigerian Naira", "GHS" to "Ghanaian Cedi",
-        "KES" to "Kenyan Shilling", "TZS" to "Tanzanian Shilling", "UGX" to "Ugandan Shilling",
-        "LKR" to "Sri Lankan Rupee", "NPR" to "Nepalese Rupee", "MMK" to "Myanmar Kyat",
-        "KHR" to "Cambodian Riel", "LAK" to "Lao Kip", "BND" to "Brunei Dollar",
-        "FJD" to "Fijian Dollar", "PGK" to "Papua New Guinean Kina", "SBD" to "Solomon Islands Dollar",
-        "TOP" to "Tongan Paanga", "VUV" to "Vanuatu Vatu", "WST" to "Samoan Tala",
-        "XPF" to "CFP Franc", "IQD" to "Iraqi Dinar", "IRR" to "Iranian Rial",
-        "SYP" to "Syrian Pound", "YER" to "Yemeni Rial", "MAD" to "Moroccan Dirham",
-        "TND" to "Tunisian Dinar", "DZD" to "Algerian Dinar", "CZK" to "Czech Koruna",
-        "HUF" to "Hungarian Forint", "RON" to "Romanian Leu", "BGN" to "Bulgarian Lev",
-        "HRK" to "Croatian Kuna", "RSD" to "Serbian Dinar", "MKD" to "Macedonian Denar",
-        "BAM" to "Bosnia Mark", "UAH" to "Ukrainian Hryvnia", "KZT" to "Kazakhstani Tenge",
-        "GEL" to "Georgian Lari", "AMD" to "Armenian Dram", "AZN" to "Azerbaijani Manat",
-        "BYN" to "Belarusian Ruble", "UZS" to "Uzbek Som", "KGS" to "Kyrgystani Som",
-        "TJS" to "Tajik Somoni", "TMT" to "Turkmenistani Manat", "MNT" to "Mongolian Tugrik",
-        "AFN" to "Afghan Afghani"
-    )
-
-    fun parseAndConvert(query: String): com.vkpdeveloper.ftw.data.SearchResult.Currency? {
+    fun parseAndConvert(query: String, context: Context? = null): com.vkpdeveloper.ftw.data.SearchResult.Currency? {
         val normalized = query.trim().lowercase()
         
         val patterns = listOf(
@@ -146,7 +137,7 @@ object CurrencyHelper {
             val fromCode = findCurrencyCode(fromCurr) ?: continue
             val toCode = findCurrencyCode(toCurr) ?: continue
 
-            val result = convert(amount, fromCode, toCode) ?: continue
+            val result = convert(amount, fromCode, toCode, context) ?: continue
 
             return com.vkpdeveloper.ftw.data.SearchResult.Currency(
                 fromAmount = amount,
@@ -162,7 +153,7 @@ object CurrencyHelper {
     private fun findCurrencyCode(input: String): String? {
         val upperInput = input.uppercase()
         
-        if (exchangeRates.containsKey(upperInput)) {
+        if (getExchangeRates().containsKey(upperInput)) {
             return upperInput
         }
         
@@ -172,7 +163,7 @@ object CurrencyHelper {
             }
         }
         
-        for (code in exchangeRates.keys) {
+        for (code in getExchangeRates().keys) {
             if (code.lowercase().startsWith(input.lowercase())) {
                 return code
             }
@@ -181,9 +172,52 @@ object CurrencyHelper {
         return null
     }
 
-    private fun convert(amount: Double, from: String, to: String): Double? {
-        val fromRate = exchangeRates[from] ?: return null
-        val toRate = exchangeRates[to] ?: return null
+    private fun getExchangeRates(): Map<String, Double> {
+        cachedRates?.let { return it }
+        return fallbackRates
+    }
+
+    fun setExchangeRates(ratesJson: String) {
+        if (ratesJson.isEmpty()) {
+            cachedRates = null
+            return
+        }
+        try {
+            val json = JSONObject(ratesJson)
+            val rates = mutableMapOf<String, Double>()
+            json.keys().forEach { key ->
+                json.getDouble(key).let { rates[key] = it }
+            }
+            cachedRates = rates
+        } catch (e: Exception) {
+            e.printStackTrace()
+            cachedRates = null
+        }
+    }
+
+    private fun convert(amount: Double, from: String, to: String, context: Context?): Double? {
+        val rates = if (context != null) {
+            val prefs = Prefs(context)
+            if (prefs.exchangeRatesJson.isNotEmpty()) {
+                try {
+                    val json = JSONObject(prefs.exchangeRatesJson)
+                    val ratesMap = mutableMapOf<String, Double>()
+                    json.keys().forEach { key ->
+                        json.getDouble(key).let { ratesMap[key] = it }
+                    }
+                    ratesMap
+                } catch (e: Exception) {
+                    fallbackRates
+                }
+            } else {
+                fallbackRates
+            }
+        } else {
+            cachedRates ?: fallbackRates
+        }
+        
+        val fromRate = rates[from] ?: fallbackRates[from] ?: return null
+        val toRate = rates[to] ?: fallbackRates[to] ?: return null
         
         val usdAmount = amount / fromRate
         return usdAmount * toRate
@@ -192,9 +226,5 @@ object CurrencyHelper {
     private fun formatResult(value: Double): String {
         val df = DecimalFormat("#,##0.00")
         return df.format(value)
-    }
-
-    fun getSymbol(currencyCode: String): String {
-        return currencySymbols[currencyCode.uppercase()] ?: currencyCode
     }
 }

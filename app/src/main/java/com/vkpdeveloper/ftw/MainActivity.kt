@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
         initClickListeners()
         initObservers(viewModel)
         viewModel.getAppList()
+        viewModel.setExchangeRatesWorker()
         setupOrientation()
 
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)

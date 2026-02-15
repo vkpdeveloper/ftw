@@ -42,6 +42,8 @@ class Prefs(context: Context) {
     private val SCREEN_TIME_LAST_UPDATED = "SCREEN_TIME_LAST_UPDATED"
     private val LAUNCHER_RESTART_TIMESTAMP = "LAUNCHER_RECREATE_TIMESTAMP"
     private val SHOWN_ON_DAY_OF_YEAR = "SHOWN_ON_DAY_OF_YEAR"
+    private val EXCHANGE_RATES_JSON = "EXCHANGE_RATES_JSON"
+    private val EXCHANGE_RATES_LAST_UPDATED = "EXCHANGE_RATES_LAST_UPDATED"
 
     private val APP_NAME_1 = "APP_NAME_1"
     private val APP_NAME_2 = "APP_NAME_2"
@@ -468,4 +470,12 @@ class Prefs(context: Context) {
     fun getAppRenameLabel(appPackage: String): String = prefs.getString(appPackage, "").toString()
 
     fun setAppRenameLabel(appPackage: String, renameLabel: String) = prefs.edit().putString(appPackage, renameLabel).apply()
+
+    var exchangeRatesJson: String
+        get() = prefs.getString(EXCHANGE_RATES_JSON, "").toString()
+        set(value) = prefs.edit { putString(EXCHANGE_RATES_JSON, value).apply() }
+
+    var exchangeRatesLastUpdated: Long
+        get() = prefs.getLong(EXCHANGE_RATES_LAST_UPDATED, 0L)
+        set(value) = prefs.edit { putLong(EXCHANGE_RATES_LAST_UPDATED, value).apply() }
 }
