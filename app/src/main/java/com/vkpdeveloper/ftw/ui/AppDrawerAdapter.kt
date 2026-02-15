@@ -27,6 +27,7 @@ import com.vkpdeveloper.ftw.databinding.AdapterAppDrawerBinding
 import com.vkpdeveloper.ftw.databinding.ItemContactBinding
 import com.vkpdeveloper.ftw.databinding.ItemCurrencyBinding
 import com.vkpdeveloper.ftw.databinding.ItemWebSearchBinding
+import com.vkpdeveloper.ftw.databinding.ItemCalculatorBinding
 import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.ContactsHelper
@@ -115,7 +116,7 @@ class AppDrawerAdapter(
                 ItemContactBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             VIEW_TYPE_CALCULATOR -> CalculatorViewHolder(
-                ItemContactBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+                ItemCalculatorBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             VIEW_TYPE_WEB_SEARCH -> WebSearchViewHolder(
                 ItemWebSearchBinding.inflate(LayoutInflater.from(parent.context), parent, false)
@@ -191,7 +192,7 @@ class AppDrawerAdapter(
                         results.add(it)
                     }
 
-                    CurrencyHelper.parseAndConvert(query)?.let {
+                    CurrencyHelper.parseAndConvert(query, context)?.let {
                         results.add(it)
                     }
 
@@ -413,10 +414,9 @@ class AppDrawerAdapter(
         }
     }
 
-    inner class CalculatorViewHolder(private val binding: ItemContactBinding) : RecyclerView.ViewHolder(binding.root) {
+    inner class CalculatorViewHolder(private val binding: ItemCalculatorBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(calculator: SearchResult.Calculator, clickListener: (SearchResult.Calculator) -> Unit) = with(binding) {
-            contactName.text = calculator.expression
-            contactPhone.text = "= ${calculator.result}"
+            calculatorResult.text = "= ${calculator.result}"
             root.setOnClickListener { clickListener(calculator) }
         }
     }
@@ -430,8 +430,7 @@ class AppDrawerAdapter(
 
     inner class CurrencyViewHolder(private val binding: ItemCurrencyBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(currency: SearchResult.Currency, clickListener: (SearchResult.Currency) -> Unit) = with(binding) {
-            currencyFrom.text = "${currency.fromAmount.toLong()} ${currency.fromCurrency.uppercase()}"
-            currencyTo.text = "= ${currency.result} ${currency.toCurrency.uppercase()}"
+            currencyResult.text = "= ${currency.result} ${currency.toCurrency.uppercase()}"
             root.setOnClickListener { clickListener(currency) }
         }
     }
