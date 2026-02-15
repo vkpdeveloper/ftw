@@ -93,7 +93,7 @@ suspend fun getAppsList(
                         profile
                     )
 
-                    // if the current app is not OLauncher
+                    // if the current app is not FTW
                     if (app.applicationInfo.packageName != BuildConfig.APPLICATION_ID) {
                         // is this a hidden app?
                         if (hiddenApps.contains(app.applicationInfo.packageName + "|" + profile.toString())) {
@@ -148,7 +148,7 @@ fun getUserHandleFromString(context: Context, userHandleString: String): UserHan
     return android.os.Process.myUserHandle()
 }
 
-fun isOlauncherDefault(context: Context): Boolean {
+fun isFtwDefault(context: Context): Boolean {
     val launcherPackageName = getDefaultLauncherPackage(context)
     return BuildConfig.APPLICATION_ID == launcherPackageName
 }

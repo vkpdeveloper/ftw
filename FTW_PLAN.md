@@ -317,50 +317,7 @@ app/src/main/java/com/vkpdeveloper/ftw/
 
 ---
 
-### Category 3: Enhanced UI/UX
-
-#### 3.1 Live Search Results
-
-- **Description:** Search shows results as you type with categories
-- **Complexity:** Low
-- **Implementation:**
-  - Filter apps in real-time
-  - Show category headers (Apps, Games, Settings)
-  - Highlight matching text
-- **Use Case:** Type "cam" → Instantly see "Camera", "Snapchat"
-
-#### 3.2 Gesture Trails
-
-- **Description:** Visual feedback for swipe gestures
-- **Complexity:** Low
-- **Implementation:**
-  - Draw path following finger
-  - Fade out animation
-  - Customizable colors
-- **Use Case:** Better visual confirmation of gestures
-
-#### 3.3 Icon Pack Support
-
-- **Description:** Support third-party icon packs
-- **Complexity:** Medium
-- **Implementation:**
-  - Use IconPackManager or similar
-  - Apply icons to home apps
-  - Allow per-app icon customization
-- **Use Case:** Match launcher with system theme
-
-#### 3.4 Animated Wallpapers
-
-- **Description:** Support live/animated wallpapers
-- **Complexity:** Low
-- **Implementation:**
-  - Already supported by Android, just need to not restrict
-  - Add option to disable static-only mode
-- **Use Case:** Use Pixel Live Wallpapers
-
----
-
-### Category 4: Privacy & Focus
+### Category 3: Privacy & Focus
 
 #### 4.1 App Lock
 

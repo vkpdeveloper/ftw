@@ -23,7 +23,7 @@ import com.vkpdeveloper.ftw.helper.ExchangeRatesWorker
 import com.vkpdeveloper.ftw.helper.formattedTimeSpent
 import com.vkpdeveloper.ftw.helper.getAppsList
 import com.vkpdeveloper.ftw.helper.hasBeenMinutes
-import com.vkpdeveloper.ftw.helper.isOlauncherDefault
+import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
@@ -42,7 +42,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val updateSwipeApps = MutableLiveData<Any>()
     val appList = MutableLiveData<List<AppModel>?>()
     val hiddenApps = MutableLiveData<List<AppModel>?>()
-    val isOlauncherDefault = MutableLiveData<Boolean>()
+    val isFtwDefault = MutableLiveData<Boolean>()
     val launcherResetFailed = MutableLiveData<Boolean>()
     val homeAppAlignment = MutableLiveData<Int>()
     val screenTimeValue = MutableLiveData<String>()
@@ -215,8 +215,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun isOlauncherDefault() {
-        isOlauncherDefault.value = isOlauncherDefault(appContext)
+    fun isFtwDefault() {
+        isFtwDefault.value = isFtwDefault(appContext)
     }
 
     fun setWallpaperWorker() {
