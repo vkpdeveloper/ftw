@@ -1,4 +1,4 @@
-package app.olauncher.helper.usageStats
+package com.vkpdeveloper.ftw.helper.usageStats
 
 import android.app.usage.UsageStats
 import android.icu.util.Calendar

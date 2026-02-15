@@ -1,4 +1,4 @@
-package app.olauncher.helper.usageStats
+package com.vkpdeveloper.ftw.helper.usageStats
 
 import android.app.ActivityManager
 import android.app.usage.UsageEvents

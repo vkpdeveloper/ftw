@@ -1,4 +1,4 @@
-package app.olauncher.data
+package com.vkpdeveloper.ftw.data
 
 import android.os.UserHandle
 import java.text.CollationKey

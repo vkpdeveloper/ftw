@@ -1,4 +1,4 @@
-package app.olauncher
+package com.vkpdeveloper.ftw
 
 import android.app.Application
 import android.content.ComponentName
@@ -14,18 +14,18 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import app.olauncher.data.AppModel
-import app.olauncher.data.Constants
-import app.olauncher.data.Prefs
-import app.olauncher.helper.SingleLiveEvent
-import app.olauncher.helper.WallpaperWorker
-import app.olauncher.helper.formattedTimeSpent
-import app.olauncher.helper.getAppsList
-import app.olauncher.helper.hasBeenMinutes
-import app.olauncher.helper.isOlauncherDefault
-import app.olauncher.helper.isPackageInstalled
-import app.olauncher.helper.showToast
-import app.olauncher.helper.usageStats.EventLogWrapper
+import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.SingleLiveEvent
+import com.vkpdeveloper.ftw.helper.WallpaperWorker
+import com.vkpdeveloper.ftw.helper.formattedTimeSpent
+import com.vkpdeveloper.ftw.helper.getAppsList
+import com.vkpdeveloper.ftw.helper.hasBeenMinutes
+import com.vkpdeveloper.ftw.helper.isOlauncherDefault
+import com.vkpdeveloper.ftw.helper.isPackageInstalled
+import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.concurrent.TimeUnit

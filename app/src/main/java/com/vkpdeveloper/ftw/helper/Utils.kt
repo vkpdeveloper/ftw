@@ -1,4 +1,4 @@
-package app.olauncher.helper
+package com.vkpdeveloper.ftw.helper
 
 import android.annotation.SuppressLint
 import android.app.SearchManager
@@ -35,11 +35,11 @@ import android.widget.Toast
 import androidx.annotation.AttrRes
 import androidx.annotation.ColorInt
 import androidx.appcompat.app.AppCompatDelegate
-import app.olauncher.BuildConfig
-import app.olauncher.R
-import app.olauncher.data.AppModel
-import app.olauncher.data.Constants
-import app.olauncher.data.Prefs
+import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject

@@ -1,4 +1,4 @@
-package app.olauncher.helper.usageStats
+package com.vkpdeveloper.ftw.helper.usageStats
 
 import java.util.Date
 

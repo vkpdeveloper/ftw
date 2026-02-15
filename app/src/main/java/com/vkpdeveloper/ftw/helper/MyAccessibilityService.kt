@@ -1,4 +1,4 @@
-package app.olauncher.helper
+package com.vkpdeveloper.ftw.helper
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
@@ -6,8 +6,8 @@ import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
-import app.olauncher.R
-import app.olauncher.data.Prefs
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.Prefs
 
 class MyAccessibilityService : AccessibilityService() {
 
