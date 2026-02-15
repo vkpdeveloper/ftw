@@ -173,8 +173,7 @@ object CurrencyHelper {
     }
 
     private fun getExchangeRates(): Map<String, Double> {
-        cachedRates?.let { return it }
-        return fallbackRates
+        return cachedRates ?: emptyMap()
     }
 
     fun setExchangeRates(ratesJson: String) {
@@ -196,31 +195,51 @@ object CurrencyHelper {
     }
 
     private fun convert(amount: Double, from: String, to: String, context: Context?): Double? {
-        val rates = if (context != null) {
-            val prefs = Prefs(context)
-            if (prefs.exchangeRatesJson.isNotEmpty()) {
-                try {
-                    val json = JSONObject(prefs.exchangeRatesJson)
-                    val ratesMap = mutableMapOf<String, Double>()
-                    json.keys().forEach { key ->
-                        json.getDouble(key).let { ratesMap[key] = it }
-                    }
-                    ratesMap
-                } catch (e: Exception) {
-                    fallbackRates
-                }
-            } else {
-                fallbackRates
-            }
-        } else {
-            cachedRates ?: fallbackRates
+        if (context == null) {
+            val rates = cachedRates ?: return null
+            val fromRate = rates[from] ?: return null
+            val toRate = rates[to] ?: return null
+            val usdAmount = amount / fromRate
+            return usdAmount * toRate
         }
-        
-        val fromRate = rates[from] ?: fallbackRates[from] ?: return null
-        val toRate = rates[to] ?: fallbackRates[to] ?: return null
-        
-        val usdAmount = amount / fromRate
-        return usdAmount * toRate
+
+        val prefs = Prefs(context)
+        if (prefs.exchangeRatesJson.isEmpty()) {
+            triggerExchangeRateFetch(context)
+            return null
+        }
+
+        return try {
+            val json = JSONObject(prefs.exchangeRatesJson)
+            val rates = mutableMapOf<String, Double>()
+            json.keys().forEach { key -> json.getDouble(key).let { rates[key] = it } }
+
+            val fromRate = rates[from] ?: return null
+            val toRate = rates[to] ?: return null
+
+            val usdAmount = amount / fromRate
+            usdAmount * toRate
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    private fun triggerExchangeRateFetch(context: Context) {
+        try {
+            val workManager = androidx.work.WorkManager.getInstance(context)
+            val constraints = androidx.work.Constraints.Builder()
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                .build()
+
+            val request = androidx.work.OneTimeWorkRequestBuilder<ExchangeRatesWorker>()
+                .setConstraints(constraints)
+                .build()
+
+            workManager.enqueue(request)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun formatResult(value: Double): String {
