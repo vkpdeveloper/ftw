@@ -1,0 +1,83 @@
+package com.vkpdeveloper.ftw.helper
+
+import android.content.ContentResolver
+import android.content.Context
+import android.provider.ContactsContract
+import com.vkpdeveloper.ftw.data.SearchResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+object ContactsHelper {
+    private var cachedContacts: List<SearchResult.Contact>? = null
+
+    suspend fun searchContacts(context: Context, query: String): List<SearchResult.Contact> {
+        return withContext(Dispatchers.IO) {
+            val contacts = getAllContacts(context)
+            if (query.isBlank()) {
+                contacts.take(10)
+            } else {
+                contacts.filter { contact ->
+                    contact.name.contains(query, ignoreCase = true)
+                }
+            }
+        }
+    }
+
+    suspend fun getAllContacts(context: Context): List<SearchResult.Contact> {
+        cachedContacts?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            val contacts = mutableListOf<SearchResult.Contact>()
+            val contentResolver: ContentResolver = context.contentResolver
+
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.PHOTO_URI
+            )
+
+            val selection = "${ContactsContract.CommonDataKinds.Phone.NUMBER} IS NOT NULL AND ${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} IS NOT NULL"
+            val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                selection,
+                null,
+                sortOrder
+            )?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                val photoUriIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_URI)
+
+                val seenNumbers = mutableSetOf<String>()
+
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameIndex) ?: continue
+                    val number = cursor.getString(numberIndex) ?: continue
+                    val photoUri = cursor.getString(photoUriIndex)
+
+                    val normalizedNumber = number.replace(Regex("[^0-9+]"), "")
+                    if (normalizedNumber in seenNumbers) continue
+                    seenNumbers.add(normalizedNumber)
+
+                    contacts.add(
+                        SearchResult.Contact(
+                            name = name,
+                            phoneNumber = number,
+                            photoUri = photoUri
+                        )
+                    )
+                }
+            }
+
+            cachedContacts = contacts
+            contacts
+        }
+    }
+
+    fun clearCache() {
+        cachedContacts = null
+    }
+}

@@ -1,0 +1,438 @@
+package com.vkpdeveloper.ftw.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.UserHandle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.Filter
+import android.widget.Filterable
+import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.databinding.AdapterAppDrawerBinding
+import com.vkpdeveloper.ftw.databinding.ItemContactBinding
+import com.vkpdeveloper.ftw.databinding.ItemCurrencyBinding
+import com.vkpdeveloper.ftw.databinding.ItemWebSearchBinding
+import com.vkpdeveloper.ftw.helper.Calculator
+import com.vkpdeveloper.ftw.helper.CurrencyHelper
+import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.hideKeyboard
+import com.vkpdeveloper.ftw.helper.isSystemApp
+import com.vkpdeveloper.ftw.helper.showKeyboard
+import com.vkpdeveloper.ftw.helper.showToast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.text.Normalizer
+
+class AppDrawerAdapter(
+    private var flag: Int,
+    private val appLabelGravity: Int,
+    private val appClickListener: (AppModel) -> Unit,
+    private val contactClickListener: (SearchResult.Contact) -> Unit,
+    private val calculatorClickListener: (SearchResult.Calculator) -> Unit,
+    private val currencyClickListener: (SearchResult.Currency) -> Unit,
+    private val webSearchClickListener: (String) -> Unit,
+    private val appInfoListener: (AppModel) -> Unit,
+    private val appDeleteListener: (AppModel) -> Unit,
+    private val appHideListener: (AppModel, Int) -> Unit,
+    private val appRenameListener: (AppModel, String) -> Unit,
+    private val context: Context,
+    private val onSingleAppResult: (AppModel) -> Unit,
+) : ListAdapter<SearchResult, RecyclerView.ViewHolder>(DIFF_CALLBACK), Filterable {
+
+    companion object {
+        const val VIEW_TYPE_APP = 0
+        const val VIEW_TYPE_CONTACT = 1
+        const val VIEW_TYPE_CALCULATOR = 2
+        const val VIEW_TYPE_WEB_SEARCH = 3
+        const val VIEW_TYPE_CURRENCY = 4
+
+        val DIFF_CALLBACK = object : DiffUtil.ItemCallback<SearchResult>() {
+            override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean {
+                return when {
+                    oldItem is SearchResult.App && newItem is SearchResult.App ->
+                        oldItem.appPackage == newItem.appPackage && oldItem.user == newItem.user
+                    oldItem is SearchResult.Contact && newItem is SearchResult.Contact ->
+                        oldItem.phoneNumber == newItem.phoneNumber
+                    oldItem is SearchResult.Calculator && newItem is SearchResult.Calculator ->
+                        oldItem.expression == newItem.expression
+                    oldItem is SearchResult.WebSearch && newItem is SearchResult.WebSearch ->
+                        oldItem.query == newItem.query
+                    oldItem is SearchResult.Currency && newItem is SearchResult.Currency ->
+                        oldItem.fromCurrency == newItem.fromCurrency && oldItem.toCurrency == newItem.toCurrency && oldItem.fromAmount == newItem.fromAmount
+                    else -> false
+                }
+            }
+
+            override fun areContentsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean =
+                oldItem == newItem
+        }
+    }
+
+    private val appFilter = createAppFilter()
+    private val myUserHandle = android.os.Process.myUserHandle()
+
+    var appsList: MutableList<AppModel> = mutableListOf()
+    private var allContacts: List<SearchResult.Contact> = mutableListOf()
+    var searchResults: MutableList<SearchResult> = mutableListOf()
+
+    private var searchJob: Job? = null
+    private var lastQuery: String = ""
+
+    override fun getItemViewType(position: Int): Int {
+        return when (searchResults.getOrNull(position)) {
+            is SearchResult.App -> VIEW_TYPE_APP
+            is SearchResult.Contact -> VIEW_TYPE_CONTACT
+            is SearchResult.Calculator -> VIEW_TYPE_CALCULATOR
+            is SearchResult.WebSearch -> VIEW_TYPE_WEB_SEARCH
+            is SearchResult.Currency -> VIEW_TYPE_CURRENCY
+            else -> VIEW_TYPE_APP
+        }
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        return when (viewType) {
+            VIEW_TYPE_APP -> AppViewHolder(
+                AdapterAppDrawerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_CONTACT -> ContactViewHolder(
+                ItemContactBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_CALCULATOR -> CalculatorViewHolder(
+                ItemContactBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_WEB_SEARCH -> WebSearchViewHolder(
+                ItemWebSearchBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_CURRENCY -> CurrencyViewHolder(
+                ItemCurrencyBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            else -> AppViewHolder(
+                AdapterAppDrawerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+        }
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        try {
+            if (searchResults.size == 0 || position == RecyclerView.NO_POSITION) return
+            val item = searchResults[holder.bindingAdapterPosition]
+            when (holder) {
+                is AppViewHolder -> (item as? SearchResult.App)?.let {
+                    holder.bind(
+                        flag,
+                        appLabelGravity,
+                        myUserHandle,
+                        it,
+                        appClickListener,
+                        appDeleteListener,
+                        appInfoListener,
+                        appHideListener,
+                        appRenameListener
+                    )
+                }
+                is ContactViewHolder -> (item as? SearchResult.Contact)?.let {
+                    holder.bind(it, contactClickListener)
+                }
+                is CalculatorViewHolder -> (item as? SearchResult.Calculator)?.let {
+                    holder.bind(it, calculatorClickListener)
+                }
+                is WebSearchViewHolder -> (item as? SearchResult.WebSearch)?.let {
+                    holder.bind(it, webSearchClickListener)
+                }
+                is CurrencyViewHolder -> (item as? SearchResult.Currency)?.let {
+                    holder.bind(it, currencyClickListener)
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    override fun getFilter(): Filter = this.appFilter
+
+    private fun createAppFilter(): Filter {
+        return object : Filter() {
+            override fun performFiltering(charSearch: CharSequence?): FilterResults {
+                val query = charSearch?.toString() ?: ""
+                lastQuery = query
+
+                val results = mutableListOf<SearchResult>()
+
+                if (query.isBlank()) {
+                    val allApps = appsList.map { app ->
+                        SearchResult.App(
+                            appLabel = app.appLabel,
+                            appPackage = app.appPackage,
+                            activityClassName = app.activityClassName,
+                            icon = null,
+                            user = app.user
+                        )
+                    }
+                    results.addAll(allApps)
+                } else {
+                    Calculator.evaluate(query)?.let {
+                        results.add(it)
+                    }
+
+                    CurrencyHelper.parseAndConvert(query)?.let {
+                        results.add(it)
+                    }
+
+                    val filteredApps = appsList.filter { app ->
+                        appLabelMatches(app.appLabel, query)
+                    }.map { app ->
+                        SearchResult.App(
+                            appLabel = app.appLabel,
+                            appPackage = app.appPackage,
+                            activityClassName = app.activityClassName,
+                            icon = null,
+                            user = app.user
+                        )
+                    }
+                    results.addAll(filteredApps)
+
+                    if (filteredApps.isEmpty() && hasContactsPermission()) {
+                        val filteredContacts = allContacts.filter { contact ->
+                            contact.name.contains(query, ignoreCase = true)
+                        }
+                        results.addAll(filteredContacts)
+                    }
+
+                    if (results.isEmpty() && query.isNotBlank()) {
+                        results.add(SearchResult.WebSearch(query))
+                    }
+                }
+
+                val filterResults = FilterResults()
+                filterResults.values = results
+                return filterResults
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                results?.values?.let {
+                    val items = it as MutableList<SearchResult>
+                    searchResults = items
+                    submitList(searchResults)
+
+                    val singleApp = items.filterIsInstance<SearchResult.App>().singleOrNull()
+                    if (singleApp != null && flag == Constants.FLAG_LAUNCH_APP) {
+                        val appModel = appsList.find { app -> app.appPackage == singleApp.appPackage && app.user == singleApp.user }
+                        appModel?.let { onSingleAppResult(it) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun hasContactsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun appLabelMatches(appLabel: String, charSearch: CharSequence): Boolean {
+        return (appLabel.contains(charSearch.trim(), true) ||
+                Normalizer.normalize(appLabel, Normalizer.Form.NFD)
+                    .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+                    .replace(Regex("[-_+,. ]"), "")
+                    .contains(charSearch, true))
+    }
+
+    fun setAppList(appsList: MutableList<AppModel>) {
+        this.appsList = appsList
+    }
+
+    fun setContacts(contacts: List<SearchResult.Contact>) {
+        this.allContacts = contacts
+    }
+
+    fun launchFirstInList() {
+        if (searchResults.isNotEmpty()) {
+            val item = searchResults[0]
+            when (item) {
+                is SearchResult.App -> {
+                    val appModel = AppModel(
+                        appLabel = item.appLabel,
+                        key = null,
+                        appPackage = item.appPackage,
+                        activityClassName = item.activityClassName,
+                        isNew = false,
+                        user = item.user
+                    )
+                    appClickListener(appModel)
+                }
+                is SearchResult.Contact -> contactClickListener(item)
+                is SearchResult.Calculator -> calculatorClickListener(item)
+                is SearchResult.WebSearch -> webSearchClickListener(item.query)
+                else -> {}
+            }
+        }
+    }
+
+    inner class AppViewHolder(private val binding: AdapterAppDrawerBinding) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(
+            flag: Int,
+            appLabelGravity: Int,
+            myUserHandle: UserHandle,
+            app: SearchResult.App,
+            clickListener: (AppModel) -> Unit,
+            appDeleteListener: (AppModel) -> Unit,
+            appInfoListener: (AppModel) -> Unit,
+            appHideListener: (AppModel, Int) -> Unit,
+            appRenameListener: (AppModel, String) -> Unit,
+        ) = with(binding) {
+            appHideLayout.visibility = View.GONE
+            renameLayout.visibility = View.GONE
+            appTitle.visibility = View.VISIBLE
+            appTitle.text = app.appLabel
+            appTitle.gravity = appLabelGravity
+            otherProfileIndicator.isVisible = app.user != myUserHandle
+
+            val appModel = AppModel(
+                appLabel = app.appLabel,
+                key = null,
+                appPackage = app.appPackage,
+                activityClassName = app.activityClassName,
+                isNew = false,
+                user = app.user
+            )
+
+            appTitle.setOnClickListener { clickListener(appModel) }
+            appTitle.setOnLongClickListener {
+                if (app.appPackage.isNotEmpty()) {
+                    appDelete.alpha = if (root.context.isSystemApp(app.appPackage)) 0.5f else 1.0f
+                    appHide.text = if (flag == Constants.FLAG_HIDDEN_APPS)
+                        root.context.getString(R.string.adapter_show)
+                    else
+                        root.context.getString(R.string.adapter_hide)
+                    appTitle.visibility = View.INVISIBLE
+                    appHideLayout.visibility = View.VISIBLE
+                    appRename.isVisible = flag != Constants.FLAG_HIDDEN_APPS
+                }
+                true
+            }
+            appRename.setOnClickListener {
+                if (app.appPackage.isNotEmpty()) {
+                    etAppRename.hint = getAppName(etAppRename.context, app.appPackage)
+                    etAppRename.setText(app.appLabel)
+                    etAppRename.setSelectAllOnFocus(true)
+                    renameLayout.visibility = View.VISIBLE
+                    appHideLayout.visibility = View.GONE
+                    etAppRename.showKeyboard()
+                    etAppRename.imeOptions = EditorInfo.IME_ACTION_DONE;
+                }
+            }
+            etAppRename.onFocusChangeListener = View.OnFocusChangeListener { v, hasFocus ->
+                if (hasFocus)
+                    appTitle.visibility = View.INVISIBLE
+                else
+                    appTitle.visibility = View.VISIBLE
+            }
+            etAppRename.addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) {
+                    etAppRename.hint = getAppName(etAppRename.context, app.appPackage)
+                }
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    etAppRename.hint = ""
+                }
+            })
+            etAppRename.setOnEditorActionListener { _, actionCode, _ ->
+                if (actionCode == EditorInfo.IME_ACTION_DONE) {
+                    val renameLabel = etAppRename.text.toString().trim()
+                    if (renameLabel.isNotBlank() && app.appPackage.isNotBlank()) {
+                        appRenameListener(appModel, renameLabel)
+                        renameLayout.visibility = View.GONE
+                    }
+                    true
+                }
+                false
+            }
+            tvSaveRename.setOnClickListener {
+                etAppRename.hideKeyboard()
+                val renameLabel = etAppRename.text.toString().trim()
+                if (renameLabel.isNotBlank() && app.appPackage.isNotBlank()) {
+                    appRenameListener(appModel, renameLabel)
+                    renameLayout.visibility = View.GONE
+                } else {
+                    val packageManager = etAppRename.context.packageManager
+                    appRenameListener(
+                        appModel,
+                        packageManager.getApplicationLabel(
+                            packageManager.getApplicationInfo(app.appPackage, 0)
+                        ).toString()
+                    )
+                    renameLayout.visibility = View.GONE
+                }
+            }
+            appInfo.setOnClickListener { appInfoListener(appModel) }
+            appDelete.setOnClickListener { appDeleteListener(appModel) }
+            appMenuClose.setOnClickListener {
+                appHideLayout.visibility = View.GONE
+                appTitle.visibility = View.VISIBLE
+            }
+            appRenameClose.setOnClickListener {
+                renameLayout.visibility = View.GONE
+                appTitle.visibility = View.VISIBLE
+            }
+            appHide.setOnClickListener { appHideListener(appModel, bindingAdapterPosition) }
+        }
+
+        private fun getAppName(context: Context, appPackage: String): String {
+            val packageManager = context.packageManager
+            return packageManager.getApplicationLabel(
+                packageManager.getApplicationInfo(appPackage, 0)
+            ).toString()
+        }
+    }
+
+    inner class ContactViewHolder(private val binding: ItemContactBinding) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(contact: SearchResult.Contact, clickListener: (SearchResult.Contact) -> Unit) = with(binding) {
+            contactName.text = contact.name
+            contactPhone.text = contact.phoneNumber
+            root.setOnClickListener { clickListener(contact) }
+        }
+    }
+
+    inner class CalculatorViewHolder(private val binding: ItemContactBinding) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(calculator: SearchResult.Calculator, clickListener: (SearchResult.Calculator) -> Unit) = with(binding) {
+            contactName.text = calculator.expression
+            contactPhone.text = "= ${calculator.result}"
+            root.setOnClickListener { clickListener(calculator) }
+        }
+    }
+
+    inner class WebSearchViewHolder(private val binding: ItemWebSearchBinding) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(webSearch: SearchResult.WebSearch, clickListener: (String) -> Unit) = with(binding) {
+            webSearchQuery.text = "${webSearch.query}"
+            root.setOnClickListener { clickListener(webSearch.query) }
+        }
+    }
+
+    inner class CurrencyViewHolder(private val binding: ItemCurrencyBinding) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(currency: SearchResult.Currency, clickListener: (SearchResult.Currency) -> Unit) = with(binding) {
+            currencyFrom.text = "${currency.fromAmount.toLong()} ${currency.fromCurrency.uppercase()}"
+            currencyTo.text = "= ${currency.result} ${currency.toCurrency.uppercase()}"
+            root.setOnClickListener { clickListener(currency) }
+        }
+    }
+}
