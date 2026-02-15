@@ -233,11 +233,7 @@ class AppDrawerFragment : Fragment() {
                 prefs.setAppRenameLabel(appModel.appPackage, renameLabel)
                 viewModel.getAppList()
             },
-            context = requireContext(),
-            onSingleAppResult = { app ->
-                viewModel.selectedApp(app, flag)
-                findNavController().popBackStack(R.id.mainFragment, false)
-            }
+            context = requireContext()
         )
 
         linearLayoutManager = object : LinearLayoutManager(requireContext()) {

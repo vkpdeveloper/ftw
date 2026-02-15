@@ -54,7 +54,6 @@ class AppDrawerAdapter(
     private val appHideListener: (AppModel, Int) -> Unit,
     private val appRenameListener: (AppModel, String) -> Unit,
     private val context: Context,
-    private val onSingleAppResult: (AppModel) -> Unit,
 ) : ListAdapter<SearchResult, RecyclerView.ViewHolder>(DIFF_CALLBACK), Filterable {
 
     companion object {
@@ -232,12 +231,6 @@ class AppDrawerAdapter(
                     val items = it as MutableList<SearchResult>
                     searchResults = items
                     submitList(searchResults)
-
-                    val singleApp = items.filterIsInstance<SearchResult.App>().singleOrNull()
-                    if (singleApp != null && flag == Constants.FLAG_LAUNCH_APP) {
-                        val appModel = appsList.find { app -> app.appPackage == singleApp.appPackage && app.user == singleApp.user }
-                        appModel?.let { onSingleAppResult(it) }
-                    }
                 }
             }
         }
