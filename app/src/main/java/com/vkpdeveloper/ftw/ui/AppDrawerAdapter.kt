@@ -185,8 +185,9 @@ class AppDrawerAdapter(
     private fun createAppFilter(): Filter {
         return object : Filter() {
             override fun performFiltering(charSearch: CharSequence?): FilterResults {
-                val query = charSearch?.toString() ?: ""
-                lastQuery = query
+                val rawQuery = charSearch?.toString() ?: ""
+                val query = rawQuery.trimStart()
+                lastQuery = rawQuery
 
                 val results = mutableListOf<SearchResult>()
 
@@ -202,20 +203,6 @@ class AppDrawerAdapter(
                     }
                     results.addAll(allApps)
                 } else {
-                    Calculator.evaluate(query)?.let {
-                        results.add(it)
-                    }
-
-                    CurrencyHelper.parseAndConvert(query, context)?.let {
-                        results.add(it)
-                    }
-
-                    if (urlTitleHelper.isUrl(query)) {
-                        val normalizedUrl = urlTitleHelper.normalizeUrl(query)
-                        val cachedTitle = urlTitleHelper.getCachedTitle(query)
-                        results.add(SearchResult.UrlTitle(normalizedUrl, cachedTitle, cachedTitle == null))
-                    }
-
                     val filteredApps = appsList.filter { app ->
                         appLabelMatches(app.appLabel, query)
                     }.map { app ->
@@ -229,11 +216,25 @@ class AppDrawerAdapter(
                     }
                     results.addAll(filteredApps)
 
-                    if (filteredApps.isEmpty() && hasContactsPermission()) {
+                    if (hasContactsPermission()) {
                         val filteredContacts = allContacts.filter { contact ->
                             contact.name.contains(query, ignoreCase = true)
                         }
                         results.addAll(filteredContacts)
+                    }
+
+                    Calculator.evaluate(query)?.let {
+                        results.add(it)
+                    }
+
+                    CurrencyHelper.parseAndConvert(query, context)?.let {
+                        results.add(it)
+                    }
+
+                    if (urlTitleHelper.isUrl(query)) {
+                        val normalizedUrl = urlTitleHelper.normalizeUrl(query)
+                        val cachedTitle = urlTitleHelper.getCachedTitle(query)
+                        results.add(SearchResult.UrlTitle(normalizedUrl, cachedTitle, cachedTitle == null))
                     }
 
                     if (results.isEmpty() && query.isNotBlank()) {
@@ -301,6 +302,21 @@ class AppDrawerAdapter(
                 else -> {}
             }
         }
+    }
+
+    fun launchSingleAppIfAvailable(): Boolean {
+        val singleApp = searchResults.filterIsInstance<SearchResult.App>().singleOrNull() ?: return false
+        appClickListener(
+            AppModel(
+                appLabel = singleApp.appLabel,
+                key = null,
+                appPackage = singleApp.appPackage,
+                activityClassName = singleApp.activityClassName,
+                isNew = false,
+                user = singleApp.user
+            )
+        )
+        return true
     }
 
     inner class AppViewHolder(private val binding: AdapterAppDrawerBinding) : RecyclerView.ViewHolder(binding.root) {

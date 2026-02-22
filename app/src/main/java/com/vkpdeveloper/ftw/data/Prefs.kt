@@ -45,6 +45,8 @@ class Prefs(context: Context) {
     private val EXCHANGE_RATES_JSON = "EXCHANGE_RATES_JSON"
     private val EXCHANGE_RATES_LAST_UPDATED = "EXCHANGE_RATES_LAST_UPDATED"
     private val URL_TITLE_CACHE = "URL_TITLE_CACHE"
+    private val TODAY_TASKS = "TODAY_TASKS"
+    private val TODAY_TASKS_DATE = "TODAY_TASKS_DATE"
 
     private val APP_NAME_1 = "APP_NAME_1"
     private val APP_NAME_2 = "APP_NAME_2"
@@ -483,4 +485,12 @@ class Prefs(context: Context) {
     var urlTitleCache: String
         get() = prefs.getString(URL_TITLE_CACHE, "{}").toString()
         set(value) = prefs.edit { putString(URL_TITLE_CACHE, value).apply() }
+
+    var todayTasksJson: String
+        get() = prefs.getString(TODAY_TASKS, "[]").toString()
+        set(value) = prefs.edit { putString(TODAY_TASKS, value).apply() }
+
+    var todayTasksDate: String
+        get() = prefs.getString(TODAY_TASKS_DATE, "").toString()
+        set(value) = prefs.edit { putString(TODAY_TASKS_DATE, value).apply() }
 }

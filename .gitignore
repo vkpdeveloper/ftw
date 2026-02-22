@@ -1,5 +1,6 @@
 *.iml
 *.jks
+key.properties
 .gradle
 /local.properties
 /.idea/*

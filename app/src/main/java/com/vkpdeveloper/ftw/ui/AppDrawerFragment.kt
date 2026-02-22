@@ -145,13 +145,30 @@ class AppDrawerFragment : Fragment() {
     private fun initSearch() {
         binding.search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String?): Boolean {
+                if (
+                    flag == Constants.FLAG_LAUNCH_APP &&
+                    query?.startsWith(" ") != true &&
+                    adapter.launchSingleAppIfAvailable()
+                ) {
+                    binding.search.hideKeyboard()
+                    return true
+                }
                 binding.search.hideKeyboard()
                 return true
             }
 
             override fun onQueryTextChange(newText: String): Boolean {
                 try {
-                    adapter.filter.filter(newText)
+                    adapter.filter.filter(newText) {
+                        if (
+                            flag == Constants.FLAG_LAUNCH_APP &&
+                            newText.isNotBlank() &&
+                            newText.startsWith(" ").not() &&
+                            binding.search.query?.toString() == newText
+                        ) {
+                            adapter.launchSingleAppIfAvailable()
+                        }
+                    }
                     binding.appDrawerTip.visibility = View.GONE
                     binding.appRename.visibility = if (canRename && newText.isNotBlank()) View.VISIBLE else View.GONE
                     return true

@@ -24,7 +24,20 @@
             app:exitAnim="@anim/fade_exit"
             app:popEnterAnim="@anim/fade_enter"
             app:popExitAnim="@anim/fade_exit" />
+        <action
+            android:id="@+id/action_mainFragment_to_todayFragment"
+            app:destination="@id/todayFragment"
+            app:enterAnim="@anim/slide_in_left"
+            app:exitAnim="@anim/slide_out_right"
+            app:popEnterAnim="@anim/slide_in_right"
+            app:popExitAnim="@anim/slide_out_left" />
     </fragment>
+
+    <fragment
+        android:id="@+id/todayFragment"
+        android:name="com.vkpdeveloper.ftw.ui.TodayFragment"
+        android:label="today_fragment"
+        tools:layout="@layout/fragment_today" />
 
     <fragment
         android:id="@+id/appListFragment"
