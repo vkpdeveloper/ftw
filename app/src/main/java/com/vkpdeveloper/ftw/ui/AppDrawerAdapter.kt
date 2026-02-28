@@ -31,6 +31,7 @@ import com.vkpdeveloper.ftw.databinding.ItemWebSearchBinding
 import com.vkpdeveloper.ftw.databinding.ItemUrlTitleBinding
 import com.vkpdeveloper.ftw.databinding.ItemCalculatorBinding
 import com.vkpdeveloper.ftw.databinding.ItemTimezoneBinding
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.TimeZoneHelper
@@ -103,6 +104,7 @@ class AppDrawerAdapter(
         }
     }
 
+    private val prefs = Prefs(context)
     private val appFilter = createAppFilter()
     private val myUserHandle = android.os.Process.myUserHandle()
 
@@ -231,6 +233,8 @@ class AppDrawerAdapter(
                 } else {
                     val filteredApps = appsList.filter { app ->
                         appLabelMatches(app.appLabel, query)
+                    }.sortedByDescending { app ->
+                        prefs.getAppOpenCount(app.appPackage)
                     }.map { app ->
                         SearchResult.App(
                             appLabel = app.appLabel,
