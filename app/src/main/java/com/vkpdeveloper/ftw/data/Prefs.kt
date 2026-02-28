@@ -147,7 +147,7 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putInt(HOME_ALIGNMENT, value).apply() }
 
     var homeBottomAlignment: Boolean
-        get() = prefs.getBoolean(HOME_BOTTOM_ALIGNMENT, false)
+        get() = prefs.getBoolean(HOME_BOTTOM_ALIGNMENT, true)
         set(value) = prefs.edit { putBoolean(HOME_BOTTOM_ALIGNMENT, value).apply() }
 
     var appLabelAlignment: Int
@@ -493,4 +493,10 @@ class Prefs(context: Context) {
     var todayTasksDate: String
         get() = prefs.getString(TODAY_TASKS_DATE, "").toString()
         set(value) = prefs.edit { putString(TODAY_TASKS_DATE, value).apply() }
+
+    fun getAppOpenCount(packageName: String): Int =
+        prefs.getInt("open_count_$packageName", 0)
+
+    fun incrementAppOpenCount(packageName: String) =
+        prefs.edit { putInt("open_count_$packageName", getAppOpenCount(packageName) + 1) }
 }

@@ -30,9 +30,12 @@ import com.vkpdeveloper.ftw.databinding.ItemCurrencyBinding
 import com.vkpdeveloper.ftw.databinding.ItemWebSearchBinding
 import com.vkpdeveloper.ftw.databinding.ItemUrlTitleBinding
 import com.vkpdeveloper.ftw.databinding.ItemCalculatorBinding
+import com.vkpdeveloper.ftw.databinding.ItemTimezoneBinding
 import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
+import com.vkpdeveloper.ftw.helper.TimeZoneHelper
 import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.UrlTitleHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isSystemApp
@@ -51,8 +54,10 @@ class AppDrawerAdapter(
     private val contactClickListener: (SearchResult.Contact) -> Unit,
     private val calculatorClickListener: (SearchResult.Calculator) -> Unit,
     private val currencyClickListener: (SearchResult.Currency) -> Unit,
+    private val timezoneClickListener: (SearchResult.TimeZone) -> Unit,
     private val urlClickListener: (String) -> Unit,
     private val webSearchClickListener: (String) -> Unit,
+    private val settingsClickListener: (SearchResult.Settings) -> Unit,
     private val appInfoListener: (AppModel) -> Unit,
     private val appDeleteListener: (AppModel) -> Unit,
     private val appHideListener: (AppModel, Int) -> Unit,
@@ -67,6 +72,8 @@ class AppDrawerAdapter(
         const val VIEW_TYPE_WEB_SEARCH = 3
         const val VIEW_TYPE_CURRENCY = 4
         const val VIEW_TYPE_URL_TITLE = 5
+        const val VIEW_TYPE_SETTINGS = 6
+        const val VIEW_TYPE_TIMEZONE = 7
 
         val DIFF_CALLBACK = object : DiffUtil.ItemCallback<SearchResult>() {
             override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean {
@@ -83,6 +90,10 @@ class AppDrawerAdapter(
                         oldItem.fromCurrency == newItem.fromCurrency && oldItem.toCurrency == newItem.toCurrency && oldItem.fromAmount == newItem.fromAmount
                     oldItem is SearchResult.UrlTitle && newItem is SearchResult.UrlTitle ->
                         oldItem.url == newItem.url
+                    oldItem is SearchResult.Settings && newItem is SearchResult.Settings ->
+                        oldItem.settingsLabel == newItem.settingsLabel
+                    oldItem is SearchResult.TimeZone && newItem is SearchResult.TimeZone ->
+                        oldItem.inputTime == newItem.inputTime && oldItem.fromTz == newItem.fromTz && oldItem.toTz == newItem.toTz
                     else -> false
                 }
             }
@@ -111,6 +122,8 @@ class AppDrawerAdapter(
             is SearchResult.WebSearch -> VIEW_TYPE_WEB_SEARCH
             is SearchResult.Currency -> VIEW_TYPE_CURRENCY
             is SearchResult.UrlTitle -> VIEW_TYPE_URL_TITLE
+            is SearchResult.Settings -> VIEW_TYPE_SETTINGS
+            is SearchResult.TimeZone -> VIEW_TYPE_TIMEZONE
             else -> VIEW_TYPE_APP
         }
     }
@@ -135,6 +148,12 @@ class AppDrawerAdapter(
             VIEW_TYPE_URL_TITLE -> UrlTitleViewHolder(
                 ItemUrlTitleBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
+            VIEW_TYPE_TIMEZONE -> TimeZoneViewHolder(
+                ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_SETTINGS -> AppViewHolder(
+                AdapterAppDrawerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
             else -> AppViewHolder(
                 AdapterAppDrawerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
@@ -146,18 +165,22 @@ class AppDrawerAdapter(
             if (searchResults.size == 0 || position == RecyclerView.NO_POSITION) return
             val item = searchResults[holder.bindingAdapterPosition]
             when (holder) {
-                is AppViewHolder -> (item as? SearchResult.App)?.let {
-                    holder.bind(
-                        flag,
-                        appLabelGravity,
-                        myUserHandle,
-                        it,
-                        appClickListener,
-                        appDeleteListener,
-                        appInfoListener,
-                        appHideListener,
-                        appRenameListener
-                    )
+                is AppViewHolder -> {
+                    when (item) {
+                        is SearchResult.App -> holder.bind(
+                            flag,
+                            appLabelGravity,
+                            myUserHandle,
+                            item,
+                            appClickListener,
+                            appDeleteListener,
+                            appInfoListener,
+                            appHideListener,
+                            appRenameListener
+                        )
+                        is SearchResult.Settings -> holder.bindSettings(item, settingsClickListener)
+                        else -> {}
+                    }
                 }
                 is ContactViewHolder -> (item as? SearchResult.Contact)?.let {
                     holder.bind(it, contactClickListener)
@@ -173,6 +196,9 @@ class AppDrawerAdapter(
                 }
                 is UrlTitleViewHolder -> (item as? SearchResult.UrlTitle)?.let {
                     holder.bind(it, urlClickListener)
+                }
+                is TimeZoneViewHolder -> (item as? SearchResult.TimeZone)?.let {
+                    holder.bind(it, timezoneClickListener)
                 }
             }
         } catch (e: Exception) {
@@ -223,11 +249,20 @@ class AppDrawerAdapter(
                         results.addAll(filteredContacts)
                     }
 
+                    val filteredSettings = SettingsHelper.searchSettings(context, query)
+                    results.addAll(filteredSettings.map { settingsItem ->
+                        SearchResult.Settings(settingsItem.label, settingsItem.intent)
+                    })
+
                     Calculator.evaluate(query)?.let {
                         results.add(it)
                     }
 
                     CurrencyHelper.parseAndConvert(query, context)?.let {
+                        results.add(it)
+                    }
+
+                    TimeZoneHelper.parseAndConvert(query)?.let {
                         results.add(it)
                     }
 
@@ -299,13 +334,15 @@ class AppDrawerAdapter(
                 is SearchResult.Contact -> contactClickListener(item)
                 is SearchResult.Calculator -> calculatorClickListener(item)
                 is SearchResult.WebSearch -> webSearchClickListener(item.query)
+                is SearchResult.Settings -> settingsClickListener(item)
                 else -> {}
             }
         }
     }
 
     fun launchSingleAppIfAvailable(): Boolean {
-        val singleApp = searchResults.filterIsInstance<SearchResult.App>().singleOrNull() ?: return false
+        if (searchResults.size != 1) return false
+        val singleApp = searchResults[0] as? SearchResult.App ?: return false
         appClickListener(
             AppModel(
                 appLabel = singleApp.appLabel,
@@ -434,6 +471,18 @@ class AppDrawerAdapter(
                 packageManager.getApplicationInfo(appPackage, 0)
             ).toString()
         }
+
+        fun bindSettings(settings: SearchResult.Settings, clickListener: (SearchResult.Settings) -> Unit) = with(binding) {
+            appHideLayout.visibility = View.GONE
+            renameLayout.visibility = View.GONE
+            appTitle.visibility = View.VISIBLE
+            appTitle.text = settings.settingsLabel
+            appTitle.gravity = appLabelGravity
+            otherProfileIndicator.isVisible = false
+
+            appTitle.setOnClickListener { clickListener(settings) }
+            appTitle.setOnLongClickListener { true }
+        }
     }
 
     inner class ContactViewHolder(private val binding: ItemContactBinding) : RecyclerView.ViewHolder(binding.root) {
@@ -467,6 +516,14 @@ class AppDrawerAdapter(
             currencyResult.text = "= ${currency.result} ${currency.toCurrency.uppercase()}"
             currencyResult.gravity = appLabelGravity
             root.setOnClickListener { clickListener(currency) }
+        }
+    }
+
+    inner class TimeZoneViewHolder(private val binding: ItemTimezoneBinding) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(tz: SearchResult.TimeZone, clickListener: (SearchResult.TimeZone) -> Unit) = with(binding) {
+            timezoneResult.text = "${tz.inputTime} ${tz.fromTz} → ${tz.result} ${tz.toTz}"
+            timezoneResult.gravity = appLabelGravity
+            root.setOnClickListener { clickListener(tz) }
         }
     }
 

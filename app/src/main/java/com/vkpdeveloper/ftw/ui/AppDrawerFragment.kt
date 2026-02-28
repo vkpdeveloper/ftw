@@ -202,11 +202,22 @@ class AppDrawerFragment : Fragment() {
             currencyClickListener = { currency ->
                 copyToClipboard(currency.result)
             },
+            timezoneClickListener = { tz ->
+                copyToClipboard("${tz.inputTime} ${tz.fromTz} → ${tz.result} ${tz.toTz}")
+            },
             urlClickListener = { url ->
                 requireContext().openUrl(url)
             },
             webSearchClickListener = { query ->
                 requireContext().openSearch(query)
+            },
+            settingsClickListener = { settings ->
+                try {
+                    requireContext().startActivity(settings.intent)
+                    findNavController().popBackStack(R.id.mainFragment, false)
+                } catch (e: Exception) {
+                    requireContext().showToast("Unable to open settings")
+                }
             },
             appInfoListener = {
                 openAppInfo(

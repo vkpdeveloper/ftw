@@ -23,6 +23,13 @@ sealed class SearchResult {
         override val label: String = name
     }
 
+    data class Settings(
+        val settingsLabel: String,
+        val intent: android.content.Intent
+    ) : SearchResult() {
+        override val label: String = settingsLabel
+    }
+
     data class Calculator(
         val expression: String,
         val result: String
@@ -51,5 +58,15 @@ sealed class SearchResult {
         val isLoading: Boolean
     ) : SearchResult() {
         override val label: String = title ?: url
+    }
+
+    data class TimeZone(
+        val inputTime: String,
+        val fromTz: String,
+        val toTz: String,
+        val result: String,
+        val isFromLocal: Boolean
+    ) : SearchResult() {
+        override val label: String = "$inputTime $fromTz → $result $toTz"
     }
 }

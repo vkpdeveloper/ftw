@@ -54,10 +54,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectedApp(appModel: AppModel, flag: Int) {
         when (flag) {
             Constants.FLAG_LAUNCH_APP -> {
+                prefs.incrementAppOpenCount(appModel.appPackage)
                 launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
             }
 
             Constants.FLAG_HIDDEN_APPS -> {
+                prefs.incrementAppOpenCount(appModel.appPackage)
                 launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
             }
 
