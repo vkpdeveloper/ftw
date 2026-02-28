@@ -521,8 +521,10 @@ class AppDrawerAdapter(
 
     inner class TimeZoneViewHolder(private val binding: ItemTimezoneBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(tz: SearchResult.TimeZone, clickListener: (SearchResult.TimeZone) -> Unit) = with(binding) {
-            timezoneResult.text = "${tz.inputTime} ${tz.fromTz} → ${tz.result} ${tz.toTz}"
+            timezoneResult.text = "${tz.result} ${tz.toTz}"
             timezoneResult.gravity = appLabelGravity
+            timezoneHint.text = "${tz.inputTime} ${tz.fromTz}"
+            timezoneHint.gravity = appLabelGravity
             root.setOnClickListener { clickListener(tz) }
         }
     }
