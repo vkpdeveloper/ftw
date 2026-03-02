@@ -225,11 +225,13 @@ class AppDrawerAdapter(
                 val query = rawQuery.trimStart()
                 lastQuery = rawQuery
 
-                // ── Smart results (always pinned at top when present) ──────
+                // Pinned at top: deterministic computation results (calculator, currency, etc.)
                 val smartResults = mutableListOf<SearchResult>()
-                // ── Rankable items (apps + contacts) ──────────────────────
+                // Ranked: apps + contacts
                 val rankable = mutableListOf<SearchResult>()
-                // ── Web search fallback (pinned at bottom) ─────────────────
+                // After ranked: settings shortcuts (navigational, not answers)
+                val settingsResults = mutableListOf<SearchResult>()
+                // Pinned at bottom: web search fallback
                 var webSearchResult: SearchResult.WebSearch? = null
 
                 val filteredApps = appsList.filter { app ->
@@ -253,8 +255,9 @@ class AppDrawerAdapter(
                         rankable.addAll(filteredContacts)
                     }
 
+                    // Settings appear after apps/contacts, not above them
                     val filteredSettings = SettingsHelper.searchSettings(context, query)
-                    smartResults.addAll(filteredSettings.map { settingsItem ->
+                    settingsResults.addAll(filteredSettings.map { settingsItem ->
                         SearchResult.Settings(settingsItem.label, settingsItem.intent)
                     })
 
@@ -268,7 +271,7 @@ class AppDrawerAdapter(
                         smartResults.add(SearchResult.UrlTitle(normalizedUrl, cachedTitle, cachedTitle == null))
                     }
 
-                    if (rankable.isEmpty() && smartResults.isEmpty()) {
+                    if (rankable.isEmpty() && smartResults.isEmpty() && settingsResults.isEmpty()) {
                         webSearchResult = SearchResult.WebSearch(query)
                     }
                 }
@@ -279,6 +282,7 @@ class AppDrawerAdapter(
                 val results = mutableListOf<SearchResult>()
                 results.addAll(smartResults)
                 results.addAll(sortedRankable)
+                results.addAll(settingsResults)
                 webSearchResult?.let { results.add(it) }
 
                 val filterResults = FilterResults()
