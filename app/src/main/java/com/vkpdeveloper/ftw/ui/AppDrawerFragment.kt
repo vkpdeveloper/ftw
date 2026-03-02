@@ -38,9 +38,16 @@ import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.showKeyboard
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.uninstall
+import com.vkpdeveloper.ftw.ranker.DrawerItem
+import com.vkpdeveloper.ftw.ranker.FeatureExtractor
+import com.vkpdeveloper.ftw.ranker.NeuralRanker
+import com.vkpdeveloper.ftw.ranker.RankerDatabase
+import com.vkpdeveloper.ftw.ranker.SelectionEvent
+import com.vkpdeveloper.ftw.ranker.SmartType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 
 class AppDrawerFragment : Fragment() {
 
@@ -51,6 +58,21 @@ class AppDrawerFragment : Fragment() {
     private var flag = Constants.FLAG_LAUNCH_APP
     private var canRename = false
     private var pendingPhoneNumber: String? = null
+
+    // ── Neural ranker ──────────────────────────────────────────────────────
+    private var rankerDb: RankerDatabase? = null
+    private var neuralRanker: NeuralRanker? = null
+    private var selectionCount: Int = 0
+    private var mruList: MutableList<String> = mutableListOf()
+    private var transitionScores: Map<String, Float> = emptyMap()
+    private var lastOpenedItemId: String? = null
+
+    companion object {
+        private const val PREF_SELECTION_COUNT = "neural_selection_count"
+        private const val PREF_LAST_ITEM = "neural_last_item_id"
+        private const val PREF_MRU_LIST = "neural_mru_list"
+        private const val MRU_MAX_SIZE = 100
+    }
 
     private val viewModel: MainViewModel by activityViewModels()
     private var _binding: FragmentAppDrawerBinding? = null
@@ -99,7 +121,183 @@ class AppDrawerFragment : Fragment() {
         initObservers()
         initClickListeners()
         checkContactsPermission()
+        if (flag == Constants.FLAG_LAUNCH_APP) initRanker()
     }
+
+    private fun initRanker() {
+        val ctx = requireContext()
+        rankerDb = RankerDatabase.getInstance(ctx)
+        val weightsFile = ctx.filesDir.resolve("neural_ranker_weights.bin")
+        neuralRanker = NeuralRanker(weightsFile)
+
+        // Load persisted state from SharedPreferences
+        val sp = ctx.getSharedPreferences("neural_ranker", android.content.Context.MODE_PRIVATE)
+        selectionCount = sp.getInt(PREF_SELECTION_COUNT, 0)
+        lastOpenedItemId = sp.getString(PREF_LAST_ITEM, null)
+        val mruJson = sp.getString(PREF_MRU_LIST, "[]") ?: "[]"
+        mruList = parseMruJson(mruJson).toMutableList()
+
+        // Load transition scores for lastOpenedItemId
+        CoroutineScope(Dispatchers.IO).launch {
+            lastOpenedItemId?.let { prev ->
+                transitionScores = loadTransitionScores(prev)
+            }
+            // Prune old events
+            val cutoff = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
+            rankerDb?.selectionEventDao()?.pruneOlderThan(cutoff)
+
+            // Push state to adapter on main thread
+            CoroutineScope(Dispatchers.Main).launch {
+                pushRankerToAdapter()
+            }
+        }
+    }
+
+    private fun pushRankerToAdapter() {
+        adapter.neuralRanker = neuralRanker
+        adapter.selectionCount = selectionCount
+        adapter.featureExtractorFactory = {
+            val maxCount = adapter.appsList
+                .maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
+            FeatureExtractor(
+                context = requireContext(),
+                prefs = prefs,
+                mruList = mruList.toList(),
+                transitionScores = transitionScores,
+                maxOpenCount = maxCount
+            )
+        }
+        // Re-run filter so ranking is applied immediately
+        adapter.filter.filter(binding.search.query)
+    }
+
+    private fun recordSelection(
+        itemId: String,
+        itemType: String,
+        query: String,
+        rank: Int,
+        visibleItemIds: List<String>
+    ) {
+        val sp = requireContext().getSharedPreferences("neural_ranker", android.content.Context.MODE_PRIVATE)
+        val prev = lastOpenedItemId
+
+        // Update MRU
+        mruList.remove(itemId)
+        mruList.add(0, itemId)
+        if (mruList.size > MRU_MAX_SIZE) mruList = mruList.take(MRU_MAX_SIZE).toMutableList()
+
+        // Update selection count
+        selectionCount++
+        lastOpenedItemId = itemId
+
+        sp.edit()
+            .putInt(PREF_SELECTION_COUNT, selectionCount)
+            .putString(PREF_LAST_ITEM, itemId)
+            .putString(PREF_MRU_LIST, buildMruJson(mruList))
+            .apply()
+
+        // Update adapter state
+        adapter.selectionCount = selectionCount
+
+        CoroutineScope(Dispatchers.IO).launch {
+            val db = rankerDb ?: return@launch
+            val ranker = neuralRanker ?: return@launch
+
+            // Persist event
+            db.selectionEventDao().insert(
+                SelectionEvent(
+                    itemId = itemId,
+                    itemType = itemType,
+                    query = query,
+                    rankAtSelection = rank,
+                    visibleItems = JSONArray(visibleItemIds).toString(),
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+
+            // Update transition table
+            if (prev != null) {
+                db.transitionDao().upsert(prev, itemId)
+                transitionScores = loadTransitionScores(prev)
+            }
+
+            // Build features for training
+            val maxCount = adapter.appsList
+                .maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
+            val extractor = FeatureExtractor(
+                context = requireContext(),
+                prefs = prefs,
+                mruList = mruList.toList(),
+                transitionScores = transitionScores,
+                maxOpenCount = maxCount
+            )
+
+            val chosenItem = visibleItemIdToDrawerItem(itemId, query)
+            val chosenFeatures = chosenItem?.let { extractor.extract(it, query) }
+
+            if (chosenFeatures != null) {
+                val unchosenFeatures = visibleItemIds
+                    .filter { it != itemId }
+                    .mapNotNull { id -> visibleItemIdToDrawerItem(id, query)?.let { extractor.extract(it, query) } }
+
+                val start = System.currentTimeMillis()
+                ranker.train(chosenFeatures, unchosenFeatures, steps = 4)
+                val elapsed = System.currentTimeMillis() - start
+                android.util.Log.d("NeuralRanker", "Training step: ${elapsed}ms")
+            }
+        }
+    }
+
+    private suspend fun loadTransitionScores(prev: String): Map<String, Float> {
+        val db = rankerDb ?: return emptyMap()
+        val transitions = db.transitionDao().getTransitionsFrom(prev)
+        if (transitions.isEmpty()) return emptyMap()
+        val total = transitions.sumOf { it.count }.toFloat().coerceAtLeast(1f)
+        return transitions.associate { it.nextItem to it.count / total }
+    }
+
+    private fun visibleItemIdToDrawerItem(itemId: String, query: String): DrawerItem? {
+        return when {
+            itemId.startsWith("contact:") -> {
+                val phone = itemId.removePrefix("contact:")
+                DrawerItem.Contact(phoneNumber = phone, name = phone)
+            }
+            itemId.startsWith("smart:") -> {
+                val typeName = itemId.removePrefix("smart:")
+                val type = runCatching { SmartType.valueOf(typeName) }.getOrNull() ?: return null
+                DrawerItem.SmartResult(type = type, query = query, displayText = typeName)
+            }
+            else -> {
+                val app = adapter.appsList.find { it.appPackage == itemId }
+                app?.let {
+                    DrawerItem.App(
+                        packageName = it.appPackage,
+                        appLabel = it.appLabel,
+                        isWorkProfile = it.user != android.os.Process.myUserHandle()
+                    )
+                }
+            }
+        }
+    }
+
+    private fun SearchResult.toDrawerItemId(): String = when (this) {
+        is SearchResult.App     -> appPackage
+        is SearchResult.Contact -> "contact:$phoneNumber"
+        is SearchResult.Calculator -> "smart:${SmartType.CALCULATOR.name}"
+        is SearchResult.Currency   -> "smart:${SmartType.CURRENCY.name}"
+        is SearchResult.TimeZone   -> "smart:${SmartType.TIMEZONE.name}"
+        is SearchResult.Settings   -> "smart:${SmartType.SETTINGS.name}"
+        is SearchResult.UrlTitle   -> "smart:${SmartType.URL.name}"
+        is SearchResult.WebSearch  -> "smart:${SmartType.WEB_SEARCH.name}"
+    }
+
+    private fun buildMruJson(list: List<String>): String =
+        JSONArray(list).toString()
+
+    private fun parseMruJson(json: String): List<String> = try {
+        val arr = JSONArray(json)
+        (0 until arr.length()).map { arr.getString(it) }
+    } catch (_: Exception) { emptyList() }
 
     private fun initViews() {
         if (flag == Constants.FLAG_HIDDEN_APPS)
@@ -184,16 +382,30 @@ class AppDrawerFragment : Fragment() {
         adapter = AppDrawerAdapter(
             flag,
             prefs.appLabelAlignment,
-            appClickListener = {
-                if (it.appPackage.isEmpty())
-                    return@AppDrawerAdapter
-                viewModel.selectedApp(it, flag)
+            appClickListener = { appModel ->
+                if (appModel.appPackage.isEmpty()) return@AppDrawerAdapter
+                if (flag == Constants.FLAG_LAUNCH_APP) {
+                    val rank = adapter.searchResults.indexOfFirst {
+                        it is SearchResult.App && it.appPackage == appModel.appPackage
+                    }
+                    val visibleIds = adapter.searchResults.map { it.toDrawerItemId() }
+                    recordSelection(appModel.appPackage, "app", binding.search.query.toString(), rank, visibleIds)
+                }
+                viewModel.selectedApp(appModel, flag)
                 if (flag == Constants.FLAG_LAUNCH_APP || flag == Constants.FLAG_HIDDEN_APPS)
                     findNavController().popBackStack(R.id.mainFragment, false)
                 else
                     findNavController().popBackStack()
             },
             contactClickListener = { contact ->
+                if (flag == Constants.FLAG_LAUNCH_APP) {
+                    val itemId = "contact:${contact.phoneNumber}"
+                    val rank = adapter.searchResults.indexOfFirst {
+                        it is SearchResult.Contact && it.phoneNumber == contact.phoneNumber
+                    }
+                    val visibleIds = adapter.searchResults.map { it.toDrawerItemId() }
+                    recordSelection(itemId, "contact", binding.search.query.toString(), rank, visibleIds)
+                }
                 makeCall(contact.phoneNumber)
             },
             calculatorClickListener = { calculator ->

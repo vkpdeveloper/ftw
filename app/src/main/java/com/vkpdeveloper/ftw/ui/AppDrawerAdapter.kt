@@ -42,11 +42,16 @@ import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showKeyboard
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ranker.DrawerItem
+import com.vkpdeveloper.ftw.ranker.FeatureExtractor
+import com.vkpdeveloper.ftw.ranker.NeuralRanker
+import com.vkpdeveloper.ftw.ranker.SmartType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.text.Normalizer
+import android.os.Process
 
 class AppDrawerAdapter(
     private var flag: Int,
@@ -64,6 +69,9 @@ class AppDrawerAdapter(
     private val appHideListener: (AppModel, Int) -> Unit,
     private val appRenameListener: (AppModel, String) -> Unit,
     private val context: Context,
+    var neuralRanker: NeuralRanker? = null,
+    var featureExtractorFactory: (() -> FeatureExtractor)? = null,
+    var selectionCount: Int = 0,
 ) : ListAdapter<SearchResult, RecyclerView.ViewHolder>(DIFF_CALLBACK), Filterable {
 
     companion object {
@@ -106,7 +114,7 @@ class AppDrawerAdapter(
 
     private val prefs = Prefs(context)
     private val appFilter = createAppFilter()
-    private val myUserHandle = android.os.Process.myUserHandle()
+    private val myUserHandle = Process.myUserHandle()
 
     var appsList: MutableList<AppModel> = mutableListOf()
     private var allContacts: List<SearchResult.Contact> = mutableListOf()
@@ -217,73 +225,114 @@ class AppDrawerAdapter(
                 val query = rawQuery.trimStart()
                 lastQuery = rawQuery
 
-                val results = mutableListOf<SearchResult>()
+                // ── Smart results (always pinned at top when present) ──────
+                val smartResults = mutableListOf<SearchResult>()
+                // ── Rankable items (apps + contacts) ──────────────────────
+                val rankable = mutableListOf<SearchResult>()
+                // ── Web search fallback (pinned at bottom) ─────────────────
+                var webSearchResult: SearchResult.WebSearch? = null
 
-                if (query.isBlank()) {
-                    val allApps = appsList.map { app ->
-                        SearchResult.App(
-                            appLabel = app.appLabel,
-                            appPackage = app.appPackage,
-                            activityClassName = app.activityClassName,
-                            icon = null,
-                            user = app.user
-                        )
-                    }
-                    results.addAll(allApps)
-                } else {
-                    val filteredApps = appsList.filter { app ->
-                        appLabelMatches(app.appLabel, query)
-                    }.sortedByDescending { app ->
-                        prefs.getAppOpenCount(app.appPackage)
-                    }.map { app ->
-                        SearchResult.App(
-                            appLabel = app.appLabel,
-                            appPackage = app.appPackage,
-                            activityClassName = app.activityClassName,
-                            icon = null,
-                            user = app.user
-                        )
-                    }
-                    results.addAll(filteredApps)
+                val filteredApps = appsList.filter { app ->
+                    query.isBlank() || appLabelMatches(app.appLabel, query)
+                }.map { app ->
+                    SearchResult.App(
+                        appLabel = app.appLabel,
+                        appPackage = app.appPackage,
+                        activityClassName = app.activityClassName,
+                        icon = null,
+                        user = app.user
+                    )
+                }
+                rankable.addAll(filteredApps)
 
+                if (query.isNotBlank()) {
                     if (hasContactsPermission()) {
                         val filteredContacts = allContacts.filter { contact ->
                             contact.name.contains(query, ignoreCase = true)
                         }
-                        results.addAll(filteredContacts)
+                        rankable.addAll(filteredContacts)
                     }
 
                     val filteredSettings = SettingsHelper.searchSettings(context, query)
-                    results.addAll(filteredSettings.map { settingsItem ->
+                    smartResults.addAll(filteredSettings.map { settingsItem ->
                         SearchResult.Settings(settingsItem.label, settingsItem.intent)
                     })
 
-                    Calculator.evaluate(query)?.let {
-                        results.add(it)
-                    }
-
-                    CurrencyHelper.parseAndConvert(query, context)?.let {
-                        results.add(it)
-                    }
-
-                    TimeZoneHelper.parseAndConvert(query)?.let {
-                        results.add(it)
-                    }
+                    Calculator.evaluate(query)?.let { smartResults.add(it) }
+                    CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
+                    TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
 
                     if (urlTitleHelper.isUrl(query)) {
                         val normalizedUrl = urlTitleHelper.normalizeUrl(query)
                         val cachedTitle = urlTitleHelper.getCachedTitle(query)
-                        results.add(SearchResult.UrlTitle(normalizedUrl, cachedTitle, cachedTitle == null))
+                        smartResults.add(SearchResult.UrlTitle(normalizedUrl, cachedTitle, cachedTitle == null))
                     }
 
-                    if (results.isEmpty() && query.isNotBlank()) {
-                        results.add(SearchResult.WebSearch(query))
+                    if (rankable.isEmpty() && smartResults.isEmpty()) {
+                        webSearchResult = SearchResult.WebSearch(query)
                     }
                 }
+
+                // ── Neural ranking ─────────────────────────────────────────
+                val sortedRankable = rankNeural(rankable, query)
+
+                val results = mutableListOf<SearchResult>()
+                results.addAll(smartResults)
+                results.addAll(sortedRankable)
+                webSearchResult?.let { results.add(it) }
 
                 val filterResults = FilterResults()
                 filterResults.values = results
                 return filterResults
+            }
+
+            private fun rankNeural(items: List<SearchResult>, query: String): List<SearchResult> {
+                val ranker = neuralRanker
+                val factory = featureExtractorFactory
+                if (ranker == null || factory == null) {
+                    // Frecency fallback
+                    return items.sortedByDescending { item ->
+                        if (item is SearchResult.App) prefs.getAppOpenCount(item.appPackage) else 0
+                    }
+                }
+
+                val maxCount = appsList.maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
+                val extractor = factory()
+
+                // Map SearchResult → DrawerItem for scoring
+                fun toDrawerItem(sr: SearchResult): DrawerItem? = when (sr) {
+                    is SearchResult.App -> DrawerItem.App(
+                        packageName = sr.appPackage,
+                        appLabel = sr.appLabel,
+                        isWorkProfile = sr.user != myUserHandle
+                    )
+                    is SearchResult.Contact -> DrawerItem.Contact(
+                        phoneNumber = sr.phoneNumber,
+                        name = sr.name
+                    )
+                    else -> null
+                }
+
+                val scored = items.map { sr ->
+                    val di = toDrawerItem(sr)
+                    val frecency = if (sr is SearchResult.App)
+                        prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
+                    else 0f
+
+                    val modelScore = if (di != null) {
+                        try { ranker.score(extractor.extract(di, query)) } catch (_: Exception) { 0f }
+                    } else 0f
+
+                    // Cold-start blending
+                    val finalScore = when {
+                        selectionCount < 20 -> frecency
+                        selectionCount < 50 -> 0.5f * frecency + 0.5f * modelScore
+                        else               -> modelScore
+                    }
+                    Pair(sr, finalScore)
+                }
+
+                return scored.sortedByDescending { it.second }.map { it.first }
             }
 
             @Suppress("UNCHECKED_CAST")
