@@ -109,10 +109,7 @@ suspend fun getAppsList(
                     }
                 }
             }
-            appList.sortWith(
-                compareByDescending<AppModel> { prefs.getAppOpenCount(it.appPackage) }
-                    .thenBy { it.appLabel.lowercase() }
-            )
+            appList.sort()
 
         } catch (e: Exception) {
             e.printStackTrace()
