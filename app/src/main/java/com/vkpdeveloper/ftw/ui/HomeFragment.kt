@@ -520,7 +520,7 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         return object : OnSwipeTouchListener(context) {
             override fun onSwipeLeft() {
                 super.onSwipeLeft()
-                findNavController().navigate(R.id.action_mainFragment_to_todayFragment)
+                openSwipeLeftApp()
             }
 
             override fun onSwipeRight() {
