@@ -35,7 +35,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.TimeZoneHelper
-import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.UrlTitleHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
@@ -48,10 +48,9 @@ import com.vkpdeveloper.ftw.ranker.NeuralRanker
 import com.vkpdeveloper.ftw.ranker.SmartType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.text.Normalizer
 import android.os.Process
+import kotlin.math.exp
 
 class AppDrawerAdapter(
     private var flag: Int,
@@ -120,7 +119,6 @@ class AppDrawerAdapter(
     private var allContacts: List<SearchResult.Contact> = mutableListOf()
     var searchResults: MutableList<SearchResult> = mutableListOf()
 
-    private var searchJob: Job? = null
     private var lastQuery: String = ""
     private val urlTitleHelper = UrlTitleHelper(context)
 
@@ -225,37 +223,35 @@ class AppDrawerAdapter(
                 val query = rawQuery.trimStart()
                 lastQuery = rawQuery
 
-                // Pinned at top: deterministic computation results (calculator, currency, etc.)
+                val appResults = mutableListOf<SearchResult.App>()
+                val contactResults = mutableListOf<SearchResult.Contact>()
                 val smartResults = mutableListOf<SearchResult>()
-                // Ranked: apps + contacts
-                val rankable = mutableListOf<SearchResult>()
-                // After ranked: settings shortcuts (navigational, not answers)
                 val settingsResults = mutableListOf<SearchResult>()
-                // Pinned at bottom: web search fallback
                 var webSearchResult: SearchResult.WebSearch? = null
 
-                val filteredApps = appsList.filter { app ->
-                    query.isBlank() || appLabelMatches(app.appLabel, query)
-                }.map { app ->
-                    SearchResult.App(
-                        appLabel = app.appLabel,
-                        appPackage = app.appPackage,
-                        activityClassName = app.activityClassName,
-                        icon = null,
-                        user = app.user
-                    )
+                appsList.forEach { app ->
+                    if (query.isBlank() || appMatchScore(app.appLabel, query) > 0) {
+                        appResults.add(
+                            SearchResult.App(
+                                appLabel = app.appLabel,
+                                appPackage = app.appPackage,
+                                activityClassName = app.activityClassName,
+                                icon = null,
+                                user = app.user
+                            )
+                        )
+                    }
                 }
-                rankable.addAll(filteredApps)
 
                 if (query.isNotBlank()) {
                     if (hasContactsPermission()) {
-                        val filteredContacts = allContacts.filter { contact ->
-                            contact.name.contains(query, ignoreCase = true)
+                        allContacts.forEach { contact ->
+                            if (contactMatchScore(contact, query) > 0) {
+                                contactResults.add(contact)
+                            }
                         }
-                        rankable.addAll(filteredContacts)
                     }
 
-                    // Settings appear after apps/contacts, not above them
                     val filteredSettings = SettingsHelper.searchSettings(context, query)
                     settingsResults.addAll(filteredSettings.map { settingsItem ->
                         SearchResult.Settings(settingsItem.label, settingsItem.intent)
@@ -271,17 +267,22 @@ class AppDrawerAdapter(
                         smartResults.add(SearchResult.UrlTitle(normalizedUrl, cachedTitle, cachedTitle == null))
                     }
 
-                    if (rankable.isEmpty() && smartResults.isEmpty() && settingsResults.isEmpty()) {
+                    if (appResults.isEmpty() && contactResults.isEmpty() && smartResults.isEmpty() && settingsResults.isEmpty()) {
                         webSearchResult = SearchResult.WebSearch(query)
                     }
                 }
 
-                // ── Neural ranking ─────────────────────────────────────────
-                val sortedRankable = rankNeural(rankable, query)
+                val sortedApps = rankResults(appResults.map { it as SearchResult }, query) {
+                    appMatchScore((it as SearchResult.App).appLabel, query)
+                }
+                val sortedContacts = rankResults(contactResults.map { it as SearchResult }, query) {
+                    contactMatchScore(it as SearchResult.Contact, query)
+                }
 
                 val results = mutableListOf<SearchResult>()
+                results.addAll(sortedApps)
+                results.addAll(sortedContacts)
                 results.addAll(smartResults)
-                results.addAll(sortedRankable)
                 results.addAll(settingsResults)
                 webSearchResult?.let { results.add(it) }
 
@@ -290,59 +291,57 @@ class AppDrawerAdapter(
                 return filterResults
             }
 
-            private fun rankNeural(items: List<SearchResult>, query: String): List<SearchResult> {
+            private fun rankResults(
+                items: List<SearchResult>,
+                query: String,
+                lexicalScoreProvider: (SearchResult) -> Int
+            ): List<SearchResult> {
+                if (items.isEmpty()) return emptyList()
+
                 val ranker = neuralRanker
                 val factory = featureExtractorFactory
-                if (ranker == null || factory == null) {
-                    // Frecency fallback
-                    return items.sortedByDescending { item ->
-                        if (item is SearchResult.App) prefs.getAppOpenCount(item.appPackage) else 0
-                    }
-                }
-
                 val maxCount = appsList.maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
-                val extractor = factory()
-
-                // Map SearchResult → DrawerItem for scoring
-                fun toDrawerItem(sr: SearchResult): DrawerItem? = when (sr) {
-                    is SearchResult.App -> DrawerItem.App(
-                        packageName = sr.appPackage,
-                        appLabel = sr.appLabel,
-                        isWorkProfile = sr.user != myUserHandle
-                    )
-                    is SearchResult.Contact -> DrawerItem.Contact(
-                        phoneNumber = sr.phoneNumber,
-                        name = sr.name
-                    )
-                    else -> null
-                }
+                val extractor = if (ranker != null && factory != null) factory() else null
 
                 val scored = items.map { sr ->
-                    val di = toDrawerItem(sr)
-                    val frecency = if (sr is SearchResult.App)
+                    val lexicalScore = if (query.isBlank()) 0 else lexicalScoreProvider(sr)
+                    val frecency = if (sr is SearchResult.App) {
                         prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
-                    else 0f
-
-                    val modelScore = if (di != null) {
-                        try { ranker.score(extractor.extract(di, query)) } catch (_: Exception) { 0f }
-                    } else 0f
-
-                    // Cold-start blending
-                    val finalScore = when {
-                        selectionCount < 20 -> frecency
-                        selectionCount < 50 -> 0.5f * frecency + 0.5f * modelScore
-                        else               -> modelScore
+                    } else {
+                        0f
                     }
+                    val di = toDrawerItem(sr)
+                    val modelScore = if (ranker != null && extractor != null && di != null) {
+                        try {
+                            sigmoid(ranker.score(extractor.extract(di, query)))
+                        } catch (_: Exception) {
+                            0f
+                        }
+                    } else {
+                        0f
+                    }
+                    val behavioralScore = when {
+                        selectionCount < 20 -> frecency
+                        selectionCount < 50 -> 0.7f * frecency + 0.3f * modelScore
+                        else -> 0.4f * frecency + 0.6f * modelScore
+                    }
+                    val finalScore = lexicalScore * 100f + behavioralScore * 10f +
+                        if (sr is SearchResult.App && sr.user == myUserHandle) 0.1f else 0f
                     Pair(sr, finalScore)
                 }
 
-                return scored.sortedByDescending { it.second }.map { it.first }
+                return scored.sortedWith(
+                    compareByDescending<Pair<SearchResult, Float>> { it.second }
+                        .thenBy { SearchMatcher.normalize(it.first.label) }
+                ).map { it.first }
             }
 
             @Suppress("UNCHECKED_CAST")
             override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                if ((constraint?.toString() ?: "") != lastQuery) return
+
                 results?.values?.let {
-                    val items = it as MutableList<SearchResult>
+                    val items = (it as? List<SearchResult>)?.toMutableList() ?: mutableListOf()
                     searchResults = items
                     submitList(searchResults)
                 }
@@ -357,13 +356,43 @@ class AppDrawerAdapter(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun appLabelMatches(appLabel: String, charSearch: CharSequence): Boolean {
-        return (appLabel.contains(charSearch.trim(), true) ||
-                Normalizer.normalize(appLabel, Normalizer.Form.NFD)
-                    .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-                    .replace(Regex("[-_+,. ]"), "")
-                    .contains(charSearch, true))
+    private fun toDrawerItem(sr: SearchResult): DrawerItem? = when (sr) {
+        is SearchResult.App -> DrawerItem.App(
+            packageName = sr.appPackage,
+            appLabel = sr.appLabel,
+            isWorkProfile = sr.user != myUserHandle
+        )
+        is SearchResult.Contact -> DrawerItem.Contact(
+            phoneNumber = sr.phoneNumber,
+            name = sr.name
+        )
+        else -> null
     }
+
+    private fun appMatchScore(appLabel: String, query: String): Int =
+        SearchMatcher.matchScore(query, appLabel)
+
+    private fun contactMatchScore(contact: SearchResult.Contact, query: String): Int =
+        maxOf(
+            SearchMatcher.matchScore(query, contact.name),
+            phoneMatchScore(contact.phoneNumber, query)
+        )
+
+    private fun phoneMatchScore(phoneNumber: String, query: String): Int {
+        val normalizedQuery = query.filter { it.isDigit() || it == '+' }
+        if (normalizedQuery.isBlank()) return 0
+
+        val normalizedPhoneNumber = phoneNumber.filter { it.isDigit() || it == '+' }
+        return when {
+            normalizedPhoneNumber == normalizedQuery -> 100
+            normalizedPhoneNumber.startsWith(normalizedQuery) -> 95
+            normalizedPhoneNumber.contains(normalizedQuery) -> 72
+            else -> 0
+        }
+    }
+
+    private fun sigmoid(value: Float): Float =
+        (1f / (1f + exp(-value.toDouble()))).toFloat()
 
     fun setAppList(appsList: MutableList<AppModel>) {
         this.appsList = appsList

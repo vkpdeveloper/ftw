@@ -109,6 +109,9 @@ suspend fun getAppsList(
                     }
                 }
             }
+            val dedupedApps = dedupeSettingsActivities(appList.toList())
+            appList.clear()
+            appList.addAll(dedupedApps)
             appList.sort()
 
         } catch (e: Exception) {
@@ -129,6 +132,58 @@ private fun upgradeHiddenApps(prefs: Prefs) {
     }
     prefs.hiddenApps = newHiddenAppsSet
     prefs.hiddenAppsUpdated = true
+}
+
+private fun dedupeSettingsActivities(apps: List<AppModel>): List<AppModel> {
+    val groupedSettingsPackages = apps
+        .filter(::shouldCollapseSettingsPackage)
+        .groupBy { "${it.user}|${it.appPackage}" }
+
+    if (groupedSettingsPackages.isEmpty()) return apps
+
+    val dedupedApps = mutableListOf<AppModel>()
+    val consumedKeys = mutableSetOf<String>()
+
+    apps.forEach { app ->
+        val collapseKey = "${app.user}|${app.appPackage}"
+        val settingsGroup = groupedSettingsPackages[collapseKey]
+        if (settingsGroup == null) {
+            dedupedApps.add(app)
+            return@forEach
+        }
+        if (consumedKeys.add(collapseKey)) {
+            dedupedApps.add(selectPrimarySettingsEntry(settingsGroup))
+        }
+    }
+
+    return dedupedApps
+}
+
+private fun shouldCollapseSettingsPackage(app: AppModel): Boolean {
+    if (!app.appPackage.startsWith("com.android")) return false
+    if (!app.appPackage.contains("settings")) return false
+
+    val className = app.activityClassName?.lowercase().orEmpty()
+    return className.contains("settings")
+}
+
+private fun selectPrimarySettingsEntry(entries: List<AppModel>): AppModel {
+    return entries.maxByOrNull(::settingsEntryPriority) ?: entries.first()
+}
+
+private fun settingsEntryPriority(app: AppModel): Int {
+    val normalizedLabel = SearchMatcher.normalize(app.appLabel)
+    val className = app.activityClassName?.lowercase().orEmpty()
+
+    var score = 0
+    if (normalizedLabel == "settings" || normalizedLabel == "system settings") score += 100
+    if (normalizedLabel.startsWith("settings")) score += 60
+    if (className.contains("toplevel")) score += 40
+    if (className.contains("homepage")) score += 30
+    if (className.contains("dashboard")) score += 20
+    if (className.contains("settingshomepage")) score += 10
+    score -= normalizedLabel.length
+    return score
 }
 
 fun isPackageInstalled(context: Context, packageName: String, userString: String): Boolean {

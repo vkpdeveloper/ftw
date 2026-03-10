@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.UserHandle
 import android.provider.ContactsContract
 import android.text.InputType
 import android.view.LayoutInflater
@@ -257,18 +258,58 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun visibleItemIdToDrawerItem(itemId: String, query: String): DrawerItem? {
+        adapter.searchResults.firstOrNull { it.toDrawerItemId() == itemId }?.let { searchResult ->
+            return when (searchResult) {
+                is SearchResult.App -> DrawerItem.App(
+                    packageName = searchResult.appPackage,
+                    appLabel = searchResult.appLabel,
+                    isWorkProfile = searchResult.user != android.os.Process.myUserHandle()
+                )
+                is SearchResult.Contact -> DrawerItem.Contact(
+                    phoneNumber = searchResult.phoneNumber,
+                    name = searchResult.name
+                )
+                is SearchResult.Calculator -> DrawerItem.SmartResult(
+                    type = SmartType.CALCULATOR,
+                    query = query,
+                    displayText = searchResult.label
+                )
+                is SearchResult.Currency -> DrawerItem.SmartResult(
+                    type = SmartType.CURRENCY,
+                    query = query,
+                    displayText = searchResult.label
+                )
+                is SearchResult.TimeZone -> DrawerItem.SmartResult(
+                    type = SmartType.TIMEZONE,
+                    query = query,
+                    displayText = searchResult.label
+                )
+                is SearchResult.Settings -> DrawerItem.SmartResult(
+                    type = SmartType.SETTINGS,
+                    query = query,
+                    displayText = searchResult.settingsLabel
+                )
+                is SearchResult.UrlTitle -> DrawerItem.SmartResult(
+                    type = SmartType.URL,
+                    query = query,
+                    displayText = searchResult.label
+                )
+                is SearchResult.WebSearch -> DrawerItem.SmartResult(
+                    type = SmartType.WEB_SEARCH,
+                    query = query,
+                    displayText = searchResult.label
+                )
+            }
+        }
+
         return when {
-            itemId.startsWith("contact:") -> {
-                val phone = itemId.removePrefix("contact:")
-                DrawerItem.Contact(phoneNumber = phone, name = phone)
-            }
-            itemId.startsWith("smart:") -> {
-                val typeName = itemId.removePrefix("smart:")
-                val type = runCatching { SmartType.valueOf(typeName) }.getOrNull() ?: return null
-                DrawerItem.SmartResult(type = type, query = query, displayText = typeName)
-            }
-            else -> {
-                val app = adapter.appsList.find { it.appPackage == itemId }
+            itemId.startsWith("app:") -> {
+                val appKey = itemId.removePrefix("app:")
+                val packageName = appKey.substringBefore("|")
+                val userString = appKey.substringAfter("|", "")
+                val app = adapter.appsList.find {
+                    it.appPackage == packageName && (userString.isBlank() || it.user.toString() == userString)
+                }
                 app?.let {
                     DrawerItem.App(
                         packageName = it.appPackage,
@@ -277,11 +318,27 @@ class AppDrawerFragment : Fragment() {
                     )
                 }
             }
+            itemId.startsWith("contact:") -> {
+                val phone = itemId.removePrefix("contact:")
+                val contact = adapter.searchResults.firstOrNull {
+                    it is SearchResult.Contact && it.phoneNumber == phone
+                } as? SearchResult.Contact
+                DrawerItem.Contact(phoneNumber = phone, name = contact?.name ?: phone)
+            }
+            itemId.startsWith("smart:") -> {
+                val typeName = itemId.removePrefix("smart:")
+                val type = runCatching { SmartType.valueOf(typeName) }.getOrNull() ?: return null
+                DrawerItem.SmartResult(type = type, query = query, displayText = typeName)
+            }
+            else -> null
         }
     }
 
+    private fun appItemId(packageName: String, userHandle: UserHandle): String =
+        "app:$packageName|$userHandle"
+
     private fun SearchResult.toDrawerItemId(): String = when (this) {
-        is SearchResult.App     -> appPackage
+        is SearchResult.App     -> appItemId(appPackage, user)
         is SearchResult.Contact -> "contact:$phoneNumber"
         is SearchResult.Calculator -> "smart:${SmartType.CALCULATOR.name}"
         is SearchResult.Currency   -> "smart:${SmartType.CURRENCY.name}"
@@ -385,11 +442,12 @@ class AppDrawerFragment : Fragment() {
             appClickListener = { appModel ->
                 if (appModel.appPackage.isEmpty()) return@AppDrawerAdapter
                 if (flag == Constants.FLAG_LAUNCH_APP) {
+                    val itemId = appItemId(appModel.appPackage, appModel.user)
                     val rank = adapter.searchResults.indexOfFirst {
-                        it is SearchResult.App && it.appPackage == appModel.appPackage
+                        it is SearchResult.App && it.appPackage == appModel.appPackage && it.user == appModel.user
                     }
                     val visibleIds = adapter.searchResults.map { it.toDrawerItemId() }
-                    recordSelection(appModel.appPackage, "app", binding.search.query.toString(), rank, visibleIds)
+                    recordSelection(itemId, "app", binding.search.query.toString(), rank, visibleIds)
                 }
                 viewModel.selectedApp(appModel, flag)
                 if (flag == Constants.FLAG_LAUNCH_APP || flag == Constants.FLAG_HIDDEN_APPS)
