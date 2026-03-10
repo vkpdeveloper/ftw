@@ -84,11 +84,6 @@ object SettingsHelper {
                 keywords = listOf("vpn", "private network", "work profile vpn")
             ),
             SettingsItem(
-                label = "Default Apps",
-                intent = actionToIntent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
-                keywords = listOf("default apps", "browser", "home app", "assistant")
-            ),
-            SettingsItem(
                 label = "About Phone",
                 intent = actionToIntent(Settings.ACTION_DEVICE_INFO_SETTINGS),
                 keywords = listOf("about", "phone", "device info", "model", "android version")
