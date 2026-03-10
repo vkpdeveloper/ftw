@@ -230,6 +230,9 @@ class AppDrawerAdapter(
                 var webSearchResult: SearchResult.WebSearch? = null
 
                 appsList.forEach { app ->
+                    if (shouldHideAppFromLauncherSearch(app)) {
+                        return@forEach
+                    }
                     if (query.isBlank() || appMatchScore(app.appLabel, query) > 0) {
                         appResults.add(
                             SearchResult.App(
@@ -371,6 +374,17 @@ class AppDrawerAdapter(
 
     private fun appMatchScore(appLabel: String, query: String): Int =
         SearchMatcher.matchScore(query, appLabel)
+
+    private fun shouldHideAppFromLauncherSearch(app: AppModel): Boolean {
+        if (flag != Constants.FLAG_LAUNCH_APP) return false
+
+        val normalizedLabel = SearchMatcher.normalize(app.appLabel)
+        if (normalizedLabel != "settings" && normalizedLabel != "system settings") return false
+
+        val normalizedPackage = app.appPackage.lowercase()
+        val normalizedActivity = app.activityClassName?.lowercase().orEmpty()
+        return normalizedPackage.contains("settings") || normalizedActivity.contains("settings")
+    }
 
     private fun contactMatchScore(contact: SearchResult.Contact, query: String): Int =
         maxOf(
