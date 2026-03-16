@@ -16,7 +16,6 @@ import android.widget.Filter
 import android.widget.Filterable
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
-import androidx.core.widget.TextViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -27,8 +26,6 @@ import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.databinding.AdapterAppDrawerBinding
 import com.vkpdeveloper.ftw.databinding.ItemContactBinding
 import com.vkpdeveloper.ftw.databinding.ItemCurrencyBinding
-import com.vkpdeveloper.ftw.databinding.ItemWebSearchBinding
-import com.vkpdeveloper.ftw.databinding.ItemUrlTitleBinding
 import com.vkpdeveloper.ftw.databinding.ItemCalculatorBinding
 import com.vkpdeveloper.ftw.databinding.ItemTimezoneBinding
 import com.vkpdeveloper.ftw.data.Prefs
@@ -37,7 +34,6 @@ import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.TimeZoneHelper
 import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
-import com.vkpdeveloper.ftw.helper.UrlTitleHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showKeyboard
@@ -46,9 +42,6 @@ import com.vkpdeveloper.ftw.ranker.DrawerItem
 import com.vkpdeveloper.ftw.ranker.FeatureExtractor
 import com.vkpdeveloper.ftw.ranker.NeuralRanker
 import com.vkpdeveloper.ftw.ranker.SmartType
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import android.os.Process
 import kotlin.math.exp
 
@@ -60,8 +53,6 @@ class AppDrawerAdapter(
     private val calculatorClickListener: (SearchResult.Calculator) -> Unit,
     private val currencyClickListener: (SearchResult.Currency) -> Unit,
     private val timezoneClickListener: (SearchResult.TimeZone) -> Unit,
-    private val urlClickListener: (String) -> Unit,
-    private val webSearchClickListener: (String) -> Unit,
     private val settingsClickListener: (SearchResult.Settings) -> Unit,
     private val appInfoListener: (AppModel) -> Unit,
     private val appDeleteListener: (AppModel) -> Unit,
@@ -77,11 +68,9 @@ class AppDrawerAdapter(
         const val VIEW_TYPE_APP = 0
         const val VIEW_TYPE_CONTACT = 1
         const val VIEW_TYPE_CALCULATOR = 2
-        const val VIEW_TYPE_WEB_SEARCH = 3
-        const val VIEW_TYPE_CURRENCY = 4
-        const val VIEW_TYPE_URL_TITLE = 5
-        const val VIEW_TYPE_SETTINGS = 6
-        const val VIEW_TYPE_TIMEZONE = 7
+        const val VIEW_TYPE_CURRENCY = 3
+        const val VIEW_TYPE_SETTINGS = 4
+        const val VIEW_TYPE_TIMEZONE = 5
 
         val DIFF_CALLBACK = object : DiffUtil.ItemCallback<SearchResult>() {
             override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean {
@@ -92,12 +81,8 @@ class AppDrawerAdapter(
                         oldItem.phoneNumber == newItem.phoneNumber
                     oldItem is SearchResult.Calculator && newItem is SearchResult.Calculator ->
                         oldItem.expression == newItem.expression
-                    oldItem is SearchResult.WebSearch && newItem is SearchResult.WebSearch ->
-                        oldItem.query == newItem.query
                     oldItem is SearchResult.Currency && newItem is SearchResult.Currency ->
                         oldItem.fromCurrency == newItem.fromCurrency && oldItem.toCurrency == newItem.toCurrency && oldItem.fromAmount == newItem.fromAmount
-                    oldItem is SearchResult.UrlTitle && newItem is SearchResult.UrlTitle ->
-                        oldItem.url == newItem.url
                     oldItem is SearchResult.Settings && newItem is SearchResult.Settings ->
                         oldItem.settingsLabel == newItem.settingsLabel
                     oldItem is SearchResult.TimeZone && newItem is SearchResult.TimeZone ->
@@ -120,16 +105,13 @@ class AppDrawerAdapter(
     var searchResults: MutableList<SearchResult> = mutableListOf()
 
     private var lastQuery: String = ""
-    private val urlTitleHelper = UrlTitleHelper(context)
 
     override fun getItemViewType(position: Int): Int {
         return when (searchResults.getOrNull(position)) {
             is SearchResult.App -> VIEW_TYPE_APP
             is SearchResult.Contact -> VIEW_TYPE_CONTACT
             is SearchResult.Calculator -> VIEW_TYPE_CALCULATOR
-            is SearchResult.WebSearch -> VIEW_TYPE_WEB_SEARCH
             is SearchResult.Currency -> VIEW_TYPE_CURRENCY
-            is SearchResult.UrlTitle -> VIEW_TYPE_URL_TITLE
             is SearchResult.Settings -> VIEW_TYPE_SETTINGS
             is SearchResult.TimeZone -> VIEW_TYPE_TIMEZONE
             else -> VIEW_TYPE_APP
@@ -147,14 +129,8 @@ class AppDrawerAdapter(
             VIEW_TYPE_CALCULATOR -> CalculatorViewHolder(
                 ItemCalculatorBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
-            VIEW_TYPE_WEB_SEARCH -> WebSearchViewHolder(
-                ItemWebSearchBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-            )
             VIEW_TYPE_CURRENCY -> CurrencyViewHolder(
                 ItemCurrencyBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-            )
-            VIEW_TYPE_URL_TITLE -> UrlTitleViewHolder(
-                ItemUrlTitleBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             VIEW_TYPE_TIMEZONE -> TimeZoneViewHolder(
                 ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
@@ -196,14 +172,8 @@ class AppDrawerAdapter(
                 is CalculatorViewHolder -> (item as? SearchResult.Calculator)?.let {
                     holder.bind(it, calculatorClickListener)
                 }
-                is WebSearchViewHolder -> (item as? SearchResult.WebSearch)?.let {
-                    holder.bind(it, webSearchClickListener)
-                }
                 is CurrencyViewHolder -> (item as? SearchResult.Currency)?.let {
                     holder.bind(it, currencyClickListener)
-                }
-                is UrlTitleViewHolder -> (item as? SearchResult.UrlTitle)?.let {
-                    holder.bind(it, urlClickListener)
                 }
                 is TimeZoneViewHolder -> (item as? SearchResult.TimeZone)?.let {
                     holder.bind(it, timezoneClickListener)
@@ -227,7 +197,6 @@ class AppDrawerAdapter(
                 val contactResults = mutableListOf<SearchResult.Contact>()
                 val smartResults = mutableListOf<SearchResult>()
                 val settingsResults = mutableListOf<SearchResult>()
-                var webSearchResult: SearchResult.WebSearch? = null
 
                 appsList.forEach { app ->
                     if (shouldHideAppFromLauncherSearch(app)) {
@@ -263,16 +232,6 @@ class AppDrawerAdapter(
                     Calculator.evaluate(query)?.let { smartResults.add(it) }
                     CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
                     TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
-
-                    if (urlTitleHelper.isUrl(query)) {
-                        val normalizedUrl = urlTitleHelper.normalizeUrl(query)
-                        val cachedTitle = urlTitleHelper.getCachedTitle(query)
-                        smartResults.add(SearchResult.UrlTitle(normalizedUrl, cachedTitle, cachedTitle == null))
-                    }
-
-                    if (appResults.isEmpty() && contactResults.isEmpty() && smartResults.isEmpty() && settingsResults.isEmpty()) {
-                        webSearchResult = SearchResult.WebSearch(query)
-                    }
                 }
 
                 val sortedApps = rankResults(appResults.map { it as SearchResult }, query) {
@@ -289,7 +248,6 @@ class AppDrawerAdapter(
                     results.addAll(sortedApps)
                     results.addAll(sortedContacts)
                     results.addAll(settingsResults)
-                    webSearchResult?.let { results.add(it) }
                 }
 
                 val filterResults = FilterResults()
@@ -436,7 +394,6 @@ class AppDrawerAdapter(
                 }
                 is SearchResult.Contact -> contactClickListener(item)
                 is SearchResult.Calculator -> calculatorClickListener(item)
-                is SearchResult.WebSearch -> webSearchClickListener(item.query)
                 is SearchResult.Settings -> settingsClickListener(item)
                 else -> {}
             }
@@ -606,14 +563,6 @@ class AppDrawerAdapter(
         }
     }
 
-    inner class WebSearchViewHolder(private val binding: ItemWebSearchBinding) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(webSearch: SearchResult.WebSearch, clickListener: (String) -> Unit) = with(binding) {
-            webSearchQuery.text = "${webSearch.query}"
-            webSearchQuery.gravity = appLabelGravity
-            root.setOnClickListener { clickListener(webSearch.query) }
-        }
-    }
-
     inner class CurrencyViewHolder(private val binding: ItemCurrencyBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(currency: SearchResult.Currency, clickListener: (SearchResult.Currency) -> Unit) = with(binding) {
             currencyResult.text = "= ${currency.result} ${currency.toCurrency.uppercase()}"
@@ -632,41 +581,4 @@ class AppDrawerAdapter(
         }
     }
 
-    inner class UrlTitleViewHolder(private val binding: ItemUrlTitleBinding) : RecyclerView.ViewHolder(binding.root) {
-        fun bind(urlTitle: SearchResult.UrlTitle, clickListener: (String) -> Unit) = with(binding) {
-            val displayText = urlTitle.title ?: urlTitle.url
-            urlTitleText.text = displayText
-            urlTitleText.gravity = appLabelGravity
-            urlTitleShimmerText.gravity = appLabelGravity
-
-            TextViewCompat.setAutoSizeTextTypeWithDefaults(urlTitleText, TextViewCompat.AUTO_SIZE_TEXT_TYPE_UNIFORM)
-            TextViewCompat.setAutoSizeTextTypeWithDefaults(urlTitleShimmerText, TextViewCompat.AUTO_SIZE_TEXT_TYPE_UNIFORM)
-
-            if (urlTitle.isLoading) {
-                urlTitleShimmer.startShimmer()
-                urlTitleShimmer.visibility = View.VISIBLE
-                urlTitleShimmerText.text = urlTitle.url
-                urlTitleText.visibility = View.GONE
-                CoroutineScope(Dispatchers.Main).launch {
-                    val fetchedTitle = urlTitleHelper.fetchTitle(urlTitle.url)
-                    val updatedItem = SearchResult.UrlTitle(urlTitle.url, fetchedTitle, false)
-                    val position = bindingAdapterPosition
-                    if (position != RecyclerView.NO_POSITION && position < searchResults.size) {
-                        val currentItem = searchResults[position]
-                        if (currentItem is SearchResult.UrlTitle && currentItem.url == urlTitle.url) {
-                            searchResults[position] = updatedItem
-                            notifyItemChanged(position)
-                        }
-                    }
-                }
-            } else {
-                urlTitleShimmer.stopShimmer()
-                urlTitleShimmer.visibility = View.GONE
-                urlTitleText.visibility = View.VISIBLE
-                urlTitleText.text = urlTitle.title ?: urlTitle.url
-            }
-
-            root.setOnClickListener { clickListener(urlTitle.url) }
-        }
-    }
 }

@@ -37,12 +37,6 @@ sealed class SearchResult {
         override val label: String = "$expression = $result"
     }
 
-    data class WebSearch(
-        val query: String
-    ) : SearchResult() {
-        override val label: String = "Search web: $query"
-    }
-
     data class Currency(
         val fromAmount: Double,
         val fromCurrency: String,
@@ -50,14 +44,6 @@ sealed class SearchResult {
         val result: String
     ) : SearchResult() {
         override val label: String = "${fromAmount.toLong()} $fromCurrency = $result ${toCurrency.uppercase()}"
-    }
-
-    data class UrlTitle(
-        val url: String,
-        val title: String?,
-        val isLoading: Boolean
-    ) : SearchResult() {
-        override val label: String = title ?: url
     }
 
     data class TimeZone(

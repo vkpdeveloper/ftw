@@ -35,7 +35,6 @@ import com.vkpdeveloper.ftw.helper.isEinkDisplay
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openSearch
-import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.showKeyboard
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.uninstall
@@ -289,16 +288,6 @@ class AppDrawerFragment : Fragment() {
                     query = query,
                     displayText = searchResult.settingsLabel
                 )
-                is SearchResult.UrlTitle -> DrawerItem.SmartResult(
-                    type = SmartType.URL,
-                    query = query,
-                    displayText = searchResult.label
-                )
-                is SearchResult.WebSearch -> DrawerItem.SmartResult(
-                    type = SmartType.WEB_SEARCH,
-                    query = query,
-                    displayText = searchResult.label
-                )
             }
         }
 
@@ -344,8 +333,6 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.Currency   -> "smart:${SmartType.CURRENCY.name}"
         is SearchResult.TimeZone   -> "smart:${SmartType.TIMEZONE.name}"
         is SearchResult.Settings   -> "smart:${SmartType.SETTINGS.name}"
-        is SearchResult.UrlTitle   -> "smart:${SmartType.URL.name}"
-        is SearchResult.WebSearch  -> "smart:${SmartType.WEB_SEARCH.name}"
     }
 
     private fun buildMruJson(list: List<String>): String =
@@ -400,13 +387,16 @@ class AppDrawerFragment : Fragment() {
     private fun initSearch() {
         binding.search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String?): Boolean {
-                if (
-                    flag == Constants.FLAG_LAUNCH_APP &&
-                    query?.startsWith(" ") != true &&
-                    adapter.launchSingleAppIfAvailable()
-                ) {
-                    binding.search.hideKeyboard()
-                    return true
+                if (flag == Constants.FLAG_LAUNCH_APP && query?.startsWith(" ") != true) {
+                    if (adapter.launchSingleAppIfAvailable()) {
+                        binding.search.hideKeyboard()
+                        return true
+                    }
+                    if (!query.isNullOrBlank()) {
+                        binding.search.hideKeyboard()
+                        requireContext().openSearch(query)
+                        return true
+                    }
                 }
                 binding.search.hideKeyboard()
                 return true
@@ -474,12 +464,6 @@ class AppDrawerFragment : Fragment() {
             },
             timezoneClickListener = { tz ->
                 copyToClipboard("${tz.inputTime} ${tz.fromTz} → ${tz.result} ${tz.toTz}")
-            },
-            urlClickListener = { url ->
-                requireContext().openUrl(url)
-            },
-            webSearchClickListener = { query ->
-                requireContext().openSearch(query)
             },
             settingsClickListener = { settings ->
                 try {
