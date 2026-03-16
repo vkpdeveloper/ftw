@@ -115,10 +115,38 @@ object CurrencyHelper {
         "AFN" to 73.50,
     )
 
+    private val currencySymbols = mapOf(
+        "$" to "USD",
+        "€" to "EUR",
+        "£" to "GBP",
+        "¥" to "JPY",
+        "₹" to "INR",
+        "₩" to "KRW",
+        "₽" to "RUB",
+        "฿" to "THB",
+        "₺" to "TRY",
+        "₦" to "NGN",
+        "₨" to "PKR",
+        "₫" to "VND",
+        "৳" to "BDT",
+    )
+
+    private fun preprocessSymbols(query: String): String {
+        var result = query
+        for ((symbol, code) in currencySymbols) {
+            val escaped = Regex.escape(symbol)
+            // "$100 in INR" or "$100 INR" → "100 USD in INR"
+            result = Regex("$escaped(\\d+(?:\\.\\d+)?)").replace(result) { mr -> "${mr.groupValues[1]} $code" }
+            // "100$ in INR" → "100 USD in INR"
+            result = Regex("(\\d+(?:\\.\\d+)?)$escaped").replace(result) { mr -> "${mr.groupValues[1]} $code" }
+        }
+        return result
+    }
+
     private var cachedRates: Map<String, Double>? = null
 
     fun parseAndConvert(query: String, context: Context? = null): com.vkpdeveloper.ftw.data.SearchResult.Currency? {
-        val normalized = query.trim().lowercase()
+        val normalized = preprocessSymbols(query.trim()).lowercase()
         
         val patterns = listOf(
             Regex("^(\\d+(?:\\.\\d+)?)\\s*([a-z]+)\\s+(?:to|in)\\s+([a-z]+)$"),

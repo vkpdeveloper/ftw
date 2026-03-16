@@ -283,11 +283,14 @@ class AppDrawerAdapter(
                 }
 
                 val results = mutableListOf<SearchResult>()
-                results.addAll(sortedApps)
-                results.addAll(sortedContacts)
-                results.addAll(smartResults)
-                results.addAll(settingsResults)
-                webSearchResult?.let { results.add(it) }
+                if (smartResults.isNotEmpty()) {
+                    results.addAll(smartResults)
+                } else {
+                    results.addAll(sortedApps)
+                    results.addAll(sortedContacts)
+                    results.addAll(settingsResults)
+                    webSearchResult?.let { results.add(it) }
+                }
 
                 val filterResults = FilterResults()
                 filterResults.values = results
