@@ -179,6 +179,7 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
                     prefs.dailyWallpaper = false
                     viewModel.cancelWallpaperWorker()
                 }
+                prefs.hideSetDefaultLauncher = false
             }
             if (binding.firstRunTips.visibility == View.VISIBLE) return@Observer
             binding.setDefaultLauncher.isVisible = it.not() && prefs.hideSetDefaultLauncher.not()
