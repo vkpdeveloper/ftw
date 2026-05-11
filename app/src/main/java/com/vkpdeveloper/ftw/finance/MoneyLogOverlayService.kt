@@ -1,8 +1,12 @@
 package com.vkpdeveloper.ftw.finance
 
 import android.app.Service
+import android.content.res.ColorStateList
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -14,8 +18,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.vkpdeveloper.ftw.R
-import com.vkpdeveloper.ftw.helper.getColorFromAttr
+import androidx.appcompat.app.AppCompatDelegate
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
 
 class MoneyLogOverlayService : Service() {
@@ -27,6 +31,16 @@ class MoneyLogOverlayService : Service() {
     private lateinit var accountInput: EditText
     private lateinit var remarkInput: EditText
     private lateinit var categoryText: TextView
+    private val isDarkTheme: Boolean
+        get() = Prefs(this).appTheme != AppCompatDelegate.MODE_NIGHT_NO
+    private val textColor: Int
+        get() = if (isDarkTheme) Color.WHITE else Color.BLACK
+    private val panelColor: Int
+        get() = if (isDarkTheme) 0xE6000000.toInt() else 0xE6FFFFFF.toInt()
+    private val borderColor: Int
+        get() = if (isDarkTheme) 0x80FFFFFF.toInt() else 0x80000000.toInt()
+    private val dimColor: Int
+        get() = if (isDarkTheme) 0x99000000.toInt() else 0x99FFFFFF.toInt()
 
     private val categories = listOf(
         "Food",
@@ -87,7 +101,7 @@ class MoneyLogOverlayService : Service() {
 
     private fun createOverlayView(pending: PendingMoneyTransaction): View {
         val root = FrameLayout(this).apply {
-            setBackgroundColor(getColorFromAttr(R.attr.dialogShadeColor))
+            setBackgroundColor(dimColor)
             isClickable = true
             isFocusable = true
             setPadding(32.dp(), 32.dp(), 32.dp(), 32.dp())
@@ -98,7 +112,7 @@ class MoneyLogOverlayService : Service() {
         }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.rounded_rectangle_dark)
+            background = roundedPanelBackground()
             elevation = 8.dp().toFloat()
             setPadding(24.dp(), 24.dp(), 16.dp(), 24.dp())
         }
@@ -201,20 +215,26 @@ class MoneyLogOverlayService : Service() {
     private fun text(value: String, large: Boolean = false, bold: Boolean = false): TextView =
         TextView(this).apply {
             text = value
-            setTextColor(getColorFromAttr(R.attr.primaryColor))
+            setTextColor(textColor)
             textSize = if (large) 28f else 16f
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
         }
 
     private fun input(value: String): EditText = EditText(this).apply {
         setText(value)
         setSingleLine(true)
-        setTextColor(getColorFromAttr(R.attr.primaryColor))
-        setHintTextColor(getColorFromAttr(R.attr.primaryColorTrans80))
-        backgroundTintList = android.content.res.ColorStateList.valueOf(
-            getColorFromAttr(R.attr.primaryColorTrans50)
-        )
+        setTextColor(textColor)
+        setHintTextColor(if (isDarkTheme) 0xCCFFFFFF.toInt() else 0xCC000000.toInt())
+        backgroundTintList = ColorStateList.valueOf(borderColor)
     }
+
+    private fun roundedPanelBackground(): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(panelColor)
+            cornerRadius = 24.dp().toFloat()
+            setStroke(1.dp(), borderColor)
+        }
 
     private fun Int.dp(): Int = (this * resources.displayMetrics.density).toInt()
 }
