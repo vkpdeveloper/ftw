@@ -126,6 +126,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.setExchangeRatesWorker()
         setupOrientation()
         requestMoneyLogSmsPermission()
+        requestMoneyLogOverlayPermission()
 
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
     }
@@ -371,12 +372,29 @@ class MainActivity : AppCompatActivity() {
     private fun showPendingMoneyLogIfNeeded() {
         if (binding.moneyLogLayout.visibility == View.VISIBLE) return
         val pending = MoneyLogRepository(this).firstPending() ?: return
+        if (prefs.moneyLogDirectoryUri.isNotBlank() && canShowMoneyLogOverlay()) {
+            startService(Intent(this, com.vkpdeveloper.ftw.finance.MoneyLogOverlayService::class.java))
+            return
+        }
         if (prefs.moneyLogDirectoryUri.isBlank()) {
             showMoneyLogDirectoryRequiredDialog()
         } else {
             showMoneyLogDialog(pending)
         }
     }
+
+    private fun requestMoneyLogOverlayPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        }
+    }
+
+    private fun canShowMoneyLogOverlay(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
 
     private fun showMoneyLogDirectoryRequiredDialog() {
         activePendingMoneyTransaction = null

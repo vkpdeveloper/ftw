@@ -3,7 +3,9 @@ package com.vkpdeveloper.ftw.finance
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Telephony
+import android.provider.Settings
 
 class SmsTransactionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -15,5 +17,10 @@ class SmsTransactionReceiver : BroadcastReceiver() {
         val transaction = SmsTransactionParser.parse(body, receivedAt) ?: return
 
         MoneyLogRepository(context.applicationContext).addPending(transaction)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)) {
+            context.applicationContext.startService(
+                Intent(context.applicationContext, MoneyLogOverlayService::class.java)
+            )
+        }
     }
 }
