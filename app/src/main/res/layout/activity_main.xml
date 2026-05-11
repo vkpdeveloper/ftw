@@ -96,4 +96,151 @@
         </LinearLayout>
 
     </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/moneyLogLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="?attr/dialogShadeColor"
+        android:clickable="true"
+        android:clipToPadding="false"
+        android:focusable="true"
+        android:padding="32dp"
+        android:visibility="gone"
+        tools:visibility="gone">
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:fadingEdgeLength="24dp"
+            android:overScrollMode="never"
+            android:requiresFadingEdge="vertical"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/rounded_rectangle_dark"
+                android:elevation="8dp"
+                android:orientation="vertical"
+                android:outlineAmbientShadowColor="@color/colorPrimaryDark"
+                android:outlineSpotShadowColor="@color/colorPrimaryDark"
+                android:paddingVertical="24dp"
+                android:paddingStart="24dp"
+                android:paddingEnd="16dp"
+                tools:targetApi="p">
+
+                <TextView
+                    android:id="@+id/moneyLogTitle"
+                    style="@style/TextLarge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="Log spend"
+                    android:textColor="?attr/primaryColor" />
+
+                <TextView
+                    android:id="@+id/moneyLogDetected"
+                    style="@style/TextSmall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="?attr/primaryColor"
+                    tools:text="INR 1809.0  AXIS  A/C 6028  Myntra" />
+
+                <TextView
+                    android:id="@+id/moneyLogAmountLabel"
+                    style="@style/TextSmallBold"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:text="Amount" />
+
+                <EditText
+                    android:id="@+id/moneyLogAmount"
+                    style="@style/TextSmall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="?attr/primaryColorTrans50"
+                    android:inputType="numberDecimal"
+                    android:singleLine="true"
+                    android:textColor="?attr/primaryColor"
+                    android:textColorHint="?attr/primaryColorTrans80"
+                    tools:text="1809.0" />
+
+                <TextView
+                    android:id="@+id/moneyLogCategoryLabel"
+                    style="@style/TextSmallBold"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="Category" />
+
+                <TextView
+                    android:id="@+id/moneyLogCategory"
+                    style="@style/TextSmall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingVertical="8dp"
+                    android:text="Food" />
+
+                <TextView
+                    android:id="@+id/moneyLogAccountLabel"
+                    style="@style/TextSmallBold"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="Bank account" />
+
+                <EditText
+                    android:id="@+id/moneyLogAccount"
+                    style="@style/TextSmall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="?attr/primaryColorTrans50"
+                    android:singleLine="true"
+                    android:textColor="?attr/primaryColor"
+                    android:textColorHint="?attr/primaryColorTrans80"
+                    tools:text="axis_6028" />
+
+                <TextView
+                    android:id="@+id/moneyLogRemarkLabel"
+                    style="@style/TextSmallBold"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="Remark" />
+
+                <EditText
+                    android:id="@+id/moneyLogRemark"
+                    style="@style/TextSmall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="?attr/primaryColorTrans50"
+                    android:hint="Optional"
+                    android:singleLine="true"
+                    android:textColor="?attr/primaryColor"
+                    android:textColorHint="?attr/primaryColorTrans80" />
+
+                <TextView
+                    android:id="@+id/moneyLogAction"
+                    style="@style/TextSmallBold"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="end"
+                    android:layout_marginTop="20dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:padding="8dp"
+                    android:text="Save"
+                    android:textAllCaps="false"
+                    android:textSize="18sp" />
+
+            </LinearLayout>
+
+        </ScrollView>
+
+    </FrameLayout>
 </FrameLayout>

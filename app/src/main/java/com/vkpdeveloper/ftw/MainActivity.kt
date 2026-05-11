@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -13,14 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-import android.widget.ArrayAdapter
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.Spinner
-import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
@@ -64,7 +57,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var viewModel: MainViewModel
     private lateinit var binding: ActivityMainBinding
     private var timerJob: Job? = null
-    private var moneyLogDialog: AlertDialog? = null
+    private var activePendingMoneyTransaction: PendingMoneyTransaction? = null
+    private var selectedMoneyLogCategoryIndex = 0
+    private val moneyLogCategories = listOf(
+        "Food",
+        "Shopping",
+        "Travel",
+        "Bills",
+        "Health",
+        "Home",
+        "Subscriptions",
+        "Cash",
+        "Other"
+    )
 
 //    override fun onBackPressed() {
 //        if (navController.currentDestination?.id != R.id.mainFragment)
@@ -91,7 +96,9 @@ class MainActivity : AppCompatActivity() {
 
         val onBackPressedCallback = object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (navController.currentDestination?.id != R.id.mainFragment) {
+                if (binding.moneyLogLayout.visibility == View.VISIBLE) {
+                    return
+                } else if (navController.currentDestination?.id != R.id.mainFragment) {
                     // then we might want to finish the activity or disable this callback.
                     if (navController.popBackStack()) {
                         // Successfully popped back
@@ -157,6 +164,13 @@ class MainActivity : AppCompatActivity() {
     private fun initClickListeners() {
         binding.ivClose.setOnClickListener {
             binding.messageLayout.visibility = View.GONE
+        }
+        binding.moneyLogCategory.setOnClickListener {
+            selectedMoneyLogCategoryIndex = (selectedMoneyLogCategoryIndex + 1) % moneyLogCategories.size
+            binding.moneyLogCategory.text = moneyLogCategories[selectedMoneyLogCategoryIndex]
+        }
+        binding.moneyLogAction.setOnClickListener {
+            saveActiveMoneyLog()
         }
     }
 
@@ -317,7 +331,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun backToHomeScreen() {
         binding.messageLayout.visibility = View.GONE
-        if (navController.currentDestination?.id != R.id.mainFragment)
+        if (binding.moneyLogLayout.visibility != View.VISIBLE && navController.currentDestination?.id != R.id.mainFragment)
             navController.popBackStack(R.id.mainFragment, false)
     }
 
@@ -355,7 +369,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPendingMoneyLogIfNeeded() {
-        if (moneyLogDialog?.isShowing == true) return
+        if (binding.moneyLogLayout.visibility == View.VISIBLE) return
         val pending = MoneyLogRepository(this).firstPending() ?: return
         if (prefs.moneyLogDirectoryUri.isBlank()) {
             showMoneyLogDirectoryRequiredDialog()
@@ -365,119 +379,80 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMoneyLogDirectoryRequiredDialog() {
-        moneyLogDialog = AlertDialog.Builder(this)
-            .setTitle("Money log folder")
-            .setMessage("Select a folder once. FTW will store weekly JSON files inside selected folder/finance.")
-            .setPositiveButton("Select") { _, _ -> openMoneyLogDirectoryPicker() }
-            .setCancelable(false)
-            .create()
-        moneyLogDialog?.setCanceledOnTouchOutside(false)
-        moneyLogDialog?.show()
+        activePendingMoneyTransaction = null
+        binding.moneyLogTitle.text = "Money log folder"
+        binding.moneyLogDetected.text =
+            "Select a folder once. FTW will create a finance folder inside it and save weekly JSON files there."
+        binding.moneyLogAmountLabel.visibility = View.GONE
+        binding.moneyLogAmount.visibility = View.GONE
+        binding.moneyLogCategoryLabel.visibility = View.GONE
+        binding.moneyLogCategory.visibility = View.GONE
+        binding.moneyLogAccountLabel.visibility = View.GONE
+        binding.moneyLogAccount.visibility = View.GONE
+        binding.moneyLogRemarkLabel.visibility = View.GONE
+        binding.moneyLogRemark.visibility = View.GONE
+        binding.moneyLogAction.text = "Select"
+        binding.moneyLogLayout.visibility = View.VISIBLE
     }
 
     private fun showMoneyLogDialog(pending: PendingMoneyTransaction) {
-        val categories = listOf(
-            "Food",
-            "Shopping",
-            "Travel",
-            "Bills",
-            "Health",
-            "Home",
-            "Subscriptions",
-            "Cash",
-            "Other"
+        activePendingMoneyTransaction = pending
+        selectedMoneyLogCategoryIndex = 0
+        binding.moneyLogTitle.text = "Log spend"
+        binding.moneyLogDetected.text = listOfNotNull(
+            "INR ${pending.detectedAmount}",
+            pending.bankName.takeIf { it.isNotBlank() },
+            pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
+            pending.merchant.takeIf { it.isNotBlank() }
+        ).joinToString("  ")
+        binding.moneyLogAmountLabel.visibility = View.VISIBLE
+        binding.moneyLogAmount.visibility = View.VISIBLE
+        binding.moneyLogCategoryLabel.visibility = View.VISIBLE
+        binding.moneyLogCategory.visibility = View.VISIBLE
+        binding.moneyLogAccountLabel.visibility = View.VISIBLE
+        binding.moneyLogAccount.visibility = View.VISIBLE
+        binding.moneyLogRemarkLabel.visibility = View.VISIBLE
+        binding.moneyLogRemark.visibility = View.VISIBLE
+        binding.moneyLogAmount.setText(pending.amount.toString())
+        binding.moneyLogCategory.text = moneyLogCategories[selectedMoneyLogCategoryIndex]
+        binding.moneyLogAccount.setText(pending.accountId)
+        binding.moneyLogRemark.setText("")
+        binding.moneyLogAction.text = "Save"
+        binding.moneyLogLayout.visibility = View.VISIBLE
+    }
+
+    private fun saveActiveMoneyLog() {
+        val pending = activePendingMoneyTransaction
+        if (pending == null) {
+            openMoneyLogDirectoryPicker()
+            return
+        }
+
+        val amount = binding.moneyLogAmount.text.toString().trim().toDoubleOrNull()
+        val accountId = binding.moneyLogAccount.text.toString().trim()
+        if (amount == null || amount <= 0.0) {
+            showToast("Confirm the amount")
+            return
+        }
+        if (accountId.isBlank()) {
+            showToast("Select the bank account")
+            return
+        }
+
+        val result = MoneyLogRepository(this).finalizePending(
+            pending = pending,
+            amount = amount,
+            category = binding.moneyLogCategory.text.toString(),
+            accountId = accountId,
+            remark = binding.moneyLogRemark.text.toString().trim(),
         )
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 16, 48, 0)
+        result.onSuccess {
+            binding.moneyLogLayout.visibility = View.GONE
+            activePendingMoneyTransaction = null
+            showPendingMoneyLogIfNeeded()
+        }.onFailure {
+            showToast(it.message ?: "Could not save money log")
         }
-
-        fun label(text: String) = TextView(this).apply {
-            this.text = text
-            setTextColor(getColorFromAttr(R.attr.primaryColor))
-            textSize = 16f
-            setPadding(0, 18, 0, 4)
-        }
-
-        val amountInput = EditText(this).apply {
-            setText(pending.amount.toString())
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setSingleLine(true)
-        }
-        val accountInput = EditText(this).apply {
-            setText(pending.accountId)
-            setSingleLine(true)
-        }
-        val remarkInput = EditText(this).apply {
-            hint = "Optional"
-            setSingleLine(true)
-        }
-        val categorySpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                categories
-            )
-        }
-
-        container.addView(label("Detected"))
-        container.addView(TextView(this).apply {
-            text = listOfNotNull(
-                "INR ${pending.detectedAmount}",
-                pending.bankName.takeIf { it.isNotBlank() },
-                pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
-                pending.merchant.takeIf { it.isNotBlank() }
-            ).joinToString("  ")
-            setTextColor(getColorFromAttr(R.attr.primaryColor))
-            textSize = 18f
-        })
-        container.addView(label("Amount"))
-        container.addView(amountInput)
-        container.addView(label("Category"))
-        container.addView(categorySpinner)
-        container.addView(label("Bank account"))
-        container.addView(accountInput)
-        container.addView(label("Remark"))
-        container.addView(remarkInput)
-
-        moneyLogDialog = AlertDialog.Builder(this)
-            .setTitle("Log spend")
-            .setView(container)
-            .setPositiveButton("Save", null)
-            .setCancelable(false)
-            .create()
-
-        moneyLogDialog?.setOnShowListener {
-            moneyLogDialog?.setCanceledOnTouchOutside(false)
-            moneyLogDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
-                val amount = amountInput.text.toString().trim().toDoubleOrNull()
-                val accountId = accountInput.text.toString().trim()
-                if (amount == null || amount <= 0.0) {
-                    showToast("Confirm the amount")
-                    return@setOnClickListener
-                }
-                if (accountId.isBlank()) {
-                    showToast("Select the bank account")
-                    return@setOnClickListener
-                }
-
-                val result = MoneyLogRepository(this).finalizePending(
-                    pending = pending,
-                    amount = amount,
-                    category = categorySpinner.selectedItem.toString(),
-                    accountId = accountId,
-                    remark = remarkInput.text.toString().trim(),
-                )
-                result.onSuccess {
-                    moneyLogDialog?.dismiss()
-                    moneyLogDialog = null
-                    showPendingMoneyLogIfNeeded()
-                }.onFailure {
-                    showToast(it.message ?: "Could not save money log")
-                }
-            }
-        }
-        moneyLogDialog?.show()
     }
 
     private fun openMoneyLogDirectoryPicker() {
@@ -513,6 +488,8 @@ class MainActivity : AppCompatActivity() {
                     MoneyLogRepository(this).ensureFinanceDirectory(uri)
                         .onSuccess {
                             prefs.moneyLogDirectoryUri = uri.toString()
+                            binding.moneyLogLayout.visibility = View.GONE
+                            activePendingMoneyTransaction = null
                             showPendingMoneyLogIfNeeded()
                         }
                         .onFailure {
