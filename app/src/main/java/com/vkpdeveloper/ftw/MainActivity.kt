@@ -510,8 +510,16 @@ class MainActivity : AppCompatActivity() {
                 if (resultCode == Activity.RESULT_OK && uri != null) {
                     val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     contentResolver.takePersistableUriPermission(uri, flags)
-                    prefs.moneyLogDirectoryUri = uri.toString()
-                    showPendingMoneyLogIfNeeded()
+                    MoneyLogRepository(this).ensureFinanceDirectory(uri)
+                        .onSuccess {
+                            prefs.moneyLogDirectoryUri = uri.toString()
+                            showPendingMoneyLogIfNeeded()
+                        }
+                        .onFailure {
+                            prefs.moneyLogDirectoryUri = ""
+                            showToast(it.message ?: "Could not create finance folder")
+                            showPendingMoneyLogIfNeeded()
+                        }
                 }
             }
 

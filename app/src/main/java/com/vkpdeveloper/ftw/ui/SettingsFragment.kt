@@ -28,6 +28,7 @@ import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.FragmentSettingsBinding
+import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.helper.animateAlpha
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
@@ -319,9 +320,17 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     private fun persistMoneyLogDirectory(uri: Uri) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         requireContext().contentResolver.takePersistableUriPermission(uri, flags)
-        prefs.moneyLogDirectoryUri = uri.toString()
-        populateMoneyLogDirectory()
-        requireContext().showToast("Money logs will be saved in selected folder/finance")
+        MoneyLogRepository(requireContext()).ensureFinanceDirectory(uri)
+            .onSuccess {
+                prefs.moneyLogDirectoryUri = uri.toString()
+                populateMoneyLogDirectory()
+                requireContext().showToast("Money logs will be saved in selected folder/finance")
+            }
+            .onFailure {
+                prefs.moneyLogDirectoryUri = ""
+                populateMoneyLogDirectory()
+                requireContext().showToast(it.message ?: "Could not create finance folder")
+            }
     }
 
     private fun populateMoneyLogDirectory() {

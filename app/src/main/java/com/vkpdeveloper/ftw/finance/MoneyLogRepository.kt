@@ -31,6 +31,10 @@ class MoneyLogRepository(private val context: Context) {
 
     fun firstPending(): PendingMoneyTransaction? = pendingTransactions().firstOrNull()
 
+    fun ensureFinanceDirectory(rootUri: Uri): Result<Unit> = runCatching {
+        financeDirectory(rootUri)
+    }
+
     fun finalizePending(
         pending: PendingMoneyTransaction,
         amount: Double,
@@ -40,10 +44,7 @@ class MoneyLogRepository(private val context: Context) {
     ): Result<Unit> = runCatching {
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
             ?: error("Select a money log folder in Settings first")
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri))
-            ?: error("Could not open selected money log folder")
-        val financeDir = root.findFile("finance") ?: root.createDirectory("finance")
-            ?: error("Could not create finance folder")
+        val financeDir = financeDirectory(Uri.parse(rootUri))
 
         val week = weekRange(pending.smsReceivedAt)
         val fileName = "${week.first}_${week.second}.json"
@@ -78,6 +79,23 @@ class MoneyLogRepository(private val context: Context) {
         } ?: error("Could not write $fileName")
 
         savePending(pendingTransactions().filter { it.id != pending.id })
+    }
+
+    private fun financeDirectory(rootUri: Uri): DocumentFile {
+        val root = DocumentFile.fromTreeUri(context, rootUri)
+            ?: error("Could not open selected money log folder")
+        if (!root.canWrite()) {
+            error("Selected folder is not writable")
+        }
+        val existing = root.findFile("finance")
+        if (existing != null) {
+            if (!existing.isDirectory) {
+                error("Selected folder already has a non-folder item named finance")
+            }
+            return existing
+        }
+        return root.createDirectory("finance")
+            ?: error("Could not create finance folder")
     }
 
     private fun pendingTransactions(): List<PendingMoneyTransaction> {
