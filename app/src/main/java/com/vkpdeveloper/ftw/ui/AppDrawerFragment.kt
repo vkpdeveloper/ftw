@@ -520,6 +520,9 @@ class AppDrawerFragment : Fragment() {
             },
             context = requireContext()
         )
+        adapter.onResultsPublished = {
+            binding.recyclerView.scrollToPosition(0)
+        }
 
         linearLayoutManager = object : LinearLayoutManager(requireContext()) {
             override fun scrollVerticallyBy(

@@ -62,6 +62,7 @@ class AppDrawerAdapter(
     var neuralRanker: NeuralRanker? = null,
     var featureExtractorFactory: (() -> FeatureExtractor)? = null,
     var selectionCount: Int = 0,
+    var onResultsPublished: (() -> Unit)? = null,
 ) : ListAdapter<SearchResult, RecyclerView.ViewHolder>(DIFF_CALLBACK), Filterable {
 
     companion object {
@@ -307,7 +308,7 @@ class AppDrawerAdapter(
                 results?.values?.let {
                     val items = (it as? List<SearchResult>)?.toMutableList() ?: mutableListOf()
                     searchResults = items
-                    submitList(searchResults)
+                    submitList(searchResults) { onResultsPublished?.invoke() }
                 }
             }
         }
