@@ -45,6 +45,8 @@ class Prefs(context: Context) {
     private val EXCHANGE_RATES_JSON = "EXCHANGE_RATES_JSON"
     private val EXCHANGE_RATES_LAST_UPDATED = "EXCHANGE_RATES_LAST_UPDATED"
     private val URL_TITLE_CACHE = "URL_TITLE_CACHE"
+    private val MONEY_LOG_DIRECTORY_URI = "MONEY_LOG_DIRECTORY_URI"
+    private val PENDING_MONEY_TRANSACTIONS_JSON = "PENDING_MONEY_TRANSACTIONS_JSON"
     private val APP_NAME_1 = "APP_NAME_1"
     private val APP_NAME_2 = "APP_NAME_2"
     private val APP_NAME_3 = "APP_NAME_3"
@@ -482,6 +484,14 @@ class Prefs(context: Context) {
     var urlTitleCache: String
         get() = prefs.getString(URL_TITLE_CACHE, "{}").toString()
         set(value) = prefs.edit { putString(URL_TITLE_CACHE, value).apply() }
+
+    var moneyLogDirectoryUri: String
+        get() = prefs.getString(MONEY_LOG_DIRECTORY_URI, "").toString()
+        set(value) = prefs.edit { putString(MONEY_LOG_DIRECTORY_URI, value).apply() }
+
+    var pendingMoneyTransactionsJson: String
+        get() = prefs.getString(PENDING_MONEY_TRANSACTIONS_JSON, "[]").toString()
+        set(value) = prefs.edit { putString(PENDING_MONEY_TRANSACTIONS_JSON, value).apply() }
 
     fun getAppOpenCount(packageName: String): Int =
         prefs.getInt("open_count_$packageName", 0)

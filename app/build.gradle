@@ -71,6 +71,7 @@ dependencies {
     implementation libs.core.ktx
     implementation libs.appcompat
     implementation libs.recyclerview
+    implementation 'androidx.documentfile:documentfile:1.0.1'
 
     // Android lifecycle
     implementation libs.lifecycle.extensions

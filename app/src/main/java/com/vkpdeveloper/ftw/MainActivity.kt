@@ -1,19 +1,31 @@
 package com.vkpdeveloper.ftw
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
@@ -21,6 +33,8 @@ import androidx.navigation.findNavController
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.ActivityMainBinding
+import com.vkpdeveloper.ftw.finance.MoneyLogRepository
+import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
 import com.vkpdeveloper.ftw.helper.hasBeenDays
 import com.vkpdeveloper.ftw.helper.hasBeenHours
@@ -50,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var viewModel: MainViewModel
     private lateinit var binding: ActivityMainBinding
     private var timerJob: Job? = null
+    private var moneyLogDialog: AlertDialog? = null
 
 //    override fun onBackPressed() {
 //        if (navController.currentDestination?.id != R.id.mainFragment)
@@ -103,6 +118,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.getAppList()
         viewModel.setExchangeRatesWorker()
         setupOrientation()
+        requestMoneyLogSmsPermission()
 
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
     }
@@ -110,6 +126,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         restartLauncherOrCheckTheme()
+        showPendingMoneyLogIfNeeded()
     }
 
     override fun onStop() {
@@ -326,6 +343,153 @@ class MainActivity : AppCompatActivity() {
             checkTheme()
     }
 
+    private fun requestMoneyLogSmsPermission() {
+        val permissions = listOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
+            .filter {
+                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            }
+            .toTypedArray()
+        if (permissions.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, permissions, 904)
+        }
+    }
+
+    private fun showPendingMoneyLogIfNeeded() {
+        if (moneyLogDialog?.isShowing == true) return
+        val pending = MoneyLogRepository(this).firstPending() ?: return
+        if (prefs.moneyLogDirectoryUri.isBlank()) {
+            showMoneyLogDirectoryRequiredDialog()
+        } else {
+            showMoneyLogDialog(pending)
+        }
+    }
+
+    private fun showMoneyLogDirectoryRequiredDialog() {
+        moneyLogDialog = AlertDialog.Builder(this)
+            .setTitle("Money log folder")
+            .setMessage("Select a folder once. FTW will store weekly JSON files inside selected folder/finance.")
+            .setPositiveButton("Select") { _, _ -> openMoneyLogDirectoryPicker() }
+            .setCancelable(false)
+            .create()
+        moneyLogDialog?.setCanceledOnTouchOutside(false)
+        moneyLogDialog?.show()
+    }
+
+    private fun showMoneyLogDialog(pending: PendingMoneyTransaction) {
+        val categories = listOf(
+            "Food",
+            "Shopping",
+            "Travel",
+            "Bills",
+            "Health",
+            "Home",
+            "Subscriptions",
+            "Cash",
+            "Other"
+        )
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 16, 48, 0)
+        }
+
+        fun label(text: String) = TextView(this).apply {
+            this.text = text
+            setTextColor(getColorFromAttr(R.attr.primaryColor))
+            textSize = 16f
+            setPadding(0, 18, 0, 4)
+        }
+
+        val amountInput = EditText(this).apply {
+            setText(pending.amount.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+        }
+        val accountInput = EditText(this).apply {
+            setText(pending.accountId)
+            setSingleLine(true)
+        }
+        val remarkInput = EditText(this).apply {
+            hint = "Optional"
+            setSingleLine(true)
+        }
+        val categorySpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                categories
+            )
+        }
+
+        container.addView(label("Detected"))
+        container.addView(TextView(this).apply {
+            text = listOfNotNull(
+                "INR ${pending.detectedAmount}",
+                pending.bankName.takeIf { it.isNotBlank() },
+                pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
+                pending.merchant.takeIf { it.isNotBlank() }
+            ).joinToString("  ")
+            setTextColor(getColorFromAttr(R.attr.primaryColor))
+            textSize = 18f
+        })
+        container.addView(label("Amount"))
+        container.addView(amountInput)
+        container.addView(label("Category"))
+        container.addView(categorySpinner)
+        container.addView(label("Bank account"))
+        container.addView(accountInput)
+        container.addView(label("Remark"))
+        container.addView(remarkInput)
+
+        moneyLogDialog = AlertDialog.Builder(this)
+            .setTitle("Log spend")
+            .setView(container)
+            .setPositiveButton("Save", null)
+            .setCancelable(false)
+            .create()
+
+        moneyLogDialog?.setOnShowListener {
+            moneyLogDialog?.setCanceledOnTouchOutside(false)
+            moneyLogDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                val amount = amountInput.text.toString().trim().toDoubleOrNull()
+                val accountId = accountInput.text.toString().trim()
+                if (amount == null || amount <= 0.0) {
+                    showToast("Confirm the amount")
+                    return@setOnClickListener
+                }
+                if (accountId.isBlank()) {
+                    showToast("Select the bank account")
+                    return@setOnClickListener
+                }
+
+                val result = MoneyLogRepository(this).finalizePending(
+                    pending = pending,
+                    amount = amount,
+                    category = categorySpinner.selectedItem.toString(),
+                    accountId = accountId,
+                    remark = remarkInput.text.toString().trim(),
+                )
+                result.onSuccess {
+                    moneyLogDialog?.dismiss()
+                    moneyLogDialog = null
+                    showPendingMoneyLogIfNeeded()
+                }.onFailure {
+                    showToast(it.message ?: "Could not save money log")
+                }
+            }
+        }
+        moneyLogDialog?.show()
+    }
+
+    private fun openMoneyLogDirectoryPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+        }
+        startActivityForResult(intent, Constants.REQUEST_CODE_MONEY_LOG_DIRECTORY)
+    }
+
     private fun checkTheme() {
         timerJob?.cancel()
         timerJob = lifecycleScope.launch {
@@ -341,6 +505,16 @@ class MainActivity : AppCompatActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
+            Constants.REQUEST_CODE_MONEY_LOG_DIRECTORY -> {
+                val uri: Uri? = data?.data
+                if (resultCode == Activity.RESULT_OK && uri != null) {
+                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    contentResolver.takePersistableUriPermission(uri, flags)
+                    prefs.moneyLogDirectoryUri = uri.toString()
+                    showPendingMoneyLogIfNeeded()
+                }
+            }
+
             Constants.REQUEST_CODE_ENABLE_ADMIN -> {
                 if (resultCode == Activity.RESULT_OK)
                     prefs.lockModeOn = true
