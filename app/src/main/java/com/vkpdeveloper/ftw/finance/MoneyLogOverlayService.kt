@@ -127,7 +127,9 @@ class MoneyLogOverlayService : Service() {
             Gravity.CENTER
         ))
 
-        panel.addView(text("Log spend", large = true))
+        val isReconciliation = pending.source == "reconciliation"
+        selectedCategoryIndex = categoryIndexFor(pending)
+        panel.addView(text(if (isReconciliation) "Day-end check" else "Log spend", large = true))
         panel.addView(text(detectedText(pending)).apply {
             setPadding(0, 20.dp(), 0, 0)
         })
@@ -168,7 +170,7 @@ class MoneyLogOverlayService : Service() {
         val pending = activePending ?: return
         val amount = amountInput.text.toString().trim().toDoubleOrNull()
         val accountId = accountInput.text.toString().trim()
-        if (amount == null || amount <= 0.0) {
+        if (amount == null || (amount <= 0.0 && pending.source != "reconciliation")) {
             showToast("Confirm the amount")
             return
         }
@@ -202,7 +204,7 @@ class MoneyLogOverlayService : Service() {
     }
 
     private fun detectedText(pending: PendingMoneyTransaction): String = listOfNotNull(
-        "INR ${pending.detectedAmount}",
+        if (pending.source == "reconciliation") "Enter a missing spend, or save 0 if nothing is missing." else "INR ${pending.detectedAmount}",
         pending.bankName.takeIf { it.isNotBlank() },
         pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
         pending.merchant.takeIf { it.isNotBlank() }
@@ -226,6 +228,11 @@ class MoneyLogOverlayService : Service() {
         setTextColor(textColor)
         setHintTextColor(if (isDarkTheme) 0xCCFFFFFF.toInt() else 0xCC000000.toInt())
         backgroundTintList = ColorStateList.valueOf(borderColor)
+    }
+
+    private fun categoryIndexFor(pending: PendingMoneyTransaction): Int {
+        val index = categories.indexOfFirst { it.equals(pending.merchant.trim(), ignoreCase = true) }
+        return if (index >= 0) index else 0
     }
 
     private fun roundedPanelBackground(): GradientDrawable =

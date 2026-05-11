@@ -29,6 +29,9 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.databinding.FragmentAppDrawerBinding
+import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
+import com.vkpdeveloper.ftw.finance.MoneyLogRepository
+import com.vkpdeveloper.ftw.finance.SmsTransactionParser
 import com.vkpdeveloper.ftw.helper.ContactsHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isEinkDisplay
@@ -388,6 +391,11 @@ class AppDrawerFragment : Fragment() {
         binding.search.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String?): Boolean {
                 if (flag == Constants.FLAG_LAUNCH_APP && query?.startsWith(" ") != true) {
+                    if (enqueueManualMoneyLog(query.orEmpty())) {
+                        binding.search.hideKeyboard()
+                        findNavController().popBackStack(R.id.mainFragment, false)
+                        return true
+                    }
                     if (adapter.launchSingleAppIfAvailable()) {
                         binding.search.hideKeyboard()
                         return true
@@ -409,6 +417,7 @@ class AppDrawerFragment : Fragment() {
                             flag == Constants.FLAG_LAUNCH_APP &&
                             newText.isNotBlank() &&
                             newText.startsWith(" ").not() &&
+                            SmsTransactionParser.parseManualSpend(newText, System.currentTimeMillis()) == null &&
                             binding.search.query?.toString() == newText
                         ) {
                             adapter.launchSingleAppIfAvailable()
@@ -579,6 +588,13 @@ class AppDrawerFragment : Fragment() {
         val clip = android.content.ClipData.newPlainText("Calculator Result", text)
         clipboard.setPrimaryClip(clip)
         requireContext().showToast("Copied: $text")
+    }
+
+    private fun enqueueManualMoneyLog(query: String): Boolean {
+        val transaction = SmsTransactionParser.parseManualSpend(query, System.currentTimeMillis()) ?: return false
+        MoneyLogRepository(requireContext()).addPending(transaction)
+        requireContext().startService(Intent(requireContext(), MoneyLogOverlayService::class.java))
+        return true
     }
 
     private fun initObservers() {

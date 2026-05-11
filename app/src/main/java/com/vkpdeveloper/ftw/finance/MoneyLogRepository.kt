@@ -23,7 +23,12 @@ class MoneyLogRepository(private val context: Context) {
 
     fun addPending(transaction: PendingMoneyTransaction) {
         val pending = pendingTransactions().toMutableList()
-        if (pending.none { it.smsHash == transaction.smsHash }) {
+        val processed = processedTransactionHashes()
+        if (
+            transaction.transactionHash !in processed &&
+            transaction.sourceHash !in processed &&
+            pending.none { it.transactionHash == transaction.transactionHash || it.sourceHash == transaction.sourceHash }
+        ) {
             pending.add(transaction)
             savePending(pending)
         }
@@ -71,14 +76,30 @@ class MoneyLogRepository(private val context: Context) {
                 .put("remark", remark)
                 .put("amountConfirmed", amount == pending.detectedAmount)
                 .put("smsReceivedAt", isoDateTime.format(Date(pending.smsReceivedAt)))
-                .put("source", "sms")
+                .put("source", pending.source)
         )
 
         context.contentResolver.openOutputStream(file.uri, "wt")?.use {
             it.write(json.toString(2).toByteArray())
         } ?: error("Could not write $fileName")
 
+        addProcessedHashes(pending)
         savePending(pendingTransactions().filter { it.id != pending.id })
+    }
+
+    fun enqueueNightlyReconciliationIfNeeded(now: Long = System.currentTimeMillis()): Boolean {
+        val calendar = Calendar.getInstance().apply { timeInMillis = now }
+        if (calendar.get(Calendar.HOUR_OF_DAY) < 23) return false
+        val today = isoDate.format(Date(now))
+        if (prefs.lastMoneyReconciliationDate == today) return false
+        val pending = pendingTransactions()
+        if (pending.any { it.source == "reconciliation" && isoDate.format(Date(it.smsReceivedAt)) == today }) {
+            prefs.lastMoneyReconciliationDate = today
+            return false
+        }
+        addPending(SmsTransactionParser.reconciliation(now))
+        prefs.lastMoneyReconciliationDate = today
+        return true
     }
 
     private fun financeDirectory(rootUri: Uri): DocumentFile {
@@ -109,6 +130,24 @@ class MoneyLogRepository(private val context: Context) {
         val array = JSONArray()
         transactions.forEach { array.put(it.toJson()) }
         prefs.pendingMoneyTransactionsJson = array.toString()
+    }
+
+    private fun processedTransactionHashes(): Set<String> {
+        val raw = prefs.processedMoneyTransactionsJson
+        if (raw.isBlank()) return emptySet()
+        val array = JSONArray(raw)
+        return (0 until array.length()).mapNotNull { array.optString(it).takeIf { value -> value.isNotBlank() } }.toSet()
+    }
+
+    private fun addProcessedHashes(transaction: PendingMoneyTransaction) {
+        val hashes = processedTransactionHashes().toMutableList()
+        listOf(transaction.transactionHash, transaction.sourceHash, transaction.smsHash)
+            .filter { it.isNotBlank() && it !in hashes }
+            .forEach { hashes.add(it) }
+        val trimmed = hashes.takeLast(500)
+        val array = JSONArray()
+        trimmed.forEach { array.put(it) }
+        prefs.processedMoneyTransactionsJson = array.toString()
     }
 
     private fun weekRange(timestamp: Long): Pair<String, String> {

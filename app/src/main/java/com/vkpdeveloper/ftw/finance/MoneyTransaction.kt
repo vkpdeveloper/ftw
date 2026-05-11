@@ -18,6 +18,9 @@ data class PendingMoneyTransaction(
     val smsReceivedAt: Long,
     val bankReportedAt: String,
     val smsHash: String,
+    val source: String = "sms",
+    val sourceHash: String = smsHash,
+    val transactionHash: String = smsHash,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -35,6 +38,9 @@ data class PendingMoneyTransaction(
         .put("smsReceivedAt", smsReceivedAt)
         .put("bankReportedAt", bankReportedAt)
         .put("smsHash", smsHash)
+        .put("source", source)
+        .put("sourceHash", sourceHash)
+        .put("transactionHash", transactionHash)
 
     companion object {
         fun fromJson(json: JSONObject): PendingMoneyTransaction = PendingMoneyTransaction(
@@ -53,6 +59,9 @@ data class PendingMoneyTransaction(
             smsReceivedAt = json.optLong("smsReceivedAt"),
             bankReportedAt = json.optString("bankReportedAt"),
             smsHash = json.optString("smsHash"),
+            source = json.optString("source", "sms"),
+            sourceHash = json.optString("sourceHash", json.optString("smsHash")),
+            transactionHash = json.optString("transactionHash", json.optString("smsHash")),
         )
     }
 }

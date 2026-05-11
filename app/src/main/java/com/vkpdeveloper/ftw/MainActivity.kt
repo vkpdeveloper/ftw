@@ -27,6 +27,7 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.ActivityMainBinding
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
+import com.vkpdeveloper.ftw.finance.MoneyLogScheduler
 import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
 import com.vkpdeveloper.ftw.helper.hasBeenDays
@@ -127,6 +128,8 @@ class MainActivity : AppCompatActivity() {
         setupOrientation()
         requestMoneyLogSmsPermission()
         requestMoneyLogOverlayPermission()
+        requestMoneyLogNotificationAccess()
+        MoneyLogScheduler.scheduleNightlyReconciliation(this)
 
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
     }
@@ -134,6 +137,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         restartLauncherOrCheckTheme()
+        MoneyLogRepository(this).enqueueNightlyReconciliationIfNeeded()
         showPendingMoneyLogIfNeeded()
     }
 
@@ -393,6 +397,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestMoneyLogNotificationAccess() {
+        val enabledListeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+        if (enabledListeners?.contains(packageName, ignoreCase = true) != true) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+    }
+
     private fun canShowMoneyLogOverlay(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
 
@@ -415,10 +426,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMoneyLogDialog(pending: PendingMoneyTransaction) {
         activePendingMoneyTransaction = pending
-        selectedMoneyLogCategoryIndex = 0
-        binding.moneyLogTitle.text = "Log spend"
+        selectedMoneyLogCategoryIndex = categoryIndexFor(pending)
+        val isReconciliation = pending.source == "reconciliation"
+        binding.moneyLogTitle.text = if (isReconciliation) "Day-end check" else "Log spend"
         binding.moneyLogDetected.text = listOfNotNull(
-            "INR ${pending.detectedAmount}",
+            if (isReconciliation) "Enter a missing spend, or save 0 if nothing is missing." else "INR ${pending.detectedAmount}",
             pending.bankName.takeIf { it.isNotBlank() },
             pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
             pending.merchant.takeIf { it.isNotBlank() }
@@ -448,7 +460,7 @@ class MainActivity : AppCompatActivity() {
 
         val amount = binding.moneyLogAmount.text.toString().trim().toDoubleOrNull()
         val accountId = binding.moneyLogAccount.text.toString().trim()
-        if (amount == null || amount <= 0.0) {
+        if (amount == null || (amount <= 0.0 && pending.source != "reconciliation")) {
             showToast("Confirm the amount")
             return
         }
@@ -471,6 +483,12 @@ class MainActivity : AppCompatActivity() {
         }.onFailure {
             showToast(it.message ?: "Could not save money log")
         }
+    }
+
+    private fun categoryIndexFor(pending: PendingMoneyTransaction): Int {
+        val merchant = pending.merchant.trim()
+        val index = moneyLogCategories.indexOfFirst { it.equals(merchant, ignoreCase = true) }
+        return if (index >= 0) index else 0
     }
 
     private fun openMoneyLogDirectoryPicker() {
