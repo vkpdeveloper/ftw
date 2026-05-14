@@ -160,4 +160,28 @@
     <string name="new_year_wish_1">It doesn\'t matter how January went. You still have the rest of the year to do better than ever.</string>
     <string name="cheers">Cheers!</string>
     <string name="notification_bar">Notification bar</string>
+
+    <!-- Budget planning -->
+    <string name="budget_planning">Budget planning</string>
+    <string name="budget_income">Monthly income</string>
+    <string name="budget_investment">Investment</string>
+    <string name="budget_rent">Rent</string>
+    <string name="budget_fixed_payments">Fixed payments</string>
+    <string name="budget_add_fixed_payment">+ Add fixed payment</string>
+    <string name="budget_money_left">Money left</string>
+    <string name="budget_investment_reminder">Investment reminder</string>
+    <string name="budget_reminder_day">Investment day</string>
+    <string name="budget_amount_hint">Amount</string>
+    <string name="budget_label_hint">Label (e.g. EMI, Parents, Subscriptions)</string>
+    <string name="budget_save">Save</string>
+    <string name="budget_remove">Remove</string>
+    <string name="budget_cancel">Cancel</string>
+    <string name="budget_long_press_to_remove">Long press a fixed payment to remove it</string>
+    <string name="budget_pick_day">Pick a day (1–28)</string>
+    <string name="budget_reminder_title">Investment day</string>
+    <string name="budget_reminder_message">It\'s investment day. Lock in your future first.</string>
+    <string name="budget_reminder_channel_name">Investment reminder</string>
+    <string name="budget_reminder_channel_description">Reminders to invest on your chosen day</string>
+    <string name="budget_reminder_enabled">Investment reminder on</string>
+    <string name="budget_reminder_disabled">Investment reminder off</string>
 </resources>

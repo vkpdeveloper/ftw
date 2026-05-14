@@ -97,6 +97,14 @@ class Prefs(context: Context) {
     private val CALENDAR_APP_USER = "CALENDAR_APP_USER"
     private val CALENDAR_APP_CLASS_NAME = "CALENDAR_APP_CLASS_NAME"
 
+    private val BUDGET_INCOME = "BUDGET_INCOME"
+    private val BUDGET_INVESTMENT = "BUDGET_INVESTMENT"
+    private val BUDGET_RENT = "BUDGET_RENT"
+    private val BUDGET_FIXED_PAYMENTS_JSON = "BUDGET_FIXED_PAYMENTS_JSON"
+    private val BUDGET_REMINDER_ENABLED = "BUDGET_REMINDER_ENABLED"
+    private val BUDGET_REMINDER_DAY = "BUDGET_REMINDER_DAY"
+    private val BUDGET_REMINDER_LAST_FIRED_DATE = "BUDGET_REMINDER_LAST_FIRED_DATE"
+
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
     var firstOpen: Boolean
@@ -508,4 +516,32 @@ class Prefs(context: Context) {
 
     fun incrementAppOpenCount(packageName: String) =
         prefs.edit { putInt("open_count_$packageName", getAppOpenCount(packageName) + 1) }
+
+    var budgetIncome: Double
+        get() = java.lang.Double.longBitsToDouble(prefs.getLong(BUDGET_INCOME, 0L))
+        set(value) = prefs.edit { putLong(BUDGET_INCOME, java.lang.Double.doubleToRawLongBits(value)).apply() }
+
+    var budgetInvestment: Double
+        get() = java.lang.Double.longBitsToDouble(prefs.getLong(BUDGET_INVESTMENT, 0L))
+        set(value) = prefs.edit { putLong(BUDGET_INVESTMENT, java.lang.Double.doubleToRawLongBits(value)).apply() }
+
+    var budgetRent: Double
+        get() = java.lang.Double.longBitsToDouble(prefs.getLong(BUDGET_RENT, 0L))
+        set(value) = prefs.edit { putLong(BUDGET_RENT, java.lang.Double.doubleToRawLongBits(value)).apply() }
+
+    var budgetFixedPaymentsJson: String
+        get() = prefs.getString(BUDGET_FIXED_PAYMENTS_JSON, "[]").toString()
+        set(value) = prefs.edit { putString(BUDGET_FIXED_PAYMENTS_JSON, value).apply() }
+
+    var budgetReminderEnabled: Boolean
+        get() = prefs.getBoolean(BUDGET_REMINDER_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(BUDGET_REMINDER_ENABLED, value).apply() }
+
+    var budgetReminderDay: Int
+        get() = prefs.getInt(BUDGET_REMINDER_DAY, 5)
+        set(value) = prefs.edit { putInt(BUDGET_REMINDER_DAY, value).apply() }
+
+    var budgetReminderLastFiredDate: String
+        get() = prefs.getString(BUDGET_REMINDER_LAST_FIRED_DATE, "").toString()
+        set(value) = prefs.edit { putString(BUDGET_REMINDER_LAST_FIRED_DATE, value).apply() }
 }

@@ -4,19 +4,27 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.NumberPicker
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
@@ -25,9 +33,12 @@ import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.BudgetData
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.FixedPayment
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.FragmentSettingsBinding
+import com.vkpdeveloper.ftw.finance.BudgetReminderScheduler
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.helper.animateAlpha
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
@@ -42,6 +53,9 @@ import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.listener.DeviceAdmin
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.roundToLong
 
 class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListener {
 
@@ -57,6 +71,18 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         uri?.let { persistMoneyLogDirectory(it) }
+    }
+
+    private val fixedPayments = mutableListOf<FixedPayment>()
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            enableBudgetReminder()
+        } else {
+            requireContext().showToast(getString(R.string.budget_reminder_disabled))
+        }
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -93,6 +119,8 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         populateActionHints()
         initClickListeners()
         initObservers()
+        populateBudget()
+        initBudgetClickListeners()
     }
 
     override fun onClick(view: View) {
@@ -669,4 +697,355 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         viewModel.checkForMessages.call()
         super.onDestroy()
     }
+
+    // ----------------------------------------------------------------------------------
+    // Budget planning
+    // ----------------------------------------------------------------------------------
+
+    private fun initBudgetClickListeners() {
+        binding.budgetIncomeRow.setOnClickListener {
+            showAmountDialog(getString(R.string.budget_income), prefs.budgetIncome) { newValue ->
+                prefs.budgetIncome = newValue
+                populateBudget()
+            }
+        }
+        binding.budgetInvestmentRow.setOnClickListener {
+            showAmountDialog(getString(R.string.budget_investment), prefs.budgetInvestment) { newValue ->
+                prefs.budgetInvestment = newValue
+                populateBudget()
+            }
+        }
+        binding.budgetRentRow.setOnClickListener {
+            showAmountDialog(getString(R.string.budget_rent), prefs.budgetRent) { newValue ->
+                prefs.budgetRent = newValue
+                populateBudget()
+            }
+        }
+        binding.budgetAddFixedPayment.setOnClickListener {
+            showFixedPaymentDialog(existing = null)
+        }
+        binding.budgetReminderRow.setOnClickListener {
+            toggleBudgetReminder()
+        }
+        binding.budgetReminderDayRow.setOnClickListener {
+            showReminderDayDialog()
+        }
+    }
+
+    private fun populateBudget() {
+        fixedPayments.clear()
+        fixedPayments.addAll(BudgetData.fixedPaymentsFromJson(prefs.budgetFixedPaymentsJson))
+
+        binding.budgetIncomeValue.text = formatAmount(prefs.budgetIncome)
+        binding.budgetInvestmentValue.text = formatAmount(prefs.budgetInvestment)
+        binding.budgetRentValue.text = formatAmount(prefs.budgetRent)
+
+        populateFixedPaymentRows()
+        populateMoneyLeftAndChart()
+        populateBudgetReminder()
+    }
+
+    private fun populateFixedPaymentRows() {
+        val container = binding.budgetFixedPaymentsContainer
+        container.removeAllViews()
+        if (fixedPayments.isEmpty()) {
+            val hint = TextView(requireContext()).apply {
+                text = getString(R.string.budget_long_press_to_remove)
+                setTextColor(requireContext().getColorFromAttr(R.attr.primaryColorTrans50))
+                textSize = 13f
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+            }
+            container.addView(hint)
+            return
+        }
+        fixedPayments.forEach { payment ->
+            container.addView(buildFixedPaymentRow(payment))
+        }
+    }
+
+    private fun buildFixedPaymentRow(payment: FixedPayment): View {
+        val row = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+            }
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            isClickable = true
+            isFocusable = true
+        }
+        val labelView = TextView(
+            requireContext(), null, 0, R.style.TextSmall
+        ).apply {
+            text = payment.label.ifBlank { "—" }
+            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val amountView = TextView(
+            requireContext(), null, 0, R.style.TextSmallBold
+        ).apply {
+            text = formatAmount(payment.amount)
+            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(16)
+            }
+        }
+        row.addView(labelView)
+        row.addView(amountView)
+        row.setOnClickListener { showFixedPaymentDialog(payment) }
+        row.setOnLongClickListener {
+            removeFixedPayment(payment)
+            true
+        }
+        return row
+    }
+
+    private fun populateMoneyLeftAndChart() {
+        val income = prefs.budgetIncome
+        val investment = prefs.budgetInvestment
+        val rent = prefs.budgetRent
+        val fixedTotal = BudgetData.totalFixedPayments(fixedPayments)
+        val left = income - investment - rent - fixedTotal
+        binding.budgetMoneyLeftValue.text = formatAmount(left)
+
+        val pieSlices = mutableListOf<com.vkpdeveloper.ftw.ui.PieChartView.Slice>()
+        if (investment > 0) pieSlices.add(
+            com.vkpdeveloper.ftw.ui.PieChartView.Slice(getString(R.string.budget_investment), investment)
+        )
+        if (rent > 0) pieSlices.add(
+            com.vkpdeveloper.ftw.ui.PieChartView.Slice(getString(R.string.budget_rent), rent)
+        )
+        fixedPayments.filter { it.amount > 0 }.forEach {
+            pieSlices.add(com.vkpdeveloper.ftw.ui.PieChartView.Slice(it.label.ifBlank { "—" }, it.amount))
+        }
+        if (left > 0) pieSlices.add(
+            com.vkpdeveloper.ftw.ui.PieChartView.Slice(getString(R.string.budget_money_left), left)
+        )
+        binding.budgetPieChart.setSlices(pieSlices)
+
+        // breakdown rows under the chart: label / amount / pct of income
+        val breakdown = binding.budgetBreakdownContainer
+        breakdown.removeAllViews()
+        val total = pieSlices.sumOf { it.value }
+        if (total <= 0.0) return
+        pieSlices.forEach { slice ->
+            breakdown.addView(buildBreakdownRow(slice.label, slice.value, slice.value / total))
+        }
+    }
+
+    private fun buildBreakdownRow(label: String, amount: Double, fraction: Double): View {
+        val row = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(2) }
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        val labelView = TextView(requireContext(), null, 0, R.style.TextSmall).apply {
+            text = label
+            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val amountView = TextView(requireContext(), null, 0, R.style.TextSmall).apply {
+            text = formatAmount(amount)
+            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(12) }
+        }
+        val pctView = TextView(requireContext(), null, 0, R.style.TextSmallBold).apply {
+            text = formatPercent(fraction)
+            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColorTrans80))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(12) }
+        }
+        row.addView(labelView)
+        row.addView(amountView)
+        row.addView(pctView)
+        return row
+    }
+
+    private fun populateBudgetReminder() {
+        binding.budgetReminderToggle.text = getString(
+            if (prefs.budgetReminderEnabled) R.string.on else R.string.off
+        )
+        binding.budgetReminderDayValue.text = prefs.budgetReminderDay.toString()
+    }
+
+    private fun toggleBudgetReminder() {
+        if (prefs.budgetReminderEnabled) {
+            prefs.budgetReminderEnabled = false
+            BudgetReminderScheduler.cancel(requireContext())
+            populateBudgetReminder()
+            requireContext().showToast(getString(R.string.budget_reminder_disabled))
+            return
+        }
+        // Turning on: ensure POST_NOTIFICATIONS permission on API 33+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                requireContext(),
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        enableBudgetReminder()
+    }
+
+    private fun enableBudgetReminder() {
+        prefs.budgetReminderEnabled = true
+        BudgetReminderScheduler.schedule(requireContext())
+        populateBudgetReminder()
+        requireContext().showToast(getString(R.string.budget_reminder_enabled))
+    }
+
+    private fun showAmountDialog(title: String, current: Double, onSave: (Double) -> Unit) {
+        val input = EditText(requireContext()).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = getString(R.string.budget_amount_hint)
+            if (current > 0.0) setText(formatAmountForInput(current))
+            setSelection(text.length)
+        }
+        val container = wrapInPadding(input)
+        AlertDialog.Builder(requireContext())
+            .setTitle(title)
+            .setView(container)
+            .setPositiveButton(R.string.budget_save) { _, _ ->
+                val value = input.text.toString().trim().toDoubleOrNull() ?: 0.0
+                onSave(value.coerceAtLeast(0.0))
+            }
+            .setNegativeButton(R.string.budget_cancel, null)
+            .show()
+    }
+
+    private fun showFixedPaymentDialog(existing: FixedPayment?) {
+        val labelInput = EditText(requireContext()).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            hint = getString(R.string.budget_label_hint)
+            existing?.let { setText(it.label) }
+        }
+        val amountInput = EditText(requireContext()).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = getString(R.string.budget_amount_hint)
+            existing?.let { if (it.amount > 0.0) setText(formatAmountForInput(it.amount)) }
+        }
+        val container = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(0))
+            addView(labelInput)
+            addView(amountInput, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) })
+        }
+        val builder = AlertDialog.Builder(requireContext())
+            .setTitle(if (existing == null) R.string.budget_add_fixed_payment else R.string.budget_save)
+            .setView(container)
+            .setPositiveButton(R.string.budget_save) { _, _ ->
+                val label = labelInput.text.toString().trim()
+                val amount = amountInput.text.toString().trim().toDoubleOrNull() ?: 0.0
+                if (label.isBlank() || amount <= 0.0) {
+                    requireContext().showToast(getString(R.string.budget_label_hint))
+                    return@setPositiveButton
+                }
+                upsertFixedPayment(existing, label, amount)
+            }
+            .setNegativeButton(R.string.budget_cancel, null)
+        if (existing != null) {
+            builder.setNeutralButton(R.string.budget_remove) { _, _ ->
+                removeFixedPayment(existing)
+            }
+        }
+        builder.show()
+    }
+
+    private fun upsertFixedPayment(existing: FixedPayment?, label: String, amount: Double) {
+        if (existing == null) {
+            fixedPayments.add(
+                FixedPayment(
+                    id = System.currentTimeMillis(),
+                    label = label,
+                    amount = amount,
+                )
+            )
+        } else {
+            val index = fixedPayments.indexOfFirst { it.id == existing.id }
+            if (index >= 0) {
+                fixedPayments[index] = existing.copy(label = label, amount = amount)
+            }
+        }
+        prefs.budgetFixedPaymentsJson = BudgetData.fixedPaymentsToJson(fixedPayments)
+        populateBudget()
+    }
+
+    private fun removeFixedPayment(payment: FixedPayment) {
+        fixedPayments.removeAll { it.id == payment.id }
+        prefs.budgetFixedPaymentsJson = BudgetData.fixedPaymentsToJson(fixedPayments)
+        populateBudget()
+    }
+
+    private fun showReminderDayDialog() {
+        val picker = NumberPicker(requireContext()).apply {
+            minValue = 1
+            maxValue = 28
+            value = prefs.budgetReminderDay.coerceIn(1, 28)
+            wrapSelectorWheel = true
+        }
+        val container = wrapInPadding(picker)
+        AlertDialog.Builder(requireContext())
+            .setTitle(getString(R.string.budget_pick_day))
+            .setView(container)
+            .setPositiveButton(R.string.budget_save) { _, _ ->
+                prefs.budgetReminderDay = picker.value
+                populateBudgetReminder()
+                if (prefs.budgetReminderEnabled) {
+                    BudgetReminderScheduler.cancel(requireContext())
+                    BudgetReminderScheduler.schedule(requireContext())
+                }
+            }
+            .setNegativeButton(R.string.budget_cancel, null)
+            .show()
+    }
+
+    private fun wrapInPadding(child: View): LinearLayout = LinearLayout(requireContext()).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(12), dp(20), dp(0))
+        addView(child)
+    }
+
+    private fun formatAmount(value: Double): String {
+        if (value == 0.0) return "0"
+        val rounded = value.roundToLong()
+        // group with locale for readability; no currency symbol — keeps it minimal
+        return NumberFormat.getNumberInstance(Locale.getDefault()).format(rounded)
+    }
+
+    private fun formatAmountForInput(value: Double): String {
+        // plain digits — easier to edit
+        val rounded = value.roundToLong()
+        return rounded.toString()
+    }
+
+    private fun formatPercent(fraction: Double): String {
+        val pct = (fraction * 100.0).roundToLong()
+        return "$pct%"
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 }
