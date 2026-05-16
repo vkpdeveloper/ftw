@@ -104,6 +104,7 @@ class Prefs(context: Context) {
     private val BUDGET_REMINDER_ENABLED = "BUDGET_REMINDER_ENABLED"
     private val BUDGET_REMINDER_DAY = "BUDGET_REMINDER_DAY"
     private val BUDGET_REMINDER_LAST_FIRED_DATE = "BUDGET_REMINDER_LAST_FIRED_DATE"
+    private val PRIVACY_MODE = "PRIVACY_MODE"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -544,4 +545,8 @@ class Prefs(context: Context) {
     var budgetReminderLastFiredDate: String
         get() = prefs.getString(BUDGET_REMINDER_LAST_FIRED_DATE, "").toString()
         set(value) = prefs.edit { putString(BUDGET_REMINDER_LAST_FIRED_DATE, value).apply() }
+
+    var privacyMode: Boolean
+        get() = prefs.getBoolean(PRIVACY_MODE, false)
+        set(value) = prefs.edit { putBoolean(PRIVACY_MODE, value).apply() }
 }

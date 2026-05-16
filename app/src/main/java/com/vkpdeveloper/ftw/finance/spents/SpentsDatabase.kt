@@ -100,7 +100,7 @@ interface SpentsDao {
         """
         SELECT COALESCE(SUM(amount), 0)
         FROM spents_transactions
-        WHERE day = :day AND type = 'debit'
+        WHERE day = :day AND type = 'debit' AND LOWER(category) != 'investment'
         """
     )
     fun observeDailySpend(day: String): Flow<Double>
@@ -109,7 +109,7 @@ interface SpentsDao {
         """
         SELECT COALESCE(SUM(amount), 0)
         FROM spents_transactions
-        WHERE weekStart = :weekStart AND type = 'debit'
+        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) != 'investment'
         """
     )
     fun observeWeeklySpend(weekStart: String): Flow<Double>
@@ -118,7 +118,7 @@ interface SpentsDao {
         """
         SELECT merchant AS merchant, SUM(amount) AS total
         FROM spents_transactions
-        WHERE weekStart = :weekStart AND type = 'debit'
+        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) != 'investment'
         GROUP BY merchant
         ORDER BY total DESC
         """
@@ -129,7 +129,7 @@ interface SpentsDao {
         """
         SELECT category AS category, SUM(amount) AS total
         FROM spents_transactions
-        WHERE weekStart = :weekStart AND type = 'debit'
+        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) != 'investment'
         GROUP BY category
         ORDER BY total DESC
         """

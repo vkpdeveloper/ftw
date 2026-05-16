@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="privacy_value_tag" type="id" />
+    <item name="privacy_padding_tag" type="id" />
+</resources>

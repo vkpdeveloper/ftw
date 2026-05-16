@@ -54,7 +54,11 @@ object AppConfigStore {
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
         "SWIPE_DOWN_ACTION",
-    )
+        "APP_PACKAGE_SWIPE_LEFT",
+        "APP_PACKAGE_SWIPE_RIGHT",
+    ) + (1..8).flatMap { i ->
+        listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
+    }.toSet()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingWrite = AtomicReference<Job?>(null)
@@ -72,9 +76,11 @@ object AppConfigStore {
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
         val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
         migrateLegacyLocation(context, rootDir)
-        val existing = rootDir.findFile(FILE_NAME)
-        if (existing != null && existing.isFile) return@withContext true
-        writeConfigFile(context, rootDir, snapshotFromPrefs(prefs))
+        // Always snapshot — if the file already exists, mergeWithExisting in
+        // writeConfigFile preserves user-edited categories/merchantCategories
+        // while folding in any renames or gesture targets from Prefs that
+        // weren't yet recorded on disk.
+        writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
         true
     }
 
@@ -83,7 +89,7 @@ object AppConfigStore {
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
         val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
-        writeConfigFile(context, rootDir, snapshotFromPrefs(prefs))
+        writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
         true
     }
 
@@ -116,7 +122,7 @@ object AppConfigStore {
         pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
         mirroringPaused = true
         try {
-            applyToPrefs(prefs, config)
+            applyToPrefs(context, prefs, config)
         } finally {
             mirroringPaused = false
         }
@@ -189,7 +195,7 @@ object AppConfigStore {
             val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
                 ?: run {
                     // No file yet — fall back to creating one from current prefs first.
-                    writeConfigFile(context, rootDir, snapshotFromPrefs(prefs))
+                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
                     rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
                 }
 
@@ -225,7 +231,11 @@ object AppConfigStore {
         val prefsFile = appContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
         val handler = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (mirroringPaused) return@OnSharedPreferenceChangeListener
-            if (key == null || key !in TRACKED_KEYS) return@OnSharedPreferenceChangeListener
+            if (key == null) return@OnSharedPreferenceChangeListener
+            // Tracked schema key, or a rename event (rename stores label under
+            // the package name as key — package names always contain a dot,
+            // none of our schema keys do).
+            if (key !in TRACKED_KEYS && !key.contains('.')) return@OnSharedPreferenceChangeListener
             scheduleMirror(appContext)
         }
         listener = handler
@@ -261,19 +271,21 @@ object AppConfigStore {
         pendingWrite.set(job)
     }
 
-    private fun snapshotFromPrefs(prefs: Prefs): AppConfig = AppConfig(
+    private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig = AppConfig(
         version = AppConfig.CURRENT_VERSION,
         // Categories are not yet round-tripped through Prefs — keep whatever is
         // already in the file (callers like ensureExists() will pass through
         // defaults if no file existed). When the user wants to add custom
         // categories, they edit config.json directly and tap "Refresh config".
         categories = AppConfig.DEFAULT_CATEGORIES,
+        renamedApps = collectRenamedApps(context, prefs),
         home = HomeConfig(
             appsNum = prefs.homeAppsNum,
             alignment = HomeConfig.gravityToString(prefs.homeAlignment),
             bottomAlignment = prefs.homeBottomAlignment,
             dateTimeVisibility = HomeConfig.dateTimeToString(prefs.dateTimeVisibility),
             showStatusBar = prefs.showStatusBar,
+            apps = collectHomeApps(prefs),
         ),
         appearance = AppearanceConfig(
             theme = AppearanceConfig.themeToString(prefs.appTheme),
@@ -285,16 +297,89 @@ object AppConfigStore {
             swipeLeftEnabled = prefs.swipeLeftEnabled,
             swipeRightEnabled = prefs.swipeRightEnabled,
             swipeDownAction = GesturesConfig.swipeDownActionToString(prefs.swipeDownAction),
+            swipeLeftPackage = prefs.appPackageSwipeLeft,
+            swipeRightPackage = prefs.appPackageSwipeRight,
         ),
     )
 
-    private fun applyToPrefs(prefs: Prefs, config: AppConfig) {
+    /**
+     * Build the package → custom label map. Only includes packages that are
+     * currently installed; renames for uninstalled packages are dropped so
+     * they don't accumulate in `config.json` forever.
+     */
+    private fun applyHomeApps(context: Context, prefs: Prefs, apps: List<HomeApp>) {
+        if (apps.isEmpty()) return
+        val installed = runCatching {
+            context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
+        }.getOrDefault(emptySet())
+        for (app in apps) {
+            if (app.slot !in 1..8) continue
+            if (installed.isNotEmpty() && app.pkg !in installed) continue
+            setHomeSlot(prefs, app.slot, app.label, app.pkg, app.className, app.user)
+        }
+    }
+
+    private fun setHomeSlot(
+        prefs: Prefs,
+        slot: Int,
+        label: String,
+        pkg: String,
+        className: String,
+        user: String,
+    ) {
+        when (slot) {
+            1 -> { prefs.appName1 = label; prefs.appPackage1 = pkg; prefs.appActivityClassName1 = className; prefs.appUser1 = user }
+            2 -> { prefs.appName2 = label; prefs.appPackage2 = pkg; prefs.appActivityClassName2 = className; prefs.appUser2 = user }
+            3 -> { prefs.appName3 = label; prefs.appPackage3 = pkg; prefs.appActivityClassName3 = className; prefs.appUser3 = user }
+            4 -> { prefs.appName4 = label; prefs.appPackage4 = pkg; prefs.appActivityClassName4 = className; prefs.appUser4 = user }
+            5 -> { prefs.appName5 = label; prefs.appPackage5 = pkg; prefs.appActivityClassName5 = className; prefs.appUser5 = user }
+            6 -> { prefs.appName6 = label; prefs.appPackage6 = pkg; prefs.appActivityClassName6 = className; prefs.appUser6 = user }
+            7 -> { prefs.appName7 = label; prefs.appPackage7 = pkg; prefs.appActivityClassName7 = className; prefs.appUser7 = user }
+            8 -> { prefs.appName8 = label; prefs.appPackage8 = pkg; prefs.appActivityClassName8 = className; prefs.appUser8 = user }
+        }
+    }
+
+    private fun collectHomeApps(prefs: Prefs): List<HomeApp> {
+        val out = mutableListOf<HomeApp>()
+        for (slot in 1..8) {
+            val pkg = prefs.getAppPackage(slot)
+            if (pkg.isBlank()) continue
+            out += HomeApp(
+                slot = slot,
+                label = prefs.getAppName(slot),
+                pkg = pkg,
+                className = prefs.getAppActivityClassName(slot),
+                user = prefs.getAppUser(slot),
+            )
+        }
+        return out
+    }
+
+    private fun collectRenamedApps(context: Context, prefs: Prefs): Map<String, String> {
+        val sp = context.applicationContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
+        val installed = runCatching {
+            context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
+        }.getOrDefault(emptySet())
+        if (installed.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((key, value) in sp.all) {
+            if (value !is String) continue
+            if (value.isBlank()) continue
+            if (!key.contains('.')) continue
+            if (key !in installed) continue
+            out[key] = value
+        }
+        return out
+    }
+
+    private fun applyToPrefs(context: Context, prefs: Prefs, config: AppConfig) {
         // Home
         prefs.homeAppsNum = config.home.appsNum.coerceIn(0, 8)
         prefs.homeAlignment = HomeConfig.stringToGravity(config.home.alignment)
         prefs.homeBottomAlignment = config.home.bottomAlignment
         prefs.dateTimeVisibility = HomeConfig.stringToDateTime(config.home.dateTimeVisibility)
         prefs.showStatusBar = config.home.showStatusBar
+        applyHomeApps(context, prefs, config.home.apps)
         // Appearance
         prefs.appTheme = AppearanceConfig.stringToTheme(config.appearance.theme)
         prefs.textSizeScale = config.appearance.textSizeScale
@@ -304,6 +389,21 @@ object AppConfigStore {
         prefs.swipeLeftEnabled = config.gestures.swipeLeftEnabled
         prefs.swipeRightEnabled = config.gestures.swipeRightEnabled
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
+        if (config.gestures.swipeLeftPackage.isNotBlank()) {
+            prefs.appPackageSwipeLeft = config.gestures.swipeLeftPackage
+        }
+        if (config.gestures.swipeRightPackage.isNotBlank()) {
+            prefs.appPackageSwipeRight = config.gestures.swipeRightPackage
+        }
+        // Renames: apply only entries whose packages are still installed.
+        val installed = runCatching {
+            context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
+        }.getOrDefault(emptySet())
+        for ((pkg, label) in config.renamedApps) {
+            if (pkg.isBlank() || label.isBlank()) continue
+            if (installed.isNotEmpty() && pkg !in installed) continue
+            prefs.setAppRenameLabel(pkg, label)
+        }
     }
 
     private fun writeConfigFile(
@@ -332,9 +432,34 @@ object AppConfigStore {
             context.contentResolver.openInputStream(existing.uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull() ?: return next
         val existingConfig = runCatching { AppConfig.fromJson(JSONObject(text)) }.getOrNull() ?: return next
+        // Union renames: keep anything already on disk, let Prefs win on
+        // conflict. Pruning of uninstalled packages still happens via
+        // collectRenamedApps on the next mirror after refresh.
+        val mergedRenames = LinkedHashMap<String, String>().apply {
+            putAll(existingConfig.renamedApps)
+            putAll(next.renamedApps)
+        }
+        // Merge home apps slot-by-slot: prefs wins where present, existing
+        // fills slots that prefs hasn't populated yet.
+        val mergedHomeApps = run {
+            val bySlot = LinkedHashMap<Int, HomeApp>()
+            existingConfig.home.apps.forEach { bySlot[it.slot] = it }
+            next.home.apps.forEach { bySlot[it.slot] = it }
+            bySlot.values.sortedBy { it.slot }
+        }
+        val home = next.home.copy(apps = mergedHomeApps)
+        val gestures = next.gestures.copy(
+            swipeLeftPackage = next.gestures.swipeLeftPackage
+                .ifBlank { existingConfig.gestures.swipeLeftPackage },
+            swipeRightPackage = next.gestures.swipeRightPackage
+                .ifBlank { existingConfig.gestures.swipeRightPackage },
+        )
         return next.copy(
             categories = existingConfig.categories.ifEmpty { next.categories },
             merchantCategories = existingConfig.merchantCategories,
+            renamedApps = mergedRenames,
+            home = home,
+            gestures = gestures,
         )
     }
 

@@ -21,6 +21,7 @@ data class AppConfig(
     val version: Int = CURRENT_VERSION,
     val categories: List<String> = DEFAULT_CATEGORIES,
     val merchantCategories: Map<String, String> = emptyMap(),
+    val renamedApps: Map<String, String> = emptyMap(),
     val home: HomeConfig = HomeConfig(),
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
@@ -29,6 +30,7 @@ data class AppConfig(
         .put("version", version)
         .put("categories", JSONArray().apply { categories.forEach { put(it) } })
         .put("merchantCategories", JSONObject().apply { merchantCategories.forEach { (k, v) -> put(k, v) } })
+        .put("renamedApps", JSONObject().apply { renamedApps.forEach { (k, v) -> put(k, v) } })
         .put("home", home.toJson())
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
@@ -56,13 +58,47 @@ data class AppConfig(
             val merchantCats = json.optJSONObject("merchantCategories")?.let { obj ->
                 obj.keys().asSequence().associateWith { obj.optString(it) }.filterValues { it.isNotBlank() }
             } ?: emptyMap()
+            val renames = json.optJSONObject("renamedApps")?.let { obj ->
+                obj.keys().asSequence().associateWith { obj.optString(it) }.filterValues { it.isNotBlank() }
+            } ?: emptyMap()
             return AppConfig(
                 version = json.optInt("version", CURRENT_VERSION),
                 categories = cats.ifEmpty { DEFAULT_CATEGORIES },
                 merchantCategories = merchantCats,
+                renamedApps = renames,
                 home = HomeConfig.fromJson(json.optJSONObject("home")),
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
+            )
+        }
+    }
+}
+
+data class HomeApp(
+    val slot: Int,
+    val label: String,
+    val pkg: String,
+    val className: String = "",
+    val user: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("slot", slot)
+        .put("label", label)
+        .put("package", pkg)
+        .put("className", className)
+        .put("user", user)
+
+    companion object {
+        fun fromJson(json: JSONObject): HomeApp? {
+            val slot = json.optInt("slot", 0)
+            val pkg = json.optString("package", "")
+            if (slot !in 1..8 || pkg.isBlank()) return null
+            return HomeApp(
+                slot = slot,
+                label = json.optString("label", ""),
+                pkg = pkg,
+                className = json.optString("className", ""),
+                user = json.optString("user", ""),
             )
         }
     }
@@ -76,6 +112,7 @@ data class HomeConfig(
     /** "on", "off", "date_only". */
     val dateTimeVisibility: String = "on",
     val showStatusBar: Boolean = false,
+    val apps: List<HomeApp> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("appsNum", appsNum)
@@ -83,16 +120,23 @@ data class HomeConfig(
         .put("bottomAlignment", bottomAlignment)
         .put("dateTimeVisibility", dateTimeVisibility)
         .put("showStatusBar", showStatusBar)
+        .put("apps", JSONArray().apply { apps.forEach { put(it.toJson()) } })
 
     companion object {
         fun fromJson(json: JSONObject?): HomeConfig {
             if (json == null) return HomeConfig()
+            val apps = json.optJSONArray("apps")?.let { array ->
+                (0 until array.length()).mapNotNull { i ->
+                    array.optJSONObject(i)?.let { HomeApp.fromJson(it) }
+                }
+            } ?: emptyList()
             return HomeConfig(
                 appsNum = json.optInt("appsNum", 4).coerceIn(0, 8),
                 alignment = json.optString("alignment", "end"),
                 bottomAlignment = json.optBoolean("bottomAlignment", true),
                 dateTimeVisibility = json.optString("dateTimeVisibility", "on"),
                 showStatusBar = json.optBoolean("showStatusBar", false),
+                apps = apps,
             )
         }
 
@@ -165,11 +209,15 @@ data class GesturesConfig(
     val swipeRightEnabled: Boolean = true,
     /** "search", "notifications". */
     val swipeDownAction: String = "notifications",
+    val swipeLeftPackage: String = "",
+    val swipeRightPackage: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("swipeLeftEnabled", swipeLeftEnabled)
         .put("swipeRightEnabled", swipeRightEnabled)
         .put("swipeDownAction", swipeDownAction)
+        .put("swipeLeftPackage", swipeLeftPackage)
+        .put("swipeRightPackage", swipeRightPackage)
 
     companion object {
         fun fromJson(json: JSONObject?): GesturesConfig {
@@ -178,6 +226,8 @@ data class GesturesConfig(
                 swipeLeftEnabled = json.optBoolean("swipeLeftEnabled", true),
                 swipeRightEnabled = json.optBoolean("swipeRightEnabled", true),
                 swipeDownAction = json.optString("swipeDownAction", "notifications"),
+                swipeLeftPackage = json.optString("swipeLeftPackage", ""),
+                swipeRightPackage = json.optString("swipeRightPackage", ""),
             )
         }
 

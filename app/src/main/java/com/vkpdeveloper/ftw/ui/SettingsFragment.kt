@@ -1,10 +1,13 @@
 package com.vkpdeveloper.ftw.ui
 
+import android.animation.ValueAnimator
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +18,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.NumberPicker
@@ -56,9 +60,7 @@ import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.helper.isDarkThemeOn
 import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.openUrl
-import com.vkpdeveloper.ftw.helper.rateApp
 import com.vkpdeveloper.ftw.helper.setPlainWallpaper
-import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.listener.DeviceAdmin
 import kotlinx.coroutines.Job
@@ -80,14 +82,24 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     private val moneyLogDirectoryLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        if (uri == null) {
-            if (_binding != null) requireContext().showToast("Picker returned no folder")
+        android.util.Log.i("FTW-ROOT", "launcher callback uri=$uri binding=${_binding != null}")
+        val ctx = context ?: run {
+            android.util.Log.w("FTW-ROOT", "no context on callback — aborting")
             return@registerForActivityResult
         }
+        if (uri == null) {
+            ctx.showToast("DBG: picker returned null uri")
+            return@registerForActivityResult
+        }
+        ctx.showToast("DBG: got uri=$uri")
         persistMoneyLogDirectory(uri)
     }
 
     private val fixedPayments = mutableListOf<FixedPayment>()
+
+    private val privacyViews = mutableListOf<View>()
+    private var currentBlurRadius = 0f
+    private var privacyAnimator: ValueAnimator? = null
 
     private lateinit var spentsDao: SpentsDao
     private var selectedWeekStart: String = SpentsCalendar.thisWeekStart()
@@ -106,6 +118,11 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentSettingsBinding.inflate(inflater, container, false)
         return binding.root
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (_binding != null && ::prefs.isInitialized) populateMoneyLogDirectory()
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -134,7 +151,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         populateSwipeApps()
         populateSwipeDownAction()
         populateMoneyLogDirectory()
-        populateActionHints()
+        populatePrivacy()
         initClickListeners()
         initObservers()
         populateBudget()
@@ -153,9 +170,15 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             binding.alignmentSelectLayout.visibility = View.GONE
 
         when (view.id) {
-            R.id.moneyLogDirectory -> moneyLogDirectoryLauncher.launch(null)
+            R.id.moneyLogDirectory -> {
+                android.util.Log.i("FTW-ROOT", "launching standalone picker activity")
+                startActivity(
+                    Intent(requireContext(), com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity::class.java)
+                )
+            }
             R.id.spentsRebuild -> rebuildSpentsDatabase()
             R.id.configRefresh -> refreshConfig()
+            R.id.privacyToggle -> togglePrivacy()
             R.id.screenTimeOnOff -> viewModel.showDialog.postValue(Constants.Dialog.DIGITAL_WELLBEING)
             R.id.toggleLock -> toggleLockMode()
             R.id.autoShowKeyboard -> toggleKeyboardText()
@@ -205,16 +228,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             R.id.notifications -> updateSwipeDownAction(Constants.SwipeDownAction.NOTIFICATIONS)
             R.id.search -> updateSwipeDownAction(Constants.SwipeDownAction.SEARCH)
 
-            R.id.share -> requireActivity().shareApp()
-            R.id.rate -> {
-                prefs.rateClicked = true
-                requireActivity().rateApp()
-            }
-
-            R.id.twitter -> requireContext().openUrl(Constants.URL_TWITTER_TANUJ)
-            R.id.github -> requireContext().openUrl(Constants.URL_OLAUNCHER_GITHUB)
-            R.id.privacy -> requireContext().openUrl(Constants.URL_OLAUNCHER_PRIVACY)
-            R.id.footer -> requireContext().openUrl(Constants.URL_NTS)
         }
     }
 
@@ -243,6 +256,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         binding.scrollLayout.setOnClickListener(this)
         binding.moneyLogDirectory.setOnClickListener(this)
         binding.configRefresh.setOnClickListener(this)
+        binding.privacyToggle.setOnClickListener(this)
         binding.spentsRebuild.setOnClickListener(this)
         binding.autoShowKeyboard.setOnClickListener(this)
         binding.toggleLock.setOnClickListener(this)
@@ -273,13 +287,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         binding.actionAccessibility.setOnClickListener(this)
         binding.closeAccessibility.setOnClickListener(this)
         binding.notWorking.setOnClickListener(this)
-
-        binding.share.setOnClickListener(this)
-        binding.rate.setOnClickListener(this)
-        binding.twitter.setOnClickListener(this)
-        binding.github.setOnClickListener(this)
-        binding.privacy.setOnClickListener(this)
-        binding.footer.setOnClickListener(this)
 
         binding.maxApps0.setOnClickListener(this)
         binding.maxApps1.setOnClickListener(this)
@@ -354,29 +361,39 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
 
     private fun persistMoneyLogDirectory(uri: Uri) {
         val ctx = requireContext()
+        android.util.Log.i("FTW-ROOT", "persist start uri=$uri")
         try {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             ctx.contentResolver.takePersistableUriPermission(uri, flags)
+            android.util.Log.i("FTW-ROOT", "takePersistableUriPermission ok")
         } catch (e: SecurityException) {
-            ctx.showToast("Permission denied for that folder: ${e.message}")
+            android.util.Log.e("FTW-ROOT", "takePersistableUriPermission SecurityException", e)
+            ctx.showToast("DBG: SecurityException: ${e.message}")
             return
         } catch (e: Exception) {
-            ctx.showToast("Could not persist permission: ${e.message}")
+            android.util.Log.e("FTW-ROOT", "takePersistableUriPermission other ex", e)
+            ctx.showToast("DBG: persist ex: ${e.message}")
             return
         }
+        val persisted = ctx.contentResolver.persistedUriPermissions.map { it.uri.toString() }
+        android.util.Log.i("FTW-ROOT", "persistedUriPermissions=$persisted")
         MoneyLogRepository(ctx).ensureFinanceDirectory(uri)
             .onSuccess {
+                android.util.Log.i("FTW-ROOT", "ensureFinanceDirectory success — writing prefs")
                 prefs.moneyLogDirectoryUri = uri.toString()
+                val readBack = prefs.moneyLogDirectoryUri
+                android.util.Log.i("FTW-ROOT", "prefs readback='$readBack' blank=${readBack.isBlank()}")
                 populateMoneyLogDirectory()
-                ctx.showToast("Root set")
+                ctx.showToast("DBG: root saved (readback blank=${readBack.isBlank()})")
                 viewLifecycleOwner.lifecycleScope.launch {
                     AppConfigStore.ensureExists(ctx)
                 }
             }
             .onFailure {
+                android.util.Log.e("FTW-ROOT", "ensureFinanceDirectory failed", it)
                 prefs.moneyLogDirectoryUri = ""
                 populateMoneyLogDirectory()
-                ctx.showToast(it.message ?: "Could not set root")
+                ctx.showToast("DBG: ensureDir failed: ${it.message}")
             }
     }
 
@@ -385,8 +402,15 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun rebuildSpentsDatabase() {
-        if (prefs.moneyLogDirectoryUri.isBlank()) {
-            requireContext().showToast("Set root first")
+        val freshPrefs = Prefs(requireContext())
+        val viaField = prefs.moneyLogDirectoryUri
+        val viaFresh = freshPrefs.moneyLogDirectoryUri
+        val grants = requireContext().contentResolver.persistedUriPermissions.map { it.uri.toString() }
+        android.util.Log.i("FTW-ROOT", "rebuild click field='$viaField' fresh='$viaFresh' grants=$grants")
+        if (viaField.isBlank()) {
+            requireContext().showToast(
+                "DBG rebuild: field='${viaField}' fresh='${viaFresh}' grants=${grants.size}"
+            )
             return
         }
         viewModel.rebuildSpentsDatabase()
@@ -539,6 +563,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         }
         row.addView(labelView)
         row.addView(amountView)
+        markPrivacyValue(amountView)
         return row
     }
 
@@ -551,6 +576,10 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
 
     companion object {
         private const val SPENTS_BREAKDOWN_LIMIT = 8
+        private const val PRIVACY_BLUR_RADIUS = 18f
+        private const val PRIVACY_PADDING_H_DP = 10
+        private const val PRIVACY_PADDING_V_DP = 4
+        private val PRIVACY_TAG = Any()
     }
 
     private fun populateStatusBar() {
@@ -849,12 +878,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         )
     }
 
-    private fun populateActionHints() {
-        if (viewModel.isFtwDefault.value != true) return
-        if (prefs.rateClicked.not() && prefs.toShowHintCounter > Constants.HINT_RATE_US && prefs.toShowHintCounter < Constants.HINT_RATE_US + 100)
-            binding.rate.setCompoundDrawablesWithIntrinsicBounds(0, android.R.drawable.arrow_down_float, 0, 0)
-    }
-
     private fun populateProMessage() {
         if (prefs.proMessageShown.not() && prefs.userState == Constants.UserState.SHARE) {
             prefs.proMessageShown = true
@@ -992,6 +1015,8 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         row.addView(pctView)
         row.addView(spacer)
         row.addView(amountView)
+        markPrivacyValue(pctView)
+        markPrivacyValue(amountView)
         row.setOnClickListener { showFixedPaymentDialog(payment) }
         row.setOnLongClickListener {
             removeFixedPayment(payment)
@@ -1192,4 +1217,109 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
+
+    // ----------------------------------------------------------------------------------
+    // Privacy mode (local, not synced with config.json) — blurs all amounts/percents
+    // ----------------------------------------------------------------------------------
+
+    private fun populatePrivacy() {
+        binding.privacyToggleStatus.text = getString(if (prefs.privacyMode) R.string.on else R.string.off)
+        currentBlurRadius = if (prefs.privacyMode) PRIVACY_BLUR_RADIUS else 0f
+        refreshPrivacyViews()
+        privacyViews.forEach {
+            expandPrivacyPadding(it)
+            applyBlurToView(it, currentBlurRadius)
+        }
+    }
+
+    private fun togglePrivacy() {
+        prefs.privacyMode = !prefs.privacyMode
+        binding.privacyToggleStatus.text = getString(if (prefs.privacyMode) R.string.on else R.string.off)
+        animatePrivacy(prefs.privacyMode)
+    }
+
+    private fun refreshPrivacyViews() {
+        privacyViews.clear()
+        privacyViews += listOf(
+            binding.spentsTodayValue,
+            binding.spentsWeekValue,
+            binding.budgetIncomeValue,
+            binding.budgetInvestmentValue,
+            binding.budgetInvestmentPct,
+            binding.budgetRentValue,
+            binding.budgetRentPct,
+            binding.budgetMoneyLeftValue,
+            binding.budgetMoneyLeftPct,
+        )
+        collectDynamicAmountViews(binding.spentsMerchantContainer)
+        collectDynamicAmountViews(binding.spentsCategoryContainer)
+        collectDynamicAmountViews(binding.budgetFixedPaymentsContainer)
+    }
+
+    private fun collectDynamicAmountViews(container: ViewGroup) {
+        for (i in 0 until container.childCount) {
+            val row = container.getChildAt(i) as? ViewGroup ?: continue
+            for (j in 0 until row.childCount) {
+                val child = row.getChildAt(j)
+                if (child.getTag(R.id.privacy_value_tag) == PRIVACY_TAG) privacyViews.add(child)
+            }
+        }
+    }
+
+    private fun markPrivacyValue(view: View) {
+        view.setTag(R.id.privacy_value_tag, PRIVACY_TAG)
+        expandPrivacyPadding(view)
+        applyBlurToView(view, currentBlurRadius)
+    }
+
+    private fun expandPrivacyPadding(view: View) {
+        if (view.getTag(R.id.privacy_padding_tag) == PRIVACY_TAG) return
+        view.setTag(R.id.privacy_padding_tag, PRIVACY_TAG)
+        val hx = dp(PRIVACY_PADDING_H_DP)
+        val vy = dp(PRIVACY_PADDING_V_DP)
+        view.setPaddingRelative(
+            view.paddingStart + hx,
+            view.paddingTop + vy,
+            view.paddingEnd + hx,
+            view.paddingBottom + vy,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Blur extends past the view's draw bounds; keep parents from clipping it.
+            var parent = view.parent
+            while (parent is ViewGroup) {
+                parent.clipChildren = false
+                parent.clipToPadding = false
+                parent = parent.parent
+            }
+        }
+    }
+
+    private fun applyBlurToView(view: View, radius: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            view.setRenderEffect(
+                if (radius > 0.01f)
+                    RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL)
+                else null
+            )
+        } else {
+            view.alpha = if (radius > 0.01f) 0f else 1f
+        }
+    }
+
+    private fun animatePrivacy(enabled: Boolean) {
+        refreshPrivacyViews()
+        val target = if (enabled) PRIVACY_BLUR_RADIUS else 0f
+        privacyAnimator?.cancel()
+        privacyAnimator = ValueAnimator.ofFloat(currentBlurRadius, target).apply {
+            duration = 320L
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener {
+                val r = it.animatedValue as Float
+                currentBlurRadius = r
+                privacyViews.forEach { v -> applyBlurToView(v, r) }
+            }
+            start()
+        }
+    }
+
 }

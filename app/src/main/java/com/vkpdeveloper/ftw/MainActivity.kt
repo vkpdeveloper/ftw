@@ -126,9 +126,14 @@ class MainActivity : AppCompatActivity() {
         MoneyLogScheduler.scheduleNightlyReconciliation(this)
 
         AppConfigStore.startMirroring(this)
+        com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this)
         lifecycleScope.launch {
             AppConfigStore.ensureExists(this@MainActivity)
             moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
+            // Pull budget from disk if available; otherwise create file
+            // from current prefs so future installs can recover.
+            val pulled = com.vkpdeveloper.ftw.config.BudgetStore.refresh(this@MainActivity)
+            if (!pulled) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
         }
 
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
@@ -148,6 +153,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         AppConfigStore.stopMirroring(this)
+        com.vkpdeveloper.ftw.config.BudgetStore.stopMirroring(this)
         super.onDestroy()
     }
 
