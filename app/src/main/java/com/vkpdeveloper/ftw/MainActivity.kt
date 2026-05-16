@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityCompat
@@ -28,6 +29,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.ActivityMainBinding
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.MoneyLogScheduler
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
 import com.vkpdeveloper.ftw.helper.hasBeenDays
@@ -60,17 +62,7 @@ class MainActivity : AppCompatActivity() {
     private var timerJob: Job? = null
     private var activePendingMoneyTransaction: PendingMoneyTransaction? = null
     private var selectedMoneyLogCategoryIndex = 0
-    private val moneyLogCategories = listOf(
-        "Food",
-        "Shopping",
-        "Travel",
-        "Bills",
-        "Health",
-        "Home",
-        "Subscriptions",
-        "Cash",
-        "Other"
-    )
+    private var moneyLogCategories: List<String> = com.vkpdeveloper.ftw.config.AppConfig.DEFAULT_CATEGORIES
 
 //    override fun onBackPressed() {
 //        if (navController.currentDestination?.id != R.id.mainFragment)
@@ -132,6 +124,12 @@ class MainActivity : AppCompatActivity() {
         requestMoneyLogNotificationAccess()
         MoneyLogScheduler.scheduleNightlyReconciliation(this)
 
+        AppConfigStore.startMirroring(this)
+        lifecycleScope.launch {
+            AppConfigStore.ensureExists(this@MainActivity)
+            moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
+        }
+
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
     }
 
@@ -145,6 +143,11 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         backToHomeScreen()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        AppConfigStore.stopMirroring(this)
+        super.onDestroy()
     }
 
     override fun onUserLeaveHint() {
@@ -172,8 +175,7 @@ class MainActivity : AppCompatActivity() {
             binding.messageLayout.visibility = View.GONE
         }
         binding.moneyLogCategory.setOnClickListener {
-            selectedMoneyLogCategoryIndex = (selectedMoneyLogCategoryIndex + 1) % moneyLogCategories.size
-            binding.moneyLogCategory.text = moneyLogCategories[selectedMoneyLogCategoryIndex]
+            showMoneyLogCategoryPicker()
         }
         binding.moneyLogAction.setOnClickListener {
             saveActiveMoneyLog()
@@ -490,6 +492,21 @@ class MainActivity : AppCompatActivity() {
         val merchant = pending.merchant.trim()
         val index = moneyLogCategories.indexOfFirst { it.equals(merchant, ignoreCase = true) }
         return if (index >= 0) index else 0
+    }
+
+    private fun showMoneyLogCategoryPicker() {
+        if (moneyLogCategories.isEmpty()) return
+        val items = moneyLogCategories.toTypedArray()
+        val current = selectedMoneyLogCategoryIndex.coerceIn(0, items.size - 1)
+        AlertDialog.Builder(this)
+            .setTitle("Category")
+            .setSingleChoiceItems(items, current) { dialog, which ->
+                selectedMoneyLogCategoryIndex = which
+                binding.moneyLogCategory.text = moneyLogCategories[which]
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun openMoneyLogDirectoryPicker() {

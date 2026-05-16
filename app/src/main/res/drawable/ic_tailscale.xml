@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- The four solid dots that form the "T" of Tailscale -->
+    <path
+        android:fillAlpha="1.0"
+        android:fillColor="#FFFFFF"
+        android:pathData="M3 12 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z M12 12 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z M21 12 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z M12 21 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z" />
+
+    <!-- The five ring dots (corners + top-center) shaded -->
+    <path
+        android:fillAlpha="0.35"
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M3 3 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z M3 3 m-2.5 0 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0 z M12 3 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z M12 3 m-2.5 0 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0 z M21 3 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z M21 3 m-2.5 0 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0 z M3 21 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z M3 21 m-2.5 0 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0 z M21 21 m-3 0 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 z M21 21 m-2.5 0 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0 z" />
+</vector>

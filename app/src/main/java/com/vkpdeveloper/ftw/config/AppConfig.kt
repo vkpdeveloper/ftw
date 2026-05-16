@@ -1,0 +1,188 @@
+package com.vkpdeveloper.ftw.config
+
+import android.view.Gravity
+import androidx.appcompat.app.AppCompatDelegate
+import com.vkpdeveloper.ftw.data.Constants
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Canonical user-facing configuration, persisted at
+ * `<root>/finance/config.json`.
+ *
+ * The running app continues to read/write through [com.vkpdeveloper.ftw.data.Prefs];
+ * [AppConfigStore] mirrors changes both ways. Anything the user can edit
+ * (categories, toggles, choices, list-shaped data) belongs here.
+ *
+ * Pure app state (caches, counters, onboarding flags, transaction hashes)
+ * stays in `Prefs` only and must NOT be added to this schema.
+ */
+data class AppConfig(
+    val version: Int = CURRENT_VERSION,
+    val categories: List<String> = DEFAULT_CATEGORIES,
+    val home: HomeConfig = HomeConfig(),
+    val appearance: AppearanceConfig = AppearanceConfig(),
+    val gestures: GesturesConfig = GesturesConfig(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("version", version)
+        .put("categories", JSONArray().apply { categories.forEach { put(it) } })
+        .put("home", home.toJson())
+        .put("appearance", appearance.toJson())
+        .put("gestures", gestures.toJson())
+
+    companion object {
+        const val CURRENT_VERSION = 1
+
+        val DEFAULT_CATEGORIES: List<String> = listOf(
+            "Food",
+            "Shopping",
+            "Travel",
+            "Bills",
+            "Health",
+            "Home",
+            "Subscriptions",
+            "Cash",
+            "Other",
+        )
+
+        fun fromJson(json: JSONObject): AppConfig {
+            val cats = json.optJSONArray("categories")?.let { array ->
+                List(array.length()) { array.optString(it) }
+                    .filter { it.isNotBlank() }
+            } ?: DEFAULT_CATEGORIES
+            return AppConfig(
+                version = json.optInt("version", CURRENT_VERSION),
+                categories = cats.ifEmpty { DEFAULT_CATEGORIES },
+                home = HomeConfig.fromJson(json.optJSONObject("home")),
+                appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
+                gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
+            )
+        }
+    }
+}
+
+data class HomeConfig(
+    val appsNum: Int = 4,
+    /** "start", "center", "end" — mapped to [Gravity]. */
+    val alignment: String = "end",
+    val bottomAlignment: Boolean = true,
+    /** "on", "off", "date_only". */
+    val dateTimeVisibility: String = "on",
+    val showStatusBar: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("appsNum", appsNum)
+        .put("alignment", alignment)
+        .put("bottomAlignment", bottomAlignment)
+        .put("dateTimeVisibility", dateTimeVisibility)
+        .put("showStatusBar", showStatusBar)
+
+    companion object {
+        fun fromJson(json: JSONObject?): HomeConfig {
+            if (json == null) return HomeConfig()
+            return HomeConfig(
+                appsNum = json.optInt("appsNum", 4).coerceIn(0, 8),
+                alignment = json.optString("alignment", "end"),
+                bottomAlignment = json.optBoolean("bottomAlignment", true),
+                dateTimeVisibility = json.optString("dateTimeVisibility", "on"),
+                showStatusBar = json.optBoolean("showStatusBar", false),
+            )
+        }
+
+        fun gravityToString(value: Int): String = when (value) {
+            Gravity.START -> "start"
+            Gravity.CENTER -> "center"
+            else -> "end"
+        }
+
+        fun stringToGravity(value: String): Int = when (value.lowercase()) {
+            "start" -> Gravity.START
+            "center" -> Gravity.CENTER
+            else -> Gravity.END
+        }
+
+        fun dateTimeToString(value: Int): String = when (value) {
+            Constants.DateTime.OFF -> "off"
+            Constants.DateTime.DATE_ONLY -> "date_only"
+            else -> "on"
+        }
+
+        fun stringToDateTime(value: String): Int = when (value.lowercase()) {
+            "off" -> Constants.DateTime.OFF
+            "date_only" -> Constants.DateTime.DATE_ONLY
+            else -> Constants.DateTime.ON
+        }
+    }
+}
+
+data class AppearanceConfig(
+    /** "system", "light", "dark". */
+    val theme: String = "dark",
+    val textSizeScale: Float = Constants.TextSize.FOUR,
+    val autoShowKeyboard: Boolean = true,
+    val dailyWallpaper: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("theme", theme)
+        .put("textSizeScale", textSizeScale.toDouble())
+        .put("autoShowKeyboard", autoShowKeyboard)
+        .put("dailyWallpaper", dailyWallpaper)
+
+    companion object {
+        fun fromJson(json: JSONObject?): AppearanceConfig {
+            if (json == null) return AppearanceConfig()
+            return AppearanceConfig(
+                theme = json.optString("theme", "dark"),
+                textSizeScale = json.optDouble("textSizeScale", Constants.TextSize.FOUR.toDouble()).toFloat(),
+                autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
+                dailyWallpaper = json.optBoolean("dailyWallpaper", false),
+            )
+        }
+
+        fun themeToString(value: Int): String = when (value) {
+            AppCompatDelegate.MODE_NIGHT_NO -> "light"
+            AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM -> "system"
+            else -> "dark"
+        }
+
+        fun stringToTheme(value: String): Int = when (value.lowercase()) {
+            "light" -> AppCompatDelegate.MODE_NIGHT_NO
+            "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            else -> AppCompatDelegate.MODE_NIGHT_YES
+        }
+    }
+}
+
+data class GesturesConfig(
+    val swipeLeftEnabled: Boolean = true,
+    val swipeRightEnabled: Boolean = true,
+    /** "search", "notifications". */
+    val swipeDownAction: String = "notifications",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("swipeLeftEnabled", swipeLeftEnabled)
+        .put("swipeRightEnabled", swipeRightEnabled)
+        .put("swipeDownAction", swipeDownAction)
+
+    companion object {
+        fun fromJson(json: JSONObject?): GesturesConfig {
+            if (json == null) return GesturesConfig()
+            return GesturesConfig(
+                swipeLeftEnabled = json.optBoolean("swipeLeftEnabled", true),
+                swipeRightEnabled = json.optBoolean("swipeRightEnabled", true),
+                swipeDownAction = json.optString("swipeDownAction", "notifications"),
+            )
+        }
+
+        fun swipeDownActionToString(value: Int): String = when (value) {
+            Constants.SwipeDownAction.SEARCH -> "search"
+            else -> "notifications"
+        }
+
+        fun stringToSwipeDownAction(value: String): Int = when (value.lowercase()) {
+            "search" -> Constants.SwipeDownAction.SEARCH
+            else -> Constants.SwipeDownAction.NOTIFICATIONS
+        }
+    }
+}

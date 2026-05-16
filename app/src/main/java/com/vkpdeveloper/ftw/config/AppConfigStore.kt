@@ -1,0 +1,254 @@
+package com.vkpdeveloper.ftw.config
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import android.util.Log
+import androidx.documentfile.provider.DocumentFile
+import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Reads and writes [AppConfig] at `<root>/finance/config.json`, where `<root>`
+ * is the SAF tree the user picked as the FTW Root.
+ *
+ * Two flows are supported:
+ *   - Pref change → debounced mirror to `config.json` (live changes from the UI
+ *     are reflected on disk within ~500ms).
+ *   - "Refresh config" → read `config.json` and write its contents into Prefs.
+ *
+ * The store treats `config.json` as the canonical user-facing source of truth.
+ * Prefs is the live cache for the running app. Cache/state keys (transaction
+ * hashes, exchange rates, screen-time counters, onboarding flags, …) are NOT
+ * mirrored — those live in Prefs only.
+ */
+object AppConfigStore {
+
+    private const val TAG = "AppConfigStore"
+    private const val FILE_NAME = "config.json"
+    private const val DEBOUNCE_MS = 500L
+
+    /** Keys whose changes should trigger a mirror to `config.json`. */
+    private val TRACKED_KEYS = setOf(
+        // home
+        "HOME_APPS_NUM",
+        "HOME_ALIGNMENT",
+        "HOME_BOTTOM_ALIGNMENT",
+        "DATE_TIME_VISIBILITY",
+        "STATUS_BAR",
+        // appearance
+        "APP_THEME",
+        "TEXT_SIZE_SCALE",
+        "AUTO_SHOW_KEYBOARD",
+        "DAILY_WALLPAPER",
+        // gestures
+        "SWIPE_LEFT_ENABLED",
+        "SWIPE_RIGHT_ENABLED",
+        "SWIPE_DOWN_ACTION",
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingWrite = AtomicReference<Job?>(null)
+    private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    /**
+     * Snapshot Prefs into [AppConfig], creating the JSON file if missing.
+     * No-op if no Root is selected.
+     */
+    suspend fun ensureExists(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
+        val financeDir = financeDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val existing = financeDir.findFile(FILE_NAME)
+        if (existing != null && existing.isFile) return@withContext true
+        writeConfigFile(context, financeDir, snapshotFromPrefs(prefs))
+        true
+    }
+
+    /** Force-overwrite `config.json` with the current Prefs values. */
+    suspend fun snapshotNow(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
+        val financeDir = financeDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        writeConfigFile(context, financeDir, snapshotFromPrefs(prefs))
+        true
+    }
+
+    /**
+     * Read `config.json` from disk and apply it to Prefs. Returns the loaded
+     * config (or `null` if unavailable). Caller is responsible for any UI
+     * refresh (e.g. recreating the activity to re-apply theme/text size).
+     */
+    suspend fun refresh(context: Context): AppConfig? = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext null
+        val financeDir = financeDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
+        val file = financeDir.findFile(FILE_NAME) ?: return@withContext null
+        if (!file.isFile) return@withContext null
+        val text = context.contentResolver.openInputStream(file.uri)
+            ?.bufferedReader()
+            ?.use { it.readText() }
+            ?: return@withContext null
+        val config = runCatching { AppConfig.fromJson(JSONObject(text)) }
+            .onFailure { Log.w(TAG, "Failed to parse config.json", it) }
+            .getOrNull()
+            ?: return@withContext null
+        applyToPrefs(prefs, config)
+        config
+    }
+
+    /** Read just the categories list, falling back to defaults. */
+    suspend fun loadCategories(context: Context): List<String> = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
+            ?: return@withContext AppConfig.DEFAULT_CATEGORIES
+        val financeDir = financeDirectory(context, Uri.parse(rootUri))
+            ?: return@withContext AppConfig.DEFAULT_CATEGORIES
+        val file = financeDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+            ?: return@withContext AppConfig.DEFAULT_CATEGORIES
+        val text = runCatching {
+            context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull() ?: return@withContext AppConfig.DEFAULT_CATEGORIES
+        runCatching { AppConfig.fromJson(JSONObject(text)).categories }
+            .getOrDefault(AppConfig.DEFAULT_CATEGORIES)
+            .ifEmpty { AppConfig.DEFAULT_CATEGORIES }
+    }
+
+    /**
+     * Start mirroring tracked Pref changes to `config.json`. Idempotent.
+     * Call from `MainActivity.onCreate`; pair with [stopMirroring] in
+     * `onDestroy`.
+     */
+    fun startMirroring(context: Context) {
+        if (listener != null) return
+        val appContext = context.applicationContext
+        val prefsFile = appContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
+        val handler = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key !in TRACKED_KEYS) return@OnSharedPreferenceChangeListener
+            scheduleMirror(appContext)
+        }
+        listener = handler
+        prefsFile.registerOnSharedPreferenceChangeListener(handler)
+    }
+
+    fun stopMirroring(context: Context) {
+        val handler = listener ?: return
+        val prefsFile = context.applicationContext
+            .getSharedPreferences("com.vkpdeveloper.ftw", 0)
+        prefsFile.unregisterOnSharedPreferenceChangeListener(handler)
+        listener = null
+    }
+
+    /** For UI feedback: returns true if a Root is set and config.json exists. */
+    suspend fun configFileExists(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
+        val financeDir = financeDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val file = financeDir.findFile(FILE_NAME) ?: return@withContext false
+        file.isFile
+    }
+
+    // ── internals ────────────────────────────────────────────────────────────
+
+    private fun scheduleMirror(context: Context) {
+        pendingWrite.getAndSet(null)?.cancel()
+        val job = scope.launch {
+            delay(DEBOUNCE_MS)
+            runCatching { snapshotNow(context) }
+                .onFailure { Log.w(TAG, "Mirror to config.json failed", it) }
+        }
+        pendingWrite.set(job)
+    }
+
+    private fun snapshotFromPrefs(prefs: Prefs): AppConfig = AppConfig(
+        version = AppConfig.CURRENT_VERSION,
+        // Categories are not yet round-tripped through Prefs — keep whatever is
+        // already in the file (callers like ensureExists() will pass through
+        // defaults if no file existed). When the user wants to add custom
+        // categories, they edit config.json directly and tap "Refresh config".
+        categories = AppConfig.DEFAULT_CATEGORIES,
+        home = HomeConfig(
+            appsNum = prefs.homeAppsNum,
+            alignment = HomeConfig.gravityToString(prefs.homeAlignment),
+            bottomAlignment = prefs.homeBottomAlignment,
+            dateTimeVisibility = HomeConfig.dateTimeToString(prefs.dateTimeVisibility),
+            showStatusBar = prefs.showStatusBar,
+        ),
+        appearance = AppearanceConfig(
+            theme = AppearanceConfig.themeToString(prefs.appTheme),
+            textSizeScale = prefs.textSizeScale,
+            autoShowKeyboard = prefs.autoShowKeyboard,
+            dailyWallpaper = prefs.dailyWallpaper,
+        ),
+        gestures = GesturesConfig(
+            swipeLeftEnabled = prefs.swipeLeftEnabled,
+            swipeRightEnabled = prefs.swipeRightEnabled,
+            swipeDownAction = GesturesConfig.swipeDownActionToString(prefs.swipeDownAction),
+        ),
+    )
+
+    private fun applyToPrefs(prefs: Prefs, config: AppConfig) {
+        // Home
+        prefs.homeAppsNum = config.home.appsNum.coerceIn(0, 8)
+        prefs.homeAlignment = HomeConfig.stringToGravity(config.home.alignment)
+        prefs.homeBottomAlignment = config.home.bottomAlignment
+        prefs.dateTimeVisibility = HomeConfig.stringToDateTime(config.home.dateTimeVisibility)
+        prefs.showStatusBar = config.home.showStatusBar
+        // Appearance
+        prefs.appTheme = AppearanceConfig.stringToTheme(config.appearance.theme)
+        prefs.textSizeScale = config.appearance.textSizeScale
+        prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
+        prefs.dailyWallpaper = config.appearance.dailyWallpaper
+        // Gestures
+        prefs.swipeLeftEnabled = config.gestures.swipeLeftEnabled
+        prefs.swipeRightEnabled = config.gestures.swipeRightEnabled
+        prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
+    }
+
+    private fun writeConfigFile(
+        context: Context,
+        financeDir: DocumentFile,
+        config: AppConfig,
+    ) {
+        val existing = financeDir.findFile(FILE_NAME)
+        // If a file is on disk we want to preserve its categories list (the
+        // user may have customised it) unless we are explicitly resetting.
+        val merged = mergeWithExisting(context, existing, config)
+        val target = existing ?: financeDir.createFile("application/json", FILE_NAME)
+            ?: error("Could not create $FILE_NAME")
+        context.contentResolver.openOutputStream(target.uri, "wt")?.use {
+            it.write(merged.toJson().toString(2).toByteArray())
+        } ?: error("Could not write $FILE_NAME")
+    }
+
+    private fun mergeWithExisting(
+        context: Context,
+        existing: DocumentFile?,
+        next: AppConfig,
+    ): AppConfig {
+        if (existing == null || !existing.isFile) return next
+        val text = runCatching {
+            context.contentResolver.openInputStream(existing.uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull() ?: return next
+        val existingConfig = runCatching { AppConfig.fromJson(JSONObject(text)) }.getOrNull() ?: return next
+        return next.copy(categories = existingConfig.categories.ifEmpty { next.categories })
+    }
+
+    private fun financeDirectory(context: Context, rootUri: Uri): DocumentFile? {
+        val root = DocumentFile.fromTreeUri(context, rootUri) ?: return null
+        if (!root.canWrite()) return null
+        val existing = root.findFile("finance")
+        if (existing != null) {
+            return if (existing.isDirectory) existing else null
+        }
+        return root.createDirectory("finance")
+    }
+}

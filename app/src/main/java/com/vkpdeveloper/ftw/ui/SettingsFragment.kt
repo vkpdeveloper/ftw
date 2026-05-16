@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Process
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -29,8 +28,11 @@ import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
-import com.vkpdeveloper.ftw.BuildConfig
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.BudgetData
@@ -38,21 +40,29 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.FixedPayment
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.FragmentSettingsBinding
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.finance.BudgetReminderScheduler
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
+import com.vkpdeveloper.ftw.finance.spents.CategorySum
+import com.vkpdeveloper.ftw.finance.spents.MerchantSum
+import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
+import com.vkpdeveloper.ftw.finance.spents.SpentsDao
+import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
+import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.animateAlpha
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.helper.isDarkThemeOn
 import com.vkpdeveloper.ftw.helper.isFtwDefault
-import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.rateApp
 import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.listener.DeviceAdmin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -74,6 +84,10 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private val fixedPayments = mutableListOf<FixedPayment>()
+
+    private lateinit var spentsDao: SpentsDao
+    private var selectedWeekStart: String = SpentsCalendar.thisWeekStart()
+    private val spentsJobs = mutableListOf<Job>()
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -121,6 +135,8 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         initObservers()
         populateBudget()
         initBudgetClickListeners()
+        initAccordion()
+        initSpents()
     }
 
     override fun onClick(view: View) {
@@ -133,13 +149,10 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             binding.alignmentSelectLayout.visibility = View.GONE
 
         when (view.id) {
-            R.id.olauncherHiddenApps -> showHiddenApps()
-            R.id.moreFeatures -> viewModel.showDialog.postValue(Constants.Dialog.PRO_MESSAGE)
             R.id.moneyLogDirectory -> moneyLogDirectoryLauncher.launch(null)
             R.id.spentsRebuild -> rebuildSpentsDatabase()
+            R.id.configRefresh -> refreshConfig()
             R.id.screenTimeOnOff -> viewModel.showDialog.postValue(Constants.Dialog.DIGITAL_WELLBEING)
-            R.id.appInfo -> openAppInfo(requireContext(), Process.myUserHandle(), BuildConfig.APPLICATION_ID)
-            R.id.setLauncher -> viewModel.resetLauncherLiveData.call()
             R.id.toggleLock -> toggleLockMode()
             R.id.autoShowKeyboard -> toggleKeyboardText()
             R.id.homeAppsNum -> binding.appsNumSelectLayout.visibility = View.VISIBLE
@@ -164,8 +177,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             R.id.closeAccessibility -> toggleAccessibilityVisibility(false)
             R.id.notWorking -> requireContext().openUrl(Constants.URL_DOUBLE_TAP)
 
-            R.id.tvGestures -> binding.flSwipeDown.visibility = View.VISIBLE
-
             R.id.maxApps0 -> updateHomeAppsNum(0)
             R.id.maxApps1 -> updateHomeAppsNum(1)
             R.id.maxApps2 -> updateHomeAppsNum(2)
@@ -189,11 +200,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             R.id.swipeDownAction -> binding.swipeDownSelectLayout.visibility = View.VISIBLE
             R.id.notifications -> updateSwipeDownAction(Constants.SwipeDownAction.NOTIFICATIONS)
             R.id.search -> updateSwipeDownAction(Constants.SwipeDownAction.SEARCH)
-
-            R.id.aboutOlauncher -> {
-                prefs.aboutClicked = true
-                requireContext().openUrl(Constants.URL_ABOUT_OLAUNCHER)
-            }
 
             R.id.share -> requireActivity().shareApp()
             R.id.rate -> {
@@ -230,13 +236,9 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun initClickListeners() {
-        binding.olauncherHiddenApps.setOnClickListener(this)
         binding.scrollLayout.setOnClickListener(this)
-        binding.appInfo.setOnClickListener(this)
-        binding.setLauncher.setOnClickListener(this)
-        binding.aboutOlauncher.setOnClickListener(this)
-        binding.moreFeatures.setOnClickListener(this)
         binding.moneyLogDirectory.setOnClickListener(this)
+        binding.configRefresh.setOnClickListener(this)
         binding.spentsRebuild.setOnClickListener(this)
         binding.autoShowKeyboard.setOnClickListener(this)
         binding.toggleLock.setOnClickListener(this)
@@ -308,7 +310,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         }
         viewModel.isFtwDefault.observe(viewLifecycleOwner) {
             if (it) {
-                binding.setLauncher.text = getString(R.string.change_default_launcher)
                 prefs.toShowHintCounter += 1
             }
         }
@@ -355,6 +356,9 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
                 prefs.moneyLogDirectoryUri = uri.toString()
                 populateMoneyLogDirectory()
                 requireContext().showToast("Root set")
+                viewLifecycleOwner.lifecycleScope.launch {
+                    AppConfigStore.ensureExists(requireContext())
+                }
             }
             .onFailure {
                 prefs.moneyLogDirectoryUri = ""
@@ -374,6 +378,166 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         }
         viewModel.rebuildSpentsDatabase()
         requireContext().showToast("Rebuilding…")
+    }
+
+    private fun refreshConfig() {
+        if (prefs.moneyLogDirectoryUri.isBlank()) {
+            requireContext().showToast("Set root first")
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = requireContext()
+            val config = AppConfigStore.refresh(ctx)
+            if (config == null) {
+                ctx.showToast("config.json not found — set Root then try again")
+                return@launch
+            }
+            ctx.showToast("Config reloaded")
+            // Theme/text-size changes need a full activity recreate to apply.
+            requireActivity().recreate()
+        }
+    }
+
+    private fun initAccordion() {
+        val sections = listOf(
+            Triple(binding.systemHeader, binding.systemContent, binding.systemIndicator),
+            Triple(binding.spentsHeader, binding.spentsContent, binding.spentsIndicator),
+            Triple(binding.budgetHeader, binding.budgetContent, binding.budgetIndicator),
+            Triple(binding.homeHeader, binding.homeContent, binding.homeIndicator),
+            Triple(binding.appearanceHeader, binding.appearanceContent, binding.appearanceIndicator),
+            Triple(binding.gesturesHeader, binding.gesturesContent, binding.gesturesIndicator),
+        )
+        sections.forEach { (header, content, indicator) ->
+            indicator.text = if (content.isVisible) "−" else "+"
+            header.setOnClickListener { toggleAccordion(content, indicator) }
+        }
+    }
+
+    private fun toggleAccordion(content: View, indicator: TextView) {
+        val open = content.isVisible
+        content.isVisible = !open
+        indicator.text = if (open) "+" else "−"
+    }
+
+    // ----------------------------------------------------------------------------------
+    // Spents (daily / weekly view)
+    // ----------------------------------------------------------------------------------
+
+    private fun initSpents() {
+        spentsDao = SpentsDatabase.getInstance(requireContext()).spentsDao()
+        binding.spentsWeekPrev.setOnClickListener { shiftSelectedWeek(-1) }
+        binding.spentsWeekNext.setOnClickListener { shiftSelectedWeek(1) }
+        kickoffSpentsSync()
+        observeToday()
+        bindSelectedWeek()
+    }
+
+    private fun kickoffSpentsSync() {
+        if (prefs.moneyLogDirectoryUri.isBlank()) return
+        val request = OneTimeWorkRequestBuilder<SpentsSyncWorker>().build()
+        WorkManager.getInstance(requireContext()).enqueueUniqueWork(
+            "SPENTS_SYNC_KICKOFF",
+            ExistingWorkPolicy.KEEP,
+            request,
+        )
+    }
+
+    private fun observeToday() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            spentsDao.observeDailySpend(SpentsCalendar.today()).collect { total ->
+                binding.spentsTodayValue.text = formatAmount(total)
+            }
+        }
+    }
+
+    private fun shiftSelectedWeek(weeks: Int) {
+        selectedWeekStart = SpentsCalendar.shiftWeek(selectedWeekStart, weeks)
+        bindSelectedWeek()
+    }
+
+    private fun bindSelectedWeek() {
+        binding.spentsWeekRange.text = SpentsCalendar.formatRange(selectedWeekStart)
+        spentsJobs.forEach { it.cancel() }
+        spentsJobs.clear()
+        spentsJobs += viewLifecycleOwner.lifecycleScope.launch {
+            spentsDao.observeWeeklySpend(selectedWeekStart).collect { total ->
+                binding.spentsWeekValue.text = formatAmount(total)
+            }
+        }
+        spentsJobs += viewLifecycleOwner.lifecycleScope.launch {
+            spentsDao.observeWeeklyByMerchant(selectedWeekStart).collect { rows ->
+                renderMerchantRows(rows)
+            }
+        }
+        spentsJobs += viewLifecycleOwner.lifecycleScope.launch {
+            spentsDao.observeWeeklyByCategory(selectedWeekStart).collect { rows ->
+                renderCategoryRows(rows)
+            }
+        }
+    }
+
+    private fun renderMerchantRows(rows: List<MerchantSum>) {
+        val container = binding.spentsMerchantContainer
+        container.removeAllViews()
+        if (rows.isEmpty()) {
+            container.addView(buildEmptyHint())
+            return
+        }
+        rows.take(SPENTS_BREAKDOWN_LIMIT).forEach { row ->
+            container.addView(buildBreakdownLine(row.merchant.ifBlank { "—" }, row.total))
+        }
+    }
+
+    private fun renderCategoryRows(rows: List<CategorySum>) {
+        val container = binding.spentsCategoryContainer
+        container.removeAllViews()
+        if (rows.isEmpty()) {
+            container.addView(buildEmptyHint())
+            return
+        }
+        rows.take(SPENTS_BREAKDOWN_LIMIT).forEach { row ->
+            container.addView(buildBreakdownLine(row.category.ifBlank { "—" }, row.total))
+        }
+    }
+
+    private fun buildBreakdownLine(label: String, amount: Double): View {
+        val row = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(2) }
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        val labelView = TextView(requireContext(), null, 0, R.style.TextSmall).apply {
+            text = label
+            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val amountView = TextView(requireContext(), null, 0, R.style.TextSmallBold).apply {
+            text = formatAmount(amount)
+            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(12) }
+        }
+        row.addView(labelView)
+        row.addView(amountView)
+        return row
+    }
+
+    private fun buildEmptyHint(): View = TextView(requireContext()).apply {
+        text = "—"
+        setTextColor(requireContext().getColorFromAttr(R.attr.primaryColorTrans50))
+        textSize = 13f
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+    }
+
+    companion object {
+        private const val SPENTS_BREAKDOWN_LIMIT = 8
     }
 
     private fun populateStatusBar() {
@@ -421,18 +585,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
                 systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE or View.SYSTEM_UI_FLAG_FULLSCREEN
             }
         }
-    }
-
-    private fun showHiddenApps() {
-        if (prefs.hiddenApps.isEmpty()) {
-            requireContext().showToast(getString(R.string.no_hidden_apps))
-            return
-        }
-        viewModel.getHiddenApps()
-        findNavController().navigate(
-            R.id.action_settingsFragment_to_appListFragment,
-            bundleOf(Constants.Key.FLAG to Constants.FLAG_HIDDEN_APPS)
-        )
     }
 
     private fun checkAdminPermission() {
@@ -685,8 +837,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun populateActionHints() {
-        if (prefs.aboutClicked.not())
-            binding.aboutOlauncher.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_info, 0)
         if (viewModel.isFtwDefault.value != true) return
         if (prefs.rateClicked.not() && prefs.toShowHintCounter > Constants.HINT_RATE_US && prefs.toShowHintCounter < Constants.HINT_RATE_US + 100)
             binding.rate.setCompoundDrawablesWithIntrinsicBounds(0, android.R.drawable.arrow_down_float, 0, 0)
