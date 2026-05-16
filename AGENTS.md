@@ -83,17 +83,6 @@ app/src/main/java/com/vkpdeveloper/ftw/
 
 ---
 
-## Git Workflow
-
-After completing any work:
-
-1. Stage all changes with `git add .`
-2. Create a commit with a proper multiline commit message
-3. Push changes to the remote repository
-4. Display the commit ID to the user
-
----
-
 ## Features Priority (from Roadmap)
 
 ### Phase 1 - Quick Wins (Start Here)
