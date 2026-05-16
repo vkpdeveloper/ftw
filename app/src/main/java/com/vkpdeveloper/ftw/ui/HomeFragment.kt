@@ -1,8 +1,11 @@
 package com.vkpdeveloper.ftw.ui
 
+import android.app.AlarmManager
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
@@ -26,6 +29,7 @@ import androidx.core.view.setPadding
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
@@ -33,6 +37,9 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.FragmentHomeBinding
+import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
+import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
+import com.vkpdeveloper.ftw.helper.GlanceBar
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.dpToPx
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
@@ -49,6 +56,8 @@ import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.TailscaleHelper
 import com.vkpdeveloper.ftw.listener.OnSwipeTouchListener
 import com.vkpdeveloper.ftw.listener.ViewSwipeTouchListener
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -63,6 +72,13 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
     private val binding get() = _binding!!
 
     private var tailscaleNetworkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private var todaySpend: Double = 0.0
+    private var spendJob: Job? = null
+    private var glanceReceiverRegistered = false
+    private val glanceReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = updateGlanceBar()
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHomeBinding.inflate(inflater, container, false)
@@ -91,15 +107,21 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         if (prefs.showStatusBar) showStatusBar()
         else hideStatusBar()
         populateTailscale()
+        updateGlanceBar()
     }
 
     override fun onStart() {
         super.onStart()
         registerTailscaleCallback()
+        registerGlanceReceiver()
+        startObservingSpend()
     }
 
     override fun onStop() {
         unregisterTailscaleCallback()
+        unregisterGlanceReceiver()
+        spendJob?.cancel()
+        spendJob = null
         super.onStop()
     }
 
@@ -693,6 +715,44 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
                 textOnClick(view)
             }
         }
+    }
+
+    private fun registerGlanceReceiver() {
+        if (glanceReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+        }
+        requireContext().registerReceiver(glanceReceiver, filter)
+        glanceReceiverRegistered = true
+    }
+
+    private fun unregisterGlanceReceiver() {
+        if (!glanceReceiverRegistered) return
+        runCatching { requireContext().unregisterReceiver(glanceReceiver) }
+        glanceReceiverRegistered = false
+    }
+
+    private fun startObservingSpend() {
+        spendJob?.cancel()
+        spendJob = viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                SpentsDatabase.getInstance(requireContext()).spentsDao()
+                    .observeDailySpend(SpentsCalendar.today())
+                    .collect { total ->
+                        todaySpend = total
+                        updateGlanceBar()
+                    }
+            }
+        }
+    }
+
+    private fun updateGlanceBar() {
+        val binding = _binding ?: return
+        val text = GlanceBar.text(requireContext(), todaySpend)
+        binding.glanceBar.text = text
+        binding.glanceBar.isVisible = text.isNotEmpty()
     }
 
     override fun onDestroyView() {

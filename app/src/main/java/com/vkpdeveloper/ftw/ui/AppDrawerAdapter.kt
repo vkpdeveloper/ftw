@@ -37,6 +37,7 @@ import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.DateMathHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
+import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
 import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showKeyboard
@@ -60,6 +61,7 @@ class AppDrawerAdapter(
     private val dateMathClickListener: (SearchResult.DateMath) -> Unit,
     private val systemCommandClickListener: (SearchResult.SystemCommand) -> Unit,
     private val appActionClickListener: (SearchResult.AppAction) -> Unit,
+    private val workflowRunClickListener: (SearchResult.WorkflowRun) -> Unit,
     private val appInfoListener: (AppModel) -> Unit,
     private val appDeleteListener: (AppModel) -> Unit,
     private val appHideListener: (AppModel, Int) -> Unit,
@@ -81,6 +83,7 @@ class AppDrawerAdapter(
         const val VIEW_TYPE_DATE_MATH = 6
         const val VIEW_TYPE_SYSTEM_COMMAND = 7
         const val VIEW_TYPE_APP_ACTION = 8
+        const val VIEW_TYPE_WORKFLOW_RUN = 9
 
         val DIFF_CALLBACK = object : DiffUtil.ItemCallback<SearchResult>() {
             override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean {
@@ -103,6 +106,8 @@ class AppDrawerAdapter(
                         oldItem.id == newItem.id
                     oldItem is SearchResult.AppAction && newItem is SearchResult.AppAction ->
                         oldItem.title == newItem.title && oldItem.packageName == newItem.packageName
+                    oldItem is SearchResult.WorkflowRun && newItem is SearchResult.WorkflowRun ->
+                        oldItem.workflowId == newItem.workflowId
                     else -> false
                 }
             }
@@ -133,6 +138,7 @@ class AppDrawerAdapter(
             is SearchResult.DateMath -> VIEW_TYPE_DATE_MATH
             is SearchResult.SystemCommand -> VIEW_TYPE_SYSTEM_COMMAND
             is SearchResult.AppAction -> VIEW_TYPE_APP_ACTION
+            is SearchResult.WorkflowRun -> VIEW_TYPE_WORKFLOW_RUN
             else -> VIEW_TYPE_APP
         }
     }
@@ -157,7 +163,7 @@ class AppDrawerAdapter(
             VIEW_TYPE_DATE_MATH -> TimeZoneViewHolder(
                 ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
-            VIEW_TYPE_SYSTEM_COMMAND, VIEW_TYPE_APP_ACTION -> TimeZoneViewHolder(
+            VIEW_TYPE_SYSTEM_COMMAND, VIEW_TYPE_APP_ACTION, VIEW_TYPE_WORKFLOW_RUN -> TimeZoneViewHolder(
                 ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             VIEW_TYPE_SETTINGS -> AppViewHolder(
@@ -205,6 +211,7 @@ class AppDrawerAdapter(
                     is SearchResult.DateMath -> holder.bindDateMath(item, dateMathClickListener)
                     is SearchResult.SystemCommand -> holder.bindSystemCommand(item, systemCommandClickListener)
                     is SearchResult.AppAction -> holder.bindAppAction(item, appActionClickListener)
+                    is SearchResult.WorkflowRun -> holder.bindWorkflowRun(item, workflowRunClickListener)
                     else -> {}
                 }
             }
@@ -228,6 +235,7 @@ class AppDrawerAdapter(
                 val settingsResults = mutableListOf<SearchResult>()
                 val systemCommandResults = mutableListOf<SearchResult.SystemCommand>()
                 val appActionResults = mutableListOf<SearchResult.AppAction>()
+                val workflowResults = mutableListOf<SearchResult.WorkflowRun>()
 
                 appsList.forEach { app ->
                     if (shouldHideAppFromLauncherSearch(app)) {
@@ -269,6 +277,24 @@ class AppDrawerAdapter(
                         systemCommandResults.addAll(SystemCommandHelper.search(context, query))
                         val installed = appsList.mapTo(mutableSetOf()) { it.appPackage }
                         appActionResults.addAll(AppActionHelper.search(context, query, installed))
+                        WorkflowRegistry.snapshot()
+                            .asSequence()
+                            .filter { it.enabled }
+                            .mapNotNull { wf ->
+                                val score = SearchMatcher.matchScore(query, wf.name)
+                                if (score == 0) null else score to wf
+                            }
+                            .sortedByDescending { it.first }
+                            .take(4)
+                            .forEach { (_, wf) ->
+                                workflowResults.add(
+                                    SearchResult.WorkflowRun(
+                                        workflowId = wf.id,
+                                        title = wf.name,
+                                        subtitle = "Workflow · ${wf.actions.size} step${if (wf.actions.size == 1) "" else "s"}",
+                                    )
+                                )
+                            }
                     }
                 }
 
@@ -287,6 +313,7 @@ class AppDrawerAdapter(
                 } else {
                     // App actions surface near the top: a leading verb like
                     // "wa <name>" should beat any incidental fuzzy match.
+                    results.addAll(workflowResults)
                     results.addAll(appActionResults)
                     results.addAll(systemCommandResults)
                     results.addAll(sortedApps)
@@ -643,6 +670,15 @@ class AppDrawerAdapter(
         }
 
         fun bindAppAction(item: SearchResult.AppAction, clickListener: (SearchResult.AppAction) -> Unit) = with(binding) {
+            timezoneResult.text = item.title
+            timezoneResult.gravity = appLabelGravity
+            timezoneHint.text = item.subtitle
+            timezoneHint.gravity = appLabelGravity
+            root.setOnClickListener { clickListener(item) }
+            root.setOnLongClickListener { true }
+        }
+
+        fun bindWorkflowRun(item: SearchResult.WorkflowRun, clickListener: (SearchResult.WorkflowRun) -> Unit) = with(binding) {
             timezoneResult.text = item.title
             timezoneResult.gravity = appLabelGravity
             timezoneHint.text = item.subtitle

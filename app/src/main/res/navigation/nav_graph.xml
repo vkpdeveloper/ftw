@@ -53,6 +53,39 @@
             app:exitAnim="@anim/fade_exit"
             app:popEnterAnim="@anim/fade_enter"
             app:popExitAnim="@anim/fade_exit" />
+        <action
+            android:id="@+id/action_settingsFragment_to_workflowListFragment"
+            app:destination="@id/workflowListFragment"
+            app:enterAnim="@anim/fade_enter"
+            app:exitAnim="@anim/fade_exit"
+            app:popEnterAnim="@anim/fade_enter"
+            app:popExitAnim="@anim/fade_exit" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/workflowListFragment"
+        android:name="com.vkpdeveloper.ftw.ui.WorkflowListFragment"
+        android:label="WorkflowListFragment"
+        tools:layout="@layout/fragment_workflow_list">
+        <action
+            android:id="@+id/action_workflowListFragment_to_workflowEditorFragment"
+            app:destination="@id/workflowEditorFragment"
+            app:enterAnim="@anim/fade_enter"
+            app:exitAnim="@anim/fade_exit"
+            app:popEnterAnim="@anim/fade_enter"
+            app:popExitAnim="@anim/fade_exit" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/workflowEditorFragment"
+        android:name="com.vkpdeveloper.ftw.ui.WorkflowEditorFragment"
+        android:label="WorkflowEditorFragment"
+        tools:layout="@layout/fragment_workflow_editor">
+        <argument
+            android:name="workflowId"
+            android:defaultValue="@null"
+            app:argType="string"
+            app:nullable="true" />
     </fragment>
 
 </navigation>

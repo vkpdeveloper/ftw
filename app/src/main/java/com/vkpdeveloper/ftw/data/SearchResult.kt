@@ -102,4 +102,13 @@ sealed class SearchResult {
 
         enum class Source { SHORTCUT, DEEPLINK }
     }
+
+    /** Manually run a workflow from the drawer palette. */
+    data class WorkflowRun(
+        val workflowId: String,
+        val title: String,
+        val subtitle: String,
+    ) : SearchResult() {
+        override val label: String = title
+    }
 }

@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
+import com.vkpdeveloper.ftw.agentic.WorkflowsConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,7 +128,58 @@ object AppConfigStore {
         } finally {
             mirroringPaused = false
         }
+        runCatching { WorkflowRegistry.reload(context) }
         config
+    }
+
+    /**
+     * Read just the workflows section without applying anything to Prefs.
+     * Workflows live solely in `config.json` — they have no Prefs counterpart.
+     */
+    suspend fun loadWorkflowsOnly(context: Context): WorkflowsConfig = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext WorkflowsConfig()
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext WorkflowsConfig()
+        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext WorkflowsConfig()
+        val text = runCatching {
+            context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull() ?: return@withContext WorkflowsConfig()
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext WorkflowsConfig()
+        WorkflowsConfig.fromJson(json.optJSONArray("workflows"))
+    }
+
+    /**
+     * Patch only the `workflows` array in `config.json`. All other keys are
+     * preserved verbatim. Pauses the mirror listener and any in-flight
+     * debounced snapshot so neither stomps the write.
+     */
+    suspend fun saveWorkflows(context: Context, config: WorkflowsConfig): Boolean = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+
+        pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
+        mirroringPaused = true
+        try {
+            val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+                ?: run {
+                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
+                    rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+                }
+            val text = context.contentResolver.openInputStream(target.uri)
+                ?.bufferedReader()?.use { it.readText() } ?: return@withContext false
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext false
+            json.put("workflows", config.toJson())
+            context.contentResolver.openOutputStream(target.uri, "wt")?.use {
+                it.write(json.toString(2).toByteArray())
+            } ?: return@withContext false
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to save workflows", t)
+            false
+        } finally {
+            mirroringPaused = false
+        }
     }
 
     /** Read just the categories list, falling back to defaults. */
@@ -460,6 +513,8 @@ object AppConfigStore {
             renamedApps = mergedRenames,
             home = home,
             gestures = gestures,
+            // Workflows are not derived from Prefs; preserve disk state.
+            workflows = existingConfig.workflows,
         )
     }
 

@@ -178,6 +178,8 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             }
             R.id.spentsRebuild -> rebuildSpentsDatabase()
             R.id.configRefresh -> refreshConfig()
+            R.id.workflowsEntry -> findNavController()
+                .navigate(R.id.action_settingsFragment_to_workflowListFragment)
             R.id.privacyToggle -> togglePrivacy()
             R.id.screenTimeOnOff -> viewModel.showDialog.postValue(Constants.Dialog.DIGITAL_WELLBEING)
             R.id.toggleLock -> toggleLockMode()
@@ -248,6 +250,8 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             R.id.swipeLeftApp -> toggleSwipeLeft()
             R.id.swipeRightApp -> toggleSwipeRight()
             R.id.toggleLock -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            R.id.configRefresh -> findNavController()
+                .navigate(R.id.action_settingsFragment_to_workflowListFragment)
         }
         return true
     }
@@ -256,6 +260,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         binding.scrollLayout.setOnClickListener(this)
         binding.moneyLogDirectory.setOnClickListener(this)
         binding.configRefresh.setOnClickListener(this)
+        binding.workflowsEntry.setOnClickListener(this)
         binding.privacyToggle.setOnClickListener(this)
         binding.spentsRebuild.setOnClickListener(this)
         binding.autoShowKeyboard.setOnClickListener(this)
@@ -312,6 +317,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         binding.swipeLeftApp.setOnLongClickListener(this)
         binding.swipeRightApp.setOnLongClickListener(this)
         binding.toggleLock.setOnLongClickListener(this)
+        binding.configRefresh.setOnLongClickListener(this)
     }
 
     private fun initObservers() {

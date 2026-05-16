@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.config
 
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
+import com.vkpdeveloper.ftw.agentic.WorkflowsConfig
 import com.vkpdeveloper.ftw.data.Constants
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,6 +26,7 @@ data class AppConfig(
     val home: HomeConfig = HomeConfig(),
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
+    val workflows: WorkflowsConfig = WorkflowsConfig(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -34,6 +36,7 @@ data class AppConfig(
         .put("home", home.toJson())
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
+        .put("workflows", workflows.toJson())
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -69,6 +72,7 @@ data class AppConfig(
                 home = HomeConfig.fromJson(json.optJSONObject("home")),
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
+                workflows = WorkflowsConfig.fromJson(json.optJSONArray("workflows")),
             )
         }
     }

@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.agentic.triggers.AppLaunchObserver
 import com.vkpdeveloper.ftw.data.Prefs
 
 class MyAccessibilityService : AccessibilityService() {
@@ -41,6 +42,14 @@ class MyAccessibilityService : AccessibilityService() {
     @RequiresApi(Build.VERSION_CODES.P)
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         try {
+            // Foreground-app workflow triggers.
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val pkg = event.packageName?.toString()
+                if (!pkg.isNullOrBlank() && pkg != "android" && pkg != "com.android.systemui") {
+                    AppLaunchObserver.onForegroundChanged(applicationContext, pkg)
+                }
+            }
+
             val source: AccessibilityNodeInfo = event.source ?: return
             if ((source.className == "android.widget.FrameLayout") and
                 (source.contentDescription == getString(R.string.lock_layout_description))

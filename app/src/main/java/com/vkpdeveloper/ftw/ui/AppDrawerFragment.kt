@@ -33,6 +33,8 @@ import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.SmsTransactionParser
 import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.agentic.WorkflowEngine
+import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
@@ -313,6 +315,11 @@ class AppDrawerFragment : Fragment() {
                     query = query,
                     displayText = searchResult.title
                 )
+                is SearchResult.WorkflowRun -> DrawerItem.SmartResult(
+                    type = SmartType.SETTINGS,
+                    query = query,
+                    displayText = searchResult.title
+                )
             }
         }
 
@@ -361,6 +368,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.DateMath   -> "datemath:$expression"
         is SearchResult.SystemCommand -> "syscmd:$id"
         is SearchResult.AppAction  -> "appaction:$packageName:$title"
+        is SearchResult.WorkflowRun -> "workflow:$workflowId"
     }
 
     private fun buildMruJson(list: List<String>): String =
@@ -530,6 +538,16 @@ class AppDrawerFragment : Fragment() {
                     findNavController().popBackStack(R.id.mainFragment, false)
                 } else {
                     requireContext().showToast("Unable to open ${action.subtitle}")
+                }
+            },
+            workflowRunClickListener = { wfRun ->
+                val wf = WorkflowRegistry.byId(requireContext(), wfRun.workflowId)
+                if (wf != null) {
+                    WorkflowEngine.run(requireContext(), wf)
+                    binding.search.hideKeyboard()
+                    findNavController().popBackStack(R.id.mainFragment, false)
+                } else {
+                    requireContext().showToast("Workflow not found")
                 }
             },
             appInfoListener = {
