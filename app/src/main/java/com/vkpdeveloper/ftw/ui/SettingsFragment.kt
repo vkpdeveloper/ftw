@@ -136,6 +136,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             R.id.olauncherHiddenApps -> showHiddenApps()
             R.id.moreFeatures -> viewModel.showDialog.postValue(Constants.Dialog.PRO_MESSAGE)
             R.id.moneyLogDirectory -> moneyLogDirectoryLauncher.launch(null)
+            R.id.spentsRebuild -> rebuildSpentsDatabase()
             R.id.screenTimeOnOff -> viewModel.showDialog.postValue(Constants.Dialog.DIGITAL_WELLBEING)
             R.id.appInfo -> openAppInfo(requireContext(), Process.myUserHandle(), BuildConfig.APPLICATION_ID)
             R.id.setLauncher -> viewModel.resetLauncherLiveData.call()
@@ -236,6 +237,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         binding.aboutOlauncher.setOnClickListener(this)
         binding.moreFeatures.setOnClickListener(this)
         binding.moneyLogDirectory.setOnClickListener(this)
+        binding.spentsRebuild.setOnClickListener(this)
         binding.autoShowKeyboard.setOnClickListener(this)
         binding.toggleLock.setOnClickListener(this)
         binding.homeAppsNum.setOnClickListener(this)
@@ -352,17 +354,26 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             .onSuccess {
                 prefs.moneyLogDirectoryUri = uri.toString()
                 populateMoneyLogDirectory()
-                requireContext().showToast("Money logs will be saved in selected folder/finance")
+                requireContext().showToast("Root set")
             }
             .onFailure {
                 prefs.moneyLogDirectoryUri = ""
                 populateMoneyLogDirectory()
-                requireContext().showToast(it.message ?: "Could not create finance folder")
+                requireContext().showToast(it.message ?: "Could not set root")
             }
     }
 
     private fun populateMoneyLogDirectory() {
         binding.moneyLogDirectoryStatus.text = if (prefs.moneyLogDirectoryUri.isBlank()) "Select" else "Selected"
+    }
+
+    private fun rebuildSpentsDatabase() {
+        if (prefs.moneyLogDirectoryUri.isBlank()) {
+            requireContext().showToast("Set root first")
+            return
+        }
+        viewModel.rebuildSpentsDatabase()
+        requireContext().showToast("Rebuilding…")
     }
 
     private fun populateStatusBar() {

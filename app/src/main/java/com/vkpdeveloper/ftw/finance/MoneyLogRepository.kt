@@ -3,7 +3,12 @@ package com.vkpdeveloper.ftw.finance
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -85,6 +90,7 @@ class MoneyLogRepository(private val context: Context) {
 
         addProcessedHashes(pending)
         savePending(pendingTransactions().filter { it.id != pending.id })
+        enqueueWeekSync(week.first)
     }
 
     fun enqueueNightlyReconciliationIfNeeded(now: Long = System.currentTimeMillis()): Boolean {
@@ -160,5 +166,16 @@ class MoneyLogRepository(private val context: Context) {
         calendar.add(Calendar.DAY_OF_MONTH, 6)
         val end = isoDate.format(calendar.time)
         return start to end
+    }
+
+    private fun enqueueWeekSync(weekStart: String) {
+        val request = OneTimeWorkRequestBuilder<SpentsSyncWorker>()
+            .setInputData(SpentsSyncWorker.weekData(weekStart))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "${Constants.SPENTS_SYNC_ONESHOT_PREFIX}$weekStart",
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
     }
 }

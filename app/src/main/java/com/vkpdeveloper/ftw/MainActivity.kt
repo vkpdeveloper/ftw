@@ -125,6 +125,7 @@ class MainActivity : AppCompatActivity() {
         initObservers(viewModel)
         viewModel.getAppList()
         viewModel.setExchangeRatesWorker()
+        viewModel.setSpentsSyncWorker()
         setupOrientation()
         requestMoneyLogSmsPermission()
         requestMoneyLogOverlayPermission()

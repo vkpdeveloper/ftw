@@ -11,12 +11,15 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.SingleLiveEvent
 import com.vkpdeveloper.ftw.helper.WallpaperWorker
 import com.vkpdeveloper.ftw.helper.ExchangeRatesWorker
@@ -324,5 +327,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return targetTime.timeInMillis - now.timeInMillis
+    }
+
+    fun setSpentsSyncWorker() {
+        val workRequest = PeriodicWorkRequestBuilder<SpentsSyncWorker>(
+            1, java.util.concurrent.TimeUnit.HOURS
+        )
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, java.util.concurrent.TimeUnit.MINUTES)
+            .build()
+        WorkManager
+            .getInstance(appContext)
+            .enqueueUniquePeriodicWork(
+                Constants.SPENTS_SYNC_WORKER_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                workRequest
+            )
+    }
+
+    fun rebuildSpentsDatabase() {
+        val workRequest = OneTimeWorkRequestBuilder<SpentsSyncWorker>()
+            .setInputData(SpentsSyncWorker.rebuildData())
+            .build()
+        WorkManager
+            .getInstance(appContext)
+            .enqueueUniqueWork(
+                Constants.SPENTS_SYNC_REBUILD_NAME,
+                ExistingWorkPolicy.REPLACE,
+                workRequest
+            )
     }
 }
