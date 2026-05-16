@@ -336,14 +336,31 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp">
 
-                    <TextView
-                        style="@style/TextSmall"
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
-                        android:paddingVertical="8dp"
-                        android:text="@string/budget_investment"
-                        android:textColor="?attr/primaryColor" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            style="@style/TextSmall"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingVertical="8dp"
+                            android:text="@string/budget_investment"
+                            android:textColor="?attr/primaryColor" />
+
+                        <TextView
+                            android:id="@+id/budgetInvestmentPct"
+                            style="@style/TextSmallBold"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:paddingVertical="8dp"
+                            android:textColor="?attr/primaryColorTrans80"
+                            tools:text="20%" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/budgetInvestmentValue"
@@ -364,14 +381,31 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp">
 
-                    <TextView
-                        style="@style/TextSmall"
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
-                        android:paddingVertical="8dp"
-                        android:text="@string/budget_rent"
-                        android:textColor="?attr/primaryColor" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            style="@style/TextSmall"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingVertical="8dp"
+                            android:text="@string/budget_rent"
+                            android:textColor="?attr/primaryColor" />
+
+                        <TextView
+                            android:id="@+id/budgetRentPct"
+                            style="@style/TextSmallBold"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:paddingVertical="8dp"
+                            android:textColor="?attr/primaryColorTrans80"
+                            tools:text="35%" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/budgetRentValue"
@@ -426,14 +460,31 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp">
 
-                    <TextView
-                        style="@style/TextSmall"
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
-                        android:paddingVertical="8dp"
-                        android:text="@string/budget_money_left"
-                        android:textColor="?attr/primaryColor" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            style="@style/TextSmall"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingVertical="8dp"
+                            android:text="@string/budget_money_left"
+                            android:textColor="?attr/primaryColor" />
+
+                        <TextView
+                            android:id="@+id/budgetMoneyLeftPct"
+                            style="@style/TextSmallBold"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:paddingVertical="8dp"
+                            android:textColor="?attr/primaryColorTrans80"
+                            tools:text="40%" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/budgetMoneyLeftValue"
@@ -447,20 +498,6 @@
                         android:paddingEnd="8dp"
                         tools:text="0" />
                 </FrameLayout>
-
-                <com.vkpdeveloper.ftw.ui.PieChartView
-                    android:id="@+id/budgetPieChart"
-                    android:layout_width="160dp"
-                    android:layout_height="160dp"
-                    android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="16dp" />
-
-                <LinearLayout
-                    android:id="@+id/budgetBreakdownContainer"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:orientation="vertical" />
 
                 <View
                     android:layout_width="match_parent"

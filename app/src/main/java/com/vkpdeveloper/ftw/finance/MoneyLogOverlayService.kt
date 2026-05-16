@@ -12,47 +12,58 @@ import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
+import com.vkpdeveloper.ftw.config.AppConfig
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MoneyLogOverlayService : Service() {
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
     private var activePending: PendingMoneyTransaction? = null
-    private var selectedCategoryIndex = 0
+    private var selectedCategory: String = AppConfig.DEFAULT_CATEGORIES.first()
+    private var categories: List<String> = AppConfig.DEFAULT_CATEGORIES
     private lateinit var amountInput: EditText
     private lateinit var accountInput: EditText
     private lateinit var remarkInput: EditText
-    private lateinit var categoryText: TextView
+    private var categoryChipRow: View? = null
+    private val chipsByCategory = mutableMapOf<String, TextView>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var prepareJob: Job? = null
+
     private val isDarkTheme: Boolean
         get() = Prefs(this).appTheme != AppCompatDelegate.MODE_NIGHT_NO
     private val textColor: Int
         get() = if (isDarkTheme) Color.WHITE else Color.BLACK
+    private val mutedTextColor: Int
+        get() = if (isDarkTheme) 0xB3FFFFFF.toInt() else 0xB3000000.toInt()
     private val panelColor: Int
         get() = if (isDarkTheme) 0xE6000000.toInt() else 0xE6FFFFFF.toInt()
     private val borderColor: Int
         get() = if (isDarkTheme) 0x80FFFFFF.toInt() else 0x80000000.toInt()
+    private val chipIdleColor: Int
+        get() = if (isDarkTheme) 0x33FFFFFF.toInt() else 0x14000000.toInt()
+    private val chipSelectedColor: Int
+        get() = if (isDarkTheme) Color.WHITE else Color.BLACK
+    private val chipSelectedTextColor: Int
+        get() = if (isDarkTheme) Color.BLACK else Color.WHITE
     private val dimColor: Int
         get() = if (isDarkTheme) 0x99000000.toInt() else 0x99FFFFFF.toInt()
-
-    private val categories = listOf(
-        "Food",
-        "Shopping",
-        "Travel",
-        "Bills",
-        "Health",
-        "Home",
-        "Subscriptions",
-        "Cash",
-        "Other"
-    )
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,13 +80,35 @@ class MoneyLogOverlayService : Service() {
             return START_NOT_STICKY
         }
         activePending = pending
-        showOverlay(pending)
+        prepareAndShow(pending)
         return START_STICKY
     }
 
     override fun onDestroy() {
+        prepareJob?.cancel()
+        scope.coroutineContext[Job]?.cancel()
         removeOverlay()
         super.onDestroy()
+    }
+
+    private fun prepareAndShow(pending: PendingMoneyTransaction) {
+        prepareJob?.cancel()
+        prepareJob = scope.launch {
+            val loadedCategories = withContext(Dispatchers.IO) {
+                AppConfigStore.loadCategories(this@MoneyLogOverlayService)
+            }
+            val mapped = withContext(Dispatchers.IO) {
+                AppConfigStore.loadMerchantCategory(this@MoneyLogOverlayService, pending.merchant)
+            }
+            categories = loadedCategories.ifEmpty { AppConfig.DEFAULT_CATEGORIES }
+            selectedCategory = mapped?.takeIf { it in categories }
+                ?: mapped
+                ?: categories.first()
+            // If mapped category isn't in the list (user removed it), still allow it
+            // — fall back to first category instead so chip row stays consistent.
+            if (selectedCategory !in categories) selectedCategory = categories.first()
+            showOverlay(pending)
+        }
     }
 
     private fun showOverlay(pending: PendingMoneyTransaction) {
@@ -128,24 +161,16 @@ class MoneyLogOverlayService : Service() {
         ))
 
         val isReconciliation = pending.source == "reconciliation"
-        selectedCategoryIndex = categoryIndexFor(pending)
         panel.addView(text(if (isReconciliation) "Day-end check" else "Log spend", large = true))
-        panel.addView(text(detectedText(pending)).apply {
-            setPadding(0, 20.dp(), 0, 0)
+        panel.addView(text(detectedText(pending), muted = true).apply {
+            setPadding(0, 12.dp(), 0, 0)
         })
 
         panel.addView(label("Amount"))
         amountInput = input(pending.amount.toString()).also { panel.addView(it) }
 
         panel.addView(label("Category"))
-        categoryText = text(categories[selectedCategoryIndex]).apply {
-            setPadding(0, 8.dp(), 0, 8.dp())
-            setOnClickListener {
-                selectedCategoryIndex = (selectedCategoryIndex + 1) % categories.size
-                text = categories[selectedCategoryIndex]
-            }
-        }
-        panel.addView(categoryText)
+        panel.addView(buildCategoryChips(pending))
 
         panel.addView(label("Bank account"))
         accountInput = input(pending.accountId).also { panel.addView(it) }
@@ -166,6 +191,69 @@ class MoneyLogOverlayService : Service() {
         return root
     }
 
+    private fun buildCategoryChips(pending: PendingMoneyTransaction): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        chipsByCategory.clear()
+        categories.forEach { category ->
+            val chip = createChip(category).apply {
+                setOnClickListener {
+                    if (selectedCategory == category) return@setOnClickListener
+                    selectedCategory = category
+                    refreshChipStyles()
+                }
+            }
+            chipsByCategory[category] = chip
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginEnd = 8.dp()
+            }
+            row.addView(chip, lp)
+        }
+        val scroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setPadding(0, 8.dp(), 0, 4.dp())
+            addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        categoryChipRow = scroller
+        refreshChipStyles()
+        return scroller
+    }
+
+    private fun createChip(label: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 14f
+        setPadding(14.dp(), 8.dp(), 14.dp(), 8.dp())
+        isClickable = true
+        isFocusable = true
+    }
+
+    private fun refreshChipStyles() {
+        chipsByCategory.forEach { (category, chip) ->
+            val selected = category == selectedCategory
+            chip.setTextColor(if (selected) chipSelectedTextColor else textColor)
+            chip.background = chipBackground(selected)
+            chip.setTypeface(chip.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun chipBackground(selected: Boolean): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = 999f
+        setColor(if (selected) chipSelectedColor else chipIdleColor)
+        if (!selected) setStroke(1.dp(), borderColor)
+    }
+
     private fun save() {
         val pending = activePending ?: return
         val amount = amountInput.text.toString().trim().toDoubleOrNull()
@@ -178,20 +266,33 @@ class MoneyLogOverlayService : Service() {
             showToast("Select the bank account")
             return
         }
+        val chosenCategory = selectedCategory
         MoneyLogRepository(this).finalizePending(
             pending = pending,
             amount = amount,
-            category = categoryText.text.toString(),
+            category = chosenCategory,
             accountId = accountId,
             remark = remarkInput.text.toString().trim(),
         ).onSuccess {
+            // Remember merchant→category so the next payment to this merchant
+            // pre-selects the right category. Skip reconciliation entries since
+            // they don't carry a real merchant.
+            if (pending.source != "reconciliation" && pending.merchant.isNotBlank()) {
+                scope.launch(Dispatchers.IO) {
+                    AppConfigStore.saveMerchantCategory(
+                        this@MoneyLogOverlayService,
+                        pending.merchant,
+                        chosenCategory,
+                    )
+                }
+            }
             removeOverlay()
             val next = MoneyLogRepository(this).firstPending()
             if (next == null) {
                 stopSelf()
             } else {
                 activePending = next
-                showOverlay(next)
+                prepareAndShow(next)
             }
         }.onFailure {
             showToast(it.message ?: "Could not save money log")
@@ -201,6 +302,8 @@ class MoneyLogOverlayService : Service() {
     private fun removeOverlay() {
         overlayView?.let { windowManager?.removeView(it) }
         overlayView = null
+        chipsByCategory.clear()
+        categoryChipRow = null
     }
 
     private fun detectedText(pending: PendingMoneyTransaction): String = listOfNotNull(
@@ -214,13 +317,17 @@ class MoneyLogOverlayService : Service() {
         setPadding(0, 16.dp(), 0, 0)
     }
 
-    private fun text(value: String, large: Boolean = false, bold: Boolean = false): TextView =
-        TextView(this).apply {
-            text = value
-            setTextColor(textColor)
-            textSize = if (large) 28f else 16f
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-        }
+    private fun text(
+        value: String,
+        large: Boolean = false,
+        bold: Boolean = false,
+        muted: Boolean = false,
+    ): TextView = TextView(this).apply {
+        text = value
+        setTextColor(if (muted) mutedTextColor else textColor)
+        textSize = if (large) 28f else 16f
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
 
     private fun input(value: String): EditText = EditText(this).apply {
         setText(value)
@@ -228,11 +335,6 @@ class MoneyLogOverlayService : Service() {
         setTextColor(textColor)
         setHintTextColor(if (isDarkTheme) 0xCCFFFFFF.toInt() else 0xCC000000.toInt())
         backgroundTintList = ColorStateList.valueOf(borderColor)
-    }
-
-    private fun categoryIndexFor(pending: PendingMoneyTransaction): Int {
-        val index = categories.indexOfFirst { it.equals(pending.merchant.trim(), ignoreCase = true) }
-        return if (index >= 0) index else 0
     }
 
     private fun roundedPanelBackground(): GradientDrawable =

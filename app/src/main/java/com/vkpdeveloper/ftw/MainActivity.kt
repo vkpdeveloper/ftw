@@ -42,11 +42,11 @@ import com.vkpdeveloper.ftw.helper.isEinkDisplay
 import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isTablet
 import com.vkpdeveloper.ftw.helper.openUrl
+import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.rateApp
-import com.vkpdeveloper.ftw.helper.resetLauncherViaFakeActivity
+import com.vkpdeveloper.ftw.helper.requestHomeRole
 import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.shareApp
-import com.vkpdeveloper.ftw.helper.showLauncherSelector
 import com.vkpdeveloper.ftw.helper.showToast
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -122,6 +122,7 @@ class MainActivity : AppCompatActivity() {
         requestMoneyLogSmsPermission()
         requestMoneyLogOverlayPermission()
         requestMoneyLogNotificationAccess()
+        requestIgnoreBatteryOptimizations()
         MoneyLogScheduler.scheduleNightlyReconciliation(this)
 
         AppConfigStore.startMirroring(this)
@@ -187,10 +188,8 @@ class MainActivity : AppCompatActivity() {
             openLauncherChooser(it)
         }
         viewModel.resetLauncherLiveData.observe(this) {
-            if (isDefaultLauncher() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
-                resetLauncherViaFakeActivity()
-            else
-                showLauncherSelector(Constants.REQUEST_CODE_LAUNCHER_SELECTOR)
+            if (isDefaultLauncher()) openHomeSettings()
+            else requestHomeRole(Constants.REQUEST_CODE_LAUNCHER_SELECTOR)
         }
         viewModel.checkForMessages.observe(this) {
             checkForMessages()
@@ -407,6 +406,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimizations() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(Uri.parse("package:$packageName"))
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
     private fun canShowMoneyLogOverlay(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
 
@@ -560,8 +574,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             Constants.REQUEST_CODE_LAUNCHER_SELECTOR -> {
-                if (resultCode == Activity.RESULT_OK)
-                    resetLauncherViaFakeActivity()
+                if (resultCode != Activity.RESULT_OK && !isDefaultLauncher())
+                    openHomeSettings()
             }
         }
     }

@@ -80,7 +80,11 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     private val moneyLogDirectoryLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        uri?.let { persistMoneyLogDirectory(it) }
+        if (uri == null) {
+            if (_binding != null) requireContext().showToast("Picker returned no folder")
+            return@registerForActivityResult
+        }
+        persistMoneyLogDirectory(uri)
     }
 
     private val fixedPayments = mutableListOf<FixedPayment>()
@@ -349,21 +353,30 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun persistMoneyLogDirectory(uri: Uri) {
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        requireContext().contentResolver.takePersistableUriPermission(uri, flags)
-        MoneyLogRepository(requireContext()).ensureFinanceDirectory(uri)
+        val ctx = requireContext()
+        try {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            ctx.contentResolver.takePersistableUriPermission(uri, flags)
+        } catch (e: SecurityException) {
+            ctx.showToast("Permission denied for that folder: ${e.message}")
+            return
+        } catch (e: Exception) {
+            ctx.showToast("Could not persist permission: ${e.message}")
+            return
+        }
+        MoneyLogRepository(ctx).ensureFinanceDirectory(uri)
             .onSuccess {
                 prefs.moneyLogDirectoryUri = uri.toString()
                 populateMoneyLogDirectory()
-                requireContext().showToast("Root set")
+                ctx.showToast("Root set")
                 viewLifecycleOwner.lifecycleScope.launch {
-                    AppConfigStore.ensureExists(requireContext())
+                    AppConfigStore.ensureExists(ctx)
                 }
             }
             .onFailure {
                 prefs.moneyLogDirectoryUri = ""
                 populateMoneyLogDirectory()
-                requireContext().showToast(it.message ?: "Could not set root")
+                ctx.showToast(it.message ?: "Could not set root")
             }
     }
 
@@ -925,6 +938,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun buildFixedPaymentRow(payment: FixedPayment): View {
+        val income = prefs.budgetIncome
         val row = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -942,9 +956,25 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         ).apply {
             text = payment.label.ifBlank { "—" }
             setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val pctView = TextView(
+            requireContext(), null, 0, R.style.TextSmallBold
+        ).apply {
+            text = pctOfIncomeText(payment.amount, income)
+            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColorTrans80))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6) }
+        }
+        val spacer = android.widget.Space(requireContext()).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         }
         val amountView = TextView(
             requireContext(), null, 0, R.style.TextSmallBold
@@ -959,6 +989,8 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             }
         }
         row.addView(labelView)
+        row.addView(pctView)
+        row.addView(spacer)
         row.addView(amountView)
         row.setOnClickListener { showFixedPaymentDialog(payment) }
         row.setOnLongClickListener {
@@ -976,67 +1008,18 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         val left = income - investment - rent - fixedTotal
         binding.budgetMoneyLeftValue.text = formatAmount(left)
 
-        val pieSlices = mutableListOf<com.vkpdeveloper.ftw.ui.PieChartView.Slice>()
-        if (investment > 0) pieSlices.add(
-            com.vkpdeveloper.ftw.ui.PieChartView.Slice(getString(R.string.budget_investment), investment)
-        )
-        if (rent > 0) pieSlices.add(
-            com.vkpdeveloper.ftw.ui.PieChartView.Slice(getString(R.string.budget_rent), rent)
-        )
-        fixedPayments.filter { it.amount > 0 }.forEach {
-            pieSlices.add(com.vkpdeveloper.ftw.ui.PieChartView.Slice(it.label.ifBlank { "—" }, it.amount))
-        }
-        if (left > 0) pieSlices.add(
-            com.vkpdeveloper.ftw.ui.PieChartView.Slice(getString(R.string.budget_money_left), left)
-        )
-        binding.budgetPieChart.setSlices(pieSlices)
-
-        // breakdown rows under the chart: label / amount / pct of income
-        val breakdown = binding.budgetBreakdownContainer
-        breakdown.removeAllViews()
-        val total = pieSlices.sumOf { it.value }
-        if (total <= 0.0) return
-        pieSlices.forEach { slice ->
-            breakdown.addView(buildBreakdownRow(slice.label, slice.value, slice.value / total))
-        }
+        // Inline percentages live next to each label. Income is the base
+        // (always 100%) so it has no pct view; the rest are fractions of
+        // income to make budgeting decisions easier to read at a glance.
+        val safeIncome = if (income > 0.0) income else 0.0
+        binding.budgetInvestmentPct.text = pctOfIncomeText(investment, safeIncome)
+        binding.budgetRentPct.text = pctOfIncomeText(rent, safeIncome)
+        binding.budgetMoneyLeftPct.text = pctOfIncomeText(left, safeIncome)
     }
 
-    private fun buildBreakdownRow(label: String, amount: Double, fraction: Double): View {
-        val row = LinearLayout(requireContext()).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(2) }
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-        }
-        val labelView = TextView(requireContext(), null, 0, R.style.TextSmall).apply {
-            text = label
-            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            isSingleLine = true
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        val amountView = TextView(requireContext(), null, 0, R.style.TextSmall).apply {
-            text = formatAmount(amount)
-            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColor))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(12) }
-        }
-        val pctView = TextView(requireContext(), null, 0, R.style.TextSmallBold).apply {
-            text = formatPercent(fraction)
-            setTextColor(requireContext().getColorFromAttr(R.attr.primaryColorTrans80))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(12) }
-        }
-        row.addView(labelView)
-        row.addView(amountView)
-        row.addView(pctView)
-        return row
+    private fun pctOfIncomeText(value: Double, income: Double): String {
+        if (income <= 0.0) return ""
+        return formatPercent(value / income)
     }
 
     private fun populateBudgetReminder() {

@@ -20,6 +20,7 @@ import org.json.JSONObject
 data class AppConfig(
     val version: Int = CURRENT_VERSION,
     val categories: List<String> = DEFAULT_CATEGORIES,
+    val merchantCategories: Map<String, String> = emptyMap(),
     val home: HomeConfig = HomeConfig(),
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
@@ -27,6 +28,7 @@ data class AppConfig(
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
         .put("categories", JSONArray().apply { categories.forEach { put(it) } })
+        .put("merchantCategories", JSONObject().apply { merchantCategories.forEach { (k, v) -> put(k, v) } })
         .put("home", home.toJson())
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
@@ -51,9 +53,13 @@ data class AppConfig(
                 List(array.length()) { array.optString(it) }
                     .filter { it.isNotBlank() }
             } ?: DEFAULT_CATEGORIES
+            val merchantCats = json.optJSONObject("merchantCategories")?.let { obj ->
+                obj.keys().asSequence().associateWith { obj.optString(it) }.filterValues { it.isNotBlank() }
+            } ?: emptyMap()
             return AppConfig(
                 version = json.optInt("version", CURRENT_VERSION),
                 categories = cats.ifEmpty { DEFAULT_CATEGORIES },
+                merchantCategories = merchantCats,
                 home = HomeConfig.fromJson(json.optJSONObject("home")),
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),

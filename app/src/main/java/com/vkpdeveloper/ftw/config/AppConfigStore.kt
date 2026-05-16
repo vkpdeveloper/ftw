@@ -142,6 +142,79 @@ object AppConfigStore {
     }
 
     /**
+     * Look up a category previously mapped to [merchant] in `config.json`.
+     * Match is case-insensitive on the normalized merchant string.
+     */
+    suspend fun loadMerchantCategory(context: Context, merchant: String): String? = withContext(Dispatchers.IO) {
+        val key = merchant.trim().lowercase()
+        if (key.isBlank()) return@withContext null
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext null
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
+        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
+        val text = runCatching {
+            context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull() ?: return@withContext null
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext null
+        val map = json.optJSONObject("merchantCategories") ?: return@withContext null
+        // Direct hit on normalized key first; otherwise scan keys case-insensitively.
+        map.optString(key).takeIf { it.isNotBlank() }
+            ?: map.keys().asSequence().firstOrNull { it.equals(key, ignoreCase = true) }
+                ?.let { map.optString(it).takeIf { v -> v.isNotBlank() } }
+    }
+
+    /**
+     * Persist a merchant→category mapping into `config.json`. Patches only the
+     * `merchantCategories` object; all other keys are preserved verbatim, even
+     * if they aren't part of the [AppConfig] schema. No-op if no Root is set
+     * or the merchant string is blank.
+     */
+    suspend fun saveMerchantCategory(
+        context: Context,
+        merchant: String,
+        category: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val key = merchant.trim().lowercase()
+        if (key.isBlank() || category.isBlank()) return@withContext false
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+
+        // Make sure any in-flight pref mirror finishes before we patch on disk,
+        // and pause the listener so this write isn't immediately stomped by a
+        // racing snapshot.
+        pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
+        mirroringPaused = true
+        try {
+            val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+                ?: run {
+                    // No file yet — fall back to creating one from current prefs first.
+                    writeConfigFile(context, rootDir, snapshotFromPrefs(prefs))
+                    rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+                }
+
+            val text = context.contentResolver.openInputStream(target.uri)
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                ?: return@withContext false
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext false
+            val map = json.optJSONObject("merchantCategories") ?: JSONObject()
+            map.put(key, category)
+            json.put("merchantCategories", map)
+
+            context.contentResolver.openOutputStream(target.uri, "wt")?.use {
+                it.write(json.toString(2).toByteArray())
+            } ?: return@withContext false
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to save merchant category", t)
+            false
+        } finally {
+            mirroringPaused = false
+        }
+    }
+
+    /**
      * Start mirroring tracked Pref changes to `config.json`. Idempotent.
      * Call from `MainActivity.onCreate`; pair with [stopMirroring] in
      * `onDestroy`.
@@ -259,7 +332,10 @@ object AppConfigStore {
             context.contentResolver.openInputStream(existing.uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull() ?: return next
         val existingConfig = runCatching { AppConfig.fromJson(JSONObject(text)) }.getOrNull() ?: return next
-        return next.copy(categories = existingConfig.categories.ifEmpty { next.categories })
+        return next.copy(
+            categories = existingConfig.categories.ifEmpty { next.categories },
+            merchantCategories = existingConfig.merchantCategories,
+        )
     }
 
     private fun rootDirectory(context: Context, rootUri: Uri): DocumentFile? {
