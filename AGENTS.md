@@ -80,7 +80,7 @@ app/src/main/java/com/vkpdeveloper/ftw/
 4. **Keep it minimal** - Do not add unnecessary features that deviate from the core philosophy
 5. **Test thoroughly** - Ensure changes work on different Android versions (24-35)
 6. **Respect permissions** - Only request necessary permissions, explain why each is needed
-7. **All user-facing config goes through `config.json`** - Any new user-configurable setting (categories, toggles, choices, list-shaped data) must be persisted in `<root>/finance/config.json` as the canonical source of truth and mirrored from `Prefs`. The `AppConfig` schema and `AppConfigStore` (under `com.vkpdeveloper.ftw.config`) are the only sanctioned path. Pure app state (caches, counters, onboarding flags, transaction hashes) stays in `Prefs` only and must not leak into `config.json`.
+7. **All user-facing config goes through `config.json`** - Any new user-configurable setting (categories, toggles, choices, list-shaped data) must be persisted in `<root>/config.json` as the canonical source of truth and mirrored from `Prefs`. The `AppConfig` schema and `AppConfigStore` (under `com.vkpdeveloper.ftw.config`) are the only sanctioned path. Pure app state (caches, counters, onboarding flags, transaction hashes) stays in `Prefs` only and must not leak into `config.json`.
 
 ---
 

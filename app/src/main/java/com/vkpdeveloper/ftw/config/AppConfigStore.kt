@@ -66,10 +66,11 @@ object AppConfigStore {
     suspend fun ensureExists(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
-        val financeDir = financeDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
-        val existing = financeDir.findFile(FILE_NAME)
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        migrateLegacyLocation(context, rootDir)
+        val existing = rootDir.findFile(FILE_NAME)
         if (existing != null && existing.isFile) return@withContext true
-        writeConfigFile(context, financeDir, snapshotFromPrefs(prefs))
+        writeConfigFile(context, rootDir, snapshotFromPrefs(prefs))
         true
     }
 
@@ -77,8 +78,8 @@ object AppConfigStore {
     suspend fun snapshotNow(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
-        val financeDir = financeDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
-        writeConfigFile(context, financeDir, snapshotFromPrefs(prefs))
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        writeConfigFile(context, rootDir, snapshotFromPrefs(prefs))
         true
     }
 
@@ -90,8 +91,9 @@ object AppConfigStore {
     suspend fun refresh(context: Context): AppConfig? = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext null
-        val financeDir = financeDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
-        val file = financeDir.findFile(FILE_NAME) ?: return@withContext null
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
+        migrateLegacyLocation(context, rootDir)
+        val file = rootDir.findFile(FILE_NAME) ?: return@withContext null
         if (!file.isFile) return@withContext null
         val text = context.contentResolver.openInputStream(file.uri)
             ?.bufferedReader()
@@ -110,9 +112,10 @@ object AppConfigStore {
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
             ?: return@withContext AppConfig.DEFAULT_CATEGORIES
-        val financeDir = financeDirectory(context, Uri.parse(rootUri))
+        val rootDir = rootDirectory(context, Uri.parse(rootUri))
             ?: return@withContext AppConfig.DEFAULT_CATEGORIES
-        val file = financeDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+        migrateLegacyLocation(context, rootDir)
+        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
             ?: return@withContext AppConfig.DEFAULT_CATEGORIES
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
@@ -151,8 +154,8 @@ object AppConfigStore {
     suspend fun configFileExists(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
-        val financeDir = financeDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
-        val file = financeDir.findFile(FILE_NAME) ?: return@withContext false
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val file = rootDir.findFile(FILE_NAME) ?: return@withContext false
         file.isFile
     }
 
@@ -215,14 +218,14 @@ object AppConfigStore {
 
     private fun writeConfigFile(
         context: Context,
-        financeDir: DocumentFile,
+        rootDir: DocumentFile,
         config: AppConfig,
     ) {
-        val existing = financeDir.findFile(FILE_NAME)
+        val existing = rootDir.findFile(FILE_NAME)
         // If a file is on disk we want to preserve its categories list (the
         // user may have customised it) unless we are explicitly resetting.
         val merged = mergeWithExisting(context, existing, config)
-        val target = existing ?: financeDir.createFile("application/json", FILE_NAME)
+        val target = existing ?: rootDir.createFile("application/json", FILE_NAME)
             ?: error("Could not create $FILE_NAME")
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(merged.toJson().toString(2).toByteArray())
@@ -242,13 +245,29 @@ object AppConfigStore {
         return next.copy(categories = existingConfig.categories.ifEmpty { next.categories })
     }
 
-    private fun financeDirectory(context: Context, rootUri: Uri): DocumentFile? {
+    private fun rootDirectory(context: Context, rootUri: Uri): DocumentFile? {
         val root = DocumentFile.fromTreeUri(context, rootUri) ?: return null
         if (!root.canWrite()) return null
-        val existing = root.findFile("finance")
-        if (existing != null) {
-            return if (existing.isDirectory) existing else null
-        }
-        return root.createDirectory("finance")
+        return root
+    }
+
+    /**
+     * Earlier builds wrote `config.json` inside the `finance/` subfolder.
+     * If a stale copy is still there and the new location is empty, move
+     * it up to the root and delete the legacy file. Best-effort — failures
+     * are logged and ignored.
+     */
+    private fun migrateLegacyLocation(context: Context, rootDir: DocumentFile) {
+        if (rootDir.findFile(FILE_NAME) != null) return
+        val finance = rootDir.findFile("finance")?.takeIf { it.isDirectory } ?: return
+        val legacy = finance.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return
+        runCatching {
+            val bytes = context.contentResolver.openInputStream(legacy.uri)?.use { it.readBytes() }
+                ?: return@runCatching
+            val target = rootDir.createFile("application/json", FILE_NAME)
+                ?: return@runCatching
+            context.contentResolver.openOutputStream(target.uri, "wt")?.use { it.write(bytes) }
+            legacy.delete()
+        }.onFailure { Log.w(TAG, "Failed to migrate legacy config.json", it) }
     }
 }
