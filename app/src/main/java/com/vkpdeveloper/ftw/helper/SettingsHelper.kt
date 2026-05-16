@@ -87,6 +87,111 @@ object SettingsHelper {
                 label = "About Phone",
                 intent = actionToIntent(Settings.ACTION_DEVICE_INFO_SETTINGS),
                 keywords = listOf("about", "phone", "device info", "model", "android version")
+            ),
+            SettingsItem(
+                label = "Default apps",
+                intent = actionToIntent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                keywords = listOf("default apps", "default", "default browser", "default launcher", "default sms")
+            ),
+            SettingsItem(
+                label = "App permissions",
+                intent = actionToIntent("android.settings.MANAGE_APP_PERMISSIONS"),
+                keywords = listOf("permissions", "app permissions", "permission")
+            ),
+            SettingsItem(
+                label = "Notifications",
+                intent = actionToIntent("android.settings.NOTIFICATION_SETTINGS"),
+                keywords = listOf("notifications", "alerts", "channels", "notification settings")
+            ),
+            SettingsItem(
+                label = "Do not disturb",
+                intent = actionToIntent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS),
+                keywords = listOf("dnd", "do not disturb", "silence", "focus mode")
+            ),
+            SettingsItem(
+                label = "Date & time",
+                intent = actionToIntent(Settings.ACTION_DATE_SETTINGS),
+                keywords = listOf("date", "time", "clock", "timezone")
+            ),
+            SettingsItem(
+                label = "Language & input",
+                intent = actionToIntent(Settings.ACTION_LOCALE_SETTINGS),
+                keywords = listOf("language", "locale", "input", "keyboard", "ime")
+            ),
+            SettingsItem(
+                label = "Default keyboard",
+                intent = actionToIntent(Settings.ACTION_INPUT_METHOD_SETTINGS),
+                keywords = listOf("keyboard", "ime", "input method")
+            ),
+            SettingsItem(
+                label = "NFC",
+                intent = actionToIntent(Settings.ACTION_NFC_SETTINGS),
+                keywords = listOf("nfc", "tap to pay", "near field")
+            ),
+            SettingsItem(
+                label = "Hotspot & tethering",
+                intent = actionToIntent("android.settings.TETHER_SETTINGS"),
+                keywords = listOf("hotspot", "tether", "tethering", "share connection")
+            ),
+            SettingsItem(
+                label = "Battery saver",
+                intent = actionToIntent("android.settings.BATTERY_SAVER_SETTINGS"),
+                keywords = listOf("battery saver", "low power", "power saver")
+            ),
+            SettingsItem(
+                label = "Data usage",
+                intent = actionToIntent(Settings.ACTION_DATA_USAGE_SETTINGS),
+                keywords = listOf("data usage", "data limit", "mobile data usage")
+            ),
+            SettingsItem(
+                label = "Manage apps",
+                intent = actionToIntent(Settings.ACTION_APPLICATION_SETTINGS),
+                keywords = listOf("apps", "manage apps", "applications", "uninstall")
+            ),
+            SettingsItem(
+                label = "Lock screen",
+                intent = actionToIntent("android.settings.LOCK_SCREEN_SETTINGS"),
+                keywords = listOf("lock screen", "screen lock", "always on display")
+            ),
+            SettingsItem(
+                label = "Home settings",
+                intent = actionToIntent(Settings.ACTION_HOME_SETTINGS),
+                keywords = listOf("default launcher", "home app", "launcher")
+            ),
+            SettingsItem(
+                label = "Cast",
+                intent = actionToIntent("android.settings.CAST_SETTINGS"),
+                keywords = listOf("cast", "screen mirror", "wireless display")
+            ),
+            SettingsItem(
+                label = "Print",
+                intent = actionToIntent("android.settings.ACTION_PRINT_SETTINGS"),
+                keywords = listOf("print", "printer")
+            ),
+            SettingsItem(
+                label = "Sync accounts",
+                intent = actionToIntent(Settings.ACTION_SYNC_SETTINGS),
+                keywords = listOf("sync", "accounts", "google account")
+            ),
+            SettingsItem(
+                label = "Manage storage",
+                intent = actionToIntent("android.settings.MANAGE_APPLICATIONS_SETTINGS"),
+                keywords = listOf("manage applications", "running apps")
+            ),
+            SettingsItem(
+                label = "Display zoom",
+                intent = actionToIntent("android.settings.DISPLAY_SETTINGS"),
+                keywords = listOf("font size", "text size", "zoom", "magnification")
+            ),
+            SettingsItem(
+                label = "Usage access",
+                intent = actionToIntent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                keywords = listOf("usage access", "screen time access", "digital wellbeing")
+            ),
+            SettingsItem(
+                label = "Notification listener access",
+                intent = actionToIntent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                keywords = listOf("notification listener", "notification access", "notification permission")
             )
         )
 

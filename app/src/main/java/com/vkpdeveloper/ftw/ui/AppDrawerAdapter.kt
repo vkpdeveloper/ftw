@@ -34,6 +34,9 @@ import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.TimeZoneHelper
 import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
+import com.vkpdeveloper.ftw.helper.AppActionHelper
+import com.vkpdeveloper.ftw.helper.DateMathHelper
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showKeyboard
@@ -54,6 +57,9 @@ class AppDrawerAdapter(
     private val currencyClickListener: (SearchResult.Currency) -> Unit,
     private val timezoneClickListener: (SearchResult.TimeZone) -> Unit,
     private val settingsClickListener: (SearchResult.Settings) -> Unit,
+    private val dateMathClickListener: (SearchResult.DateMath) -> Unit,
+    private val systemCommandClickListener: (SearchResult.SystemCommand) -> Unit,
+    private val appActionClickListener: (SearchResult.AppAction) -> Unit,
     private val appInfoListener: (AppModel) -> Unit,
     private val appDeleteListener: (AppModel) -> Unit,
     private val appHideListener: (AppModel, Int) -> Unit,
@@ -72,6 +78,9 @@ class AppDrawerAdapter(
         const val VIEW_TYPE_CURRENCY = 3
         const val VIEW_TYPE_SETTINGS = 4
         const val VIEW_TYPE_TIMEZONE = 5
+        const val VIEW_TYPE_DATE_MATH = 6
+        const val VIEW_TYPE_SYSTEM_COMMAND = 7
+        const val VIEW_TYPE_APP_ACTION = 8
 
         val DIFF_CALLBACK = object : DiffUtil.ItemCallback<SearchResult>() {
             override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean {
@@ -88,6 +97,12 @@ class AppDrawerAdapter(
                         oldItem.settingsLabel == newItem.settingsLabel
                     oldItem is SearchResult.TimeZone && newItem is SearchResult.TimeZone ->
                         oldItem.inputTime == newItem.inputTime && oldItem.fromTz == newItem.fromTz && oldItem.toTz == newItem.toTz
+                    oldItem is SearchResult.DateMath && newItem is SearchResult.DateMath ->
+                        oldItem.expression == newItem.expression
+                    oldItem is SearchResult.SystemCommand && newItem is SearchResult.SystemCommand ->
+                        oldItem.id == newItem.id
+                    oldItem is SearchResult.AppAction && newItem is SearchResult.AppAction ->
+                        oldItem.title == newItem.title && oldItem.packageName == newItem.packageName
                     else -> false
                 }
             }
@@ -115,6 +130,9 @@ class AppDrawerAdapter(
             is SearchResult.Currency -> VIEW_TYPE_CURRENCY
             is SearchResult.Settings -> VIEW_TYPE_SETTINGS
             is SearchResult.TimeZone -> VIEW_TYPE_TIMEZONE
+            is SearchResult.DateMath -> VIEW_TYPE_DATE_MATH
+            is SearchResult.SystemCommand -> VIEW_TYPE_SYSTEM_COMMAND
+            is SearchResult.AppAction -> VIEW_TYPE_APP_ACTION
             else -> VIEW_TYPE_APP
         }
     }
@@ -134,6 +152,12 @@ class AppDrawerAdapter(
                 ItemCurrencyBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             VIEW_TYPE_TIMEZONE -> TimeZoneViewHolder(
+                ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_DATE_MATH -> TimeZoneViewHolder(
+                ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_SYSTEM_COMMAND, VIEW_TYPE_APP_ACTION -> TimeZoneViewHolder(
                 ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             VIEW_TYPE_SETTINGS -> AppViewHolder(
@@ -176,8 +200,12 @@ class AppDrawerAdapter(
                 is CurrencyViewHolder -> (item as? SearchResult.Currency)?.let {
                     holder.bind(it, currencyClickListener)
                 }
-                is TimeZoneViewHolder -> (item as? SearchResult.TimeZone)?.let {
-                    holder.bind(it, timezoneClickListener)
+                is TimeZoneViewHolder -> when (item) {
+                    is SearchResult.TimeZone -> holder.bind(item, timezoneClickListener)
+                    is SearchResult.DateMath -> holder.bindDateMath(item, dateMathClickListener)
+                    is SearchResult.SystemCommand -> holder.bindSystemCommand(item, systemCommandClickListener)
+                    is SearchResult.AppAction -> holder.bindAppAction(item, appActionClickListener)
+                    else -> {}
                 }
             }
         } catch (e: Exception) {
@@ -198,6 +226,8 @@ class AppDrawerAdapter(
                 val contactResults = mutableListOf<SearchResult.Contact>()
                 val smartResults = mutableListOf<SearchResult>()
                 val settingsResults = mutableListOf<SearchResult>()
+                val systemCommandResults = mutableListOf<SearchResult.SystemCommand>()
+                val appActionResults = mutableListOf<SearchResult.AppAction>()
 
                 appsList.forEach { app ->
                     if (shouldHideAppFromLauncherSearch(app)) {
@@ -233,6 +263,13 @@ class AppDrawerAdapter(
                     Calculator.evaluate(query)?.let { smartResults.add(it) }
                     CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
                     TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
+                    DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
+
+                    if (flag == Constants.FLAG_LAUNCH_APP) {
+                        systemCommandResults.addAll(SystemCommandHelper.search(context, query))
+                        val installed = appsList.mapTo(mutableSetOf()) { it.appPackage }
+                        appActionResults.addAll(AppActionHelper.search(context, query, installed))
+                    }
                 }
 
                 val sortedApps = rankResults(appResults.map { it as SearchResult }, query) {
@@ -244,8 +281,14 @@ class AppDrawerAdapter(
 
                 val results = mutableListOf<SearchResult>()
                 if (smartResults.isNotEmpty()) {
+                    // Deterministic answers (calculator, currency, timezone,
+                    // date math) take over the list — same as before.
                     results.addAll(smartResults)
                 } else {
+                    // App actions surface near the top: a leading verb like
+                    // "wa <name>" should beat any incidental fuzzy match.
+                    results.addAll(appActionResults)
+                    results.addAll(systemCommandResults)
                     results.addAll(sortedApps)
                     results.addAll(sortedContacts)
                     results.addAll(settingsResults)
@@ -579,6 +622,33 @@ class AppDrawerAdapter(
             timezoneHint.text = "${tz.inputTime} ${tz.fromTz}"
             timezoneHint.gravity = appLabelGravity
             root.setOnClickListener { clickListener(tz) }
+        }
+
+        fun bindDateMath(item: SearchResult.DateMath, clickListener: (SearchResult.DateMath) -> Unit) = with(binding) {
+            timezoneResult.text = item.result
+            timezoneResult.gravity = appLabelGravity
+            timezoneHint.text = if (item.hint.isNotBlank()) "${item.expression} · ${item.hint}" else item.expression
+            timezoneHint.gravity = appLabelGravity
+            root.setOnClickListener { clickListener(item) }
+            root.setOnLongClickListener { true }
+        }
+
+        fun bindSystemCommand(item: SearchResult.SystemCommand, clickListener: (SearchResult.SystemCommand) -> Unit) = with(binding) {
+            timezoneResult.text = item.title
+            timezoneResult.gravity = appLabelGravity
+            timezoneHint.text = item.subtitle
+            timezoneHint.gravity = appLabelGravity
+            root.setOnClickListener { clickListener(item) }
+            root.setOnLongClickListener { true }
+        }
+
+        fun bindAppAction(item: SearchResult.AppAction, clickListener: (SearchResult.AppAction) -> Unit) = with(binding) {
+            timezoneResult.text = item.title
+            timezoneResult.gravity = appLabelGravity
+            timezoneHint.text = item.subtitle
+            timezoneHint.gravity = appLabelGravity
+            root.setOnClickListener { clickListener(item) }
+            root.setOnLongClickListener { true }
         }
     }
 

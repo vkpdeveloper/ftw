@@ -25,6 +25,12 @@ object Calculator {
         return ExpressionParser(expr).parse()
     }
 
+    /**
+     * Evaluates a numeric expression. Throws on syntax errors. Reused by
+     * [CurrencyHelper] so users can type things like "10+5 USD in INR".
+     */
+    fun evaluateMath(expression: String): Double = ExpressionParser(expression).parse()
+
     private fun formatResult(result: Double): String {
         return if (result == result.toLong().toDouble()) {
             result.toLong().toString()

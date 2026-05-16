@@ -43,7 +43,13 @@ sealed class SearchResult {
         val toCurrency: String,
         val result: String
     ) : SearchResult() {
-        override val label: String = "${fromAmount.toLong()} $fromCurrency = $result ${toCurrency.uppercase()}"
+        override val label: String = "${formatAmount(fromAmount)} $fromCurrency = $result ${toCurrency.uppercase()}"
+
+        companion object {
+            private fun formatAmount(amount: Double): String =
+                if (amount == amount.toLong().toDouble()) amount.toLong().toString()
+                else String.format("%.2f", amount)
+        }
     }
 
     data class TimeZone(
@@ -54,5 +60,46 @@ sealed class SearchResult {
         val isFromLocal: Boolean
     ) : SearchResult() {
         override val label: String = "$inputTime $fromTz → $result $toTz"
+    }
+
+    /**
+     * Date math: "in 3 weeks", "next friday", "3 weeks from monday".
+     * Treated as a deterministic answer (pinned, suppresses apps).
+     */
+    data class DateMath(
+        val expression: String,
+        val result: String,
+        val hint: String
+    ) : SearchResult() {
+        override val label: String = "$expression → $result"
+    }
+
+    /**
+     * Action that toggles or invokes a system surface — torch, lock, screenshot,
+     * notification shade, quick settings, DND, Wi-Fi panel, etc.
+     */
+    data class SystemCommand(
+        val id: String,
+        val title: String,
+        val subtitle: String,
+        val keywords: List<String> = emptyList()
+    ) : SearchResult() {
+        override val label: String = title
+    }
+
+    /**
+     * Per-app shortcut or curated deeplink. The intent is launched on click.
+     * `subtitle` may show the parent app label or argument context.
+     */
+    data class AppAction(
+        val title: String,
+        val subtitle: String,
+        val packageName: String,
+        val intent: android.content.Intent,
+        val source: Source
+    ) : SearchResult() {
+        override val label: String = title
+
+        enum class Source { SHORTCUT, DEEPLINK }
     }
 }

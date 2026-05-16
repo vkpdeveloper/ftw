@@ -1,0 +1,264 @@
+package com.vkpdeveloper.ftw.helper
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.LauncherApps
+import android.net.Uri
+import android.os.Build
+import android.os.Process
+import android.os.UserHandle
+import com.vkpdeveloper.ftw.data.SearchResult
+
+/**
+ * Curated app deeplinks plus the device's static / dynamic / pinned
+ * [LauncherApps.ShortcutQuery] shortcuts.
+ *
+ * Two independent sources:
+ *
+ *  1. **Verb-prefixed deeplinks** — "wa <contact>", "spotify <song>",
+ *     "maps <place>", "yt <query>", "x <query>". These match by leading
+ *     verb tokens and pass the remainder of the query as the argument.
+ *
+ *  2. **Static/dynamic shortcuts** — surfaced by [LauncherApps.getShortcuts]
+ *     when FTW is the default launcher and the app has declared shortcuts.
+ *     Matched by shortcut label.
+ *
+ * Both produce [SearchResult.AppAction] so they share rendering and
+ * click handling downstream.
+ */
+object AppActionHelper {
+
+    private data class DeeplinkSpec(
+        val verbs: List<String>,
+        val title: (arg: String) -> String,
+        val packageName: String,
+        val appLabel: String,
+        val build: (arg: String) -> Intent?,
+    )
+
+    private val deeplinks: List<DeeplinkSpec> = listOf(
+        DeeplinkSpec(
+            verbs = listOf("wa", "whatsapp"),
+            title = { arg -> "WhatsApp · $arg" },
+            packageName = "com.whatsapp",
+            appLabel = "WhatsApp",
+            build = { arg ->
+                val phone = arg.filter { it.isDigit() || it == '+' }
+                if (phone.length >= 7) {
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${phone.removePrefix("+")}"))
+                } else {
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=" + Uri.encode(arg)))
+                }
+            }
+        ),
+        DeeplinkSpec(
+            verbs = listOf("spotify", "spot"),
+            title = { arg -> "Spotify · search $arg" },
+            packageName = "com.spotify.music",
+            appLabel = "Spotify",
+            build = { arg ->
+                Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:${Uri.encode(arg)}"))
+            }
+        ),
+        DeeplinkSpec(
+            verbs = listOf("maps", "gmap", "gmaps", "map"),
+            title = { arg -> "Maps · $arg" },
+            packageName = "com.google.android.apps.maps",
+            appLabel = "Google Maps",
+            build = { arg ->
+                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(arg)}"))
+            }
+        ),
+        DeeplinkSpec(
+            verbs = listOf("yt", "youtube"),
+            title = { arg -> "YouTube · $arg" },
+            packageName = "com.google.android.youtube",
+            appLabel = "YouTube",
+            build = { arg ->
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(arg)))
+            }
+        ),
+        DeeplinkSpec(
+            verbs = listOf("ytm", "ytmusic", "ymusic", "music"),
+            title = { arg -> "YouTube Music · $arg" },
+            packageName = "com.google.android.apps.youtube.music",
+            appLabel = "YouTube Music",
+            build = { arg ->
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com/search?q=" + Uri.encode(arg)))
+            }
+        ),
+        DeeplinkSpec(
+            verbs = listOf("x", "twitter"),
+            title = { arg -> "X · search $arg" },
+            packageName = "com.twitter.android",
+            appLabel = "X",
+            build = { arg ->
+                Intent(Intent.ACTION_VIEW, Uri.parse("twitter://search?query=" + Uri.encode(arg)))
+            }
+        ),
+        DeeplinkSpec(
+            verbs = listOf("g", "google"),
+            title = { arg -> "Google · $arg" },
+            packageName = "com.google.android.googlequicksearchbox",
+            appLabel = "Google",
+            build = { arg ->
+                Intent(Intent.ACTION_WEB_SEARCH).apply {
+                    putExtra(android.app.SearchManager.QUERY, arg)
+                }
+            }
+        ),
+        DeeplinkSpec(
+            verbs = listOf("call", "dial"),
+            title = { arg -> "Dial · $arg" },
+            packageName = "",
+            appLabel = "Phone",
+            build = { arg ->
+                val phone = arg.filter { it.isDigit() || it == '+' || it == '#' || it == '*' }
+                if (phone.isNotBlank()) {
+                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+                } else null
+            }
+        ),
+        DeeplinkSpec(
+            verbs = listOf("sms", "text"),
+            title = { arg -> "SMS · $arg" },
+            packageName = "",
+            appLabel = "Messages",
+            build = { arg ->
+                val phone = arg.filter { it.isDigit() || it == '+' }
+                if (phone.length >= 7) Intent(Intent.ACTION_VIEW, Uri.parse("sms:$phone")) else null
+            }
+        ),
+    )
+
+    /**
+     * Search both deeplinks and on-device shortcuts. Caller passes the apps
+     * we have indexed so we can hide deeplinks for un-installed apps.
+     */
+    fun search(
+        context: Context,
+        query: String,
+        installedPackages: Set<String>,
+    ): List<SearchResult.AppAction> {
+        if (query.isBlank()) return emptyList()
+        val q = query.trim()
+        val results = mutableListOf<SearchResult.AppAction>()
+
+        // Deeplinks: leading verb match.
+        val firstSpace = q.indexOf(' ')
+        if (firstSpace > 0) {
+            val verb = q.substring(0, firstSpace).lowercase()
+            val arg = q.substring(firstSpace + 1).trim()
+            for (spec in deeplinks) {
+                if (verb !in spec.verbs) continue
+                if (spec.packageName.isNotBlank() && spec.packageName !in installedPackages) continue
+                val intent = spec.build(arg) ?: continue
+                if (spec.packageName.isNotBlank()) intent.setPackage(spec.packageName)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                results.add(
+                    SearchResult.AppAction(
+                        title = spec.title(arg),
+                        subtitle = spec.appLabel,
+                        packageName = spec.packageName,
+                        intent = intent,
+                        source = SearchResult.AppAction.Source.DEEPLINK,
+                    )
+                )
+            }
+        }
+
+        // App Shortcuts (static/dynamic/pinned) — only if FTW is the default
+        // launcher. Otherwise the API throws SecurityException.
+        results.addAll(searchShortcuts(context, q))
+
+        return results
+    }
+
+    private fun searchShortcuts(context: Context, query: String): List<SearchResult.AppAction> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return emptyList()
+        if (!isDefaultLauncherSafe(context)) return emptyList()
+
+        val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+            ?: return emptyList()
+
+        val q = SearchMatcher.normalize(query)
+        if (q.isBlank()) return emptyList()
+
+        val flags = LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+            LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+        val shortcuts = try {
+            val sq = LauncherApps.ShortcutQuery().setQueryFlags(flags)
+            launcher.getShortcuts(sq, Process.myUserHandle()).orEmpty()
+        } catch (e: SecurityException) {
+            return emptyList()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            return emptyList()
+        }
+
+        val matched = shortcuts.mapNotNull { shortcut ->
+            val labels = listOfNotNull(shortcut.shortLabel?.toString(), shortcut.longLabel?.toString())
+            val score = labels.maxOfOrNull { SearchMatcher.matchScore(query, it) } ?: 0
+            if (score == 0) return@mapNotNull null
+            val title = labels.firstOrNull { it.isNotBlank() } ?: return@mapNotNull null
+
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                setPackage(shortcut.`package`)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Carry shortcut metadata so the click handler can route via
+                // LauncherApps.startShortcut for proper analytics.
+                putExtra("ftw_shortcut_id", shortcut.id)
+                putExtra("ftw_shortcut_pkg", shortcut.`package`)
+            }
+            val appLabel = runCatching {
+                val pm = context.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(shortcut.`package`, 0)).toString()
+            }.getOrDefault(shortcut.`package`)
+
+            (score to SearchResult.AppAction(
+                title = title,
+                subtitle = appLabel,
+                packageName = shortcut.`package`,
+                intent = intent,
+                source = SearchResult.AppAction.Source.SHORTCUT,
+            ))
+        }
+        return matched.sortedByDescending { it.first }.take(5).map { it.second }
+    }
+
+    /**
+     * Launches the action. For SHORTCUT actions, prefer the structured
+     * LauncherApps.startShortcut path so the host app gets correct
+     * shortcut analytics.
+     */
+    fun launch(context: Context, action: SearchResult.AppAction): Boolean {
+        return try {
+            if (action.source == SearchResult.AppAction.Source.SHORTCUT &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1
+            ) {
+                val pkg = action.intent.getStringExtra("ftw_shortcut_pkg")
+                val id = action.intent.getStringExtra("ftw_shortcut_id")
+                if (!pkg.isNullOrBlank() && !id.isNullOrBlank() && isDefaultLauncherSafe(context)) {
+                    val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+                    launcher?.startShortcut(pkg, id, null, null, Process.myUserHandle())
+                    return true
+                }
+            }
+            context.startActivity(action.intent.also { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    private fun isDefaultLauncherSafe(context: Context): Boolean = try {
+        context.isDefaultLauncher()
+    } catch (e: Exception) {
+        false
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun unused(handle: UserHandle) = Unit
+}

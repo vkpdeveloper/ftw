@@ -33,6 +33,8 @@ import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.SmsTransactionParser
 import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.AppActionHelper
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isEinkDisplay
 import com.vkpdeveloper.ftw.helper.isSystemApp
@@ -291,6 +293,26 @@ class AppDrawerFragment : Fragment() {
                     query = query,
                     displayText = searchResult.settingsLabel
                 )
+                // New command-palette result types — not ranked. Map to a
+                // generic SmartResult so they exist in the visible-items
+                // list, but the ranker will simply skip them since
+                // FeatureExtractor returns no useful signal for non-app/
+                // non-contact items.
+                is SearchResult.DateMath -> DrawerItem.SmartResult(
+                    type = SmartType.CALCULATOR,
+                    query = query,
+                    displayText = searchResult.label
+                )
+                is SearchResult.SystemCommand -> DrawerItem.SmartResult(
+                    type = SmartType.SETTINGS,
+                    query = query,
+                    displayText = searchResult.title
+                )
+                is SearchResult.AppAction -> DrawerItem.SmartResult(
+                    type = SmartType.SETTINGS,
+                    query = query,
+                    displayText = searchResult.title
+                )
             }
         }
 
@@ -335,7 +357,10 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.Calculator -> "smart:${SmartType.CALCULATOR.name}"
         is SearchResult.Currency   -> "smart:${SmartType.CURRENCY.name}"
         is SearchResult.TimeZone   -> "smart:${SmartType.TIMEZONE.name}"
-        is SearchResult.Settings   -> "smart:${SmartType.SETTINGS.name}"
+        is SearchResult.Settings   -> "smart:${SmartType.SETTINGS.name}:$settingsLabel"
+        is SearchResult.DateMath   -> "datemath:$expression"
+        is SearchResult.SystemCommand -> "syscmd:$id"
+        is SearchResult.AppAction  -> "appaction:$packageName:$title"
     }
 
     private fun buildMruJson(list: List<String>): String =
@@ -480,6 +505,31 @@ class AppDrawerFragment : Fragment() {
                     findNavController().popBackStack(R.id.mainFragment, false)
                 } catch (e: Exception) {
                     requireContext().showToast("Unable to open settings")
+                }
+            },
+            dateMathClickListener = { dateMath ->
+                copyToClipboard(dateMath.result)
+            },
+            systemCommandClickListener = { command ->
+                val launched = SystemCommandHelper.perform(requireContext(), command.id)
+                if (launched && SystemCommandHelper.launchesExternalUi(command.id)) {
+                    binding.search.hideKeyboard()
+                    findNavController().popBackStack(R.id.mainFragment, false)
+                } else if (launched) {
+                    // Inline action like torch toggle — pop back so the user
+                    // sees the launcher, not the drawer.
+                    binding.search.hideKeyboard()
+                    findNavController().popBackStack(R.id.mainFragment, false)
+                } else {
+                    requireContext().showToast("Couldn't run ${command.title}")
+                }
+            },
+            appActionClickListener = { action ->
+                if (AppActionHelper.launch(requireContext(), action)) {
+                    binding.search.hideKeyboard()
+                    findNavController().popBackStack(R.id.mainFragment, false)
+                } else {
+                    requireContext().showToast("Unable to open ${action.subtitle}")
                 }
             },
             appInfoListener = {
