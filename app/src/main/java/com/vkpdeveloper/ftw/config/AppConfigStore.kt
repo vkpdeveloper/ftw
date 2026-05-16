@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,6 +60,9 @@ object AppConfigStore {
     private val pendingWrite = AtomicReference<Job?>(null)
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
+    @Volatile
+    private var mirroringPaused = false
+
     /**
      * Snapshot Prefs into [AppConfig], creating the JSON file if missing.
      * No-op if no Root is selected.
@@ -87,6 +91,9 @@ object AppConfigStore {
      * Read `config.json` from disk and apply it to Prefs. Returns the loaded
      * config (or `null` if unavailable). Caller is responsible for any UI
      * refresh (e.g. recreating the activity to re-apply theme/text size).
+     *
+     * The mirror listener is paused around the apply, and any in-flight
+     * debounced write is cancelled, so a refresh cannot race with itself.
      */
     suspend fun refresh(context: Context): AppConfig? = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
@@ -103,7 +110,16 @@ object AppConfigStore {
             .onFailure { Log.w(TAG, "Failed to parse config.json", it) }
             .getOrNull()
             ?: return@withContext null
-        applyToPrefs(prefs, config)
+
+        // Drop any in-flight debounced mirror so it cannot stomp the file we
+        // just read, then mute the listener while we write into Prefs.
+        pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
+        mirroringPaused = true
+        try {
+            applyToPrefs(prefs, config)
+        } finally {
+            mirroringPaused = false
+        }
         config
     }
 
@@ -135,6 +151,7 @@ object AppConfigStore {
         val appContext = context.applicationContext
         val prefsFile = appContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
         val handler = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (mirroringPaused) return@OnSharedPreferenceChangeListener
             if (key == null || key !in TRACKED_KEYS) return@OnSharedPreferenceChangeListener
             scheduleMirror(appContext)
         }
