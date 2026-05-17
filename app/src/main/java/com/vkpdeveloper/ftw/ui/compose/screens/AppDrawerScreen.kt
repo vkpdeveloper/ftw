@@ -484,7 +484,19 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.TimeZone -> "tz:${item.inputTime}:${item.fromTz}:${item.toTz}"
     is SearchResult.DateMath -> "datemath:${item.expression}"
     is SearchResult.SystemCommand -> "syscmd:${item.id}"
-    is SearchResult.AppAction -> "appaction:${item.packageName}:${item.title}"
+    is SearchResult.AppAction -> {
+        // Dialer / messaging apps can surface multiple shortcuts with the
+        // same shortLabel (e.g. several "Mummy" entries — call, message,
+        // video). Use the shortcut id when present so each row gets a
+        // distinct key. Source is mixed in so a deeplink with the same
+        // title/package can't collide with a shortcut.
+        val shortcutId = item.intent.getStringExtra("ftw_shortcut_id")
+        if (!shortcutId.isNullOrEmpty()) {
+            "appaction:${item.source}:${item.packageName}:id:$shortcutId"
+        } else {
+            "appaction:${item.source}:${item.packageName}:${item.title}"
+        }
+    }
     is SearchResult.WorkflowRun -> "workflow:${item.workflowId}"
     is SearchResult.ClipboardHistory -> "clipboard:history"
     is SearchResult.ClipboardBack -> "clipboard:back"

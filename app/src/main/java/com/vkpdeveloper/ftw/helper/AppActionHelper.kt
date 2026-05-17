@@ -224,7 +224,15 @@ object AppActionHelper {
                 source = SearchResult.AppAction.Source.SHORTCUT,
             ))
         }
-        return matched.sortedByDescending { it.first }.take(5).map { it.second }
+        // Dedupe by (package, shortcut id) — overlapping FLAG_MATCH_* flags
+        // can occasionally surface the same shortcut more than once, which
+        // would later produce duplicate LazyColumn keys.
+        val seen = HashSet<String>()
+        val deduped = matched.filter { (_, action) ->
+            val id = action.intent.getStringExtra("ftw_shortcut_id").orEmpty()
+            seen.add("${action.packageName}|$id|${action.title}")
+        }
+        return deduped.sortedByDescending { it.first }.take(5).map { it.second }
     }
 
     /**
