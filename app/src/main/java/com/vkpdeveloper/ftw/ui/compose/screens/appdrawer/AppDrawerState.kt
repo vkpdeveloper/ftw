@@ -1,0 +1,310 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Process
+import android.os.UserHandle
+import androidx.core.content.ContextCompat
+import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
+import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.helper.AppActionHelper
+import com.vkpdeveloper.ftw.helper.Calculator
+import com.vkpdeveloper.ftw.helper.CurrencyHelper
+import com.vkpdeveloper.ftw.helper.DateMathHelper
+import com.vkpdeveloper.ftw.helper.SearchMatcher
+import com.vkpdeveloper.ftw.helper.SettingsHelper
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
+import com.vkpdeveloper.ftw.helper.TimeZoneHelper
+import com.vkpdeveloper.ftw.ranker.DrawerItem
+import com.vkpdeveloper.ftw.ranker.FeatureExtractor
+import com.vkpdeveloper.ftw.ranker.NeuralRanker
+import com.vkpdeveloper.ftw.ranker.SmartType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import kotlin.math.exp
+
+class AppDrawerState(
+    private val context: Context,
+    private val flag: Int,
+) {
+    private val prefs = Prefs(context)
+    private val myUserHandle: UserHandle = Process.myUserHandle()
+
+    var appsList: MutableList<AppModel> = mutableListOf()
+    private var allContacts: List<SearchResult.Contact> = emptyList()
+
+    var neuralRanker: NeuralRanker? = null
+    var selectionCount: Int = 0
+    var featureExtractorFactory: (() -> FeatureExtractor)? = null
+
+    var clipboardMode: Boolean = false
+    var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
+
+    private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
+    val searchResults: StateFlow<List<SearchResult>> = _searchResults
+
+    private val _lastQuery = MutableStateFlow("")
+    val lastQuery: StateFlow<String> = _lastQuery
+
+    fun setAppList(apps: MutableList<AppModel>) {
+        this.appsList = apps
+    }
+
+    fun setContacts(contacts: List<SearchResult.Contact>) {
+        this.allContacts = contacts
+    }
+
+    val currentResults: List<SearchResult> get() = _searchResults.value
+
+    suspend fun filter(rawQuery: String) {
+        _lastQuery.value = rawQuery
+        val results = withContext(Dispatchers.Default) { performFiltering(rawQuery) }
+        if (_lastQuery.value == rawQuery) {
+            _searchResults.value = results
+        }
+    }
+
+    fun removeAt(position: Int) {
+        val mutable = _searchResults.value.toMutableList()
+        if (position in mutable.indices) {
+            mutable.removeAt(position)
+            _searchResults.value = mutable
+        }
+    }
+
+    fun launchSingleAppIfAvailable(appClickListener: (AppModel) -> Unit): Boolean {
+        val results = _searchResults.value
+        if (results.size != 1) return false
+        val singleApp = results[0] as? SearchResult.App ?: return false
+        appClickListener(
+            AppModel(
+                appLabel = singleApp.appLabel,
+                key = null,
+                appPackage = singleApp.appPackage,
+                activityClassName = singleApp.activityClassName,
+                isNew = false,
+                user = singleApp.user
+            )
+        )
+        return true
+    }
+
+    private fun performFiltering(rawQuery: String): List<SearchResult> {
+        val query = rawQuery.trimStart()
+
+        if (clipboardMode) {
+            val q = query.lowercase()
+            val filtered = if (q.isBlank()) clipboardEntries
+            else clipboardEntries.filter { it.text.lowercase().contains(q) }
+            val results = mutableListOf<SearchResult>()
+            results += SearchResult.ClipboardBack
+            results += filtered
+            return results
+        }
+
+        val appResults = mutableListOf<SearchResult.App>()
+        val contactResults = mutableListOf<SearchResult.Contact>()
+        val smartResults = mutableListOf<SearchResult>()
+        val settingsResults = mutableListOf<SearchResult>()
+        val systemCommandResults = mutableListOf<SearchResult.SystemCommand>()
+        val appActionResults = mutableListOf<SearchResult.AppAction>()
+        val workflowResults = mutableListOf<SearchResult.WorkflowRun>()
+
+        appsList.forEach { app ->
+            if (shouldHideAppFromLauncherSearch(app)) return@forEach
+            if (query.isBlank() || appMatchScore(app.appLabel, query) > 0) {
+                appResults.add(
+                    SearchResult.App(
+                        appLabel = app.appLabel,
+                        appPackage = app.appPackage,
+                        activityClassName = app.activityClassName,
+                        icon = null,
+                        user = app.user
+                    )
+                )
+            }
+        }
+
+        if (query.isNotBlank()) {
+            if (hasContactsPermission()) {
+                allContacts.forEach { contact ->
+                    if (contactMatchScore(contact, query) > 0) {
+                        contactResults.add(contact)
+                    }
+                }
+            }
+
+            val filteredSettings = SettingsHelper.searchSettings(context, query)
+            settingsResults.addAll(filteredSettings.map { settingsItem ->
+                SearchResult.Settings(settingsItem.label, settingsItem.intent)
+            })
+
+            Calculator.evaluate(query)?.let { smartResults.add(it) }
+            CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
+            TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
+            DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
+
+            if (flag == Constants.FLAG_LAUNCH_APP) {
+                systemCommandResults.addAll(SystemCommandHelper.search(context, query))
+                val installed = appsList.mapTo(mutableSetOf()) { it.appPackage }
+                appActionResults.addAll(AppActionHelper.search(context, query, installed))
+                WorkflowRegistry.snapshot()
+                    .asSequence()
+                    .filter { it.enabled }
+                    .mapNotNull { wf ->
+                        val score = SearchMatcher.matchScore(query, wf.name)
+                        if (score == 0) null else score to wf
+                    }
+                    .sortedByDescending { it.first }
+                    .take(4)
+                    .forEach { (_, wf) ->
+                        workflowResults.add(
+                            SearchResult.WorkflowRun(
+                                workflowId = wf.id,
+                                title = wf.name,
+                                subtitle = "Workflow · ${wf.actions.size} step${if (wf.actions.size == 1) "" else "s"}",
+                            )
+                        )
+                    }
+            }
+        }
+
+        val sortedApps = rankResults(appResults.map { it as SearchResult }, query) {
+            appMatchScore((it as SearchResult.App).appLabel, query)
+        }
+        val sortedContacts = rankResults(contactResults.map { it as SearchResult }, query) {
+            contactMatchScore(it as SearchResult.Contact, query)
+        }
+
+        val clipboardEntryHit = flag == Constants.FLAG_LAUNCH_APP &&
+            query.isNotBlank() &&
+            matchesClipboardTrigger(query)
+
+        val results = mutableListOf<SearchResult>()
+        if (clipboardEntryHit) {
+            results += SearchResult.ClipboardHistory(count = clipboardEntries.size)
+        }
+        if (smartResults.isNotEmpty()) {
+            results.addAll(smartResults)
+        } else {
+            results.addAll(workflowResults)
+            results.addAll(appActionResults)
+            results.addAll(systemCommandResults)
+            results.addAll(sortedApps)
+            results.addAll(sortedContacts)
+            results.addAll(settingsResults)
+        }
+
+        return results
+    }
+
+    private fun rankResults(
+        items: List<SearchResult>,
+        query: String,
+        lexicalScoreProvider: (SearchResult) -> Int
+    ): List<SearchResult> {
+        if (items.isEmpty()) return emptyList()
+
+        val ranker = neuralRanker
+        val factory = featureExtractorFactory
+        val maxCount = appsList.maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
+        val extractor = if (ranker != null && factory != null) factory() else null
+
+        val scored = items.map { sr ->
+            val lexicalScore = if (query.isBlank()) 0 else lexicalScoreProvider(sr)
+            val frecency = if (sr is SearchResult.App) {
+                prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
+            } else {
+                0f
+            }
+            val di = toDrawerItem(sr)
+            val modelScore = if (ranker != null && extractor != null && di != null) {
+                try {
+                    sigmoid(ranker.score(extractor.extract(di, query)))
+                } catch (_: Exception) {
+                    0f
+                }
+            } else {
+                0f
+            }
+            val behavioralScore = when {
+                selectionCount < 20 -> frecency
+                selectionCount < 50 -> 0.7f * frecency + 0.3f * modelScore
+                else -> 0.4f * frecency + 0.6f * modelScore
+            }
+            val finalScore = lexicalScore * 100f + behavioralScore * 10f +
+                if (sr is SearchResult.App && sr.user == myUserHandle) 0.1f else 0f
+            Pair(sr, finalScore)
+        }
+
+        return scored.sortedWith(
+            compareByDescending<Pair<SearchResult, Float>> { it.second }
+                .thenBy { SearchMatcher.normalize(it.first.label) }
+        ).map { it.first }
+    }
+
+    private fun matchesClipboardTrigger(query: String): Boolean {
+        val q = query.trim().lowercase().removePrefix("/")
+        if (q.isBlank()) return false
+        val triggers = listOf("clipboard", "clip", "history", "clipboard history")
+        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+    }
+
+    private fun hasContactsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context, Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun toDrawerItem(sr: SearchResult): DrawerItem? = when (sr) {
+        is SearchResult.App -> DrawerItem.App(
+            packageName = sr.appPackage,
+            appLabel = sr.appLabel,
+            isWorkProfile = sr.user != myUserHandle
+        )
+        is SearchResult.Contact -> DrawerItem.Contact(
+            phoneNumber = sr.phoneNumber,
+            name = sr.name
+        )
+        else -> null
+    }
+
+    private fun appMatchScore(appLabel: String, query: String): Int =
+        SearchMatcher.matchScore(query, appLabel)
+
+    private fun shouldHideAppFromLauncherSearch(app: AppModel): Boolean {
+        if (flag != Constants.FLAG_LAUNCH_APP) return false
+        val normalizedLabel = SearchMatcher.normalize(app.appLabel)
+        if (normalizedLabel != "settings" && normalizedLabel != "system settings") return false
+        val normalizedPackage = app.appPackage.lowercase()
+        val normalizedActivity = app.activityClassName?.lowercase().orEmpty()
+        return normalizedPackage.contains("settings") || normalizedActivity.contains("settings")
+    }
+
+    private fun contactMatchScore(contact: SearchResult.Contact, query: String): Int =
+        maxOf(
+            SearchMatcher.matchScore(query, contact.name),
+            phoneMatchScore(contact.phoneNumber, query)
+        )
+
+    private fun phoneMatchScore(phoneNumber: String, query: String): Int {
+        val normalizedQuery = query.filter { it.isDigit() || it == '+' }
+        if (normalizedQuery.isBlank()) return 0
+        val normalizedPhoneNumber = phoneNumber.filter { it.isDigit() || it == '+' }
+        return when {
+            normalizedPhoneNumber == normalizedQuery -> 100
+            normalizedPhoneNumber.startsWith(normalizedQuery) -> 95
+            normalizedPhoneNumber.contains(normalizedQuery) -> 72
+            else -> 0
+        }
+    }
+
+    private fun sigmoid(value: Float): Float =
+        (1f / (1f + exp(-value.toDouble()))).toFloat()
+}

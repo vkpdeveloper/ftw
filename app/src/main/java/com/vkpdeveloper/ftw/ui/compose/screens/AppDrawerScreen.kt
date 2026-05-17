@@ -1,51 +1,464 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
-import android.view.LayoutInflater
-import android.view.ViewGroup
+import android.content.res.Configuration
+import android.os.Process
+import android.view.Gravity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.recyclerview.widget.RecyclerView
-import com.vkpdeveloper.ftw.databinding.FragmentAppDrawerBinding
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppHideMenu
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CalculatorRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ContactRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CurrencyRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.SettingsRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.TwoLineRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.formatRelative
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
-/**
- * App drawer screen. Compose hosts the layout and background; the
- * RecyclerView + AppDrawerAdapter (search results, ranker, contacts,
- * clipboard, etc.) is reused via AndroidView. The whole legacy XML is
- * inflated as one piece because the search bar, tip text and list need
- * to stay positioned exactly as before.
- *
- * The fragment owns adapter setup and click wiring; this composable is
- * just the visual host.
- */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppDrawerScreen(
-    onBindView: (FragmentAppDrawerBinding) -> Unit,
+    state: AppDrawerState,
+    flag: Int,
+    appLabelGravity: Int,
+    canRename: Boolean,
+    showTip: Boolean,
+    autoShowKeyboard: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onQuerySubmit: (String) -> Unit,
+    onRenameClick: (String) -> Unit,
+    onAppClick: (AppModel) -> Unit,
+    onAppLongClickInfo: (AppModel) -> Unit,
+    onAppLongClickDelete: (AppModel) -> Unit,
+    onAppLongClickHide: (AppModel, Int) -> Unit,
+    onAppLongClickRename: (AppModel, String) -> Unit,
+    onContactClick: (SearchResult.Contact) -> Unit,
+    onCalculatorClick: (SearchResult.Calculator) -> Unit,
+    onCurrencyClick: (SearchResult.Currency) -> Unit,
+    onTimezoneClick: (SearchResult.TimeZone) -> Unit,
+    onSettingsClick: (SearchResult.Settings) -> Unit,
+    onDateMathClick: (SearchResult.DateMath) -> Unit,
+    onSystemCommandClick: (SearchResult.SystemCommand) -> Unit,
+    onAppActionClick: (SearchResult.AppAction) -> Unit,
+    onWorkflowRunClick: (SearchResult.WorkflowRun) -> Unit,
+    onClipboardHistoryClick: (SearchResult.ClipboardHistory) -> Unit,
+    onClipboardBackClick: () -> Unit,
+    onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
+    onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
+    onOverScrollExit: () -> Unit,
+    onKeyboardHidden: () -> Unit,
 ) {
+    val results by state.searchResults.collectAsState()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val topMargin = if (isLandscape) 24.dp else 88.dp
+    val listTopMargin = if (isLandscape) 80.dp else 180.dp
+    val horizontalPadding = if (isLandscape) 56.dp else 0.dp
+
+    var expandedMenuIndex by remember { mutableIntStateOf(-1) }
+
+    // Auto-show keyboard on first composition
+    LaunchedEffect(Unit) {
+        if (autoShowKeyboard) {
+            focusRequester.requestFocus()
+        }
+    }
+
+    // Scroll to top when results change
+    LaunchedEffect(results) {
+        if (results.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+        expandedMenuIndex = -1
+    }
+
+    // Keyboard hide on scroll to top, show on scroll to bottom
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.canScrollBackward,
+                listState.canScrollForward
+            )
+        }.distinctUntilChanged().collectLatest { (scrolling, canScrollBack, canScrollForward) ->
+            if (scrolling && !canScrollBack) {
+                keyboardController?.hide()
+            } else if (!scrolling && !canScrollForward && canScrollBack) {
+                keyboardController?.hide()
+            }
+        }
+    }
+
+    // Over-scroll-up to exit via NestedScrollConnection
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.Drag &&
+                    available.y > 10f &&
+                    !listState.canScrollBackward
+                ) {
+                    onOverScrollExit()
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val bgColor = FtwTheme.colors.primaryShadeDark
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark),
+            .background(bgColor)
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val binding = FragmentAppDrawerBinding.inflate(LayoutInflater.from(ctx))
-                onBindView(binding)
-                binding.root
-            },
+        // Search bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = topMargin)
+                .padding(horizontal = if (isLandscape) horizontalPadding else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = FtwTheme.typography.textLarge.copy(color = FtwTheme.colors.primary),
+                cursorBrush = SolidColor(FtwTheme.colors.primary),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Search,
+                ),
+                keyboardActions = KeyboardActions(onSearch = {
+                    onQuerySubmit(query)
+                }),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 20.dp, end = 32.dp)
+                    .padding(vertical = 0.dp)
+                    .focusRequester(focusRequester),
+                decorationBox = { innerTextField ->
+                    Box {
+                        if (query.isEmpty()) {
+                            val hint = when {
+                                flag == com.vkpdeveloper.ftw.data.Constants.FLAG_HIDDEN_APPS ->
+                                    stringResource(R.string.hidden_apps)
+                                flag in com.vkpdeveloper.ftw.data.Constants.FLAG_SET_HOME_APP_1..com.vkpdeveloper.ftw.data.Constants.FLAG_SET_CALENDAR_APP ->
+                                    "Please select an app"
+                                else -> "___"
+                            }
+                            FtwText(
+                                text = hint,
+                                style = FtwTheme.typography.textLarge,
+                                color = FtwTheme.colors.primaryTrans50,
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+            if (canRename && query.isNotBlank()) {
+                FtwText(
+                    text = stringResource(R.string.rename).uppercase(),
+                    style = FtwTheme.typography.textSmall,
+                    modifier = Modifier
+                        .clickable { onRenameClick(query) }
+                        .padding(end = 20.dp, top = FtwTheme.dimens.appPaddingVertical, bottom = FtwTheme.dimens.appPaddingVertical),
+                )
+            }
+        }
+
+        // Tip text with marquee
+        if (showTip) {
+            FtwText(
+                text = stringResource(R.string.app_drawer_tips),
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(start = 20.dp, top = 52.dp, end = 4.dp)
+                    .basicMarquee(iterations = Int.MAX_VALUE),
+            )
+        }
+
+        // Results list with fading edges
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = listTopMargin, bottom = 24.dp)
+                .padding(horizontal = horizontalPadding)
+                .fadingEdge(bgColor)
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nestedScrollConnection),
+            ) {
+                itemsIndexed(
+                    items = results,
+                    key = { index, item -> itemKey(item, index) },
+                ) { index, item ->
+                    val isMenuExpanded = expandedMenuIndex == index
+
+                    if (isMenuExpanded && item is SearchResult.App) {
+                        AppHideMenu(
+                            app = item,
+                            flag = flag,
+                            onDelete = onAppLongClickDelete,
+                            onRename = onAppLongClickRename,
+                            onHide = onAppLongClickHide,
+                            onInfo = onAppLongClickInfo,
+                            onClose = { expandedMenuIndex = -1 },
+                            position = index,
+                        )
+                    } else {
+                        AnimatedVisibility(
+                            visible = true,
+                            enter = slideInVertically { it },
+                            modifier = Modifier.animateItemPlacement(),
+                        ) {
+                            ResultRow(
+                                item = item,
+                                index = index,
+                                appLabelGravity = appLabelGravity,
+                                flag = flag,
+                                onAppClick = onAppClick,
+                                onAppLongClick = { expandedMenuIndex = index },
+                                onContactClick = onContactClick,
+                                onCalculatorClick = onCalculatorClick,
+                                onCurrencyClick = onCurrencyClick,
+                                onTimezoneClick = onTimezoneClick,
+                                onSettingsClick = onSettingsClick,
+                                onDateMathClick = onDateMathClick,
+                                onSystemCommandClick = onSystemCommandClick,
+                                onAppActionClick = onAppActionClick,
+                                onWorkflowRunClick = onWorkflowRunClick,
+                                onClipboardHistoryClick = onClipboardHistoryClick,
+                                onClipboardBackClick = onClipboardBackClick,
+                                onClipboardItemClick = onClipboardItemClick,
+                                onClipboardItemDelete = onClipboardItemDelete,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultRow(
+    item: SearchResult,
+    index: Int,
+    appLabelGravity: Int,
+    flag: Int,
+    onAppClick: (AppModel) -> Unit,
+    onAppLongClick: () -> Unit,
+    onContactClick: (SearchResult.Contact) -> Unit,
+    onCalculatorClick: (SearchResult.Calculator) -> Unit,
+    onCurrencyClick: (SearchResult.Currency) -> Unit,
+    onTimezoneClick: (SearchResult.TimeZone) -> Unit,
+    onSettingsClick: (SearchResult.Settings) -> Unit,
+    onDateMathClick: (SearchResult.DateMath) -> Unit,
+    onSystemCommandClick: (SearchResult.SystemCommand) -> Unit,
+    onAppActionClick: (SearchResult.AppAction) -> Unit,
+    onWorkflowRunClick: (SearchResult.WorkflowRun) -> Unit,
+    onClipboardHistoryClick: (SearchResult.ClipboardHistory) -> Unit,
+    onClipboardBackClick: () -> Unit,
+    onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
+    onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
+) {
+    when (item) {
+        is SearchResult.App -> {
+            val appModel = AppModel(
+                appLabel = item.appLabel,
+                key = null,
+                appPackage = item.appPackage,
+                activityClassName = item.activityClassName,
+                isNew = false,
+                user = item.user
+            )
+            AppRow(
+                app = item,
+                appLabelGravity = appLabelGravity,
+                isOtherProfile = item.user != Process.myUserHandle(),
+                onClick = { onAppClick(appModel) },
+                onLongClick = onAppLongClick,
+            )
+        }
+        is SearchResult.Contact -> ContactRow(
+            contact = item,
+            appLabelGravity = appLabelGravity,
+            onClick = { onContactClick(item) },
+        )
+        is SearchResult.Calculator -> CalculatorRow(
+            calculator = item,
+            appLabelGravity = appLabelGravity,
+            onClick = { onCalculatorClick(item) },
+        )
+        is SearchResult.Currency -> CurrencyRow(
+            currency = item,
+            appLabelGravity = appLabelGravity,
+            onClick = { onCurrencyClick(item) },
+        )
+        is SearchResult.Settings -> SettingsRow(
+            settings = item,
+            appLabelGravity = appLabelGravity,
+            onClick = { onSettingsClick(item) },
+        )
+        is SearchResult.TimeZone -> TwoLineRow(
+            title = "${item.result} ${item.toTz}",
+            subtitle = "${item.inputTime} ${item.fromTz}",
+            appLabelGravity = appLabelGravity,
+            onClick = { onTimezoneClick(item) },
+        )
+        is SearchResult.DateMath -> TwoLineRow(
+            title = item.result,
+            subtitle = if (item.hint.isNotBlank()) "${item.expression} · ${item.hint}" else item.expression,
+            appLabelGravity = appLabelGravity,
+            onClick = { onDateMathClick(item) },
+        )
+        is SearchResult.SystemCommand -> TwoLineRow(
+            title = item.title,
+            subtitle = item.subtitle,
+            appLabelGravity = appLabelGravity,
+            onClick = { onSystemCommandClick(item) },
+        )
+        is SearchResult.AppAction -> TwoLineRow(
+            title = item.title,
+            subtitle = item.subtitle,
+            appLabelGravity = appLabelGravity,
+            onClick = { onAppActionClick(item) },
+        )
+        is SearchResult.WorkflowRun -> TwoLineRow(
+            title = item.title,
+            subtitle = item.subtitle,
+            appLabelGravity = appLabelGravity,
+            onClick = { onWorkflowRunClick(item) },
+        )
+        is SearchResult.ClipboardHistory -> TwoLineRow(
+            title = "Clipboard history",
+            subtitle = if (item.count == 0) "empty" else "${item.count} item${if (item.count == 1) "" else "s"}",
+            appLabelGravity = appLabelGravity,
+            onClick = { onClipboardHistoryClick(item) },
+        )
+        is SearchResult.ClipboardBack -> TwoLineRow(
+            title = "← Apps",
+            subtitle = "Back to app drawer",
+            appLabelGravity = appLabelGravity,
+            onClick = { onClipboardBackClick() },
+        )
+        is SearchResult.ClipboardItem -> TwoLineRow(
+            title = item.text.replace('\n', ' ').trim().take(120),
+            subtitle = formatRelative(item.timestamp),
+            appLabelGravity = appLabelGravity,
+            onClick = { onClipboardItemClick(item) },
+            onLongClick = { onClipboardItemDelete(item) },
         )
     }
+}
+
+private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
+    is SearchResult.App -> "app:${item.appPackage}|${item.user}"
+    is SearchResult.Contact -> "contact:${item.phoneNumber}"
+    is SearchResult.Calculator -> "calc:${item.expression}"
+    is SearchResult.Currency -> "curr:${item.fromCurrency}:${item.toCurrency}:${item.fromAmount}"
+    is SearchResult.Settings -> "settings:${item.settingsLabel}"
+    is SearchResult.TimeZone -> "tz:${item.inputTime}:${item.fromTz}:${item.toTz}"
+    is SearchResult.DateMath -> "datemath:${item.expression}"
+    is SearchResult.SystemCommand -> "syscmd:${item.id}"
+    is SearchResult.AppAction -> "appaction:${item.packageName}:${item.title}"
+    is SearchResult.WorkflowRun -> "workflow:${item.workflowId}"
+    is SearchResult.ClipboardHistory -> "clipboard:history"
+    is SearchResult.ClipboardBack -> "clipboard:back"
+    is SearchResult.ClipboardItem -> "clipboard:item:${item.id}"
+}
+
+private fun Modifier.fadingEdge(bgColor: Color): Modifier = this.drawWithContent {
+    drawContent()
+    val fadeHeight = 24.dp.toPx()
+    // Top fade
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(bgColor, Color.Transparent),
+            startY = 0f,
+            endY = fadeHeight,
+        ),
+        topLeft = Offset.Zero,
+        size = Size(size.width, fadeHeight),
+    )
+    // Bottom fade
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, bgColor),
+            startY = size.height - fadeHeight,
+            endY = size.height,
+        ),
+        topLeft = Offset(0f, size.height - fadeHeight),
+        size = Size(size.width, fadeHeight),
+    )
 }
