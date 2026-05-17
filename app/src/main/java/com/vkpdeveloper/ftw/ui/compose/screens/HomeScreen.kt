@@ -1,0 +1,599 @@
+package com.vkpdeveloper.ftw.ui.compose.screens
+
+import android.app.AlarmManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.widget.TextClock
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vkpdeveloper.ftw.MainViewModel
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
+import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
+import com.vkpdeveloper.ftw.habits.HabitOnHome
+import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.habits.HabitsRepository
+import com.vkpdeveloper.ftw.helper.GlanceBar
+import com.vkpdeveloper.ftw.helper.HealthSteps
+import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
+import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
+import com.vkpdeveloper.ftw.helper.getUserHandleFromString
+import com.vkpdeveloper.ftw.helper.isPackageInstalled
+import com.vkpdeveloper.ftw.helper.openAlarmApp
+import com.vkpdeveloper.ftw.helper.openCalendar
+import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
+import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun HomeScreen(
+    viewModel: MainViewModel,
+    onNavigateToAppDrawer: (flag: Int, rename: Boolean) -> Unit,
+    onNavigateToSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Observe ViewModel state
+    val refreshTrigger by viewModel.refreshHome.observeAsStateNullable()
+    val isDefault by viewModel.isFtwDefault.observeAsStateNullable()
+    val homeAlignmentInt by viewModel.homeAppAlignment.observeAsStateNullable()
+    val toggleDateTimeTick by viewModel.toggleDateTime.observeAsStateNullable()
+    val screenTime by viewModel.screenTimeValue.observeAsStateNullable()
+
+    // Local state mirroring fragment fields
+    var todaySpend by remember { mutableStateOf(0.0) }
+    var todaySteps by remember { mutableStateOf<Long?>(null) }
+    var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
+    var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
+    var glanceText by remember { mutableStateOf("") }
+
+    val homeAlignment = homeAlignmentInt ?: prefs.homeAlignment
+    // Reading refreshTrigger here subscribes the composable to it, so any
+    // prefs read (homeAppsNum, app names, etc.) re-runs when settings change.
+    val homeAppsNum = remember(refreshTrigger) { prefs.homeAppsNum }
+    val bottomAlignment = remember(refreshTrigger) { prefs.homeBottomAlignment }
+    val verticalGravity = if (bottomAlignment) Alignment.Bottom else Alignment.CenterVertically
+    val horizontalAlignment = when (homeAlignment) {
+        Gravity.START -> Alignment.Start
+        Gravity.END -> Alignment.End
+        else -> Alignment.CenterHorizontally
+    }
+    val textAlign = when (homeAlignment) {
+        Gravity.START -> TextAlign.Start
+        Gravity.END -> TextAlign.End
+        else -> TextAlign.Center
+    }
+
+    // Recompute date text whenever date/time visibility changes or status bar pref changes
+    LaunchedEffect(toggleDateTimeTick, prefs.dateTimeVisibility, prefs.showStatusBar) {
+        dateText = buildDateText(context, prefs)
+    }
+
+    // Glance bar receiver: time tick, battery changed, alarm changed
+    DisposableEffect(lifecycleOwner) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                dateText = buildDateText(context, prefs)
+                glanceText = GlanceBar.build(
+                    context = context,
+                    todaySpend = todaySpend,
+                    todaySteps = todaySteps,
+                    iconSizePx = 18f * context.resources.displayMetrics.scaledDensity,
+                ).toString()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+        }
+        context.registerReceiver(receiver, filter)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    // Observe daily spend
+    LaunchedEffect(Unit) {
+        runCatching {
+            SpentsDatabase.getInstance(context).spentsDao()
+                .observeDailySpend(SpentsCalendar.today())
+                .collect { total ->
+                    todaySpend = total
+                    glanceText = GlanceBar.build(
+                        context = context,
+                        todaySpend = total,
+                        todaySteps = todaySteps,
+                        iconSizePx = 18f * context.resources.displayMetrics.scaledDensity,
+                    ).toString()
+                }
+        }
+    }
+
+    // Observe steps (poll every 15s)
+    LaunchedEffect(prefs.glanceShowSteps) {
+        if (!prefs.glanceShowSteps) {
+            todaySteps = null
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            todaySteps = runCatching { HealthSteps.readTodaySteps(context.applicationContext) }.getOrNull()
+            glanceText = GlanceBar.build(
+                context = context,
+                todaySpend = todaySpend,
+                todaySteps = todaySteps,
+                iconSizePx = 18f * context.resources.displayMetrics.scaledDensity,
+            ).toString()
+            delay(15_000L)
+        }
+    }
+
+    // Observe habits
+    LaunchedEffect(Unit) {
+        val repo = HabitsRepository(context.applicationContext)
+        habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
+        repo.observeChangeTicks().collect {
+            habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
+        }
+    }
+
+    // React to lifecycle resume — populate screen, status bar, default launcher check
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.isFtwDefault()
+                if (prefs.showStatusBar) showStatusBar(context) else hideStatusBar(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    // Habits registry listener
+    DisposableEffect(Unit) {
+        val scope = kotlinx.coroutines.MainScope()
+        val listener: () -> Unit = {
+            scope.launch {
+                val items = runCatching {
+                    HabitsRepository(context.applicationContext).snapshotForHome()
+                }.getOrDefault(emptyList())
+                habits = items
+            }
+        }
+        HabitsRegistry.listeners.add(listener)
+        onDispose {
+            HabitsRegistry.listeners.remove(listener)
+            scope.cancel()
+        }
+    }
+
+    val rootGestures = remember(prefs) {
+        FtwGestures(
+            onClick = { viewModel.checkForMessages.call() },
+            onLongClick = {
+                onNavigateToSettings()
+                viewModel.firstOpen(false)
+            },
+            onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+            onSwipeDown = { expandNotificationDrawer(context) },
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .ftwGestures(rootGestures)
+    ) {
+        // Date / time header
+        if (prefs.dateTimeVisibility != Constants.DateTime.OFF) {
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 56.dp)
+                    .fillMaxWidth(),
+                horizontalAlignment = horizontalAlignment,
+            ) {
+                if (Constants.DateTime.isTimeVisible(prefs.dateTimeVisibility)) {
+                    AndroidView(
+                        factory = { ctx ->
+                            TextClock(ctx).apply {
+                                format12Hour = "h:mm"
+                                format24Hour = "H:mm"
+                                textSize = 66f
+                                typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+                                setTextColor(if (isDarkColors(ctx)) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
+                                setOnClickListener { openClock(ctx, prefs, viewModel) }
+                                setOnLongClickListener {
+                                    onNavigateToAppDrawer(Constants.FLAG_SET_CLOCK_APP, false)
+                                    prefs.clockAppPackage = ""
+                                    prefs.clockAppClassName = ""
+                                    prefs.clockAppUser = ""
+                                    true
+                                }
+                            }
+                        },
+                    )
+                }
+                if (Constants.DateTime.isDateVisible(prefs.dateTimeVisibility)) {
+                    FtwText(
+                        text = dateText,
+                        style = FtwTheme.typography.dateText,
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .ftwGestures(
+                                FtwGestures(
+                                    onClick = { openCalendarApp(context, prefs, viewModel) },
+                                    onLongClick = {
+                                        onNavigateToAppDrawer(Constants.FLAG_SET_CALENDAR_APP, false)
+                                        prefs.calendarAppPackage = ""
+                                        prefs.calendarAppClassName = ""
+                                        prefs.calendarAppUser = ""
+                                    },
+                                )
+                            ),
+                    )
+                }
+            }
+        }
+
+        // Screen time (top right or top left depending on alignment)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
+            LaunchedEffect(Unit) { viewModel.getTodaysScreenTime() }
+            screenTime?.let { st ->
+                FtwText(
+                    text = st,
+                    style = FtwTheme.typography.textSmall,
+                    modifier = Modifier
+                        .align(if (homeAlignment == Gravity.END) Alignment.TopStart else Alignment.TopEnd)
+                        .padding(horizontal = 10.dp)
+                        .padding(top = if (prefs.dateTimeVisibility == Constants.DateTime.DATE_ONLY) 45.dp else 72.dp)
+                        .padding(10.dp)
+                        .ftwGestures(
+                            FtwGestures(onClick = { openScreenTimeDigitalWellbeing(context) })
+                        ),
+                )
+            }
+        }
+
+        // Home apps
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp)
+                .padding(top = 112.dp, bottom = 48.dp),
+            verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
+            horizontalAlignment = horizontalAlignment,
+        ) {
+            for (location in 1..homeAppsNum) {
+                val appName = prefs.getAppName(location)
+                val packageName = prefs.getAppPackage(location)
+                val userString = prefs.getAppUser(location)
+                if (!isPackageInstalled(context, packageName, userString)) {
+                    // Clear stale app
+                    when (location) {
+                        1 -> { prefs.appName1 = ""; prefs.appPackage1 = "" }
+                        2 -> { prefs.appName2 = ""; prefs.appPackage2 = "" }
+                        3 -> { prefs.appName3 = ""; prefs.appPackage3 = "" }
+                        4 -> { prefs.appName4 = ""; prefs.appPackage4 = "" }
+                        5 -> { prefs.appName5 = ""; prefs.appPackage5 = "" }
+                        6 -> { prefs.appName6 = ""; prefs.appPackage6 = "" }
+                        7 -> { prefs.appName7 = ""; prefs.appPackage7 = "" }
+                        8 -> { prefs.appName8 = ""; prefs.appPackage8 = "" }
+                    }
+                    continue
+                }
+                FtwText(
+                    text = appName,
+                    style = FtwTheme.typography.textLarge,
+                    textAlign = textAlign,
+                    modifier = Modifier
+                        .padding(vertical = FtwTheme.dimens.homeAppPaddingVertical)
+                        .ftwGestures(
+                            FtwGestures(
+                                onClick = {
+                                    homeAppClicked(context, viewModel, prefs, location)
+                                },
+                                onLongClick = {
+                                    onNavigateToAppDrawer(
+                                        flagForHomeApp(location),
+                                        appName.isNotEmpty(),
+                                    )
+                                },
+                                onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                                onSwipeDown = { expandNotificationDrawer(context) },
+                            )
+                        ),
+                )
+            }
+        }
+
+        // Habits day-sentence (bottom)
+        if (habits.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 20.dp, vertical = 0.dp)
+                    .padding(bottom = 52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                habits.forEachIndexed { index, item ->
+                    if (index > 0) {
+                        FtwText(
+                            text = "  ·  ",
+                            style = FtwTheme.typography.textSmall,
+                            modifier = Modifier,
+                            alpha = HABIT_ALPHA_SEPARATOR,
+                        )
+                    }
+                    HabitChip(
+                        item = item,
+                        onTap = {
+                            if (item.display.canTapToday) {
+                                kotlinx.coroutines.MainScope().launch {
+                                    runCatching {
+                                        HabitsRepository(context.applicationContext)
+                                            .markToday(item.definition.id)
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // Glance bar
+        if (glanceText.isNotEmpty()) {
+            FtwText(
+                text = glanceText,
+                style = FtwTheme.typography.textSmall,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                alpha = 0.6f,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        }
+
+        // First-run tips OR set default launcher
+        val showFirstRun = prefs.firstSettingsOpen
+        val showSetDefault = !showFirstRun && (isDefault == false) && !prefs.hideSetDefaultLauncher
+
+        if (showFirstRun) {
+            FtwText(
+                text = androidx.compose.ui.res.stringResource(R.string.swipe_up_for_apps),
+                style = FtwTheme.typography.textSmall,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 20.dp, end = 8.dp, bottom = 56.dp),
+            )
+        } else if (showSetDefault) {
+            FtwText(
+                text = androidx.compose.ui.res.stringResource(R.string.set_as_default_launcher_u),
+                style = FtwTheme.typography.textMedium,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 20.dp, vertical = 56.dp)
+                    .ftwGestures(
+                        FtwGestures(
+                            onClick = { viewModel.resetLauncherLiveData.call() },
+                            onLongClick = {
+                                prefs.hideSetDefaultLauncher = true
+                                if (isDefault != true) {
+                                    onNavigateToSettings()
+                                }
+                            }
+                        )
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HabitChip(item: HabitOnHome, onTap: () -> Unit) {
+    val alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING
+    FtwText(
+        text = "${item.definition.name} ${item.display.streakInCycle}",
+        style = FtwTheme.typography.textSmall,
+        alpha = alpha,
+        maxLines = 1,
+        modifier = Modifier.ftwGestures(FtwGestures(onClick = onTap))
+    )
+}
+
+private const val HABIT_ALPHA_DONE = 0.9f
+private const val HABIT_ALPHA_PENDING = 0.4f
+private const val HABIT_ALPHA_SEPARATOR = 0.35f
+
+private fun isDarkColors(ctx: Context): Boolean {
+    val mode = ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+    return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+}
+
+private fun buildDateText(context: Context, prefs: Prefs): String {
+    val dateFormat = SimpleDateFormat("EEE, d MMM", Locale.getDefault())
+    var dateText = dateFormat.format(Date())
+    if (!prefs.showStatusBar) {
+        val battery = (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+            .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (battery > 0) {
+            dateText = context.getString(R.string.day_battery, dateText, battery)
+        }
+    }
+    return dateText.replace(".,", ",")
+}
+
+private fun openClock(ctx: Context, prefs: Prefs, viewModel: MainViewModel) {
+    if (prefs.clockAppPackage.isBlank()) {
+        openAlarmApp(ctx)
+    } else {
+        viewModel.selectedApp(
+            AppModel(
+                "Clock",
+                null,
+                prefs.clockAppPackage,
+                prefs.clockAppClassName,
+                false,
+                getUserHandleFromString(ctx, prefs.clockAppUser),
+            ),
+            Constants.FLAG_LAUNCH_APP,
+        )
+    }
+}
+
+private fun openCalendarApp(ctx: Context, prefs: Prefs, viewModel: MainViewModel) {
+    if (prefs.calendarAppPackage.isBlank()) {
+        openCalendar(ctx)
+    } else {
+        viewModel.selectedApp(
+            AppModel(
+                "Calendar",
+                null,
+                prefs.calendarAppPackage,
+                prefs.calendarAppClassName,
+                false,
+                getUserHandleFromString(ctx, prefs.calendarAppUser),
+            ),
+            Constants.FLAG_LAUNCH_APP,
+        )
+    }
+}
+
+private fun homeAppClicked(ctx: Context, viewModel: MainViewModel, prefs: Prefs, location: Int) {
+    val name = prefs.getAppName(location)
+    if (name.isEmpty()) {
+        ctx.showToast(ctx.getString(R.string.long_press_to_select_app))
+        return
+    }
+    viewModel.selectedApp(
+        AppModel(
+            name,
+            null,
+            prefs.getAppPackage(location),
+            prefs.getAppActivityClassName(location),
+            false,
+            getUserHandleFromString(ctx, prefs.getAppUser(location)),
+        ),
+        Constants.FLAG_LAUNCH_APP,
+    )
+}
+
+private fun flagForHomeApp(location: Int): Int = when (location) {
+    1 -> Constants.FLAG_SET_HOME_APP_1
+    2 -> Constants.FLAG_SET_HOME_APP_2
+    3 -> Constants.FLAG_SET_HOME_APP_3
+    4 -> Constants.FLAG_SET_HOME_APP_4
+    5 -> Constants.FLAG_SET_HOME_APP_5
+    6 -> Constants.FLAG_SET_HOME_APP_6
+    7 -> Constants.FLAG_SET_HOME_APP_7
+    8 -> Constants.FLAG_SET_HOME_APP_8
+    else -> Constants.FLAG_SET_HOME_APP_1
+}
+
+private fun openScreenTimeDigitalWellbeing(ctx: Context) {
+    val intent = Intent()
+    try {
+        intent.setClassName(
+            Constants.DIGITAL_WELLBEING_PACKAGE_NAME,
+            Constants.DIGITAL_WELLBEING_ACTIVITY,
+        )
+        ctx.startActivity(intent)
+    } catch (_: Exception) {
+        try {
+            intent.setClassName(
+                Constants.DIGITAL_WELLBEING_SAMSUNG_PACKAGE_NAME,
+                Constants.DIGITAL_WELLBEING_SAMSUNG_ACTIVITY,
+            )
+            ctx.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+}
+
+private fun showStatusBar(ctx: Context) {
+    val activity = (ctx as? android.app.Activity) ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        activity.window.insetsController?.show(WindowInsets.Type.statusBars())
+    } else {
+        @Suppress("DEPRECATION", "InlinedApi")
+        activity.window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+    }
+}
+
+private fun hideStatusBar(ctx: Context) {
+    val activity = (ctx as? android.app.Activity) ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        activity.window.insetsController?.hide(WindowInsets.Type.statusBars())
+    } else {
+        @Suppress("DEPRECATION")
+        activity.window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_IMMERSIVE or View.SYSTEM_UI_FLAG_FULLSCREEN
+    }
+}
+
+// LiveData -> Compose helper that allows nullable
+@Composable
+private fun <T> androidx.lifecycle.LiveData<T>.observeAsStateNullable(): androidx.compose.runtime.State<T?> {
+    val state = remember { mutableStateOf<T?>(this.value) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(this, owner) {
+        val observer = androidx.lifecycle.Observer<T> { value -> state.value = value }
+        observe(owner, observer)
+        onDispose { removeObserver(observer) }
+    }
+    return state
+}

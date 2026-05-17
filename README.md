@@ -1,35 +1,229 @@
-![Olauncher](https://repository-images.githubusercontent.com/278638069/db0acb80-661b-11eb-803e-926cae5dccb4)
+# FTW — For The Win
 
+A minimalist, ad-free Android launcher built for digital minimalism. Text-based home screen, gesture-driven navigation, no icons in the way of you and what you actually want to do.
 
-# Olauncher | Minimal AF Launcher
-AF stands for Ad-Free
+The whole UI is **Jetpack Compose**. Every setting persists to a single `config.json` file you can edit from a desktop or sync across devices. Beyond launching apps, FTW also tracks your spending, your habits, and runs trigger-action workflows.
 
-[<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
-    alt="Get it on F-Droid"
-    height="80">](https://f-droid.org/packages/app.olauncher)
-[<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png"
-    alt="Get it on Play Store"
-    height="80">](https://play.google.com/store/apps/details?id=app.olauncher)
+---
 
-### Install using [F-Droid](https://f-droid.org/packages/app.olauncher), [Play Store](https://play.google.com/store/apps/details?id=app.olauncher) or the [latest APK](https://github.com/tanujnotes/Olauncher/releases/).
+## Features
 
-- To maintain the simplicity of the launcher, a few niche features are available but hidden.
+### Home
 
-- Please check out the **[About](https://tanujnotes.substack.com/p/olauncher-minimal-af-launcher?utm_source=github)** page in the Olauncher settings for a complete list of features and **FAQs**.
+- 0–8 home apps shown as plain text — long-press a slot to set, tap to launch
+- Clock + date with battery indicator (when status bar is hidden)
+- Today's screen time chip pulled from Digital Wellbeing
+- Habits day-sentence: tap a habit name to mark it done, see streak count next to it
+- Glance bar: battery, today's spend, next alarm, today's steps (Health Connect)
+- Light / dark / follow-system themes; daily wallpaper option
+- Left / center / right alignment for both text and apps; top / center / bottom vertical positioning
+- Status bar visible or hidden, full-screen immersive mode
 
-##
+### Gestures
 
-License: [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.en.html)
+- Swipe up → app drawer
+- Swipe down → notifications shade or open search (configurable)
+- Long-press anywhere on home → settings
+- Double-tap to lock the screen (via accessibility service)
+- Long-press a home app → app drawer in "set this slot" mode
 
-Dev: [X/twitter](https://x.com/tanujnotes) • [Bluesky](https://bsky.app/profile/tanujnotes.bsky.social)
+### App drawer
 
-##
+The drawer is a single search field that searches everything at once:
 
-### My other apps:
+- **Apps**: launch, long-press for rename / hide / app info / uninstall
+- **Contacts**: type a name → tap to call (requires `READ_CONTACTS`)
+- **Calculator**: `12*40`, `(180-29)/2`, etc. → tap result to copy
+- **Currency**: `100 usd inr`, `5 eur jpy` → tap to copy (live FX rates)
+- **Timezone**: `5pm tokyo to bengaluru`, `now in nyc` → tap to copy
+- **Date math**: `today + 3 weeks`, `2026-01-15 + 90 days` → tap to copy
+- **System commands**: `torch`, `lock`, `screenshot`, `dnd on`, `wifi`, `bluetooth`, `internet`, `volume`, `power menu`, `recents`, `notifications`, `quick settings`, `home`, `back`
+- **App actions**: deep-actions exposed by individual apps (e.g. shortcuts)
+- **Workflow runs**: type a workflow name → run it instantly
+- **Settings**: `display`, `network`, `privacy`, etc. → jump straight to that settings page
+- **Clipboard history**: typing `clipboard` opens a clip browser; tap to copy
+- **Manual money log**: type `coffee 220` → records a 220 INR spend with the merchant `coffee`
+- **Web search fallback**: any query that doesn't match the above hits your default search engine
 
-- [Pro Launcher](https://play.google.com/store/apps/details?id=app.prolauncher) - Pro version of Olauncher with extra features like widgets, weather, folders, etc.
+A neural ranker learns which item you pick for which query and bumps it up next time. The model trains on-device — no data leaves the phone.
 
-- [Note to Self](https://play.google.com/store/apps/details?id=com.makenotetoself) - Free and [open source](https://github.com/jeerovan/ntsapp) notes app with chat like interface and end-to-end encryption.
+### Finance
 
-- [Pentastic](https://play.google.com/store/apps/details?id=app.pentastic) - Minimal todo lists. Free and [open source](https://github.com/tanujnotes/Pentastic).
-# ftw
+- **Privacy mode**: blurs every visible amount and percent. Toggle from Settings → System → Privacy
+- **SMS-based parsing**: when a bank or wallet SMS arrives, FTW extracts the amount, merchant, account, and shows a money-log overlay so you can categorise in one tap
+- **Money log overlay**: floats over any app, dismisses with one tap once saved
+- **Daily / weekly breakdowns**: see today's spend, this week's spend, top merchants, top categories — all in Settings → Spents
+- **Budget tracking**: income, monthly investment target, rent, fixed payments → "money left" calculation, monthly investment reminder notification
+- **Spents storage**: every spend is written to a weekly JSON file inside `<root>/finance/`, so you own the data and can grep/import it anywhere
+- **Day-end reconciliation**: runs nightly to flag any days where you might have missed logging a spend
+- **Rebuild database**: in Settings → Spents, recomputes the local database from the JSON files on disk
+
+### Habits
+
+- Up to 5 active habits at a time, configured in Settings → System → Habits
+- 21-day cycles, one grace day per cycle (miss a day, streak survives; miss two, it resets)
+- Tap a habit name on the home screen to mark today done
+- Streak count shown next to each habit
+- Reorder, edit name, edit start date, disable, delete
+
+### Workflows
+
+Trigger-action automations configured in Settings → System → Workflows.
+
+**Triggers:** manual (palette), time of day, charger connected/disconnected, headset plugged in/out, Bluetooth connected/disconnected, app launched, app closed, screen on/off, device unlocked, boot completed.
+
+**Actions:** launch app, open URL or deeplink, run a system command, delay, run another workflow (chaining), dial number, send SMS, show toast.
+
+### Other
+
+- All user-configurable settings mirror to `<root>/config.json` as the source of truth — edit on a laptop, sync via your file-sync tool of choice
+- Tablet + landscape support
+- E-ink mode (forces light theme, matches the rendering for e-readers)
+- Locale support: English, Spanish (ES/US), German, French, Italian, Japanese, Hebrew, Arabic, Hindi, Polish, Portuguese, Russian, Swedish, Turkish, Croatian, Hungarian, Ukrainian, Chinese, Indonesian
+
+---
+
+## Tech stack
+
+| Component        | Technology                        |
+| ---------------- | --------------------------------- |
+| Language         | Kotlin 2.1.20                     |
+| Platform         | Android (minSdk 24, targetSdk 35) |
+| UI               | **Jetpack Compose**               |
+| Architecture     | MVVM (single activity)            |
+| Navigation       | Jetpack Navigation (fragments host `ComposeView`) |
+| Persistence      | SharedPreferences + Room          |
+| Background tasks | WorkManager                       |
+| Async            | Kotlin Coroutines + Flow          |
+| Build            | AGP 8.7.3, Gradle 8.11, Java 17   |
+
+The whole UI is native Compose. Each screen is a thin `Fragment` hosting a `ComposeView` so the existing Jetpack Navigation graph stays. The Compose layer has its own theme (`FtwTheme`), widgets (`FtwText`, `SimpleTextField`), gesture modifier (`FtwGestures` for swipes / taps / long-press), and a privacy-blur `CompositionLocal`.
+
+---
+
+## Project layout
+
+```
+app/src/main/java/com/vkpdeveloper/ftw/
+├── MainActivity.kt          # Single activity, hosts NavHostFragment
+├── MainViewModel.kt         # Shared state across screens
+├── data/                    # Models, Prefs, SearchResult
+├── ui/                      # Fragments (each hosts a ComposeView)
+│   └── compose/
+│       ├── theme/           # FtwTheme, colors, typography, dimens
+│       ├── widgets/         # FtwText, SimpleTextField
+│       ├── gesture/         # FtwGestures modifier
+│       ├── privacy/         # LocalPrivacyMode + Modifier.privacyBlur
+│       ├── dialogs/         # MessageDialog, MoneyLogDialog
+│       └── screens/         # Home, AppDrawer, Settings, Workflow, Habit screens
+├── helper/                  # Utilities, system commands, accessibility service
+├── config/                  # AppConfig + AppConfigStore (config.json mirror)
+├── finance/                 # Money log, spents, budget, SMS parser
+├── habits/                  # Habit registry, repository, rollover
+├── agentic/                 # Workflow registry, engine, triggers
+├── ranker/                  # Neural app ranker (on-device training)
+├── clipboard/               # Clipboard history watcher + DB
+└── listener/                # DeviceAdmin (legacy, only used pre-Android 9)
+```
+
+---
+
+## Build it yourself
+
+You'll need:
+
+- JDK 17 (`java -version` should show 17.x)
+- Android SDK with API 35 installed
+- A device with USB debugging enabled (or an emulator)
+
+Clone and build:
+
+```bash
+git clone https://github.com/vkpdeveloper/ftw.git
+cd ftw
+```
+
+### Debug build (fastest, with developer logs)
+
+```bash
+./gradlew :app:installDebug
+```
+
+This builds and installs the debug APK on the first connected device. Package id is `com.vkpdeveloper.ftw.debug` so it can coexist with a release build.
+
+### Release build (R8 minified, what you'd actually run daily)
+
+You'll need a signing key. Drop a `key.properties` file in the project root:
+
+```properties
+storeFile=my-release-key.jks
+storePassword=your_keystore_password
+keyAlias=your_key_alias
+keyPassword=your_key_password
+```
+
+Generate a keystore once if you don't have one:
+
+```bash
+keytool -genkey -v -keystore my-release-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias your_key_alias
+```
+
+Then build and install:
+
+```bash
+./build.sh
+```
+
+`build.sh` runs `assembleRelease`, finds the first connected device whose model matches `$ADB_MODEL` (default `A063`, the Nothing Phone identifier), and runs `adb install` on it. Override the model:
+
+```bash
+ADB_MODEL=Pixel_7 ./build.sh
+```
+
+Or just use Gradle directly to install on whichever device is connected:
+
+```bash
+./gradlew :app:installRelease
+```
+
+The release APK lands at `app/build/outputs/apk/release/app-release.apk` if you want to sideload it elsewhere.
+
+### Set FTW as the default launcher
+
+After installing, open the app once, then go to **Settings → Apps → Default apps → Home app** and pick FTW. Or run:
+
+```bash
+adb shell cmd role add-role-holder android.app.role.HOME com.vkpdeveloper.ftw
+```
+
+---
+
+## Configuration
+
+Every user-configurable setting persists to `<root>/config.json` as the source of truth. The schema lives in `com.vkpdeveloper.ftw.config.AppConfig`; reads/writes go through `AppConfigStore`. Pure app state (caches, counters, onboarding flags, transaction hashes) stays in `SharedPreferences` only and never leaks into `config.json`.
+
+To pick a root folder: open **Settings → System → Root → select a directory**. FTW will create a `finance/` subfolder for weekly spend files alongside `config.json`. From then on you can sync that folder via Syncthing / Dropbox / git / whatever and FTW will pick up changes when you tap **Settings → System → Refresh config**.
+
+---
+
+## Permissions
+
+FTW requests these on first run; granting them is optional but unlocks features:
+
+| Permission | What it's for |
+|------------|---------------|
+| `READ_CONTACTS` | contact search in the drawer |
+| `CALL_PHONE` | tap a contact to dial directly (vs opening dialer) |
+| `RECEIVE_SMS`, `READ_SMS` | parse bank SMS to detect spends |
+| `SYSTEM_ALERT_WINDOW` | money-log overlay over other apps |
+| `BIND_NOTIFICATION_LISTENER_SERVICE` | pick up bank push notifications when SMS isn't used |
+| `PACKAGE_USAGE_STATS` | today's screen-time chip |
+| `BIND_ACCESSIBILITY_SERVICE` | double-tap-to-lock + global gestures (screenshot, recents, etc.) on Android 9+ |
+| `BIND_DEVICE_ADMIN` | double-tap-to-lock fallback on pre-Android-9 devices |
+| Health Connect (steps) | today's steps in the glance bar |
+
+---
+
+## License
+
+[GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.en.html)

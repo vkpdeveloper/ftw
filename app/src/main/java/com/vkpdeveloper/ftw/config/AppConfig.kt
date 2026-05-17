@@ -241,29 +241,17 @@ data class GlanceBarConfig(
 }
 
 data class GesturesConfig(
-    val swipeLeftEnabled: Boolean = true,
-    val swipeRightEnabled: Boolean = true,
     /** "search", "notifications". */
     val swipeDownAction: String = "notifications",
-    val swipeLeftPackage: String = "",
-    val swipeRightPackage: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("swipeLeftEnabled", swipeLeftEnabled)
-        .put("swipeRightEnabled", swipeRightEnabled)
         .put("swipeDownAction", swipeDownAction)
-        .put("swipeLeftPackage", swipeLeftPackage)
-        .put("swipeRightPackage", swipeRightPackage)
 
     companion object {
         fun fromJson(json: JSONObject?): GesturesConfig {
             if (json == null) return GesturesConfig()
             return GesturesConfig(
-                swipeLeftEnabled = json.optBoolean("swipeLeftEnabled", true),
-                swipeRightEnabled = json.optBoolean("swipeRightEnabled", true),
                 swipeDownAction = json.optString("swipeDownAction", "notifications"),
-                swipeLeftPackage = json.optString("swipeLeftPackage", ""),
-                swipeRightPackage = json.optString("swipeRightPackage", ""),
             )
         }
 

@@ -1,6 +1,7 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 apply plugin: 'com.google.devtools.ksp'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('key.properties')
@@ -61,6 +62,10 @@ android {
     buildFeatures {
         viewBinding = true
         buildConfig = true
+        compose = true
+    }
+    lint {
+        disable "NullSafeMutableLiveData"
     }
     namespace 'com.vkpdeveloper.ftw'
 }
@@ -99,5 +104,17 @@ dependencies {
 
     // Health Connect (today's step count for Glance Bar)
     implementation 'androidx.health.connect:connect-client:1.1.0-alpha07'
+
+    // Compose
+    implementation platform(libs.compose.bom)
+    implementation libs.compose.ui
+    implementation libs.compose.ui.tooling.preview
+    implementation libs.compose.material3
+    implementation libs.compose.foundation
+    implementation libs.activity.compose
+    implementation libs.navigation.compose
+    implementation libs.lifecycle.runtime.compose
+    implementation libs.lifecycle.viewmodel.compose
+    debugImplementation libs.compose.ui.tooling
 
 }
