@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vkpdeveloper.ftw.data.AppModel
@@ -63,7 +64,14 @@ fun AppHideMenu(
     val hideText = if (flag == Constants.FLAG_HIDDEN_APPS) "SHOW" else "HIDE"
 
     var showRename by remember { mutableStateOf(false) }
-    var renameText by remember { mutableStateOf(app.appLabel) }
+    var renameText by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = app.appLabel,
+                selection = androidx.compose.ui.text.TextRange(app.appLabel.length),
+            )
+        )
+    }
     val focusRequester = remember { FocusRequester() }
 
     if (!showRename) {
@@ -97,7 +105,7 @@ fun AppHideMenu(
         ) {
             BasicTextField(
                 value = renameText,
-                onValueChange = { if (it.length <= 30) renameText = it },
+                onValueChange = { if (it.text.length <= 30) renameText = it },
                 singleLine = true,
                 textStyle = FtwTheme.typography.textLarge.copy(color = FtwTheme.colors.primary),
                 cursorBrush = SolidColor(FtwTheme.colors.primary),
@@ -106,7 +114,7 @@ fun AppHideMenu(
                     imeAction = ImeAction.Done,
                 ),
                 keyboardActions = KeyboardActions(onDone = {
-                    val label = renameText.trim()
+                    val label = renameText.text.trim()
                     if (label.isNotBlank()) onRename(appModel, label)
                     onClose()
                 }),
@@ -115,7 +123,7 @@ fun AppHideMenu(
                     .focusRequester(focusRequester),
             )
             MenuButton(text = "RENAME", onClick = {
-                val label = renameText.trim()
+                val label = renameText.text.trim()
                 if (label.isNotBlank()) onRename(appModel, label)
                 onClose()
             })

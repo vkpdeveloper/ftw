@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,6 +120,26 @@ fun AppDrawerScreen(
 
     var expandedMenuIndex by remember { mutableIntStateOf(-1) }
 
+    // TextFieldValue local state — mirrors the external `query` but keeps
+    // the cursor at the end. Without this, the cursor resets to position 0
+    // on each recomposition and backspace appears not to work at the end
+    // of the text.
+    var textFieldValue by remember {
+        mutableStateOf(
+            TextFieldValue(text = query, selection = androidx.compose.ui.text.TextRange(query.length))
+        )
+    }
+    // Sync external query → local TextFieldValue when the parent resets
+    // the query (e.g. enter/exit clipboard mode), keeping cursor at end.
+    LaunchedEffect(query) {
+        if (textFieldValue.text != query) {
+            textFieldValue = TextFieldValue(
+                text = query,
+                selection = androidx.compose.ui.text.TextRange(query.length),
+            )
+        }
+    }
+
     // Auto-show keyboard on first composition
     LaunchedEffect(Unit) {
         if (autoShowKeyboard) {
@@ -182,8 +203,13 @@ fun AppDrawerScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
+                value = textFieldValue,
+                onValueChange = { newValue ->
+                    textFieldValue = newValue
+                    if (newValue.text != query) {
+                        onQueryChange(newValue.text)
+                    }
+                },
                 singleLine = true,
                 textStyle = FtwTheme.typography.textLarge.copy(color = FtwTheme.colors.primary),
                 cursorBrush = SolidColor(FtwTheme.colors.primary),
@@ -192,7 +218,7 @@ fun AppDrawerScreen(
                     imeAction = ImeAction.Search,
                 ),
                 keyboardActions = KeyboardActions(onSearch = {
-                    onQuerySubmit(query)
+                    onQuerySubmit(textFieldValue.text)
                 }),
                 modifier = Modifier
                     .weight(1f)
@@ -201,7 +227,7 @@ fun AppDrawerScreen(
                     .focusRequester(focusRequester),
                 decorationBox = { innerTextField ->
                     Box {
-                        if (query.isEmpty()) {
+                        if (textFieldValue.text.isEmpty()) {
                             val hint = when {
                                 flag == com.vkpdeveloper.ftw.data.Constants.FLAG_HIDDEN_APPS ->
                                     stringResource(R.string.hidden_apps)
@@ -219,12 +245,12 @@ fun AppDrawerScreen(
                     }
                 },
             )
-            if (canRename && query.isNotBlank()) {
+            if (canRename && textFieldValue.text.isNotBlank()) {
                 FtwText(
                     text = stringResource(R.string.rename).uppercase(),
                     style = FtwTheme.typography.textSmall,
                     modifier = Modifier
-                        .clickable { onRenameClick(query) }
+                        .clickable { onRenameClick(textFieldValue.text) }
                         .padding(end = 20.dp, top = FtwTheme.dimens.appPaddingVertical, bottom = FtwTheme.dimens.appPaddingVertical),
                 )
             }
