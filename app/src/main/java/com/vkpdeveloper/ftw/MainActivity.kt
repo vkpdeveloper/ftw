@@ -12,25 +12,26 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.compose.setContent
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableStateOf
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import androidx.navigation.NavHostController
-import com.vkpdeveloper.ftw.config.AppConfigStore
+import androidx.navigation.NavController
+import androidx.navigation.findNavController
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.databinding.ActivityMainBinding
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.MoneyLogScheduler
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
+import com.vkpdeveloper.ftw.helper.getColorFromAttr
 import com.vkpdeveloper.ftw.helper.hasBeenDays
 import com.vkpdeveloper.ftw.helper.hasBeenHours
 import com.vkpdeveloper.ftw.helper.hasBeenMinutes
@@ -40,17 +41,13 @@ import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.helper.isEinkDisplay
 import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isTablet
-import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.openUrl
+import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.rateApp
 import com.vkpdeveloper.ftw.helper.requestHomeRole
 import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
-import com.vkpdeveloper.ftw.ui.compose.FtwApp
-import com.vkpdeveloper.ftw.ui.compose.dialogs.MessageDialogState
-import com.vkpdeveloper.ftw.ui.compose.dialogs.MoneyLogDialogState
-import com.vkpdeveloper.ftw.ui.compose.navigation.FtwRoutes
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,16 +56,18 @@ import java.util.Calendar
 class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
-    private var navController: NavHostController? = null
+    private lateinit var navController: NavController
     private lateinit var viewModel: MainViewModel
+    private lateinit var binding: ActivityMainBinding
     private var timerJob: Job? = null
     private var activePendingMoneyTransaction: PendingMoneyTransaction? = null
     private var selectedMoneyLogCategoryIndex = 0
     private var moneyLogCategories: List<String> = com.vkpdeveloper.ftw.config.AppConfig.DEFAULT_CATEGORIES
 
-    // Dialog state held as Compose state
-    private val messageDialogState: MutableState<MessageDialogState?> = mutableStateOf(null)
-    private val moneyLogDialogState: MutableState<MoneyLogDialogState?> = mutableStateOf(null)
+//    override fun onBackPressed() {
+//        if (navController.currentDestination?.id != R.id.mainFragment)
+//            super.onBackPressed()
+//    }
 
     override fun attachBaseContext(context: Context) {
         val newConfig = Configuration(context.resources.configuration)
@@ -82,30 +81,25 @@ class MainActivity : AppCompatActivity() {
         if (isEinkDisplay()) prefs.appTheme = AppCompatDelegate.MODE_NIGHT_NO
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
 
+        navController = this.findNavController(R.id.nav_host_fragment)
         viewModel = ViewModelProvider(this)[MainViewModel::class.java]
-
-        setContent {
-            FtwApp(
-                viewModel = viewModel,
-                messageDialogState = messageDialogState,
-                moneyLogDialogState = moneyLogDialogState,
-                onNavControllerReady = { navController = it },
-            )
-        }
 
         val onBackPressedCallback = object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (moneyLogDialogState.value != null) {
+                if (binding.moneyLogLayout.visibility == View.VISIBLE) {
                     return
-                }
-                if (messageDialogState.value != null) {
-                    messageDialogState.value = null
-                    return
-                }
-                val nc = navController
-                if (nc != null && nc.currentDestination?.route != FtwRoutes.HOME) {
-                    nc.popBackStack()
+                } else if (navController.currentDestination?.id != R.id.mainFragment) {
+                    // then we might want to finish the activity or disable this callback.
+                    if (navController.popBackStack()) {
+                        // Successfully popped back
+                    } else {
+                        // if you want other system/activity level handling
+                    }
+                } else {
+                    binding.messageLayout.visibility = View.GONE
                 }
             }
         }
@@ -119,6 +113,7 @@ class MainActivity : AppCompatActivity() {
             viewModel.resetLauncherLiveData.call()
         }
 
+        initClickListeners()
         initObservers(viewModel)
         viewModel.getAppList()
         viewModel.setExchangeRatesWorker()
@@ -137,6 +132,8 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             AppConfigStore.ensureExists(this@MainActivity)
             moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
+            // Pull budget from disk if available; otherwise create file
+            // from current prefs so future installs can recover.
             val pulled = com.vkpdeveloper.ftw.config.BudgetStore.refresh(this@MainActivity)
             if (!pulled) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
         }
@@ -182,6 +179,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun initClickListeners() {
+        binding.ivClose.setOnClickListener {
+            binding.messageLayout.visibility = View.GONE
+        }
+        binding.moneyLogCategory.setOnClickListener {
+            showMoneyLogCategoryPicker()
+        }
+        binding.moneyLogAction.setOnClickListener {
+            saveActiveMoneyLog()
+        }
+    }
+
     private fun initObservers(viewModel: MainViewModel) {
         viewModel.launcherResetFailed.observe(this) {
             openLauncherChooser(it)
@@ -195,7 +204,11 @@ class MainActivity : AppCompatActivity() {
         }
         viewModel.showDialog.observe(this) {
             when (it) {
-                Constants.Dialog.ABOUT -> showMessageDialog(R.string.app_name, R.string.welcome_to_olauncher_settings, R.string.okay) {}
+                Constants.Dialog.ABOUT -> {
+                    showMessageDialog(R.string.app_name, R.string.welcome_to_olauncher_settings, R.string.okay) {
+                        binding.messageLayout.visibility = View.GONE
+                    }
+                }
 
                 Constants.Dialog.WALLPAPER -> {
                     prefs.wallpaperMsgShown = true
@@ -233,29 +246,40 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                Constants.Dialog.HIDDEN -> showMessageDialog(R.string.hidden_apps, R.string.hidden_apps_message, R.string.okay) {}
-
-                Constants.Dialog.KEYBOARD -> showMessageDialog(R.string.app_name, R.string.keyboard_message, R.string.okay) {}
-
-                Constants.Dialog.DIGITAL_WELLBEING -> showMessageDialog(R.string.screen_time, R.string.app_usage_message, R.string.permission) {
-                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                Constants.Dialog.HIDDEN -> {
+                    showMessageDialog(R.string.hidden_apps, R.string.hidden_apps_message, R.string.okay) {
+                    }
                 }
 
-                Constants.Dialog.PRO_MESSAGE -> showMessageDialog(R.string.hey, R.string.pro_message, R.string.olauncher_pro) {
-                    openUrl(Constants.URL_OLAUNCHER_PRO)
+                Constants.Dialog.KEYBOARD -> {
+                    showMessageDialog(R.string.app_name, R.string.keyboard_message, R.string.okay) {
+                    }
+                }
+
+                Constants.Dialog.DIGITAL_WELLBEING -> {
+                    showMessageDialog(R.string.screen_time, R.string.app_usage_message, R.string.permission) {
+                        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    }
+                }
+
+                Constants.Dialog.PRO_MESSAGE -> {
+                    showMessageDialog(R.string.hey, R.string.pro_message, R.string.olauncher_pro) {
+                        openUrl(Constants.URL_OLAUNCHER_PRO)
+                    }
                 }
             }
         }
     }
 
     private fun showMessageDialog(title: Int, message: Int, action: Int, clickListener: () -> Unit) {
-        messageDialogState.value = MessageDialogState(
-            title = getString(title),
-            message = getString(message),
-            actionLabel = getString(action),
-            onAction = clickListener,
-            onDismiss = { messageDialogState.value = null },
-        )
+        binding.tvTitle.text = getString(title)
+        binding.tvMessage.text = getString(message)
+        binding.tvAction.text = getString(action)
+        binding.tvAction.setOnClickListener {
+            clickListener()
+            binding.messageLayout.visibility = View.GONE
+        }
+        binding.messageLayout.visibility = View.VISIBLE
     }
 
     private fun checkForMessages() {
@@ -316,15 +340,14 @@ class MainActivity : AppCompatActivity() {
     private fun setupOrientation() {
         if (isTablet(this) || Build.VERSION.SDK_INT == Build.VERSION_CODES.O)
             return
+        // In Android 8.0, windowIsTranslucent cannot be used with screenOrientation=portrait
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
 
     private fun backToHomeScreen() {
-        messageDialogState.value = null
-        val nc = navController ?: return
-        if (moneyLogDialogState.value == null && nc.currentDestination?.route != FtwRoutes.HOME) {
-            nc.popBackStack(FtwRoutes.HOME, inclusive = false)
-        }
+        binding.messageLayout.visibility = View.GONE
+        if (binding.moneyLogLayout.visibility != View.VISIBLE && navController.currentDestination?.id != R.id.mainFragment)
+            navController.popBackStack(R.id.mainFragment, false)
     }
 
     private fun setPlainWallpaper() {
@@ -345,9 +368,8 @@ class MainActivity : AppCompatActivity() {
             prefs.launcherRestartTimestamp = System.currentTimeMillis()
             cacheDir.deleteRecursively()
             recreate()
-        } else {
+        } else
             checkTheme()
-        }
     }
 
     private fun requestMoneyLogSmsPermission() {
@@ -362,7 +384,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPendingMoneyLogIfNeeded() {
-        if (moneyLogDialogState.value != null) return
+        if (binding.moneyLogLayout.visibility == View.VISIBLE) return
         val pending = MoneyLogRepository(this).firstPending() ?: return
         if (prefs.moneyLogDirectoryUri.isNotBlank() && canShowMoneyLogOverlay()) {
             startService(Intent(this, com.vkpdeveloper.ftw.finance.MoneyLogOverlayService::class.java))
@@ -412,76 +434,75 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMoneyLogDirectoryRequiredDialog() {
         activePendingMoneyTransaction = null
-        moneyLogDialogState.value = MoneyLogDialogState(
-            title = "Money log folder",
-            detected = "Select a folder once. FTW will create a finance folder inside it and save weekly JSON files there.",
-            showFormFields = false,
-            initialAmount = "",
-            initialCategory = "",
-            initialAccount = "",
-            actionLabel = "Select",
-            onCategoryClick = {},
-            onAction = { _, _, _, _ -> openMoneyLogDirectoryPicker() },
-        )
+        binding.moneyLogTitle.text = "Money log folder"
+        binding.moneyLogDetected.text =
+            "Select a folder once. FTW will create a finance folder inside it and save weekly JSON files there."
+        binding.moneyLogAmountLabel.visibility = View.GONE
+        binding.moneyLogAmount.visibility = View.GONE
+        binding.moneyLogCategoryLabel.visibility = View.GONE
+        binding.moneyLogCategory.visibility = View.GONE
+        binding.moneyLogAccountLabel.visibility = View.GONE
+        binding.moneyLogAccount.visibility = View.GONE
+        binding.moneyLogRemarkLabel.visibility = View.GONE
+        binding.moneyLogRemark.visibility = View.GONE
+        binding.moneyLogAction.text = "Select"
+        binding.moneyLogLayout.visibility = View.VISIBLE
     }
 
     private fun showMoneyLogDialog(pending: PendingMoneyTransaction) {
         activePendingMoneyTransaction = pending
         selectedMoneyLogCategoryIndex = categoryIndexFor(pending)
         val isReconciliation = pending.source == "reconciliation"
-        val title = if (isReconciliation) "Day-end check" else "Log spend"
-        val detected = listOfNotNull(
+        binding.moneyLogTitle.text = if (isReconciliation) "Day-end check" else "Log spend"
+        binding.moneyLogDetected.text = listOfNotNull(
             if (isReconciliation) "Enter a missing spend, or save 0 if nothing is missing." else "INR ${pending.detectedAmount}",
             pending.bankName.takeIf { it.isNotBlank() },
             pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
             pending.merchant.takeIf { it.isNotBlank() }
         ).joinToString("  ")
-
-        moneyLogDialogState.value = MoneyLogDialogState(
-            title = title,
-            detected = detected,
-            showFormFields = true,
-            initialAmount = pending.amount.toString(),
-            initialCategory = moneyLogCategories[selectedMoneyLogCategoryIndex],
-            initialAccount = pending.accountId,
-            actionLabel = "Save",
-            onCategoryClick = { showMoneyLogCategoryPicker() },
-            onAction = { amount, category, account, remark ->
-                saveActiveMoneyLog(amount, category, account, remark)
-            },
-        )
+        binding.moneyLogAmountLabel.visibility = View.VISIBLE
+        binding.moneyLogAmount.visibility = View.VISIBLE
+        binding.moneyLogCategoryLabel.visibility = View.VISIBLE
+        binding.moneyLogCategory.visibility = View.VISIBLE
+        binding.moneyLogAccountLabel.visibility = View.VISIBLE
+        binding.moneyLogAccount.visibility = View.VISIBLE
+        binding.moneyLogRemarkLabel.visibility = View.VISIBLE
+        binding.moneyLogRemark.visibility = View.VISIBLE
+        binding.moneyLogAmount.setText(pending.amount.toString())
+        binding.moneyLogCategory.text = moneyLogCategories[selectedMoneyLogCategoryIndex]
+        binding.moneyLogAccount.setText(pending.accountId)
+        binding.moneyLogRemark.setText("")
+        binding.moneyLogAction.text = "Save"
+        binding.moneyLogLayout.visibility = View.VISIBLE
     }
 
-    private fun saveActiveMoneyLog(
-        amountInput: String,
-        category: String,
-        accountId: String,
-        remark: String,
-    ) {
+    private fun saveActiveMoneyLog() {
         val pending = activePendingMoneyTransaction
         if (pending == null) {
             openMoneyLogDirectoryPicker()
             return
         }
-        val amount = amountInput.trim().toDoubleOrNull()
-        val accountIdTrim = accountId.trim()
+
+        val amount = binding.moneyLogAmount.text.toString().trim().toDoubleOrNull()
+        val accountId = binding.moneyLogAccount.text.toString().trim()
         if (amount == null || (amount <= 0.0 && pending.source != "reconciliation")) {
             showToast("Confirm the amount")
             return
         }
-        if (accountIdTrim.isBlank()) {
+        if (accountId.isBlank()) {
             showToast("Select the bank account")
             return
         }
+
         val result = MoneyLogRepository(this).finalizePending(
             pending = pending,
             amount = amount,
-            category = category,
-            accountId = accountIdTrim,
-            remark = remark.trim(),
+            category = binding.moneyLogCategory.text.toString(),
+            accountId = accountId,
+            remark = binding.moneyLogRemark.text.toString().trim(),
         )
         result.onSuccess {
-            moneyLogDialogState.value = null
+            binding.moneyLogLayout.visibility = View.GONE
             activePendingMoneyTransaction = null
             showPendingMoneyLogIfNeeded()
         }.onFailure {
@@ -503,10 +524,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Category")
             .setSingleChoiceItems(items, current) { dialog, which ->
                 selectedMoneyLogCategoryIndex = which
-                // Update money log dialog state with new category
-                moneyLogDialogState.value?.let { current ->
-                    moneyLogDialogState.value = current.copy(initialCategory = moneyLogCategories[which])
-                }
+                binding.moneyLogCategory.text = moneyLogCategories[which]
                 dialog.dismiss()
             }
             .setNegativeButton("Cancel", null)
@@ -527,14 +545,10 @@ class MainActivity : AppCompatActivity() {
         timerJob?.cancel()
         timerJob = lifecycleScope.launch {
             delay(200)
-            // We can't check primary color from xml attrs anymore — Compose theme
-            // is the source of truth. Trigger a recreate only if the prefs theme
-            // doesn't match the active configuration.
-            val isNightActive = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            val want = prefs.appTheme
-            val mismatch = (want == AppCompatDelegate.MODE_NIGHT_YES && !isNightActive) ||
-                (want == AppCompatDelegate.MODE_NIGHT_NO && isNightActive)
-            if (mismatch) restartLauncherOrCheckTheme(true)
+            if ((prefs.appTheme == AppCompatDelegate.MODE_NIGHT_YES && getColorFromAttr(R.attr.primaryColor) != getColor(R.color.white))
+                || (prefs.appTheme == AppCompatDelegate.MODE_NIGHT_NO && getColorFromAttr(R.attr.primaryColor) != getColor(R.color.black))
+            )
+                restartLauncherOrCheckTheme(true)
         }
     }
 
@@ -550,7 +564,7 @@ class MainActivity : AppCompatActivity() {
                     MoneyLogRepository(this).ensureFinanceDirectory(uri)
                         .onSuccess {
                             prefs.moneyLogDirectoryUri = uri.toString()
-                            moneyLogDialogState.value = null
+                            binding.moneyLogLayout.visibility = View.GONE
                             activePendingMoneyTransaction = null
                             showPendingMoneyLogIfNeeded()
                         }
