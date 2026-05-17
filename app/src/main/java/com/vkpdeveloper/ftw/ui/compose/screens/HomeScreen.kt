@@ -99,7 +99,11 @@ fun HomeScreen(
     var glanceText by remember { mutableStateOf("") }
 
     val homeAlignment = homeAlignmentInt ?: prefs.homeAlignment
-    val verticalGravity = if (prefs.homeBottomAlignment) Alignment.Bottom else Alignment.CenterVertically
+    // Reading refreshTrigger here subscribes the composable to it, so any
+    // prefs read (homeAppsNum, app names, etc.) re-runs when settings change.
+    val homeAppsNum = remember(refreshTrigger) { prefs.homeAppsNum }
+    val bottomAlignment = remember(refreshTrigger) { prefs.homeBottomAlignment }
+    val verticalGravity = if (bottomAlignment) Alignment.Bottom else Alignment.CenterVertically
     val horizontalAlignment = when (homeAlignment) {
         Gravity.START -> Alignment.Start
         Gravity.END -> Alignment.End
@@ -301,13 +305,12 @@ fun HomeScreen(
         }
 
         // Home apps
-        val homeAppsNum = prefs.homeAppsNum
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
                 .padding(top = 112.dp, bottom = 48.dp),
-            verticalArrangement = if (prefs.homeBottomAlignment) Arrangement.Bottom else Arrangement.Center,
+            verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
             horizontalAlignment = horizontalAlignment,
         ) {
             for (location in 1..homeAppsNum) {
