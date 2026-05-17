@@ -196,6 +196,11 @@ fun AppDrawerScreen(
         Gravity.END -> androidx.compose.ui.text.style.TextAlign.End
         else -> androidx.compose.ui.text.style.TextAlign.Center
     }
+    val searchContentAlignment = when (appLabelGravity) {
+        Gravity.START -> Alignment.CenterStart
+        Gravity.END -> Alignment.CenterEnd
+        else -> Alignment.Center
+    }
 
     Box(
         modifier = Modifier
@@ -239,7 +244,16 @@ fun AppDrawerScreen(
                     .padding(vertical = 0.dp)
                     .focusRequester(focusRequester),
                 decorationBox = { innerTextField ->
-                    Box(modifier = Modifier.fillMaxWidth()) {
+                    // contentAlignment anchors both the hint and the inner
+                    // text rendering to the chosen edge. Without this, the
+                    // typed text always grows from the left even though
+                    // textStyle.textAlign is End — because BasicTextField's
+                    // inner layout sizes to content, leaving the alignment
+                    // with nothing to align against.
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = searchContentAlignment,
+                    ) {
                         if (textFieldValue.text.isEmpty()) {
                             val hint = when {
                                 flag == com.vkpdeveloper.ftw.data.Constants.FLAG_HIDDEN_APPS ->
@@ -252,8 +266,6 @@ fun AppDrawerScreen(
                                 text = hint,
                                 style = FtwTheme.typography.textLarge,
                                 color = FtwTheme.colors.primaryTrans50,
-                                textAlign = searchTextAlign,
-                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                         innerTextField()
