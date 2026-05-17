@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
+import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
@@ -27,9 +30,11 @@ fun SettingsRow(
     value: String,
     modifier: Modifier = Modifier,
     valueColor: Color? = null,
+    valueIsAmount: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val privacyOn by LocalPrivacyMode.current
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -45,7 +50,10 @@ fun SettingsRow(
             text = value,
             style = FtwTheme.typography.textSmallBold,
             color = valueColor ?: FtwTheme.colors.primary,
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 8.dp)
+                .privacyBlur(valueIsAmount && privacyOn),
         )
     }
 }

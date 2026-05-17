@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 
 @Composable
@@ -34,6 +36,9 @@ fun SettingsScreen(
     onNavigateToHabits: () -> Unit,
 ) {
     val context = LocalContext.current
+
+    // Privacy mode shared across all amount-displaying composables
+    val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
 
     // Accordion expanded states
     var spentsExpanded by remember { mutableStateOf(false) }
@@ -72,78 +77,80 @@ fun SettingsScreen(
         onDispose { viewModel.isFtwDefault.removeObserver(observer) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 64.dp)
-    ) {
-        Spacer(Modifier.height(8.dp))
+    CompositionLocalProvider(LocalPrivacyMode provides privacyMode) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(FtwTheme.colors.primaryShadeDark)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 64.dp)
+        ) {
+            Spacer(Modifier.height(8.dp))
 
-        SpentsSection(
-            expanded = spentsExpanded,
-            onToggle = { spentsExpanded = !spentsExpanded },
-            viewModel = viewModel,
-            prefs = prefs,
-        )
+            SpentsSection(
+                expanded = spentsExpanded,
+                onToggle = { spentsExpanded = !spentsExpanded },
+                viewModel = viewModel,
+                prefs = prefs,
+            )
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(12.dp))
 
-        BudgetSection(
-            expanded = budgetExpanded,
-            onToggle = { budgetExpanded = !budgetExpanded },
-            prefs = prefs,
-            notificationPermissionLauncher = notificationPermissionLauncher,
-        )
+            BudgetSection(
+                expanded = budgetExpanded,
+                onToggle = { budgetExpanded = !budgetExpanded },
+                prefs = prefs,
+                notificationPermissionLauncher = notificationPermissionLauncher,
+            )
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(12.dp))
 
-        HomeSection(
-            expanded = homeExpanded,
-            onToggle = { homeExpanded = !homeExpanded },
-            prefs = prefs,
-            viewModel = viewModel,
-        )
+            HomeSection(
+                expanded = homeExpanded,
+                onToggle = { homeExpanded = !homeExpanded },
+                prefs = prefs,
+                viewModel = viewModel,
+            )
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(12.dp))
 
-        GlanceSection(
-            expanded = glanceExpanded,
-            onToggle = { glanceExpanded = !glanceExpanded },
-            prefs = prefs,
-        )
+            GlanceSection(
+                expanded = glanceExpanded,
+                onToggle = { glanceExpanded = !glanceExpanded },
+                prefs = prefs,
+            )
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(12.dp))
 
-        AppearanceSection(
-            expanded = appearanceExpanded,
-            onToggle = { appearanceExpanded = !appearanceExpanded },
-            prefs = prefs,
-            viewModel = viewModel,
-        )
+            AppearanceSection(
+                expanded = appearanceExpanded,
+                onToggle = { appearanceExpanded = !appearanceExpanded },
+                prefs = prefs,
+                viewModel = viewModel,
+            )
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(12.dp))
 
-        GesturesSection(
-            expanded = gesturesExpanded,
-            onToggle = { gesturesExpanded = !gesturesExpanded },
-            prefs = prefs,
-            viewModel = viewModel,
-            onNavigateToAppList = onNavigateToAppList,
-        )
+            GesturesSection(
+                expanded = gesturesExpanded,
+                onToggle = { gesturesExpanded = !gesturesExpanded },
+                prefs = prefs,
+                viewModel = viewModel,
+                onNavigateToAppList = onNavigateToAppList,
+            )
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(12.dp))
 
-        SystemSection(
-            expanded = systemExpanded,
-            onToggle = { systemExpanded = !systemExpanded },
-            prefs = prefs,
-            viewModel = viewModel,
-            onNavigateToWorkflows = onNavigateToWorkflows,
-            onNavigateToHabits = onNavigateToHabits,
-        )
+            SystemSection(
+                expanded = systemExpanded,
+                onToggle = { systemExpanded = !systemExpanded },
+                prefs = prefs,
+                viewModel = viewModel,
+                onNavigateToWorkflows = onNavigateToWorkflows,
+                onNavigateToHabits = onNavigateToHabits,
+            )
 
-        Spacer(Modifier.height(64.dp))
+            Spacer(Modifier.height(64.dp))
+        }
     }
 }

@@ -32,6 +32,8 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
+import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.launch
@@ -82,10 +84,10 @@ fun SpentsSection(
 
     AccordionSection(title = "Spents", expanded = expanded, onToggle = onToggle) {
         // Today
-        SettingsRow(label = "Today", value = formatAmount(todayValue))
+        SettingsRow(label = "Today", value = formatAmount(todayValue), valueIsAmount = true)
 
         // This week
-        SettingsRow(label = "This week", value = formatAmount(weekValue))
+        SettingsRow(label = "This week", value = formatAmount(weekValue), valueIsAmount = true)
 
         // Week navigation
         Row(
@@ -184,6 +186,7 @@ fun SpentsSection(
 
 @Composable
 fun BreakdownRow(label: String, amount: Double) {
+    val privacyOn by LocalPrivacyMode.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -201,6 +204,7 @@ fun BreakdownRow(label: String, amount: Double) {
         FtwText(
             text = formatAmount(amount),
             style = FtwTheme.typography.textSmallBold,
+            modifier = Modifier.privacyBlur(privacyOn),
         )
     }
 }

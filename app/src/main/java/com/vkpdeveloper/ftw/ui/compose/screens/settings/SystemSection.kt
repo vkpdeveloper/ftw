@@ -23,6 +23,7 @@ import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ fun SystemSection(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val privacyMode = LocalPrivacyMode.current
     var moneyLogStatus by remember {
         mutableStateOf(if (prefs.moneyLogDirectoryUri.isBlank()) "Select" else "Selected")
     }
@@ -113,6 +115,7 @@ fun SystemSection(
             modifier = Modifier.fillMaxWidth()
                 .clickable {
                     prefs.privacyMode = !prefs.privacyMode
+                    privacyMode.value = prefs.privacyMode
                     privacyStatus = context.getString(if (prefs.privacyMode) R.string.on else R.string.off)
                 }
                 .padding(vertical = 8.dp)

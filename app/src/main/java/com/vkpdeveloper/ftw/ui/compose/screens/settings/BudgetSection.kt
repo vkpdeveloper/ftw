@@ -35,6 +35,8 @@ import com.vkpdeveloper.ftw.data.FixedPayment
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.BudgetReminderScheduler
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
+import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlin.math.roundToLong
@@ -206,8 +208,9 @@ fun BudgetSection(
                 }
                 .padding(vertical = 8.dp, horizontal = 8.dp)
         ) {
+            val privacyOn by LocalPrivacyMode.current
             FtwText(text = context.getString(R.string.budget_income), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
-            FtwText(text = formatAmount(income), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+            FtwText(text = formatAmount(income), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn))
         }
 
         // Investment
@@ -220,12 +223,13 @@ fun BudgetSection(
                 }
                 .padding(vertical = 8.dp, horizontal = 8.dp)
         ) {
+            val privacyOn by LocalPrivacyMode.current
             Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
                 FtwText(text = context.getString(R.string.budget_investment), style = FtwTheme.typography.textSmall)
                 Spacer(Modifier.width(6.dp))
-                FtwText(text = pctText(investment), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80)
+                FtwText(text = pctText(investment), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
             }
-            FtwText(text = formatAmount(investment), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+            FtwText(text = formatAmount(investment), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn))
         }
 
         // Rent
@@ -238,12 +242,13 @@ fun BudgetSection(
                 }
                 .padding(vertical = 8.dp, horizontal = 8.dp)
         ) {
+            val privacyOn by LocalPrivacyMode.current
             Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
                 FtwText(text = context.getString(R.string.budget_rent), style = FtwTheme.typography.textSmall)
                 Spacer(Modifier.width(6.dp))
-                FtwText(text = pctText(rent), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80)
+                FtwText(text = pctText(rent), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
             }
-            FtwText(text = formatAmount(rent), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+            FtwText(text = formatAmount(rent), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn))
         }
 
         // Fixed payments header
@@ -291,12 +296,13 @@ fun BudgetSection(
         Box(
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 8.dp)
         ) {
+            val privacyOn by LocalPrivacyMode.current
             Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
                 FtwText(text = context.getString(R.string.budget_money_left), style = FtwTheme.typography.textSmall)
                 Spacer(Modifier.width(6.dp))
-                FtwText(text = pctText(left), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80)
+                FtwText(text = pctText(left), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
             }
-            FtwText(text = formatAmount(left), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+            FtwText(text = formatAmount(left), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn))
         }
 
         SectionDivider()
@@ -339,6 +345,7 @@ fun FixedPaymentRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val privacyOn by LocalPrivacyMode.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -357,11 +364,13 @@ fun FixedPaymentRow(
             text = if (income > 0.0) formatPercent(payment.amount / income) else "",
             style = FtwTheme.typography.textSmallBold,
             color = FtwTheme.colors.primaryTrans80,
+            modifier = Modifier.privacyBlur(privacyOn),
         )
         Spacer(Modifier.weight(1f))
         FtwText(
             text = formatAmount(payment.amount),
             style = FtwTheme.typography.textSmallBold,
+            modifier = Modifier.privacyBlur(privacyOn),
         )
     }
 }
