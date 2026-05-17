@@ -112,13 +112,17 @@ class HabitsRepository(private val context: Context) {
 
     /**
      * Pre-load the snapshot for the home day-sentence. Returns the cached
-     * pre-evaluation display state for every enabled habit. Pair the result
-     * with [observeChangeTicks] to know when to recompute.
+     * pre-evaluation display state for every habit that is both enabled
+     * AND whose [HabitDefinition.startDate] is today or in the past — a
+     * habit scheduled to start tomorrow stays hidden until tomorrow.
+     * Pair the result with [observeChangeTicks] to know when to recompute.
      */
     suspend fun snapshotForHome(today: String = HabitDay.today()): List<HabitOnHome> {
-        return evaluateAll(today).map { (def, state) ->
-            HabitOnHome(definition = def, display = state)
-        }
+        return evaluateAll(today)
+            .filter { (def, _) -> today >= def.startDate }
+            .map { (def, state) ->
+                HabitOnHome(definition = def, display = state)
+            }
     }
 
     /**
