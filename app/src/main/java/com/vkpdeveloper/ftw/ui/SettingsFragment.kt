@@ -116,17 +116,6 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         }
     }
 
-    private val healthPermissionLauncher = registerForActivityResult(
-        androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
-    ) { granted ->
-        if (granted.containsAll(HealthSteps.READ_STEPS_PERMISSION)) {
-            prefs.glanceShowSteps = true
-        } else {
-            prefs.glanceShowSteps = false
-            requireContext().showToast("Steps needs Health Connect permission")
-        }
-        populateGlance()
-    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentSettingsBinding.inflate(inflater, container, false)
@@ -135,7 +124,10 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
 
     override fun onResume() {
         super.onResume()
-        if (_binding != null && ::prefs.isInitialized) populateMoneyLogDirectory()
+        if (_binding != null && ::prefs.isInitialized) {
+            populateMoneyLogDirectory()
+            populateGlance()
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -1371,8 +1363,9 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
                 prefs.glanceShowSteps = true
                 populateGlance()
             } else {
-                runCatching { healthPermissionLauncher.launch(HealthSteps.READ_STEPS_PERMISSION) }
-                    .onFailure { ctx.showToast("Could not request Health Connect permission") }
+                startActivity(
+                    Intent(ctx, com.vkpdeveloper.ftw.helper.HealthPermissionActivity::class.java)
+                )
             }
         }
     }

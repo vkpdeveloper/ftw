@@ -691,7 +691,13 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
 
     private fun updateGlanceBar() {
         val binding = _binding ?: return
-        val text = GlanceBar.text(requireContext(), todaySpend, todaySteps)
+        val iconSize = binding.glanceBar.textSize
+        val text = GlanceBar.build(
+            context = requireContext(),
+            todaySpend = todaySpend,
+            todaySteps = todaySteps,
+            iconSizePx = iconSize,
+        )
         binding.glanceBar.text = text
         binding.glanceBar.isVisible = text.isNotEmpty()
     }

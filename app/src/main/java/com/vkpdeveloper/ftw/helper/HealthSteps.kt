@@ -19,6 +19,13 @@ object HealthSteps {
     fun isAvailable(context: Context): Boolean =
         HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
 
+    fun sdkStatusLabel(context: Context): String = when (HealthConnectClient.getSdkStatus(context)) {
+        HealthConnectClient.SDK_AVAILABLE -> "available"
+        HealthConnectClient.SDK_UNAVAILABLE -> "unavailable on this device"
+        HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> "Health Connect needs updating"
+        else -> "unknown"
+    }
+
     private fun clientOrNull(context: Context): HealthConnectClient? = runCatching {
         if (!isAvailable(context)) return@runCatching null
         HealthConnectClient.getOrCreate(context)
