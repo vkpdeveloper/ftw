@@ -187,7 +187,15 @@ fun AppDrawerScreen(
         }
     }
 
-    val bgColor = FtwTheme.colors.primaryShadeDark
+    val bgColor = Color.Transparent
+
+    // Match search text alignment to the app label alignment so search and
+    // results are visually anchored to the same edge.
+    val searchTextAlign = when (appLabelGravity) {
+        Gravity.START -> androidx.compose.ui.text.style.TextAlign.Start
+        Gravity.END -> androidx.compose.ui.text.style.TextAlign.End
+        else -> androidx.compose.ui.text.style.TextAlign.Center
+    }
 
     Box(
         modifier = Modifier
@@ -211,8 +219,13 @@ fun AppDrawerScreen(
                     }
                 },
                 singleLine = true,
-                textStyle = FtwTheme.typography.textLarge.copy(color = FtwTheme.colors.primary),
-                cursorBrush = SolidColor(FtwTheme.colors.primary),
+                textStyle = FtwTheme.typography.textLarge.copy(
+                    color = FtwTheme.colors.primary,
+                    textAlign = searchTextAlign,
+                ),
+                // Hide the cursor entirely — the drawer is meant to feel
+                // like floating text, not an input field.
+                cursorBrush = SolidColor(Color.Transparent),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Search,
@@ -226,7 +239,7 @@ fun AppDrawerScreen(
                     .padding(vertical = 0.dp)
                     .focusRequester(focusRequester),
                 decorationBox = { innerTextField ->
-                    Box {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         if (textFieldValue.text.isEmpty()) {
                             val hint = when {
                                 flag == com.vkpdeveloper.ftw.data.Constants.FLAG_HIDDEN_APPS ->
@@ -239,6 +252,8 @@ fun AppDrawerScreen(
                                 text = hint,
                                 style = FtwTheme.typography.textLarge,
                                 color = FtwTheme.colors.primaryTrans50,
+                                textAlign = searchTextAlign,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                         innerTextField()
