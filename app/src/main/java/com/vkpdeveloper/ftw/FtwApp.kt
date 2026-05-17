@@ -7,6 +7,7 @@ import android.os.Build
 import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
 import com.vkpdeveloper.ftw.agentic.triggers.SystemEventReceiver
 import com.vkpdeveloper.ftw.agentic.triggers.TimeWorkflowScheduler
+import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +27,7 @@ class FtwApp : Application() {
     override fun onCreate() {
         super.onCreate()
         registerSystemEventReceiver()
+        ClipboardWatcher.start(this)
         scope.launch {
             WorkflowRegistry.reload(this@FtwApp)
             TimeWorkflowScheduler.rescheduleAll(this@FtwApp)

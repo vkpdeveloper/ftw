@@ -53,6 +53,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDao
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
+import com.vkpdeveloper.ftw.helper.HealthSteps
 import com.vkpdeveloper.ftw.helper.animateAlpha
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
@@ -115,6 +116,18 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         }
     }
 
+    private val healthPermissionLauncher = registerForActivityResult(
+        androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
+    ) { granted ->
+        if (granted.containsAll(HealthSteps.READ_STEPS_PERMISSION)) {
+            prefs.glanceShowSteps = true
+        } else {
+            prefs.glanceShowSteps = false
+            requireContext().showToast("Steps needs Health Connect permission")
+        }
+        populateGlance()
+    }
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentSettingsBinding.inflate(inflater, container, false)
         return binding.root
@@ -158,6 +171,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
         initBudgetClickListeners()
         initAccordion()
         initSpents()
+        initGlance()
     }
 
     override fun onClick(view: View) {
@@ -447,6 +461,7 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             Triple(binding.spentsHeader, binding.spentsContent, binding.spentsIndicator),
             Triple(binding.budgetHeader, binding.budgetContent, binding.budgetIndicator),
             Triple(binding.homeHeader, binding.homeContent, binding.homeIndicator),
+            Triple(binding.glanceHeader, binding.glanceContent, binding.glanceIndicator),
             Triple(binding.appearanceHeader, binding.appearanceContent, binding.appearanceIndicator),
             Triple(binding.gesturesHeader, binding.gesturesContent, binding.gesturesIndicator),
         )
@@ -1309,6 +1324,56 @@ class SettingsFragment : Fragment(), View.OnClickListener, View.OnLongClickListe
             )
         } else {
             view.alpha = if (radius > 0.01f) 0f else 1f
+        }
+    }
+
+    // ----------------------------------------------------------------------------------
+    // Glance bar toggles
+    // ----------------------------------------------------------------------------------
+
+    private fun initGlance() {
+        binding.glanceBatteryRow.setOnClickListener {
+            prefs.glanceShowBattery = !prefs.glanceShowBattery
+            populateGlance()
+        }
+        binding.glanceSpendRow.setOnClickListener {
+            prefs.glanceShowSpend = !prefs.glanceShowSpend
+            populateGlance()
+        }
+        binding.glanceAlarmRow.setOnClickListener {
+            prefs.glanceShowAlarm = !prefs.glanceShowAlarm
+            populateGlance()
+        }
+        binding.glanceStepsRow.setOnClickListener { onStepsToggleClicked() }
+        populateGlance()
+    }
+
+    private fun populateGlance() {
+        binding.glanceBatteryToggle.text = getString(if (prefs.glanceShowBattery) R.string.on else R.string.off)
+        binding.glanceSpendToggle.text = getString(if (prefs.glanceShowSpend) R.string.on else R.string.off)
+        binding.glanceAlarmToggle.text = getString(if (prefs.glanceShowAlarm) R.string.on else R.string.off)
+        binding.glanceStepsToggle.text = getString(if (prefs.glanceShowSteps) R.string.on else R.string.off)
+    }
+
+    private fun onStepsToggleClicked() {
+        if (prefs.glanceShowSteps) {
+            prefs.glanceShowSteps = false
+            populateGlance()
+            return
+        }
+        val ctx = requireContext()
+        if (!HealthSteps.isAvailable(ctx)) {
+            ctx.showToast("Install Health Connect to enable steps")
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            if (HealthSteps.hasPermission(ctx)) {
+                prefs.glanceShowSteps = true
+                populateGlance()
+            } else {
+                runCatching { healthPermissionLauncher.launch(HealthSteps.READ_STEPS_PERMISSION) }
+                    .onFailure { ctx.showToast("Could not request Health Connect permission") }
+            }
         }
     }
 

@@ -574,11 +574,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            Constants.REQUEST_CODE_ENABLE_ADMIN -> {
-                if (resultCode == Activity.RESULT_OK)
-                    prefs.lockModeOn = true
-            }
-
             Constants.REQUEST_CODE_LAUNCHER_SELECTOR -> {
                 if (resultCode != Activity.RESULT_OK && !isDefaultLauncher())
                     openHomeSettings()

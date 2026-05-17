@@ -26,6 +26,7 @@ data class AppConfig(
     val home: HomeConfig = HomeConfig(),
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
+    val glanceBar: GlanceBarConfig = GlanceBarConfig(),
     val workflows: WorkflowsConfig = WorkflowsConfig(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -36,6 +37,7 @@ data class AppConfig(
         .put("home", home.toJson())
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
+        .put("glanceBar", glanceBar.toJson())
         .put("workflows", workflows.toJson())
 
     companion object {
@@ -72,6 +74,7 @@ data class AppConfig(
                 home = HomeConfig.fromJson(json.optJSONObject("home")),
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
+                glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
                 workflows = WorkflowsConfig.fromJson(json.optJSONArray("workflows")),
             )
         }
@@ -204,6 +207,31 @@ data class AppearanceConfig(
             "light" -> AppCompatDelegate.MODE_NIGHT_NO
             "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
             else -> AppCompatDelegate.MODE_NIGHT_YES
+        }
+    }
+}
+
+data class GlanceBarConfig(
+    val showBattery: Boolean = true,
+    val showSpend: Boolean = true,
+    val showAlarm: Boolean = true,
+    val showSteps: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("showBattery", showBattery)
+        .put("showSpend", showSpend)
+        .put("showAlarm", showAlarm)
+        .put("showSteps", showSteps)
+
+    companion object {
+        fun fromJson(json: JSONObject?): GlanceBarConfig {
+            if (json == null) return GlanceBarConfig()
+            return GlanceBarConfig(
+                showBattery = json.optBoolean("showBattery", true),
+                showSpend = json.optBoolean("showSpend", true),
+                showAlarm = json.optBoolean("showAlarm", true),
+                showSteps = json.optBoolean("showSteps", false),
+            )
         }
     }
 }

@@ -7,11 +7,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
-import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.agentic.triggers.AppLaunchObserver
-import com.vkpdeveloper.ftw.data.Prefs
 
 class MyAccessibilityService : AccessibilityService() {
 
@@ -30,7 +27,6 @@ class MyAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        Prefs(applicationContext).lockModeOn = true
         registerCommandReceiver()
     }
 
@@ -50,11 +46,6 @@ class MyAccessibilityService : AccessibilityService() {
                 }
             }
 
-            val source: AccessibilityNodeInfo = event.source ?: return
-            if ((source.className == "android.widget.FrameLayout") and
-                (source.contentDescription == getString(R.string.lock_layout_description))
-            )
-                performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
         } catch (e: Exception) {
             return
         }

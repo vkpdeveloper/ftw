@@ -111,4 +111,25 @@ sealed class SearchResult {
     ) : SearchResult() {
         override val label: String = title
     }
+
+    /** Smart entry that switches the drawer into clipboard-history mode. */
+    data class ClipboardHistory(
+        val count: Int,
+    ) : SearchResult() {
+        override val label: String = "Clipboard history"
+    }
+
+    /** Back row pinned at the top while in clipboard-history mode. */
+    object ClipboardBack : SearchResult() {
+        override val label: String = "← Apps"
+    }
+
+    /** One clipboard history entry. */
+    data class ClipboardItem(
+        val id: Long,
+        val text: String,
+        val timestamp: Long,
+    ) : SearchResult() {
+        override val label: String = text
+    }
 }

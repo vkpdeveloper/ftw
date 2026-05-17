@@ -58,6 +58,11 @@ object AppConfigStore {
         "SWIPE_DOWN_ACTION",
         "APP_PACKAGE_SWIPE_LEFT",
         "APP_PACKAGE_SWIPE_RIGHT",
+        // glance bar
+        "GLANCE_SHOW_BATTERY",
+        "GLANCE_SHOW_SPEND",
+        "GLANCE_SHOW_ALARM",
+        "GLANCE_SHOW_STEPS",
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -353,6 +358,12 @@ object AppConfigStore {
             swipeLeftPackage = prefs.appPackageSwipeLeft,
             swipeRightPackage = prefs.appPackageSwipeRight,
         ),
+        glanceBar = GlanceBarConfig(
+            showBattery = prefs.glanceShowBattery,
+            showSpend = prefs.glanceShowSpend,
+            showAlarm = prefs.glanceShowAlarm,
+            showSteps = prefs.glanceShowSteps,
+        ),
     )
 
     /**
@@ -448,6 +459,11 @@ object AppConfigStore {
         if (config.gestures.swipeRightPackage.isNotBlank()) {
             prefs.appPackageSwipeRight = config.gestures.swipeRightPackage
         }
+        // Glance bar
+        prefs.glanceShowBattery = config.glanceBar.showBattery
+        prefs.glanceShowSpend = config.glanceBar.showSpend
+        prefs.glanceShowAlarm = config.glanceBar.showAlarm
+        prefs.glanceShowSteps = config.glanceBar.showSteps
         // Renames: apply only entries whose packages are still installed.
         val installed = runCatching {
             context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()

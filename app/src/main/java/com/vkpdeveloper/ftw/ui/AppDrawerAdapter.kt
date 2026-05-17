@@ -62,6 +62,10 @@ class AppDrawerAdapter(
     private val systemCommandClickListener: (SearchResult.SystemCommand) -> Unit,
     private val appActionClickListener: (SearchResult.AppAction) -> Unit,
     private val workflowRunClickListener: (SearchResult.WorkflowRun) -> Unit,
+    private val clipboardHistoryClickListener: (SearchResult.ClipboardHistory) -> Unit,
+    private val clipboardBackClickListener: () -> Unit,
+    private val clipboardItemClickListener: (SearchResult.ClipboardItem) -> Unit,
+    private val clipboardItemDeleteListener: (SearchResult.ClipboardItem) -> Unit,
     private val appInfoListener: (AppModel) -> Unit,
     private val appDeleteListener: (AppModel) -> Unit,
     private val appHideListener: (AppModel, Int) -> Unit,
@@ -84,6 +88,9 @@ class AppDrawerAdapter(
         const val VIEW_TYPE_SYSTEM_COMMAND = 7
         const val VIEW_TYPE_APP_ACTION = 8
         const val VIEW_TYPE_WORKFLOW_RUN = 9
+        const val VIEW_TYPE_CLIPBOARD_ENTRY = 10
+        const val VIEW_TYPE_CLIPBOARD_BACK = 11
+        const val VIEW_TYPE_CLIPBOARD_ITEM = 12
 
         val DIFF_CALLBACK = object : DiffUtil.ItemCallback<SearchResult>() {
             override fun areItemsTheSame(oldItem: SearchResult, newItem: SearchResult): Boolean {
@@ -108,6 +115,10 @@ class AppDrawerAdapter(
                         oldItem.title == newItem.title && oldItem.packageName == newItem.packageName
                     oldItem is SearchResult.WorkflowRun && newItem is SearchResult.WorkflowRun ->
                         oldItem.workflowId == newItem.workflowId
+                    oldItem is SearchResult.ClipboardHistory && newItem is SearchResult.ClipboardHistory -> true
+                    oldItem is SearchResult.ClipboardBack && newItem is SearchResult.ClipboardBack -> true
+                    oldItem is SearchResult.ClipboardItem && newItem is SearchResult.ClipboardItem ->
+                        oldItem.id == newItem.id
                     else -> false
                 }
             }
@@ -125,6 +136,19 @@ class AppDrawerAdapter(
     private var allContacts: List<SearchResult.Contact> = mutableListOf()
     var searchResults: MutableList<SearchResult> = mutableListOf()
 
+    var clipboardMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                filter.filter(lastQuery)
+            }
+        }
+    var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
+        set(value) {
+            field = value
+            if (clipboardMode) filter.filter(lastQuery)
+        }
+
     private var lastQuery: String = ""
 
     override fun getItemViewType(position: Int): Int {
@@ -139,6 +163,9 @@ class AppDrawerAdapter(
             is SearchResult.SystemCommand -> VIEW_TYPE_SYSTEM_COMMAND
             is SearchResult.AppAction -> VIEW_TYPE_APP_ACTION
             is SearchResult.WorkflowRun -> VIEW_TYPE_WORKFLOW_RUN
+            is SearchResult.ClipboardHistory -> VIEW_TYPE_CLIPBOARD_ENTRY
+            is SearchResult.ClipboardBack -> VIEW_TYPE_CLIPBOARD_BACK
+            is SearchResult.ClipboardItem -> VIEW_TYPE_CLIPBOARD_ITEM
             else -> VIEW_TYPE_APP
         }
     }
@@ -164,6 +191,9 @@ class AppDrawerAdapter(
                 ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             VIEW_TYPE_SYSTEM_COMMAND, VIEW_TYPE_APP_ACTION, VIEW_TYPE_WORKFLOW_RUN -> TimeZoneViewHolder(
+                ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            )
+            VIEW_TYPE_CLIPBOARD_ENTRY, VIEW_TYPE_CLIPBOARD_BACK, VIEW_TYPE_CLIPBOARD_ITEM -> TimeZoneViewHolder(
                 ItemTimezoneBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             )
             VIEW_TYPE_SETTINGS -> AppViewHolder(
@@ -212,6 +242,9 @@ class AppDrawerAdapter(
                     is SearchResult.SystemCommand -> holder.bindSystemCommand(item, systemCommandClickListener)
                     is SearchResult.AppAction -> holder.bindAppAction(item, appActionClickListener)
                     is SearchResult.WorkflowRun -> holder.bindWorkflowRun(item, workflowRunClickListener)
+                    is SearchResult.ClipboardHistory -> holder.bindClipboardHistory(item, clipboardHistoryClickListener)
+                    is SearchResult.ClipboardBack -> holder.bindClipboardBack(clipboardBackClickListener)
+                    is SearchResult.ClipboardItem -> holder.bindClipboardItem(item, clipboardItemClickListener, clipboardItemDeleteListener)
                     else -> {}
                 }
             }
@@ -228,6 +261,18 @@ class AppDrawerAdapter(
                 val rawQuery = charSearch?.toString() ?: ""
                 val query = rawQuery.trimStart()
                 lastQuery = rawQuery
+
+                if (clipboardMode) {
+                    val q = query.lowercase()
+                    val filtered = if (q.isBlank()) clipboardEntries
+                    else clipboardEntries.filter { it.text.lowercase().contains(q) }
+                    val results = mutableListOf<SearchResult>()
+                    results += SearchResult.ClipboardBack
+                    results += filtered
+                    val filterResults = FilterResults()
+                    filterResults.values = results
+                    return filterResults
+                }
 
                 val appResults = mutableListOf<SearchResult.App>()
                 val contactResults = mutableListOf<SearchResult.Contact>()
@@ -305,7 +350,14 @@ class AppDrawerAdapter(
                     contactMatchScore(it as SearchResult.Contact, query)
                 }
 
+                val clipboardEntryHit = flag == Constants.FLAG_LAUNCH_APP &&
+                    query.isNotBlank() &&
+                    matchesClipboardTrigger(query)
+
                 val results = mutableListOf<SearchResult>()
+                if (clipboardEntryHit) {
+                    results += SearchResult.ClipboardHistory(count = clipboardEntries.size)
+                }
                 if (smartResults.isNotEmpty()) {
                     // Deterministic answers (calculator, currency, timezone,
                     // date math) take over the list — same as before.
@@ -382,6 +434,13 @@ class AppDrawerAdapter(
                 }
             }
         }
+    }
+
+    private fun matchesClipboardTrigger(query: String): Boolean {
+        val q = query.trim().lowercase().removePrefix("/")
+        if (q.isBlank()) return false
+        val triggers = listOf("clipboard", "clip", "history", "clipboard history")
+        return triggers.any { it.startsWith(q) || q.startsWith(it) }
     }
 
     private fun hasContactsPermission(): Boolean {
@@ -685,6 +744,52 @@ class AppDrawerAdapter(
             timezoneHint.gravity = appLabelGravity
             root.setOnClickListener { clickListener(item) }
             root.setOnLongClickListener { true }
+        }
+
+        fun bindClipboardHistory(item: SearchResult.ClipboardHistory, clickListener: (SearchResult.ClipboardHistory) -> Unit) = with(binding) {
+            timezoneResult.text = "Clipboard history"
+            timezoneResult.gravity = appLabelGravity
+            timezoneHint.text = if (item.count == 0) "empty" else "${item.count} item${if (item.count == 1) "" else "s"}"
+            timezoneHint.gravity = appLabelGravity
+            root.setOnClickListener { clickListener(item) }
+            root.setOnLongClickListener { true }
+        }
+
+        fun bindClipboardBack(clickListener: () -> Unit) = with(binding) {
+            timezoneResult.text = "← Apps"
+            timezoneResult.gravity = appLabelGravity
+            timezoneHint.text = "Back to app drawer"
+            timezoneHint.gravity = appLabelGravity
+            root.setOnClickListener { clickListener() }
+            root.setOnLongClickListener { true }
+        }
+
+        fun bindClipboardItem(
+            item: SearchResult.ClipboardItem,
+            clickListener: (SearchResult.ClipboardItem) -> Unit,
+            deleteListener: (SearchResult.ClipboardItem) -> Unit,
+        ) = with(binding) {
+            val preview = item.text.replace('\n', ' ').trim().take(120)
+            timezoneResult.text = preview
+            timezoneResult.gravity = appLabelGravity
+            timezoneHint.text = formatRelative(item.timestamp)
+            timezoneHint.gravity = appLabelGravity
+            root.setOnClickListener { clickListener(item) }
+            root.setOnLongClickListener {
+                deleteListener(item)
+                true
+            }
+        }
+
+        private fun formatRelative(timestamp: Long): String {
+            val diff = System.currentTimeMillis() - timestamp
+            val mins = diff / 60_000
+            return when {
+                mins < 1 -> "just now"
+                mins < 60 -> "${mins}m ago"
+                mins < 1440 -> "${mins / 60}h ago"
+                else -> "${mins / 1440}d ago"
+            }
         }
     }
 

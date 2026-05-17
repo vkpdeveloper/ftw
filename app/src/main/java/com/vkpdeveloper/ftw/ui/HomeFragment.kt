@@ -1,7 +1,6 @@
 package com.vkpdeveloper.ftw.ui
 
 import android.app.AlarmManager
-import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -21,7 +20,6 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
@@ -40,6 +38,7 @@ import com.vkpdeveloper.ftw.databinding.FragmentHomeBinding
 import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.helper.GlanceBar
+import com.vkpdeveloper.ftw.helper.HealthSteps
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.dpToPx
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
@@ -48,15 +47,14 @@ import com.vkpdeveloper.ftw.helper.getUserHandleFromString
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
-import com.vkpdeveloper.ftw.helper.openCameraApp
-import com.vkpdeveloper.ftw.helper.openDialerApp
-import com.vkpdeveloper.ftw.helper.openSearch
 import com.vkpdeveloper.ftw.helper.setPlainWallpaperByTheme
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.TailscaleHelper
 import com.vkpdeveloper.ftw.listener.OnSwipeTouchListener
 import com.vkpdeveloper.ftw.listener.ViewSwipeTouchListener
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -66,7 +64,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
 
     private lateinit var prefs: Prefs
     private lateinit var viewModel: MainViewModel
-    private lateinit var deviceManager: DevicePolicyManager
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
@@ -74,7 +71,9 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
     private var tailscaleNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var todaySpend: Double = 0.0
+    private var todaySteps: Long? = null
     private var spendJob: Job? = null
+    private var stepsJob: Job? = null
     private var glanceReceiverRegistered = false
     private val glanceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) = updateGlanceBar()
@@ -91,8 +90,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         viewModel = activity?.run {
             ViewModelProvider(this)[MainViewModel::class.java]
         } ?: throw Exception("Invalid Activity")
-
-        deviceManager = context?.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
 
         initObservers()
         setHomeAlignment(prefs.homeAlignment)
@@ -115,6 +112,7 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         registerTailscaleCallback()
         registerGlanceReceiver()
         startObservingSpend()
+        startObservingSteps()
     }
 
     override fun onStop() {
@@ -122,12 +120,13 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         unregisterGlanceReceiver()
         spendJob?.cancel()
         spendJob = null
+        stepsJob?.cancel()
+        stepsJob = null
         super.onStop()
     }
 
     override fun onClick(view: View) {
         when (view.id) {
-            R.id.lock -> {}
             R.id.clock -> openClockApp()
             R.id.date -> openCalendarApp()
             R.id.setDefaultLauncher -> viewModel.resetLauncherLiveData.call()
@@ -328,7 +327,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
     }
 
     private fun initClickListeners() {
-        binding.lock.setOnClickListener(this)
         binding.clock.setOnClickListener(this)
         binding.date.setOnClickListener(this)
         binding.clock.setOnLongClickListener(this)
@@ -531,51 +529,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         }
     }
 
-    private fun swipeDownAction() {
-        when (prefs.swipeDownAction) {
-            Constants.SwipeDownAction.SEARCH -> openSearch(requireContext())
-            else -> expandNotificationDrawer(requireContext())
-        }
-    }
-
-    private fun openSwipeRightApp() {
-        if (!prefs.swipeRightEnabled) return
-        if (prefs.appPackageSwipeRight.isNotEmpty())
-            launchApp(
-                prefs.appNameSwipeRight,
-                prefs.appPackageSwipeRight,
-                prefs.appActivityClassNameRight,
-                prefs.appUserSwipeRight
-            )
-        else openDialerApp(requireContext())
-    }
-
-    private fun openSwipeLeftApp() {
-        if (!prefs.swipeLeftEnabled) return
-        if (prefs.appPackageSwipeLeft.isNotEmpty())
-            launchApp(
-                prefs.appNameSwipeLeft,
-                prefs.appPackageSwipeLeft,
-                prefs.appActivityClassNameSwipeLeft,
-                prefs.appUserSwipeLeft
-            )
-        else openCameraApp(requireContext())
-    }
-
-    private fun lockPhone() {
-        requireActivity().runOnUiThread {
-            try {
-                deviceManager.lockNow()
-            } catch (e: SecurityException) {
-                requireContext().showToast(getString(R.string.please_turn_on_double_tap_to_unlock), Toast.LENGTH_LONG)
-                findNavController().navigate(R.id.action_mainFragment_to_settingsFragment)
-            } catch (e: Exception) {
-                requireContext().showToast(getString(R.string.launcher_failed_to_lock_device), Toast.LENGTH_LONG)
-                prefs.lockModeOn = false
-            }
-        }
-    }
-
     private fun showStatusBar() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
             requireActivity().window.insetsController?.show(WindowInsets.Type.statusBars())
@@ -638,16 +591,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
 
     private fun getSwipeGestureListener(context: Context): View.OnTouchListener {
         return object : OnSwipeTouchListener(context) {
-            override fun onSwipeLeft() {
-                super.onSwipeLeft()
-                openSwipeLeftApp()
-            }
-
-            override fun onSwipeRight() {
-                super.onSwipeRight()
-                openSwipeRightApp()
-            }
-
             override fun onSwipeUp() {
                 super.onSwipeUp()
                 showAppList(Constants.FLAG_LAUNCH_APP)
@@ -655,7 +598,7 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
 
             override fun onSwipeDown() {
                 super.onSwipeDown()
-                swipeDownAction()
+                expandNotificationDrawer(requireContext())
             }
 
             override fun onLongClick() {
@@ -668,14 +611,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
                 }
             }
 
-            override fun onDoubleClick() {
-                super.onDoubleClick()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-                    binding.lock.performClick()
-                else if (prefs.lockModeOn)
-                    lockPhone()
-            }
-
             override fun onClick() {
                 super.onClick()
                 viewModel.checkForMessages.call()
@@ -685,16 +620,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
 
     private fun getViewSwipeTouchListener(context: Context, view: View): View.OnTouchListener {
         return object : ViewSwipeTouchListener(context, view) {
-            override fun onSwipeLeft() {
-                super.onSwipeLeft()
-                openSwipeLeftApp()
-            }
-
-            override fun onSwipeRight() {
-                super.onSwipeRight()
-                openSwipeRightApp()
-            }
-
             override fun onSwipeUp() {
                 super.onSwipeUp()
                 showAppList(Constants.FLAG_LAUNCH_APP)
@@ -702,7 +627,7 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
 
             override fun onSwipeDown() {
                 super.onSwipeDown()
-                swipeDownAction()
+                expandNotificationDrawer(requireContext())
             }
 
             override fun onLongClick(view: View) {
@@ -748,9 +673,25 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         }
     }
 
+    private fun startObservingSteps() {
+        stepsJob?.cancel()
+        if (!prefs.glanceShowSteps) {
+            todaySteps = null
+            return
+        }
+        stepsJob = viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = requireContext().applicationContext
+            while (isActive) {
+                todaySteps = runCatching { HealthSteps.readTodaySteps(ctx) }.getOrNull()
+                updateGlanceBar()
+                delay(15_000L)
+            }
+        }
+    }
+
     private fun updateGlanceBar() {
         val binding = _binding ?: return
-        val text = GlanceBar.text(requireContext(), todaySpend)
+        val text = GlanceBar.text(requireContext(), todaySpend, todaySteps)
         binding.glanceBar.text = text
         binding.glanceBar.isVisible = text.isNotEmpty()
     }

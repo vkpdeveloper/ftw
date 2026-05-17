@@ -97,4 +97,7 @@ dependencies {
     implementation libs.room.ktx
     ksp libs.room.compiler
 
+    // Health Connect (today's step count for Glance Bar)
+    implementation 'androidx.health.connect:connect-client:1.1.0-alpha07'
+
 }

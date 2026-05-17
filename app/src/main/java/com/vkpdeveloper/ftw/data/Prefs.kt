@@ -105,8 +105,28 @@ class Prefs(context: Context) {
     private val BUDGET_REMINDER_DAY = "BUDGET_REMINDER_DAY"
     private val BUDGET_REMINDER_LAST_FIRED_DATE = "BUDGET_REMINDER_LAST_FIRED_DATE"
     private val PRIVACY_MODE = "PRIVACY_MODE"
+    private val GLANCE_SHOW_BATTERY = "GLANCE_SHOW_BATTERY"
+    private val GLANCE_SHOW_SPEND = "GLANCE_SHOW_SPEND"
+    private val GLANCE_SHOW_ALARM = "GLANCE_SHOW_ALARM"
+    private val GLANCE_SHOW_STEPS = "GLANCE_SHOW_STEPS"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
+
+    var glanceShowBattery: Boolean
+        get() = prefs.getBoolean(GLANCE_SHOW_BATTERY, true)
+        set(value) = prefs.edit { putBoolean(GLANCE_SHOW_BATTERY, value).apply() }
+
+    var glanceShowSpend: Boolean
+        get() = prefs.getBoolean(GLANCE_SHOW_SPEND, true)
+        set(value) = prefs.edit { putBoolean(GLANCE_SHOW_SPEND, value).apply() }
+
+    var glanceShowAlarm: Boolean
+        get() = prefs.getBoolean(GLANCE_SHOW_ALARM, true)
+        set(value) = prefs.edit { putBoolean(GLANCE_SHOW_ALARM, value).apply() }
+
+    var glanceShowSteps: Boolean
+        get() = prefs.getBoolean(GLANCE_SHOW_STEPS, false)
+        set(value) = prefs.edit { putBoolean(GLANCE_SHOW_STEPS, value).apply() }
 
     var firstOpen: Boolean
         get() = prefs.getBoolean(FIRST_OPEN, true)

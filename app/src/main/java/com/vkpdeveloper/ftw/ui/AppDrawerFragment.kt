@@ -18,6 +18,7 @@ import androidx.appcompat.widget.SearchView
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -28,6 +29,8 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
+import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.databinding.FragmentAppDrawerBinding
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
@@ -53,6 +56,8 @@ import com.vkpdeveloper.ftw.ranker.SelectionEvent
 import com.vkpdeveloper.ftw.ranker.SmartType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 
@@ -84,6 +89,8 @@ class AppDrawerFragment : Fragment() {
     private val viewModel: MainViewModel by activityViewModels()
     private var _binding: FragmentAppDrawerBinding? = null
     private val binding get() = _binding!!
+
+    private var clipboardCollectJob: Job? = null
 
     private val contactsPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -320,6 +327,9 @@ class AppDrawerFragment : Fragment() {
                     query = query,
                     displayText = searchResult.title
                 )
+                is SearchResult.ClipboardHistory,
+                is SearchResult.ClipboardBack,
+                is SearchResult.ClipboardItem -> null
             }
         }
 
@@ -369,6 +379,9 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.SystemCommand -> "syscmd:$id"
         is SearchResult.AppAction  -> "appaction:$packageName:$title"
         is SearchResult.WorkflowRun -> "workflow:$workflowId"
+        is SearchResult.ClipboardHistory -> "clipboard:history"
+        is SearchResult.ClipboardBack -> "clipboard:back"
+        is SearchResult.ClipboardItem -> "clipboard:item:$id"
     }
 
     private fun buildMruJson(list: List<String>): String =
@@ -548,6 +561,17 @@ class AppDrawerFragment : Fragment() {
                     findNavController().popBackStack(R.id.mainFragment, false)
                 } else {
                     requireContext().showToast("Workflow not found")
+                }
+            },
+            clipboardHistoryClickListener = { enterClipboardMode() },
+            clipboardBackClickListener = { exitClipboardMode() },
+            clipboardItemClickListener = { item ->
+                copyClipboardItem(item.text)
+                exitClipboardMode()
+            },
+            clipboardItemDeleteListener = { item ->
+                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                    ClipboardDatabase.getInstance(requireContext()).clipboardDao().deleteById(item.id)
                 }
             },
             appInfoListener = {
@@ -751,6 +775,42 @@ class AppDrawerFragment : Fragment() {
     override fun onStart() {
         super.onStart()
         binding.search.showKeyboard(prefs.autoShowKeyboard)
+        if (flag == Constants.FLAG_LAUNCH_APP) {
+            ClipboardWatcher.captureNow(requireContext())
+            startCollectingClipboard()
+        }
+    }
+
+    private fun startCollectingClipboard() {
+        clipboardCollectJob?.cancel()
+        clipboardCollectJob = viewLifecycleOwner.lifecycleScope.launch {
+            ClipboardDatabase.getInstance(requireContext()).clipboardDao().observeAll()
+                .collectLatest { rows ->
+                    adapter.clipboardEntries = rows.map {
+                        SearchResult.ClipboardItem(id = it.id, text = it.text, timestamp = it.timestamp)
+                    }
+                }
+        }
+    }
+
+    private fun enterClipboardMode() {
+        binding.search.setQuery("", false)
+        adapter.clipboardMode = true
+        binding.search.queryHint = "Search clipboard"
+    }
+
+    private fun exitClipboardMode() {
+        adapter.clipboardMode = false
+        binding.search.setQuery("", false)
+        binding.search.queryHint = if (flag == Constants.FLAG_HIDDEN_APPS)
+            getString(R.string.hidden_apps) else null
+    }
+
+    private fun copyClipboardItem(text: String) {
+        val cm = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("clip", text))
+        val preview = text.replace('\n', ' ').trim().take(40)
+        requireContext().showToast("Copied: $preview")
     }
 
     override fun onStop() {
