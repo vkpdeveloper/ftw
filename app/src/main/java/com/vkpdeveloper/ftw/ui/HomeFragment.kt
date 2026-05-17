@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.core.os.bundleOf
@@ -35,6 +36,9 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.helper.GlanceBar
 import com.vkpdeveloper.ftw.helper.HealthSteps
+import com.vkpdeveloper.ftw.habits.HabitOnHome
+import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.dpToPx
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
@@ -67,6 +71,10 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
     private var todaySteps: Long? = null
     private var spendJob: Job? = null
     private var stepsJob: Job? = null
+    private var habitsJob: Job? = null
+    private val habitsRegistryListener: () -> Unit = {
+        viewLifecycleOwner.lifecycleScope.launch { renderHabits() }
+    }
     private var glanceReceiverRegistered = false
     private val glanceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) = updateGlanceBar()
@@ -97,6 +105,7 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         if (prefs.showStatusBar) showStatusBar()
         else hideStatusBar()
         updateGlanceBar()
+        viewLifecycleOwner.lifecycleScope.launch { renderHabits() }
     }
 
     override fun onStart() {
@@ -104,6 +113,8 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         registerGlanceReceiver()
         startObservingSpend()
         startObservingSteps()
+        startObservingHabits()
+        HabitsRegistry.listeners.add(habitsRegistryListener)
     }
 
     override fun onStop() {
@@ -112,6 +123,9 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         spendJob = null
         stepsJob?.cancel()
         stepsJob = null
+        habitsJob?.cancel()
+        habitsJob = null
+        HabitsRegistry.listeners.remove(habitsRegistryListener)
         super.onStop()
     }
 
@@ -611,6 +625,121 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         )
         binding.glanceBar.text = text
         binding.glanceBar.isVisible = text.isNotEmpty()
+    }
+
+    // ── Habits day-sentence ──────────────────────────────────────────────────
+
+    private fun startObservingHabits() {
+        habitsJob?.cancel()
+        habitsJob = viewLifecycleOwner.lifecycleScope.launch {
+            // Always render once on start, even before the first tick lands.
+            renderHabits()
+            HabitsRepository(requireContext().applicationContext)
+                .observeChangeTicks()
+                .collect { renderHabits() }
+        }
+    }
+
+    private suspend fun renderHabits() {
+        val binding = _binding ?: return
+        val items = runCatching {
+            HabitsRepository(requireContext().applicationContext).snapshotForHome()
+        }.getOrDefault(emptyList())
+        renderHabitsBar(binding.habitsBar, items)
+    }
+
+    private fun renderHabitsBar(container: LinearLayout, items: List<HabitOnHome>) {
+        if (items.isEmpty()) {
+            container.removeAllViews()
+            container.visibility = View.GONE
+            return
+        }
+        container.visibility = View.VISIBLE
+
+        // Reuse the existing TextView for an habit if it's still in the bar,
+        // so a tap animation in flight doesn't get reset by a flow tick.
+        val existing = HashMap<String, TextView>()
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            val tag = child.tag as? String
+            if (tag != null && tag.startsWith(TAG_HABIT_PREFIX) && child is TextView) {
+                existing[tag.removePrefix(TAG_HABIT_PREFIX)] = child
+            }
+        }
+        container.removeAllViews()
+
+        items.forEachIndexed { index, item ->
+            if (index > 0) {
+                container.addView(makeHabitSeparator())
+            }
+            val tv = existing[item.definition.id] ?: makeHabitTextView()
+            tv.tag = "$TAG_HABIT_PREFIX${item.definition.id}"
+            tv.text = formatHabit(item)
+            tv.alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING
+            tv.setOnClickListener { onHabitTapped(item, tv) }
+            container.addView(tv)
+        }
+    }
+
+    private fun makeHabitTextView(): TextView {
+        val tv = TextView(requireContext())
+        TextViewCompatStyle.applyHabitStyle(tv)
+        return tv
+    }
+
+    private fun makeHabitSeparator(): TextView {
+        val tv = TextView(requireContext())
+        TextViewCompatStyle.applyHabitStyle(tv)
+        tv.text = "  ·  "
+        tv.alpha = HABIT_ALPHA_SEPARATOR
+        tv.isClickable = false
+        return tv
+    }
+
+    private fun formatHabit(item: HabitOnHome): String {
+        return "${item.definition.name} ${item.display.streakInCycle}"
+    }
+
+    private fun onHabitTapped(item: HabitOnHome, view: View) {
+        if (!item.display.canTapToday) return
+        // Lift + brighten the row briefly while the tap is in flight; the
+        // observe flow then redraws with the new streak number, by which
+        // point the animation has settled at the bright state.
+        view.translationY = 6.dpToPx().toFloat()
+        view.alpha = HABIT_ALPHA_PENDING
+        view.animate()
+            .translationY(0f)
+            .alpha(HABIT_ALPHA_DONE)
+            .setDuration(HABIT_TAP_ANIM_MS)
+            .withEndAction {
+                view.translationY = 0f
+                view.alpha = HABIT_ALPHA_DONE
+            }
+            .start()
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                HabitsRepository(requireContext().applicationContext)
+                    .markToday(item.definition.id)
+            }
+        }
+    }
+
+    private object TextViewCompatStyle {
+        fun applyHabitStyle(tv: TextView) {
+            // Match TextSmall sizing/colour used elsewhere on home.
+            androidx.core.widget.TextViewCompat.setTextAppearance(tv, R.style.TextSmall)
+            tv.includeFontPadding = false
+            tv.maxLines = 1
+            tv.setPadding(0, 0, 0, 0)
+        }
+    }
+
+    companion object {
+        private const val TAG_HABIT_PREFIX = "habit:"
+        private const val HABIT_ALPHA_DONE = 0.9f
+        private const val HABIT_ALPHA_PENDING = 0.4f
+        private const val HABIT_ALPHA_SEPARATOR = 0.35f
+        private const val HABIT_TAP_ANIM_MS = 180L
     }
 
     override fun onDestroyView() {

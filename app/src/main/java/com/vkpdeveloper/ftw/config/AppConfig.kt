@@ -79,6 +79,7 @@ data class AppConfig(
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
                 glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
                 workflows = WorkflowsConfig.fromJson(json.optJSONArray("workflows")),
+                habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
             )
         }
     }

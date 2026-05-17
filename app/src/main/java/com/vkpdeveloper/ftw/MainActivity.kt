@@ -127,6 +127,8 @@ class MainActivity : AppCompatActivity() {
 
         AppConfigStore.startMirroring(this)
         com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this)
+        com.vkpdeveloper.ftw.habits.HabitsRegistry.warmUp(this)
+        com.vkpdeveloper.ftw.habits.HabitsRolloverWorker.schedule(this)
         lifecycleScope.launch {
             AppConfigStore.ensureExists(this@MainActivity)
             moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)

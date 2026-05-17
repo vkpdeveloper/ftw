@@ -8,6 +8,8 @@ import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
 import com.vkpdeveloper.ftw.agentic.WorkflowsConfig
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.habits.HabitsConfig
+import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -134,6 +136,7 @@ object AppConfigStore {
             mirroringPaused = false
         }
         runCatching { WorkflowRegistry.reload(context) }
+        runCatching { HabitsRegistry.reload(context) }
         config
     }
 
@@ -151,6 +154,22 @@ object AppConfigStore {
         }.getOrNull() ?: return@withContext WorkflowsConfig()
         val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext WorkflowsConfig()
         WorkflowsConfig.fromJson(json.optJSONArray("workflows"))
+    }
+
+    /**
+     * Read just the habits section without applying anything to Prefs.
+     * Habits live solely in `config.json` — they have no Prefs counterpart.
+     */
+    suspend fun loadHabitsOnly(context: Context): HabitsConfig = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext HabitsConfig()
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext HabitsConfig()
+        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext HabitsConfig()
+        val text = runCatching {
+            context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull() ?: return@withContext HabitsConfig()
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext HabitsConfig()
+        HabitsConfig.fromJson(json.optJSONArray("habits"))
     }
 
     /**
@@ -181,6 +200,40 @@ object AppConfigStore {
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to save workflows", t)
+            false
+        } finally {
+            mirroringPaused = false
+        }
+    }
+
+    /**
+     * Patch only the `habits` array in `config.json`. All other keys are
+     * preserved verbatim. Pauses the mirror listener and any in-flight
+     * debounced snapshot so neither stomps the write.
+     */
+    suspend fun saveHabits(context: Context, config: HabitsConfig): Boolean = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+
+        pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
+        mirroringPaused = true
+        try {
+            val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+                ?: run {
+                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
+                    rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+                }
+            val text = context.contentResolver.openInputStream(target.uri)
+                ?.bufferedReader()?.use { it.readText() } ?: return@withContext false
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext false
+            json.put("habits", config.toJson())
+            context.contentResolver.openOutputStream(target.uri, "wt")?.use {
+                it.write(json.toString(2).toByteArray())
+            } ?: return@withContext false
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to save habits", t)
             false
         } finally {
             mirroringPaused = false
@@ -531,6 +584,8 @@ object AppConfigStore {
             gestures = gestures,
             // Workflows are not derived from Prefs; preserve disk state.
             workflows = existingConfig.workflows,
+            // Habits are not derived from Prefs; preserve disk state.
+            habits = existingConfig.habits,
         )
     }
 
