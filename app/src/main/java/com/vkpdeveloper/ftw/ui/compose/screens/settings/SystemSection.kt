@@ -1,0 +1,124 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.settings
+
+import android.app.Activity
+import android.content.Intent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.vkpdeveloper.ftw.MainViewModel
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.config.AppConfigStore
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SystemSection(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    prefs: Prefs,
+    viewModel: MainViewModel,
+    onNavigateToWorkflows: () -> Unit,
+    onNavigateToHabits: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var moneyLogStatus by remember {
+        mutableStateOf(if (prefs.moneyLogDirectoryUri.isBlank()) "Select" else "Selected")
+    }
+    var privacyStatus by remember {
+        mutableStateOf(context.getString(if (prefs.privacyMode) R.string.on else R.string.off))
+    }
+
+    AccordionSection(title = "System", expanded = expanded, onToggle = onToggle) {
+        // Root (money log directory)
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    context.startActivity(
+                        Intent(context, com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity::class.java)
+                    )
+                }
+                .padding(top = 12.dp, bottom = 8.dp)
+        ) {
+            FtwText(text = "Root", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = moneyLogStatus, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+
+        // Refresh config
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .combinedClickable(
+                    onClick = {
+                        if (prefs.moneyLogDirectoryUri.isBlank()) {
+                            context.showToast("Set root first")
+                            return@combinedClickable
+                        }
+                        scope.launch {
+                            val config = AppConfigStore.refresh(context)
+                            if (config == null) {
+                                context.showToast("config.json not found — set Root then try again")
+                                return@launch
+                            }
+                            context.showToast("Config reloaded")
+                            (context as? Activity)?.recreate()
+                        }
+                    },
+                    onLongClick = { onNavigateToWorkflows() },
+                )
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(text = "Refresh config", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = "Run", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+
+        // Workflows
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { onNavigateToWorkflows() }
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(text = "Workflows", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = "Open", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+
+        // Habits
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { onNavigateToHabits() }
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(text = "Habits", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = "Open", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+
+        // Privacy toggle
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    prefs.privacyMode = !prefs.privacyMode
+                    privacyStatus = context.getString(if (prefs.privacyMode) R.string.on else R.string.off)
+                }
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(text = "Privacy", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = privacyStatus, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+    }
+}

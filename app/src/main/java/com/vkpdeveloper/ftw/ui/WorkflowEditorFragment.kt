@@ -11,6 +11,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
@@ -22,6 +24,8 @@ import com.vkpdeveloper.ftw.agentic.WorkflowTrigger
 import com.vkpdeveloper.ftw.databinding.FragmentWorkflowEditorBinding
 import com.vkpdeveloper.ftw.databinding.ItemWorkflowActionBinding
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.screens.WorkflowEditorScreen
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,6 +35,10 @@ import java.util.UUID
  * Edit a single workflow. The form's value is reconstructed from the views
  * on every Save (rather than wiring change listeners) — simpler and matches
  * the form's lifetime, which is one screen.
+ *
+ * Hosted in a ComposeView; the form itself uses the legacy XML inflated
+ * inside an AndroidView (dynamic spinners + conditional sub-forms make
+ * a full Compose rewrite a separate, larger task).
  */
 class WorkflowEditorFragment : Fragment() {
 
@@ -42,12 +50,27 @@ class WorkflowEditorFragment : Fragment() {
     private var triggerType: String = "manual"
     private var triggerExtras: TriggerExtras? = null
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        _binding = FragmentWorkflowEditorBinding.inflate(inflater, container, false)
-        return binding.root
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View = ComposeView(requireContext()).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setContent {
+            FtwTheme {
+                WorkflowEditorScreen(
+                    onBindView = { b ->
+                        if (_binding == null) {
+                            _binding = b
+                            initView()
+                        }
+                    },
+                )
+            }
+        }
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    private fun initView() {
         workflowId = arguments?.getString("workflowId")
         val existing = workflowId?.let { id -> WorkflowRegistry.snapshot().firstOrNull { it.id == id } }
 

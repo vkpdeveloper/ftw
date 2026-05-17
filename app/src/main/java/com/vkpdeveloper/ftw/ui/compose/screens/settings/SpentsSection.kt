@@ -1,0 +1,217 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.settings
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.vkpdeveloper.ftw.MainViewModel
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.spents.CategorySum
+import com.vkpdeveloper.ftw.finance.spents.MerchantSum
+import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
+import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
+import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
+import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlinx.coroutines.launch
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.roundToLong
+
+private const val SPENTS_BREAKDOWN_LIMIT = 8
+
+@Composable
+fun SpentsSection(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    viewModel: MainViewModel,
+    prefs: Prefs,
+) {
+    val context = LocalContext.current
+    val spentsDao = remember { SpentsDatabase.getInstance(context).spentsDao() }
+    var todayValue by remember { mutableStateOf(0.0) }
+    var weekValue by remember { mutableStateOf(0.0) }
+    var selectedWeekStart by remember { mutableStateOf(SpentsCalendar.thisWeekStart()) }
+    var weekRange by remember { mutableStateOf(SpentsCalendar.formatRange(selectedWeekStart)) }
+    var merchantRows by remember { mutableStateOf<List<MerchantSum>>(emptyList()) }
+    var categoryRows by remember { mutableStateOf<List<CategorySum>>(emptyList()) }
+
+    // Kickoff sync
+    LaunchedEffect(Unit) {
+        if (prefs.moneyLogDirectoryUri.isNotBlank()) {
+            val request = OneTimeWorkRequestBuilder<SpentsSyncWorker>().build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "SPENTS_SYNC_KICKOFF", ExistingWorkPolicy.KEEP, request
+            )
+        }
+    }
+
+    // Observe today
+    LaunchedEffect(Unit) {
+        spentsDao.observeDailySpend(SpentsCalendar.today()).collect { todayValue = it }
+    }
+
+    // Observe week
+    LaunchedEffect(selectedWeekStart) {
+        weekRange = SpentsCalendar.formatRange(selectedWeekStart)
+        launch { spentsDao.observeWeeklySpend(selectedWeekStart).collect { weekValue = it } }
+        launch { spentsDao.observeWeeklyByMerchant(selectedWeekStart).collect { merchantRows = it } }
+        launch { spentsDao.observeWeeklyByCategory(selectedWeekStart).collect { categoryRows = it } }
+    }
+
+    AccordionSection(title = "Spents", expanded = expanded, onToggle = onToggle) {
+        // Today
+        SettingsRow(label = "Today", value = formatAmount(todayValue))
+
+        // This week
+        SettingsRow(label = "This week", value = formatAmount(weekValue))
+
+        // Week navigation
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(
+                text = "←",
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier
+                    .clickable { selectedWeekStart = SpentsCalendar.shiftWeek(selectedWeekStart, -1) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            FtwText(
+                text = weekRange,
+                style = FtwTheme.typography.textSmall,
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            FtwText(
+                text = "→",
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier
+                    .clickable { selectedWeekStart = SpentsCalendar.shiftWeek(selectedWeekStart, 1) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+
+        // By merchant
+        FtwText(
+            text = "By merchant",
+            style = FtwTheme.typography.textSmall,
+            modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
+        )
+        if (merchantRows.isEmpty()) {
+            FtwText(
+                text = "—",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans50,
+                modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+            )
+        } else {
+            merchantRows.take(SPENTS_BREAKDOWN_LIMIT).forEach { row ->
+                BreakdownRow(label = row.merchant.ifBlank { "—" }, amount = row.total)
+            }
+        }
+
+        // By category
+        FtwText(
+            text = "By category",
+            style = FtwTheme.typography.textSmall,
+            modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp),
+        )
+        if (categoryRows.isEmpty()) {
+            FtwText(
+                text = "—",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans50,
+                modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+            )
+        } else {
+            categoryRows.take(SPENTS_BREAKDOWN_LIMIT).forEach { row ->
+                BreakdownRow(label = row.category.ifBlank { "—" }, amount = row.total)
+            }
+        }
+
+        SectionDivider()
+
+        // Rebuild database
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (prefs.moneyLogDirectoryUri.isBlank()) {
+                        context.showToast("Set root first")
+                    } else {
+                        viewModel.rebuildSpentsDatabase()
+                        context.showToast("Rebuilding…")
+                    }
+                }
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(
+                text = "Rebuild database",
+                style = FtwTheme.typography.textSmall,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+            )
+            FtwText(
+                text = "Run",
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun BreakdownRow(label: String, amount: Double) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FtwText(
+            text = label,
+            style = FtwTheme.typography.textSmall,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(12.dp))
+        FtwText(
+            text = formatAmount(amount),
+            style = FtwTheme.typography.textSmallBold,
+        )
+    }
+}
+
+fun formatAmount(value: Double): String {
+    if (value == 0.0) return "0"
+    val rounded = value.roundToLong()
+    return NumberFormat.getNumberInstance(Locale.getDefault()).format(rounded)
+}
+
+fun formatPercent(fraction: Double): String {
+    val pct = (fraction * 100.0).roundToLong()
+    return "$pct%"
+}

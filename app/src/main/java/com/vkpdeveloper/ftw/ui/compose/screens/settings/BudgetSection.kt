@@ -1,0 +1,367 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.settings
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.text.InputType
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.NumberPicker
+import androidx.activity.result.ActivityResultLauncher
+import androidx.appcompat.app.AlertDialog
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.BudgetData
+import com.vkpdeveloper.ftw.data.FixedPayment
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.BudgetReminderScheduler
+import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlin.math.roundToLong
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun BudgetSection(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    prefs: Prefs,
+    notificationPermissionLauncher: ActivityResultLauncher<String>,
+) {
+    val context = LocalContext.current
+    var refreshKey by remember { mutableStateOf(0) }
+
+    // Read budget state
+    val income = prefs.budgetIncome
+    val investment = prefs.budgetInvestment
+    val rent = prefs.budgetRent
+    val fixedPayments = remember(refreshKey) {
+        BudgetData.fixedPaymentsFromJson(prefs.budgetFixedPaymentsJson).toMutableList()
+    }
+    val fixedTotal = BudgetData.totalFixedPayments(fixedPayments)
+    val left = income - investment - rent - fixedTotal
+    val safeIncome = if (income > 0.0) income else 0.0
+
+    fun pctText(value: Double): String {
+        if (safeIncome <= 0.0) return ""
+        return formatPercent(value / safeIncome)
+    }
+
+    fun showAmountDialog(title: String, current: Double, onSave: (Double) -> Unit) {
+        val input = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = context.getString(R.string.budget_amount_hint)
+            if (current > 0.0) setText(current.roundToLong().toString())
+            setSelection(text.length)
+        }
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val px = (20 * context.resources.displayMetrics.density).toInt()
+            setPadding(px, (12 * context.resources.displayMetrics.density).toInt(), px, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(context)
+            .setTitle(title)
+            .setView(container)
+            .setPositiveButton(R.string.budget_save) { _, _ ->
+                val value = input.text.toString().trim().toDoubleOrNull() ?: 0.0
+                onSave(value.coerceAtLeast(0.0))
+            }
+            .setNegativeButton(R.string.budget_cancel, null)
+            .show()
+    }
+
+    fun showFixedPaymentDialog(existing: FixedPayment?) {
+        val labelInput = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            hint = context.getString(R.string.budget_label_hint)
+            existing?.let { setText(it.label) }
+        }
+        val amountInput = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = context.getString(R.string.budget_amount_hint)
+            existing?.let { if (it.amount > 0.0) setText(it.amount.roundToLong().toString()) }
+        }
+        val dp = context.resources.displayMetrics.density
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
+            addView(labelInput)
+            addView(amountInput, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() })
+        }
+        val builder = AlertDialog.Builder(context)
+            .setTitle(if (existing == null) R.string.budget_add_fixed_payment else R.string.budget_save)
+            .setView(container)
+            .setPositiveButton(R.string.budget_save) { _, _ ->
+                val label = labelInput.text.toString().trim()
+                val amount = amountInput.text.toString().trim().toDoubleOrNull() ?: 0.0
+                if (label.isBlank() || amount <= 0.0) {
+                    context.showToast(context.getString(R.string.budget_label_hint))
+                    return@setPositiveButton
+                }
+                if (existing == null) {
+                    fixedPayments.add(FixedPayment(System.currentTimeMillis(), label, amount))
+                } else {
+                    val idx = fixedPayments.indexOfFirst { it.id == existing.id }
+                    if (idx >= 0) fixedPayments[idx] = existing.copy(label = label, amount = amount)
+                }
+                prefs.budgetFixedPaymentsJson = BudgetData.fixedPaymentsToJson(fixedPayments)
+                refreshKey++
+            }
+            .setNegativeButton(R.string.budget_cancel, null)
+        if (existing != null) {
+            builder.setNeutralButton(R.string.budget_remove) { _, _ ->
+                fixedPayments.removeAll { it.id == existing.id }
+                prefs.budgetFixedPaymentsJson = BudgetData.fixedPaymentsToJson(fixedPayments)
+                refreshKey++
+            }
+        }
+        builder.show()
+    }
+
+    fun toggleBudgetReminder() {
+        if (prefs.budgetReminderEnabled) {
+            prefs.budgetReminderEnabled = false
+            BudgetReminderScheduler.cancel(context)
+            refreshKey++
+            context.showToast(context.getString(R.string.budget_reminder_disabled))
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        prefs.budgetReminderEnabled = true
+        BudgetReminderScheduler.schedule(context)
+        refreshKey++
+        context.showToast(context.getString(R.string.budget_reminder_enabled))
+    }
+
+    fun showReminderDayDialog() {
+        val dp = context.resources.displayMetrics.density
+        val picker = NumberPicker(context).apply {
+            minValue = 1; maxValue = 28
+            value = prefs.budgetReminderDay.coerceIn(1, 28)
+            wrapSelectorWheel = true
+        }
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), 0)
+            addView(picker)
+        }
+        AlertDialog.Builder(context)
+            .setTitle(context.getString(R.string.budget_pick_day))
+            .setView(container)
+            .setPositiveButton(R.string.budget_save) { _, _ ->
+                prefs.budgetReminderDay = picker.value
+                if (prefs.budgetReminderEnabled) {
+                    BudgetReminderScheduler.cancel(context)
+                    BudgetReminderScheduler.schedule(context)
+                }
+                refreshKey++
+            }
+            .setNegativeButton(R.string.budget_cancel, null)
+            .show()
+    }
+
+    AccordionSection(
+        title = context.getString(R.string.budget_planning),
+        expanded = expanded,
+        onToggle = onToggle,
+    ) {
+        // Income
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    showAmountDialog(context.getString(R.string.budget_income), income) {
+                        prefs.budgetIncome = it; refreshKey++
+                    }
+                }
+                .padding(vertical = 8.dp, horizontal = 8.dp)
+        ) {
+            FtwText(text = context.getString(R.string.budget_income), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
+            FtwText(text = formatAmount(income), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+        }
+
+        // Investment
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    showAmountDialog(context.getString(R.string.budget_investment), investment) {
+                        prefs.budgetInvestment = it; refreshKey++
+                    }
+                }
+                .padding(vertical = 8.dp, horizontal = 8.dp)
+        ) {
+            Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                FtwText(text = context.getString(R.string.budget_investment), style = FtwTheme.typography.textSmall)
+                Spacer(Modifier.width(6.dp))
+                FtwText(text = pctText(investment), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80)
+            }
+            FtwText(text = formatAmount(investment), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+        }
+
+        // Rent
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    showAmountDialog(context.getString(R.string.budget_rent), rent) {
+                        prefs.budgetRent = it; refreshKey++
+                    }
+                }
+                .padding(vertical = 8.dp, horizontal = 8.dp)
+        ) {
+            Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                FtwText(text = context.getString(R.string.budget_rent), style = FtwTheme.typography.textSmall)
+                Spacer(Modifier.width(6.dp))
+                FtwText(text = pctText(rent), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80)
+            }
+            FtwText(text = formatAmount(rent), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+        }
+
+        // Fixed payments header
+        FtwText(
+            text = context.getString(R.string.budget_fixed_payments),
+            style = FtwTheme.typography.textSmall,
+            modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp),
+        )
+
+        // Fixed payment rows
+        if (fixedPayments.isEmpty()) {
+            FtwText(
+                text = context.getString(R.string.budget_long_press_to_remove),
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans50,
+                modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+            )
+        } else {
+            fixedPayments.forEach { payment ->
+                FixedPaymentRow(
+                    payment = payment,
+                    income = safeIncome,
+                    onClick = { showFixedPaymentDialog(payment) },
+                    onLongClick = {
+                        fixedPayments.removeAll { it.id == payment.id }
+                        prefs.budgetFixedPaymentsJson = BudgetData.fixedPaymentsToJson(fixedPayments)
+                        refreshKey++
+                    },
+                )
+            }
+        }
+
+        // Add fixed payment
+        FtwText(
+            text = context.getString(R.string.budget_add_fixed_payment),
+            style = FtwTheme.typography.textSmallBold,
+            modifier = Modifier
+                .clickable { showFixedPaymentDialog(null) }
+                .padding(start = 8.dp, top = 4.dp, bottom = 8.dp, end = 8.dp),
+        )
+
+        SectionDivider()
+
+        // Money left
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 8.dp)
+        ) {
+            Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                FtwText(text = context.getString(R.string.budget_money_left), style = FtwTheme.typography.textSmall)
+                Spacer(Modifier.width(6.dp))
+                FtwText(text = pctText(left), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80)
+            }
+            FtwText(text = formatAmount(left), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+        }
+
+        SectionDivider()
+
+        // Reminder toggle
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { toggleBudgetReminder() }
+                .padding(vertical = 8.dp, horizontal = 8.dp)
+        ) {
+            FtwText(text = context.getString(R.string.budget_investment_reminder), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
+            FtwText(
+                text = context.getString(if (prefs.budgetReminderEnabled) R.string.on else R.string.off),
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+
+        // Reminder day
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { showReminderDayDialog() }
+                .padding(vertical = 8.dp, horizontal = 8.dp)
+        ) {
+            FtwText(text = context.getString(R.string.budget_reminder_day), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
+            FtwText(
+                text = prefs.budgetReminderDay.toString(),
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FixedPaymentRow(
+    payment: FixedPayment,
+    income: Double,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FtwText(
+            text = payment.label.ifBlank { "—" },
+            style = FtwTheme.typography.textSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(6.dp))
+        FtwText(
+            text = if (income > 0.0) formatPercent(payment.amount / income) else "",
+            style = FtwTheme.typography.textSmallBold,
+            color = FtwTheme.colors.primaryTrans80,
+        )
+        Spacer(Modifier.weight(1f))
+        FtwText(
+            text = formatAmount(payment.amount),
+            style = FtwTheme.typography.textSmallBold,
+        )
+    }
+}

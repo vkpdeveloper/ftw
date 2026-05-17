@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.UserHandle
-import android.provider.ContactsContract
 import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
@@ -15,6 +14,10 @@ import android.view.animation.AnimationUtils
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.SearchView
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
@@ -25,20 +28,20 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.RecyclerView.Recycler
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.agentic.WorkflowEngine
+import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
+import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
+import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
-import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
-import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.databinding.FragmentAppDrawerBinding
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.SmsTransactionParser
-import com.vkpdeveloper.ftw.helper.ContactsHelper
-import com.vkpdeveloper.ftw.agentic.WorkflowEngine
-import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
 import com.vkpdeveloper.ftw.helper.AppActionHelper
+import com.vkpdeveloper.ftw.helper.ContactsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.hideKeyboard
 import com.vkpdeveloper.ftw.helper.isEinkDisplay
@@ -54,6 +57,8 @@ import com.vkpdeveloper.ftw.ranker.NeuralRanker
 import com.vkpdeveloper.ftw.ranker.RankerDatabase
 import com.vkpdeveloper.ftw.ranker.SelectionEvent
 import com.vkpdeveloper.ftw.ranker.SmartType
+import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerScreen
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +66,13 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 
+/**
+ * App drawer fragment, hosted in a [ComposeView]. The Compose layer
+ * provides the screen background and frame; the search bar, tip and
+ * list reuse the existing legacy XML inside an AndroidView for now.
+ * The complex adapter (13+ result types, neural ranker, contacts,
+ * clipboard, etc.) is preserved unchanged.
+ */
 class AppDrawerFragment : Fragment() {
 
     private lateinit var prefs: Prefs
@@ -95,20 +107,15 @@ class AppDrawerFragment : Fragment() {
     private val contactsPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (isGranted) {
-            loadContacts()
-        }
+        if (isGranted) loadContacts()
     }
 
     private val callPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         pendingPhoneNumber?.let { phoneNumber ->
-            if (isGranted) {
-                makeCallInternal(phoneNumber)
-            } else {
-                requireContext().showToast("Call permission denied")
-            }
+            if (isGranted) makeCallInternal(phoneNumber)
+            else requireContext().showToast("Call permission denied")
             pendingPhoneNumber = null
         }
     }
@@ -117,13 +124,23 @@ class AppDrawerFragment : Fragment() {
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View {
-        _binding = FragmentAppDrawerBinding.inflate(inflater, container, false)
-        return binding.root
+    ): View = ComposeView(requireContext()).apply {
+        setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        setContent {
+            FtwTheme {
+                AppDrawerScreen(
+                    onBindView = { b ->
+                        if (_binding == null) {
+                            _binding = b
+                            setupEverything()
+                        }
+                    },
+                )
+            }
+        }
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
+    private fun setupEverything() {
         prefs = Prefs(requireContext())
         arguments?.let {
             flag = it.getInt(Constants.Key.FLAG, Constants.FLAG_LAUNCH_APP)
@@ -136,6 +153,12 @@ class AppDrawerFragment : Fragment() {
         initClickListeners()
         checkContactsPermission()
         if (flag == Constants.FLAG_LAUNCH_APP) initRanker()
+        // Show keyboard now (mirrors original onStart)
+        binding.search.showKeyboard(prefs.autoShowKeyboard)
+        if (flag == Constants.FLAG_LAUNCH_APP) {
+            ClipboardWatcher.captureNow(requireContext())
+            startCollectingClipboard()
+        }
     }
 
     private fun initRanker() {
@@ -144,26 +167,19 @@ class AppDrawerFragment : Fragment() {
         val weightsFile = ctx.filesDir.resolve("neural_ranker_weights.bin")
         neuralRanker = NeuralRanker(weightsFile)
 
-        // Load persisted state from SharedPreferences
         val sp = ctx.getSharedPreferences("neural_ranker", android.content.Context.MODE_PRIVATE)
         selectionCount = sp.getInt(PREF_SELECTION_COUNT, 0)
         lastOpenedItemId = sp.getString(PREF_LAST_ITEM, null)
         val mruJson = sp.getString(PREF_MRU_LIST, "[]") ?: "[]"
         mruList = parseMruJson(mruJson).toMutableList()
 
-        // Load transition scores for lastOpenedItemId
         CoroutineScope(Dispatchers.IO).launch {
             lastOpenedItemId?.let { prev ->
                 transitionScores = loadTransitionScores(prev)
             }
-            // Prune old events
             val cutoff = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
             rankerDb?.selectionEventDao()?.pruneOlderThan(cutoff)
-
-            // Push state to adapter on main thread
-            CoroutineScope(Dispatchers.Main).launch {
-                pushRankerToAdapter()
-            }
+            CoroutineScope(Dispatchers.Main).launch { pushRankerToAdapter() }
         }
     }
 
@@ -181,7 +197,6 @@ class AppDrawerFragment : Fragment() {
                 maxOpenCount = maxCount
             )
         }
-        // Re-run filter so ranking is applied immediately
         adapter.filter.filter(binding.search.query)
     }
 
@@ -195,12 +210,10 @@ class AppDrawerFragment : Fragment() {
         val sp = requireContext().getSharedPreferences("neural_ranker", android.content.Context.MODE_PRIVATE)
         val prev = lastOpenedItemId
 
-        // Update MRU
         mruList.remove(itemId)
         mruList.add(0, itemId)
         if (mruList.size > MRU_MAX_SIZE) mruList = mruList.take(MRU_MAX_SIZE).toMutableList()
 
-        // Update selection count
         selectionCount++
         lastOpenedItemId = itemId
 
@@ -210,14 +223,12 @@ class AppDrawerFragment : Fragment() {
             .putString(PREF_MRU_LIST, buildMruJson(mruList))
             .apply()
 
-        // Update adapter state
         adapter.selectionCount = selectionCount
 
         CoroutineScope(Dispatchers.IO).launch {
             val db = rankerDb ?: return@launch
             val ranker = neuralRanker ?: return@launch
 
-            // Persist event
             db.selectionEventDao().insert(
                 SelectionEvent(
                     itemId = itemId,
@@ -229,13 +240,11 @@ class AppDrawerFragment : Fragment() {
                 )
             )
 
-            // Update transition table
             if (prev != null) {
                 db.transitionDao().upsert(prev, itemId)
                 transitionScores = loadTransitionScores(prev)
             }
 
-            // Build features for training
             val maxCount = adapter.appsList
                 .maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
             val extractor = FeatureExtractor(
@@ -283,49 +292,28 @@ class AppDrawerFragment : Fragment() {
                     name = searchResult.name
                 )
                 is SearchResult.Calculator -> DrawerItem.SmartResult(
-                    type = SmartType.CALCULATOR,
-                    query = query,
-                    displayText = searchResult.label
+                    type = SmartType.CALCULATOR, query = query, displayText = searchResult.label
                 )
                 is SearchResult.Currency -> DrawerItem.SmartResult(
-                    type = SmartType.CURRENCY,
-                    query = query,
-                    displayText = searchResult.label
+                    type = SmartType.CURRENCY, query = query, displayText = searchResult.label
                 )
                 is SearchResult.TimeZone -> DrawerItem.SmartResult(
-                    type = SmartType.TIMEZONE,
-                    query = query,
-                    displayText = searchResult.label
+                    type = SmartType.TIMEZONE, query = query, displayText = searchResult.label
                 )
                 is SearchResult.Settings -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS,
-                    query = query,
-                    displayText = searchResult.settingsLabel
+                    type = SmartType.SETTINGS, query = query, displayText = searchResult.settingsLabel
                 )
-                // New command-palette result types — not ranked. Map to a
-                // generic SmartResult so they exist in the visible-items
-                // list, but the ranker will simply skip them since
-                // FeatureExtractor returns no useful signal for non-app/
-                // non-contact items.
                 is SearchResult.DateMath -> DrawerItem.SmartResult(
-                    type = SmartType.CALCULATOR,
-                    query = query,
-                    displayText = searchResult.label
+                    type = SmartType.CALCULATOR, query = query, displayText = searchResult.label
                 )
                 is SearchResult.SystemCommand -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS,
-                    query = query,
-                    displayText = searchResult.title
+                    type = SmartType.SETTINGS, query = query, displayText = searchResult.title
                 )
                 is SearchResult.AppAction -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS,
-                    query = query,
-                    displayText = searchResult.title
+                    type = SmartType.SETTINGS, query = query, displayText = searchResult.title
                 )
                 is SearchResult.WorkflowRun -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS,
-                    query = query,
-                    displayText = searchResult.title
+                    type = SmartType.SETTINGS, query = query, displayText = searchResult.title
                 )
                 is SearchResult.ClipboardHistory,
                 is SearchResult.ClipboardBack,
@@ -384,8 +372,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.ClipboardItem -> "clipboard:item:$id"
     }
 
-    private fun buildMruJson(list: List<String>): String =
-        JSONArray(list).toString()
+    private fun buildMruJson(list: List<String>): String = JSONArray(list).toString()
 
     private fun parseMruJson(json: String): List<String> = try {
         val arr = JSONArray(json)
@@ -413,12 +400,8 @@ class AppDrawerFragment : Fragment() {
             ContextCompat.checkSelfPermission(
                 requireContext(),
                 Manifest.permission.READ_CONTACTS
-            ) == PackageManager.PERMISSION_GRANTED -> {
-                loadContacts()
-            }
-            else -> {
-                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-            }
+            ) == PackageManager.PERMISSION_GRANTED -> loadContacts()
+            else -> contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
     }
 
@@ -511,12 +494,8 @@ class AppDrawerFragment : Fragment() {
                 }
                 makeCall(contact.phoneNumber)
             },
-            calculatorClickListener = { calculator ->
-                copyToClipboard(calculator.result)
-            },
-            currencyClickListener = { currency ->
-                copyToClipboard(currency.result)
-            },
+            calculatorClickListener = { calculator -> copyToClipboard(calculator.result) },
+            currencyClickListener = { currency -> copyToClipboard(currency.result) },
             timezoneClickListener = { tz ->
                 copyToClipboard("${tz.inputTime} ${tz.fromTz} → ${tz.result} ${tz.toTz}")
             },
@@ -528,17 +507,13 @@ class AppDrawerFragment : Fragment() {
                     requireContext().showToast("Unable to open settings")
                 }
             },
-            dateMathClickListener = { dateMath ->
-                copyToClipboard(dateMath.result)
-            },
+            dateMathClickListener = { dateMath -> copyToClipboard(dateMath.result) },
             systemCommandClickListener = { command ->
                 val launched = SystemCommandHelper.perform(requireContext(), command.id)
                 if (launched && SystemCommandHelper.launchesExternalUi(command.id)) {
                     binding.search.hideKeyboard()
                     findNavController().popBackStack(R.id.mainFragment, false)
                 } else if (launched) {
-                    // Inline action like torch toggle — pop back so the user
-                    // sees the launcher, not the drawer.
                     binding.search.hideKeyboard()
                     findNavController().popBackStack(R.id.mainFragment, false)
                 } else {
@@ -575,11 +550,7 @@ class AppDrawerFragment : Fragment() {
                 }
             },
             appInfoListener = {
-                openAppInfo(
-                    requireContext(),
-                    it.user,
-                    it.appPackage
-                )
+                openAppInfo(requireContext(), it.user, it.appPackage)
                 findNavController().popBackStack(R.id.mainFragment, false)
             },
             appDeleteListener = {
@@ -653,9 +624,7 @@ class AppDrawerFragment : Fragment() {
             ContextCompat.checkSelfPermission(
                 requireContext(),
                 Manifest.permission.CALL_PHONE
-            ) == PackageManager.PERMISSION_GRANTED -> {
-                makeCallInternal(phoneNumber)
-            }
+            ) == PackageManager.PERMISSION_GRANTED -> makeCallInternal(phoneNumber)
             else -> {
                 pendingPhoneNumber = phoneNumber
                 callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
@@ -698,9 +667,7 @@ class AppDrawerFragment : Fragment() {
         }
         if (flag == Constants.FLAG_HIDDEN_APPS) {
             viewModel.hiddenApps.observe(viewLifecycleOwner) {
-                it?.let {
-                    adapter.setAppList(it.toMutableList())
-                }
+                it?.let { adapter.setAppList(it.toMutableList()) }
             }
         } else {
             viewModel.appList.observe(viewLifecycleOwner) {
@@ -741,19 +708,16 @@ class AppDrawerFragment : Fragment() {
 
     private fun getRecyclerViewOnScrollListener(): RecyclerView.OnScrollListener {
         return object : RecyclerView.OnScrollListener() {
-
             var onTop = false
 
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 super.onScrollStateChanged(recyclerView, newState)
                 when (newState) {
-
                     RecyclerView.SCROLL_STATE_DRAGGING -> {
                         onTop = !recyclerView.canScrollVertically(-1)
                         if (onTop)
                             binding.search.hideKeyboard()
                     }
-
                     RecyclerView.SCROLL_STATE_IDLE -> {
                         if (!recyclerView.canScrollVertically(1))
                             binding.search.hideKeyboard()
@@ -770,15 +734,6 @@ class AppDrawerFragment : Fragment() {
         findNavController().popBackStack()
         if (flag == Constants.FLAG_LAUNCH_APP)
             viewModel.checkForMessages.call()
-    }
-
-    override fun onStart() {
-        super.onStart()
-        binding.search.showKeyboard(prefs.autoShowKeyboard)
-        if (flag == Constants.FLAG_LAUNCH_APP) {
-            ClipboardWatcher.captureNow(requireContext())
-            startCollectingClipboard()
-        }
     }
 
     private fun startCollectingClipboard() {
@@ -814,7 +769,7 @@ class AppDrawerFragment : Fragment() {
     }
 
     override fun onStop() {
-        binding.search.hideKeyboard()
+        _binding?.search?.hideKeyboard()
         super.onStop()
     }
 
