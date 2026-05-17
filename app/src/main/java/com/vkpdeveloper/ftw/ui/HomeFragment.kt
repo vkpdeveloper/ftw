@@ -6,10 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -49,7 +45,6 @@ import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
 import com.vkpdeveloper.ftw.helper.setPlainWallpaperByTheme
 import com.vkpdeveloper.ftw.helper.showToast
-import com.vkpdeveloper.ftw.helper.TailscaleHelper
 import com.vkpdeveloper.ftw.listener.OnSwipeTouchListener
 import com.vkpdeveloper.ftw.listener.ViewSwipeTouchListener
 import kotlinx.coroutines.Job
@@ -67,8 +62,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
 
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
-
-    private var tailscaleNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var todaySpend: Double = 0.0
     private var todaySteps: Long? = null
@@ -103,20 +96,17 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         viewModel.isFtwDefault()
         if (prefs.showStatusBar) showStatusBar()
         else hideStatusBar()
-        populateTailscale()
         updateGlanceBar()
     }
 
     override fun onStart() {
         super.onStart()
-        registerTailscaleCallback()
         registerGlanceReceiver()
         startObservingSpend()
         startObservingSteps()
     }
 
     override fun onStop() {
-        unregisterTailscaleCallback()
         unregisterGlanceReceiver()
         spendJob?.cancel()
         spendJob = null
@@ -131,7 +121,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
             R.id.date -> openCalendarApp()
             R.id.setDefaultLauncher -> viewModel.resetLauncherLiveData.call()
             R.id.tvScreenTime -> openScreenTimeDigitalWellbeing()
-            R.id.tailscaleToggle -> toggleTailscale()
 
             else -> {
                 try { // Launch app
@@ -168,80 +157,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
             )
     }
 
-    private fun toggleTailscale() {
-        val ctx = requireContext()
-        if (!TailscaleHelper.isInstalled(ctx)) {
-            ctx.showToast("Tailscale is not installed")
-            TailscaleHelper.connect(ctx) // will route to Play Store
-            return
-        }
-        if (TailscaleHelper.isActive(ctx)) {
-            TailscaleHelper.disconnect(ctx)
-            ctx.showToast("Tailscale disconnecting…")
-        } else {
-            TailscaleHelper.connect(ctx)
-            ctx.showToast("Tailscale connecting…")
-        }
-        // The NetworkCallback already reacts to the VPN tunnel coming up or
-        // going down. These extra polls are a belt-and-braces fallback for
-        // edge cases where Tailscale takes a moment past the consent dialog
-        // before the network surfaces.
-        val view = binding.tailscaleToggle
-        listOf(600L, 1500L, 3000L, 6000L).forEach { delayMs ->
-            view.postDelayed({ if (_binding != null) populateTailscale() }, delayMs)
-        }
-    }
-
-    private fun openTailscaleApp() {
-        val ctx = requireContext()
-        val launchIntent = ctx.packageManager.getLaunchIntentForPackage("com.tailscale.ipn")
-        if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(launchIntent)
-        } else {
-            ctx.showToast("Tailscale is not installed")
-        }
-    }
-
-    private fun populateTailscale() {
-        val binding = _binding ?: return
-        val installed = TailscaleHelper.isInstalled(requireContext())
-        binding.tailscaleToggle.isVisible = installed
-        if (!installed) return
-        val active = TailscaleHelper.isActive(requireContext())
-        binding.tailscaleToggle.alpha = if (active) 1.0f else 0.35f
-    }
-
-    private fun registerTailscaleCallback() {
-        if (tailscaleNetworkCallback != null) return
-        val cm = requireContext().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = postRefresh()
-            override fun onLost(network: Network) = postRefresh()
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = postRefresh()
-
-            private fun postRefresh() {
-                _binding?.tailscaleToggle?.post { populateTailscale() }
-            }
-        }
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-        runCatching { cm.registerNetworkCallback(request, callback) }
-            .onSuccess { tailscaleNetworkCallback = callback }
-    }
-
-    private fun unregisterTailscaleCallback() {
-        val cm = requireContext().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return
-        tailscaleNetworkCallback?.let {
-            runCatching { cm.unregisterNetworkCallback(it) }
-        }
-        tailscaleNetworkCallback = null
-    }
-
     override fun onLongClick(view: View): Boolean {
         when (view.id) {
             R.id.homeApp1 -> showAppList(Constants.FLAG_SET_HOME_APP_1, prefs.appName1.isNotEmpty(), true)
@@ -274,8 +189,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
                     findNavController().navigate(R.id.action_mainFragment_to_settingsFragment)
                 }
             }
-
-            R.id.tailscaleToggle -> openTailscaleApp()
         }
         return true
     }
@@ -334,8 +247,6 @@ class HomeFragment : Fragment(), View.OnClickListener, View.OnLongClickListener 
         binding.setDefaultLauncher.setOnClickListener(this)
         binding.setDefaultLauncher.setOnLongClickListener(this)
         binding.tvScreenTime.setOnClickListener(this)
-        binding.tailscaleToggle.setOnClickListener(this)
-        binding.tailscaleToggle.setOnLongClickListener(this)
     }
 
     private fun setHomeAlignment(horizontalGravity: Int = prefs.homeAlignment) {

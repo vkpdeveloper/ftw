@@ -61,7 +61,7 @@ The money-log infrastructure (NLS parsing + reconciliation receiver + Room repo 
 ## 6. Privacy / Lockdown (OS-grade)
 
 - **App locker** — accessibility intercept + biometric.
-- **Per-app network gate** via `VpnService`. Tailscale UI already shipped — extend.
+- **Per-app network gate** via `VpnService`.
 - **Incognito launch** — clear app data after session (root or device-admin scoped).
 - **Sensitive-app hiding** behind hidden query (drawer already has filter hooks).
 
@@ -101,7 +101,7 @@ You have an MLP + transitions table. Underused signal:
 The `server/` Bun service exists but currently does nothing (one hello route). Natural wins:
 
 - **E2E-encrypted sync** of config + ranker weights across devices.
-- **Drawer state mirror** to tablet / desktop (Tailscale already in).
+- **Drawer state mirror** to tablet / desktop.
 - **Web companion** for budgets / spend — server already has a `logs/` dir.
 
 Likely first server endpoints to build:

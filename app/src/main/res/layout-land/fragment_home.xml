@@ -16,23 +16,6 @@
         android:layout_height="1dp"
         android:contentDescription="@string/lock_layout_description" />
 
-    <!-- Tailscale toggle (top-right, status-badge style) -->
-    <ImageView
-        android:id="@+id/tailscaleToggle"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:layout_gravity="end|top"
-        android:layout_marginTop="20dp"
-        android:layout_marginEnd="20dp"
-        android:alpha="0.35"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:clickable="true"
-        android:contentDescription="@string/tailscale_toggle"
-        android:focusable="true"
-        android:padding="3dp"
-        android:src="@drawable/ic_tailscale"
-        app:tint="?attr/primaryColor" />
-
     <!-- Clock and calendar-->
     <LinearLayout
         android:id="@+id/dateTimeLayout"
