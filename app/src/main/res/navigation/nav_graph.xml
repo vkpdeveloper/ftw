@@ -28,8 +28,7 @@
     <fragment
         android:id="@+id/appListFragment"
         android:name="com.vkpdeveloper.ftw.ui.AppDrawerFragment"
-        android:label="app_list_fragment"
-        tools:layout="@layout/fragment_app_drawer">
+        android:label="app_list_fragment">
         <action
             android:id="@+id/action_appListFragment_to_settingsFragment2"
             app:destination="@id/settingsFragment"
@@ -83,8 +82,7 @@
     <fragment
         android:id="@+id/workflowEditorFragment"
         android:name="com.vkpdeveloper.ftw.ui.WorkflowEditorFragment"
-        android:label="WorkflowEditorFragment"
-        tools:layout="@layout/fragment_workflow_editor">
+        android:label="WorkflowEditorFragment">
         <argument
             android:name="workflowId"
             android:defaultValue="@null"
