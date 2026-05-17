@@ -53,7 +53,6 @@ class SettingsFragment : Fragment() {
                         viewModel = viewModel,
                         prefs = prefs,
                         notificationPermissionLauncher = notificationPermissionLauncher,
-                        onNavigateToAppList = { flag -> showAppList(flag) },
                         onNavigateToWorkflows = {
                             findNavController().navigate(R.id.action_settingsFragment_to_workflowListFragment)
                         },
@@ -64,14 +63,6 @@ class SettingsFragment : Fragment() {
                 }
             }
         }
-    }
-
-    private fun showAppList(flag: Int) {
-        viewModel.getAppList(true)
-        findNavController().navigate(
-            R.id.action_settingsFragment_to_appListFragment,
-            bundleOf(Constants.Key.FLAG to flag)
-        )
     }
 
     override fun onDestroy() {

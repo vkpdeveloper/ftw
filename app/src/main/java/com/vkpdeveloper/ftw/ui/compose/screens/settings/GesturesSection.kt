@@ -35,13 +35,8 @@ fun GesturesSection(
     onToggle: () -> Unit,
     prefs: Prefs,
     viewModel: MainViewModel,
-    onNavigateToAppList: (flag: Int) -> Unit,
 ) {
     val context = LocalContext.current
-    var swipeLeftText by remember { mutableStateOf(prefs.appNameSwipeLeft) }
-    var swipeRightText by remember { mutableStateOf(prefs.appNameSwipeRight) }
-    var swipeLeftEnabled by remember { mutableStateOf(prefs.swipeLeftEnabled) }
-    var swipeRightEnabled by remember { mutableStateOf(prefs.swipeRightEnabled) }
     var showSwipeDownSelector by remember { mutableStateOf(false) }
     var swipeDownText by remember {
         mutableStateOf(
@@ -71,76 +66,6 @@ fun GesturesSection(
         expanded = expanded,
         onToggle = onToggle,
     ) {
-        // Swipe left app
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .combinedClickable(
-                    onClick = {
-                        if (!swipeLeftEnabled) {
-                            context.showToast(context.getString(R.string.long_press_to_enable))
-                        } else {
-                            onNavigateToAppList(Constants.FLAG_SET_SWIPE_LEFT_APP)
-                        }
-                    },
-                    onLongClick = {
-                        prefs.swipeLeftEnabled = !prefs.swipeLeftEnabled
-                        swipeLeftEnabled = prefs.swipeLeftEnabled
-                        context.showToast(
-                            context.getString(if (swipeLeftEnabled) R.string.swipe_left_app_enabled else R.string.swipe_left_app_disabled)
-                        )
-                    },
-                )
-                .padding(top = 12.dp, bottom = 8.dp)
-        ) {
-            FtwText(
-                text = context.getString(R.string.swipe_left_app),
-                style = FtwTheme.typography.textSmall,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
-            )
-            FtwText(
-                text = swipeLeftText,
-                style = FtwTheme.typography.textSmallBold,
-                color = if (swipeLeftEnabled) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
-                maxLines = 1,
-            )
-        }
-
-        // Swipe right app
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .combinedClickable(
-                    onClick = {
-                        if (!swipeRightEnabled) {
-                            context.showToast(context.getString(R.string.long_press_to_enable))
-                        } else {
-                            onNavigateToAppList(Constants.FLAG_SET_SWIPE_RIGHT_APP)
-                        }
-                    },
-                    onLongClick = {
-                        prefs.swipeRightEnabled = !prefs.swipeRightEnabled
-                        swipeRightEnabled = prefs.swipeRightEnabled
-                        context.showToast(
-                            context.getString(if (swipeRightEnabled) R.string.swipe_right_app_enabled else R.string.swipe_right_app_disabled)
-                        )
-                    },
-                )
-                .padding(top = 12.dp, bottom = 8.dp)
-        ) {
-            FtwText(
-                text = context.getString(R.string.swipe_right_app),
-                style = FtwTheme.typography.textSmall,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
-            )
-            FtwText(
-                text = swipeRightText,
-                style = FtwTheme.typography.textSmallBold,
-                color = if (swipeRightEnabled) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
-                maxLines = 1,
-            )
-        }
-
         // Swipe down action
         Box(
             modifier = Modifier.fillMaxWidth()

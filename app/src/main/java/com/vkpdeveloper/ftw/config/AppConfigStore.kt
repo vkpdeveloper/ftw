@@ -405,11 +405,7 @@ object AppConfigStore {
             dailyWallpaper = prefs.dailyWallpaper,
         ),
         gestures = GesturesConfig(
-            swipeLeftEnabled = prefs.swipeLeftEnabled,
-            swipeRightEnabled = prefs.swipeRightEnabled,
             swipeDownAction = GesturesConfig.swipeDownActionToString(prefs.swipeDownAction),
-            swipeLeftPackage = prefs.appPackageSwipeLeft,
-            swipeRightPackage = prefs.appPackageSwipeRight,
         ),
         glanceBar = GlanceBarConfig(
             showBattery = prefs.glanceShowBattery,
@@ -503,15 +499,7 @@ object AppConfigStore {
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
         prefs.dailyWallpaper = config.appearance.dailyWallpaper
         // Gestures
-        prefs.swipeLeftEnabled = config.gestures.swipeLeftEnabled
-        prefs.swipeRightEnabled = config.gestures.swipeRightEnabled
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
-        if (config.gestures.swipeLeftPackage.isNotBlank()) {
-            prefs.appPackageSwipeLeft = config.gestures.swipeLeftPackage
-        }
-        if (config.gestures.swipeRightPackage.isNotBlank()) {
-            prefs.appPackageSwipeRight = config.gestures.swipeRightPackage
-        }
         // Glance bar
         prefs.glanceShowBattery = config.glanceBar.showBattery
         prefs.glanceShowSpend = config.glanceBar.showSpend
@@ -570,18 +558,11 @@ object AppConfigStore {
             bySlot.values.sortedBy { it.slot }
         }
         val home = next.home.copy(apps = mergedHomeApps)
-        val gestures = next.gestures.copy(
-            swipeLeftPackage = next.gestures.swipeLeftPackage
-                .ifBlank { existingConfig.gestures.swipeLeftPackage },
-            swipeRightPackage = next.gestures.swipeRightPackage
-                .ifBlank { existingConfig.gestures.swipeRightPackage },
-        )
         return next.copy(
             categories = existingConfig.categories.ifEmpty { next.categories },
             merchantCategories = existingConfig.merchantCategories,
             renamedApps = mergedRenames,
             home = home,
-            gestures = gestures,
             // Workflows are not derived from Prefs; preserve disk state.
             workflows = existingConfig.workflows,
             // Habits are not derived from Prefs; preserve disk state.

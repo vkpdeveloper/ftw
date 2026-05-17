@@ -31,7 +31,6 @@ fun SettingsScreen(
     viewModel: MainViewModel,
     prefs: Prefs,
     notificationPermissionLauncher: ActivityResultLauncher<String>,
-    onNavigateToAppList: (flag: Int) -> Unit,
     onNavigateToWorkflows: () -> Unit,
     onNavigateToHabits: () -> Unit,
 ) {
@@ -136,7 +135,6 @@ fun SettingsScreen(
                 onToggle = { gesturesExpanded = !gesturesExpanded },
                 prefs = prefs,
                 viewModel = viewModel,
-                onNavigateToAppList = onNavigateToAppList,
             )
 
             Spacer(Modifier.height(12.dp))
