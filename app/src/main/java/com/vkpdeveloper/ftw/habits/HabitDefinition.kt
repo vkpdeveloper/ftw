@@ -84,7 +84,15 @@ data class HabitsConfig(val items: List<HabitDefinition> = emptyList()) {
             val list = (0 until array.length()).mapNotNull { i ->
                 array.optJSONObject(i)?.let { HabitDefinition.fromJson(it) }
             }
-            return HabitsConfig(list)
+            // Defensive: a hand-edited config.json could end up with two
+            // habits sharing the same id (e.g. the user duplicated a row).
+            // LazyColumn keys must be unique, so rewrite duplicates with a
+            // fresh UUID rather than crashing the editor screen.
+            val seen = HashSet<String>()
+            val deduped = list.map { h ->
+                if (seen.add(h.id)) h else h.copy(id = UUID.randomUUID().toString()).also { seen.add(it.id) }
+            }
+            return HabitsConfig(deduped)
         }
     }
 }

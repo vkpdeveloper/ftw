@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="${0:A:h}"
 cd "$SCRIPT_DIR"
 
 APK_PATH="${APK_PATH:-$SCRIPT_DIR/app/build/outputs/apk/release/app-release.apk}"

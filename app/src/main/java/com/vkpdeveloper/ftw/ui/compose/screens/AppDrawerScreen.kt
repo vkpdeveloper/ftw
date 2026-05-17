@@ -176,7 +176,7 @@ fun AppDrawerScreen(
     val nestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.Drag &&
+                if (source == NestedScrollSource.UserInput &&
                     available.y > 10f &&
                     !listState.canScrollBackward
                 ) {
@@ -311,8 +311,18 @@ fun AppDrawerScreen(
                     .fillMaxSize()
                     .nestedScroll(nestedScrollConnection),
             ) {
+                // Final safety net: drop any item whose composite LazyColumn
+                // key has already been seen. The individual sources (apps,
+                // shortcuts, deeplinks, system commands, ...) build their
+                // own ids, but the drawer merges them all and a single
+                // collision would crash the whole screen on draw. Cheaper
+                // to filter here than to chase every upstream producer.
+                val seenKeys = HashSet<Any>(results.size)
+                val uniqueResults = results.filterIndexed { i, item ->
+                    seenKeys.add(itemKey(item, i))
+                }
                 itemsIndexed(
-                    items = results,
+                    items = uniqueResults,
                     key = { index, item -> itemKey(item, index) },
                 ) { index, item ->
                     val isMenuExpanded = expandedMenuIndex == index
@@ -332,7 +342,10 @@ fun AppDrawerScreen(
                         AnimatedVisibility(
                             visible = true,
                             enter = slideInVertically { it },
-                            modifier = Modifier.animateItemPlacement(),
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = null,
+                                fadeOutSpec = null,
+                            ),
                         ) {
                             ResultRow(
                                 item = item,

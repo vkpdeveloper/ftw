@@ -252,7 +252,15 @@ data class WorkflowsConfig(val workflows: List<Workflow> = emptyList()) {
             val list = (0 until array.length()).mapNotNull { i ->
                 array.optJSONObject(i)?.let { Workflow.fromJson(it) }
             }
-            return WorkflowsConfig(list)
+            // Defensive: a hand-edited config.json could end up with two
+            // workflows sharing the same id (e.g. the user duplicated an
+            // entry). LazyColumn keys must be unique, so rewrite duplicates
+            // with a fresh UUID rather than crashing the editor screen.
+            val seen = HashSet<String>()
+            val deduped = list.map { wf ->
+                if (seen.add(wf.id)) wf else wf.copy(id = UUID.randomUUID().toString()).also { seen.add(it.id) }
+            }
+            return WorkflowsConfig(deduped)
         }
     }
 }
