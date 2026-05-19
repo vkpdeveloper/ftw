@@ -1,9 +1,7 @@
 package com.vkpdeveloper.ftw.helper
 
-import android.app.Activity
 import android.app.AppOpsManager
 import android.app.SearchManager
-import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -36,20 +34,6 @@ fun View.showKeyboard(show: Boolean = true) {
         }, 100)
 }
 
-
-fun Activity.requestHomeRole(requestCode: Int) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val roleManager = getSystemService(Context.ROLE_SERVICE) as RoleManager
-        if (roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
-            startActivityForResult(
-                roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME),
-                requestCode
-            )
-            return
-        }
-    }
-    openHomeSettings()
-}
 
 fun Context.openHomeSettings() {
     try {

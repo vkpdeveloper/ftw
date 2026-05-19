@@ -28,6 +28,7 @@ data class AppConfig(
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
     val glanceBar: GlanceBarConfig = GlanceBarConfig(),
+    val tips: TipsConfig = TipsConfig(),
     val workflows: WorkflowsConfig = WorkflowsConfig(),
     val habits: HabitsConfig = HabitsConfig(),
 ) {
@@ -40,6 +41,7 @@ data class AppConfig(
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
         .put("glanceBar", glanceBar.toJson())
+        .put("tips", tips.toJson())
         .put("workflows", workflows.toJson())
         .put("habits", habits.toJson())
 
@@ -78,6 +80,7 @@ data class AppConfig(
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
                 glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
+                tips = TipsConfig.fromJson(json.optJSONObject("tips")),
                 workflows = WorkflowsConfig.fromJson(json.optJSONArray("workflows")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
             )
@@ -263,6 +266,26 @@ data class GesturesConfig(
         fun stringToSwipeDownAction(value: String): Int = when (value.lowercase()) {
             "search" -> Constants.SwipeDownAction.SEARCH
             else -> Constants.SwipeDownAction.NOTIFICATIONS
+        }
+    }
+}
+
+/**
+ * User-facing toggle for the daily launcher tip dialog. Lives under
+ * `tips` in `config.json` so it can be edited or shared across devices.
+ */
+data class TipsConfig(
+    val enabled: Boolean = true,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+
+    companion object {
+        fun fromJson(json: JSONObject?): TipsConfig {
+            if (json == null) return TipsConfig()
+            return TipsConfig(
+                enabled = json.optBoolean("enabled", true),
+            )
         }
     }
 }

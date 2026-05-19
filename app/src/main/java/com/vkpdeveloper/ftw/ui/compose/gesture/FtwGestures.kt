@@ -1,25 +1,38 @@
 package com.vkpdeveloper.ftw.ui.compose.gesture
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
 /**
- * Mirrors OnSwipeTouchListener / ViewSwipeTouchListener:
- * - swipes (up/down/left/right) using a velocity-like distance threshold
+ * Mirrors the legacy `OnSwipeTouchListener` / `ViewSwipeTouchListener`:
+ * - swipes (up / down / left / right) detected from displacement OR velocity
  * - single tap, double tap, long press
  *
- * Velocity tracking in Compose's pointerInput is approximated via total drag distance
- * which works well for this app's gesture patterns.
+ * Why both distance and velocity?  The Android `GestureDetector` triggers
+ * on `onFling` (which is velocity-driven), so quick flicks that travel
+ * less than the distance threshold still register.  An earlier all-Compose
+ * version used distance only, which caused fast flicks to be ignored —
+ * a frequent cause of "swipe up didn't open the drawer" reports.
+ *
+ * Why filter consumed changes?  When this modifier is applied to a parent
+ * Box that contains a scrollable child (e.g. the AppDrawer's `LazyColumn`),
+ * the child consumes drag events while it scrolls.  Counting those would
+ * make every list scroll fire a spurious swipe on release.  We only sum
+ * deltas from changes that nobody else has consumed.
  */
 
-private const val SWIPE_THRESHOLD_DP = 100
+private const val SWIPE_DISTANCE_DP = 48
+private const val SWIPE_VELOCITY_DP_PER_S = 250
 
 data class FtwGestures(
     val onClick: (() -> Unit)? = null,
@@ -35,12 +48,19 @@ data class FtwGestures(
 fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
     val updatedGestures = rememberUpdatedState(gestures)
     val density = LocalDensity.current
-    val swipeThresholdPx = remember(density) {
-        with(density) { SWIPE_THRESHOLD_DP.dp.toPx() }
+    val swipeDistancePx = remember(density) {
+        with(density) { SWIPE_DISTANCE_DP.dp.toPx() }
+    }
+    val swipeVelocityPx = remember(density) {
+        with(density) { SWIPE_VELOCITY_DP_PER_S.dp.toPx() }
     }
 
     return this
         .pointerInput(Unit) {
+            // Tap, double tap and long press live in their own pointerInput
+            // so they cooperate properly with the swipe detector below —
+            // detectTapGestures cancels itself once movement exceeds touch
+            // slop, leaving the swipe handler to take over.
             detectTapGestures(
                 onTap = { updatedGestures.value.onClick?.invoke() },
                 onDoubleTap = { updatedGestures.value.onDoubleClick?.invoke() },
@@ -48,36 +68,62 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
             )
         }
         .pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    var totalDx = 0f
-                    var totalDy = 0f
-                    // Wait for first finger down
-                    val down = awaitPointerEvent()
-                    if (down.changes.none { it.pressed }) continue
+            awaitEachGesture {
+                // requireUnconsumed=false — the tap detector above may
+                // have already inspected this down event; that should
+                // not stop us from tracking a potential swipe.
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val pointerId = down.id
+                val startPosition = down.position
+                val tracker = VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
 
-                    // Track movement until all fingers up
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull() ?: continue
-                        if (change.pressed) {
-                            totalDx += change.position.x - change.previousPosition.x
-                            totalDy += change.position.y - change.previousPosition.y
-                        } else {
-                            // Pointer up — evaluate swipe
-                            if (abs(totalDx) > abs(totalDy)) {
-                                if (abs(totalDx) > swipeThresholdPx) {
-                                    if (totalDx > 0) updatedGestures.value.onSwipeRight?.invoke()
-                                    else updatedGestures.value.onSwipeLeft?.invoke()
-                                }
-                            } else {
-                                if (abs(totalDy) > swipeThresholdPx) {
-                                    if (totalDy < 0) updatedGestures.value.onSwipeUp?.invoke()
-                                    else updatedGestures.value.onSwipeDown?.invoke()
-                                }
+                var lastUnconsumedPosition = down.position
+
+                // Pump events for the *initial* pointer only.  Additional
+                // pointers from a second finger or palm touch are ignored
+                // so they cannot corrupt the displacement we accumulate.
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == pointerId }
+                        ?: continue
+
+                    if (!change.isConsumed) {
+                        // Only feed unconsumed motion into the tracker.
+                        // This is what lets a parent ftwGestures coexist
+                        // with a child LazyColumn — list scrolls are
+                        // consumed, drags on empty / search-bar regions
+                        // are not.
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        lastUnconsumedPosition = change.position
+                    }
+
+                    if (!change.pressed) {
+                        // Pointer up — evaluate.
+                        val totalDx = lastUnconsumedPosition.x - startPosition.x
+                        val totalDy = lastUnconsumedPosition.y - startPosition.y
+                        val velocity = tracker.calculateVelocity()
+                        val dxAbs = abs(totalDx)
+                        val dyAbs = abs(totalDy)
+                        val vxAbs = abs(velocity.x)
+                        val vyAbs = abs(velocity.y)
+
+                        // Whichever axis dominates wins.  A swipe fires if
+                        // the user travelled far enough OR flicked fast
+                        // enough on that axis — matches the legacy fling
+                        // behaviour and restores quick-flick detection.
+                        if (dxAbs > dyAbs) {
+                            if (dxAbs > swipeDistancePx || vxAbs > swipeVelocityPx) {
+                                if (totalDx > 0) updatedGestures.value.onSwipeRight?.invoke()
+                                else updatedGestures.value.onSwipeLeft?.invoke()
                             }
-                            break
+                        } else {
+                            if (dyAbs > swipeDistancePx || vyAbs > swipeVelocityPx) {
+                                if (totalDy < 0) updatedGestures.value.onSwipeUp?.invoke()
+                                else updatedGestures.value.onSwipeDown?.invoke()
+                            }
                         }
+                        break
                     }
                 }
             }

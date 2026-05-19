@@ -59,6 +59,9 @@ class SettingsFragment : Fragment() {
                         onNavigateToHabits = {
                             findNavController().navigate(R.id.action_settingsFragment_to_habitsListFragment)
                         },
+                        onNavigateToSetup = {
+                            findNavController().navigate(R.id.action_settingsFragment_to_setupFragment)
+                        },
                     )
                 }
             }

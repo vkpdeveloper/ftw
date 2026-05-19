@@ -37,6 +37,7 @@ fun SystemSection(
     viewModel: MainViewModel,
     onNavigateToWorkflows: () -> Unit,
     onNavigateToHabits: () -> Unit,
+    onNavigateToSetup: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -47,8 +48,21 @@ fun SystemSection(
     var privacyStatus by remember {
         mutableStateOf(context.getString(if (prefs.privacyMode) R.string.on else R.string.off))
     }
+    var tipsStatus by remember {
+        mutableStateOf(context.getString(if (prefs.tipsEnabled) R.string.on else R.string.off))
+    }
 
     AccordionSection(title = "System", expanded = expanded, onToggle = onToggle) {
+        // Setup hub — list of every optional capability and its status.
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { onNavigateToSetup() }
+                .padding(top = 12.dp, bottom = 8.dp)
+        ) {
+            FtwText(text = "Setup", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = "Open", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+
         // Root (money log directory)
         Box(
             modifier = Modifier.fillMaxWidth()
@@ -57,7 +71,7 @@ fun SystemSection(
                         Intent(context, com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity::class.java)
                     )
                 }
-                .padding(top = 12.dp, bottom = 8.dp)
+                .padding(vertical = 8.dp)
         ) {
             FtwText(text = "Root", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
             FtwText(text = moneyLogStatus, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
@@ -122,6 +136,21 @@ fun SystemSection(
         ) {
             FtwText(text = "Privacy", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
             FtwText(text = privacyStatus, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+
+        // Daily tip toggle. Re-enables the once-a-day launcher tip dialog
+        // after the user opted out via "Don't show again". Mirrored to
+        // config.json by AppConfigStore.
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    prefs.tipsEnabled = !prefs.tipsEnabled
+                    tipsStatus = context.getString(if (prefs.tipsEnabled) R.string.on else R.string.off)
+                }
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(text = "Daily tip", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = tipsStatus, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
         }
     }
 }

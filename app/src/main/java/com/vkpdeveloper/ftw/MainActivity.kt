@@ -1,12 +1,11 @@
 package com.vkpdeveloper.ftw
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -15,11 +14,11 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
@@ -44,7 +43,6 @@ import com.vkpdeveloper.ftw.helper.isTablet
 import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.rateApp
-import com.vkpdeveloper.ftw.helper.requestHomeRole
 import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
@@ -64,6 +62,19 @@ class MainActivity : AppCompatActivity() {
     private var selectedMoneyLogCategoryIndex = 0
     private var moneyLogCategories: List<String> = com.vkpdeveloper.ftw.config.AppConfig.DEFAULT_CATEGORIES
 
+    /** SAF tree picker for the money-log root folder. Result is null if cancelled. */
+    private val pickRootFolder: ActivityResultLauncher<Uri?> =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            handleRootFolderResult(uri)
+        }
+
+    /** ROLE_HOME picker (Android 10+). We only care that the activity returned. */
+    private val pickHomeRole: ActivityResultLauncher<Intent> =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != Activity.RESULT_OK && !isDefaultLauncher())
+                openHomeSettings()
+        }
+
 //    override fun onBackPressed() {
 //        if (navController.currentDestination?.id != R.id.mainFragment)
 //            super.onBackPressed()
@@ -80,6 +91,53 @@ class MainActivity : AppCompatActivity() {
         prefs = Prefs(this)
         if (isEinkDisplay()) prefs.appTheme = AppCompatDelegate.MODE_NIGHT_NO
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
+
+        // Backup-restore detection. Android's auto-backup restores our
+        // SharedPreferences on a fresh install if the user signs in with
+        // the same Google account. That makes a "new install" look like
+        // an upgrade and silently skips the welcome flow. We compare
+        // firstOpenTime (a backed-up pref the previous install wrote)
+        // against PackageInfo.firstInstallTime (native, reset on every
+        // install). If the recorded firstOpenTime predates this install
+        // by more than a minute, the prefs are from a different/previous
+        // install — reset the onboarding state so the user goes through
+        // the welcome flow again. None of the previously-granted system
+        // permissions (SAF root URI, ROLE_HOME, etc.) survive an uninstall
+        // anyway, so the user genuinely needs to redo setup.
+        val firstInstallTime = runCatching {
+            packageManager.getPackageInfo(packageName, 0).firstInstallTime
+        }.getOrDefault(0L)
+        val backupRestored = prefs.firstOpenTime > 0L &&
+            firstInstallTime > 0L &&
+            prefs.firstOpenTime < firstInstallTime - 60_000L
+        if (backupRestored) {
+            prefs.firstOpen = true
+            prefs.firstOpenTime = 0L
+            prefs.onboardingDone = false
+            prefs.onboardingStep = 0
+        }
+
+        // Existing-user migration: anyone whose firstOpen has already
+        // flipped to false is treated as having completed onboarding so
+        // they don't get bounced into the welcome flow on update.
+        if (!prefs.firstOpen && !prefs.onboardingDone) {
+            prefs.onboardingDone = true
+        }
+
+        // Gate: brand-new users go through OnboardingActivity first. We
+        // start it before any UI/init work so the heavy MainActivity setup
+        // doesn't run for users who haven't even committed to making FTW
+        // their launcher yet.
+        if (!prefs.onboardingDone) {
+            super.onCreate(savedInstanceState)
+            startActivity(
+                Intent(this, com.vkpdeveloper.ftw.onboarding.OnboardingActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            )
+            finish()
+            return
+        }
+
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -119,10 +177,11 @@ class MainActivity : AppCompatActivity() {
         viewModel.setExchangeRatesWorker()
         viewModel.setSpentsSyncWorker()
         setupOrientation()
-        requestMoneyLogSmsPermission()
-        requestMoneyLogOverlayPermission()
-        requestMoneyLogNotificationAccess()
-        requestIgnoreBatteryOptimizations()
+        // Permission requests for SMS, overlay, notification listener, and
+        // battery optimisation are no longer fired here. They are now
+        // requested just-in-time at money-log entry points and from the
+        // Settings → System → Setup hub. See OnboardingActivity for the
+        // first-run flow.
         MoneyLogScheduler.scheduleNightlyReconciliation(this)
 
         AppConfigStore.startMirroring(this)
@@ -130,10 +189,15 @@ class MainActivity : AppCompatActivity() {
         com.vkpdeveloper.ftw.habits.HabitsRegistry.warmUp(this)
         com.vkpdeveloper.ftw.habits.HabitsRolloverWorker.schedule(this)
         lifecycleScope.launch {
-            AppConfigStore.ensureExists(this@MainActivity)
+            if (AppConfigStore.configFileExists(this@MainActivity)) {
+                AppConfigStore.refresh(this@MainActivity)
+                // refresh() updated Prefs (homeAppsNum, app names, etc.); kick
+                // HomeScreen so its remember(refreshTrigger) re-reads them.
+                viewModel.refreshHome.postValue(true)
+            } else {
+                AppConfigStore.ensureExists(this@MainActivity)
+            }
             moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
-            // Pull budget from disk if available; otherwise create file
-            // from current prefs so future installs can recover.
             val pulled = com.vkpdeveloper.ftw.config.BudgetStore.refresh(this@MainActivity)
             if (!pulled) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
         }
@@ -149,7 +213,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        backToHomeScreen()
+        // Intentionally NOT calling backToHomeScreen() here. onStop fires
+        // both when the user leaves (home/recents) AND when we launch a
+        // child activity for permissions (system settings, ROLE_HOME,
+        // SAF, runtime perms). Popping the nav stack in the latter case
+        // kicks the user out of fragments like SetupFragment every time
+        // they grant a single permission. The home-stack pop is now
+        // driven only by onUserLeaveHint (real "user left") and
+        // onNewIntent (HOME intent re-delivery).
         super.onStop()
     }
 
@@ -197,78 +268,79 @@ class MainActivity : AppCompatActivity() {
         }
         viewModel.resetLauncherLiveData.observe(this) {
             if (isDefaultLauncher()) openHomeSettings()
-            else requestHomeRole(Constants.REQUEST_CODE_LAUNCHER_SELECTOR)
+            else launchHomeRolePicker()
         }
         viewModel.checkForMessages.observe(this) {
             checkForMessages()
         }
-        viewModel.showDialog.observe(this) {
-            when (it) {
-                Constants.Dialog.ABOUT -> {
-                    showMessageDialog(R.string.app_name, R.string.welcome_to_olauncher_settings, R.string.okay) {
-                        binding.messageLayout.visibility = View.GONE
-                    }
-                }
 
-                Constants.Dialog.WALLPAPER -> {
-                    prefs.wallpaperMsgShown = true
-                    prefs.userState = Constants.UserState.REVIEW
-                    showMessageDialog(R.string.did_you_know, R.string.wallpaper_message, R.string.enable) {
-                        prefs.dailyWallpaper = true
-                        viewModel.setWallpaperWorker()
-                        showToast(getString(R.string.your_wallpaper_will_update_shortly))
-                    }
-                }
+        // viewModel.showDialog.observe(this) {
+        //     when (it) {
+                // Constants.Dialog.ABOUT -> {
+                //     showMessageDialog(R.string.app_name, R.string.welcome_to_olauncher_settings, R.string.okay) {
+                //         binding.messageLayout.visibility = View.GONE
+                //     }
+                // }
 
-                Constants.Dialog.REVIEW -> {
-                    prefs.userState = Constants.UserState.RATE
-                    showMessageDialog(R.string.hey, R.string.review_message, R.string.leave_a_review) {
-                        prefs.rateClicked = true
-                        showToast("😇❤️")
-                        rateApp()
-                    }
-                }
+                // Constants.Dialog.WALLPAPER -> {
+                //     prefs.wallpaperMsgShown = true
+                //     prefs.userState = Constants.UserState.REVIEW
+                //     showMessageDialog(R.string.did_you_know, R.string.wallpaper_message, R.string.enable) {
+                //         prefs.dailyWallpaper = true
+                //         viewModel.setWallpaperWorker()
+                //         showToast(getString(R.string.your_wallpaper_will_update_shortly))
+                //     }
+                // }
 
-                Constants.Dialog.RATE -> {
-                    prefs.userState = Constants.UserState.SHARE
-                    showMessageDialog(R.string.app_name, R.string.rate_us_message, R.string.rate_now) {
-                        prefs.rateClicked = true
-                        showToast("🤩❤️")
-                        rateApp()
-                    }
-                }
+                // Constants.Dialog.REVIEW -> {
+                //     prefs.userState = Constants.UserState.RATE
+                //     showMessageDialog(R.string.hey, R.string.review_message, R.string.leave_a_review) {
+                //         prefs.rateClicked = true
+                //         showToast("😇❤️")
+                //         rateApp()
+                //     }
+                // }
 
-                Constants.Dialog.SHARE -> {
-                    prefs.shareShownTime = System.currentTimeMillis()
-                    showMessageDialog(R.string.hey, R.string.share_message, R.string.share_now) {
-                        showToast("😊❤️")
-                        shareApp()
-                    }
-                }
-
-                Constants.Dialog.HIDDEN -> {
-                    showMessageDialog(R.string.hidden_apps, R.string.hidden_apps_message, R.string.okay) {
-                    }
-                }
-
-                Constants.Dialog.KEYBOARD -> {
-                    showMessageDialog(R.string.app_name, R.string.keyboard_message, R.string.okay) {
-                    }
-                }
-
-                Constants.Dialog.DIGITAL_WELLBEING -> {
-                    showMessageDialog(R.string.screen_time, R.string.app_usage_message, R.string.permission) {
-                        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                    }
-                }
-
-                Constants.Dialog.PRO_MESSAGE -> {
-                    showMessageDialog(R.string.hey, R.string.pro_message, R.string.olauncher_pro) {
-                        openUrl(Constants.URL_OLAUNCHER_PRO)
-                    }
-                }
-            }
-        }
+                // Constants.Dialog.RATE -> {
+                //     prefs.userState = Constants.UserState.SHARE
+                //     showMessageDialog(R.string.app_name, R.string.rate_us_message, R.string.rate_now) {
+                //         prefs.rateClicked = true
+                //         showToast("🤩❤️")
+                //         rateApp()
+                //     }
+                // }
+                //
+                // Constants.Dialog.SHARE -> {
+                //     prefs.shareShownTime = System.currentTimeMillis()
+                //     showMessageDialog(R.string.hey, R.string.share_message, R.string.share_now) {
+                //         showToast("😊❤️")
+                //         shareApp()
+                //     }
+                // }
+                //
+                // Constants.Dialog.HIDDEN -> {
+                //     showMessageDialog(R.string.hidden_apps, R.string.hidden_apps_message, R.string.okay) {
+                //     }
+                // }
+                //
+                // Constants.Dialog.KEYBOARD -> {
+                //     showMessageDialog(R.string.app_name, R.string.keyboard_message, R.string.okay) {
+                //     }
+                // }
+                //
+                // Constants.Dialog.DIGITAL_WELLBEING -> {
+                //     showMessageDialog(R.string.screen_time, R.string.app_usage_message, R.string.permission) {
+                //         startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                //     }
+                // }
+                //
+                // Constants.Dialog.PRO_MESSAGE -> {
+                //     showMessageDialog(R.string.hey, R.string.pro_message, R.string.olauncher_pro) {
+                //         openUrl(Constants.URL_OLAUNCHER_PRO)
+                //     }
+                // }
+            // }
+        // }
     }
 
     private fun showMessageDialog(title: Int, message: Int, action: Int, clickListener: () -> Unit) {
@@ -372,17 +444,6 @@ class MainActivity : AppCompatActivity() {
             checkTheme()
     }
 
-    private fun requestMoneyLogSmsPermission() {
-        val permissions = listOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
-            .filter {
-                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-            }
-            .toTypedArray()
-        if (permissions.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, permissions, 904)
-        }
-    }
-
     private fun showPendingMoneyLogIfNeeded() {
         if (binding.moneyLogLayout.visibility == View.VISIBLE) return
         val pending = MoneyLogRepository(this).firstPending() ?: return
@@ -394,38 +455,6 @@ class MainActivity : AppCompatActivity() {
             showMoneyLogDirectoryRequiredDialog()
         } else {
             showMoneyLogDialog(pending)
-        }
-    }
-
-    private fun requestMoneyLogOverlayPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
-        }
-    }
-
-    private fun requestMoneyLogNotificationAccess() {
-        val enabledListeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-        if (enabledListeners?.contains(packageName, ignoreCase = true) != true) {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
-    }
-
-    @SuppressLint("BatteryLife")
-    private fun requestIgnoreBatteryOptimizations() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
-        if (pm.isIgnoringBatteryOptimizations(packageName)) return
-        try {
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                    .setData(Uri.parse("package:$packageName"))
-            )
-        } catch (e: Exception) {
-            e.printStackTrace()
         }
     }
 
@@ -532,13 +561,52 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openMoneyLogDirectoryPicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+        // null hint = let the user choose any tree. SAF flags are
+        // attached automatically by the OpenDocumentTree contract.
+        try {
+            pickRootFolder.launch(null)
+        } catch (e: Exception) {
+            showToast("Could not open folder picker: ${e.message}")
         }
-        startActivityForResult(intent, Constants.REQUEST_CODE_MONEY_LOG_DIRECTORY)
+    }
+
+    private fun launchHomeRolePicker() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = getSystemService(Context.ROLE_SERVICE) as? RoleManager
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                try {
+                    pickHomeRole.launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                    return
+                } catch (_: Exception) {
+                    // fall through to settings
+                }
+            }
+        }
+        openHomeSettings()
+    }
+
+    private fun handleRootFolderResult(uri: Uri?) {
+        if (uri == null) return  // user cancelled
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try {
+            contentResolver.takePersistableUriPermission(uri, flags)
+        } catch (e: SecurityException) {
+            prefs.moneyLogDirectoryUri = ""
+            showToast("Permission denied for that folder")
+            return
+        }
+        MoneyLogRepository(this).ensureFinanceDirectory(uri)
+            .onSuccess {
+                prefs.moneyLogDirectoryUri = uri.toString()
+                binding.moneyLogLayout.visibility = View.GONE
+                activePendingMoneyTransaction = null
+                showPendingMoneyLogIfNeeded()
+            }
+            .onFailure {
+                prefs.moneyLogDirectoryUri = ""
+                showToast(it.message ?: "Could not create finance folder")
+                showPendingMoneyLogIfNeeded()
+            }
     }
 
     private fun checkTheme() {
@@ -549,37 +617,6 @@ class MainActivity : AppCompatActivity() {
                 || (prefs.appTheme == AppCompatDelegate.MODE_NIGHT_NO && getColorFromAttr(R.attr.primaryColor) != getColor(R.color.black))
             )
                 restartLauncherOrCheckTheme(true)
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            Constants.REQUEST_CODE_MONEY_LOG_DIRECTORY -> {
-                val uri: Uri? = data?.data
-                if (resultCode == Activity.RESULT_OK && uri != null) {
-                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    contentResolver.takePersistableUriPermission(uri, flags)
-                    MoneyLogRepository(this).ensureFinanceDirectory(uri)
-                        .onSuccess {
-                            prefs.moneyLogDirectoryUri = uri.toString()
-                            binding.moneyLogLayout.visibility = View.GONE
-                            activePendingMoneyTransaction = null
-                            showPendingMoneyLogIfNeeded()
-                        }
-                        .onFailure {
-                            prefs.moneyLogDirectoryUri = ""
-                            showToast(it.message ?: "Could not create finance folder")
-                            showPendingMoneyLogIfNeeded()
-                        }
-                }
-            }
-
-            Constants.REQUEST_CODE_LAUNCHER_SELECTOR -> {
-                if (resultCode != Activity.RESULT_OK && !isDefaultLauncher())
-                    openHomeSettings()
-            }
         }
     }
 }

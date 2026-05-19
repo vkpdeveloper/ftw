@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
+import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppHideMenu
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppRow
@@ -206,6 +208,16 @@ fun AppDrawerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
+            // Swipe-down-to-close from anywhere in the drawer, including
+            // the search bar and the empty area above the list.  The
+            // gesture detector skips PointerInputChanges that the
+            // LazyColumn below has consumed, so list scrolls do not fire
+            // a spurious close on release.  The nested-scroll connection
+            // on the LazyColumn still handles the over-scroll-up case
+            // for in-list pulls.
+            .ftwGestures(
+                FtwGestures(onSwipeDown = onOverScrollExit),
+            )
     ) {
         // Search bar
         Row(

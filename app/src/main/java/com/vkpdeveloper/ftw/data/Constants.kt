@@ -91,8 +91,6 @@ object Constants {
     const val FLAG_SET_CALENDAR_APP = 14
 
     const val REQUEST_CODE_ENABLE_ADMIN = 666
-    const val REQUEST_CODE_LAUNCHER_SELECTOR = 678
-    const val REQUEST_CODE_MONEY_LOG_DIRECTORY = 679
 
     const val HINT_RATE_US = 15
 

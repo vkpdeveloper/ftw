@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -43,12 +44,21 @@ import kotlin.math.roundToLong
 
 private const val SPENTS_BREAKDOWN_LIMIT = 8
 
+private val SPENTS_CAPABILITIES = listOf(
+    com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.FINANCE_FOLDER,
+    com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.SMS,
+    com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.OVERLAY,
+    com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.NOTIFICATION_LISTENER,
+    com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.BATTERY_OPTIMIZATION,
+)
+
 @Composable
 fun SpentsSection(
     expanded: Boolean,
     onToggle: () -> Unit,
     viewModel: MainViewModel,
     prefs: Prefs,
+    onNavigateToSetup: () -> Unit,
 ) {
     val context = LocalContext.current
     val spentsDao = remember { SpentsDatabase.getInstance(context).spentsDao() }
@@ -83,6 +93,36 @@ fun SpentsSection(
     }
 
     AccordionSection(title = "Spents", expanded = expanded, onToggle = onToggle) {
+        // Just-in-time setup banner: shown only when one or more of the
+        // five capabilities the spending tracker depends on is not yet
+        // granted. Routes the user to the Setup hub instead of jumping
+        // straight into a system dialog without context.
+        val grantedCount = SPENTS_CAPABILITIES.count {
+            com.vkpdeveloper.ftw.onboarding.PermissionStatus.isGranted(context, prefs, it)
+        }
+        if (grantedCount < SPENTS_CAPABILITIES.size) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNavigateToSetup() }
+                    .padding(top = 12.dp, bottom = 8.dp, start = 8.dp, end = 8.dp),
+            ) {
+                Column {
+                    FtwText(
+                        text = "Spending tracker setup",
+                        style = FtwTheme.typography.textSmallBold,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    FtwText(
+                        text = "$grantedCount of ${SPENTS_CAPABILITIES.size} ready. Tap to enable the rest.",
+                        style = FtwTheme.typography.textSmall,
+                        color = FtwTheme.colors.primaryTrans80,
+                        alpha = 0.8f,
+                    )
+                }
+            }
+        }
+
         // Today
         SettingsRow(label = "Today", value = formatAmount(todayValue), valueIsAmount = true)
 

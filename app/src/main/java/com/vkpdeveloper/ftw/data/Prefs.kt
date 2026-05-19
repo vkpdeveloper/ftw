@@ -13,6 +13,9 @@ class Prefs(context: Context) {
     private val FIRST_OPEN_TIME = "FIRST_OPEN_TIME"
     private val FIRST_SETTINGS_OPEN = "FIRST_SETTINGS_OPEN"
     private val FIRST_HIDE = "FIRST_HIDE"
+    private val ONBOARDING_DONE = "ONBOARDING_DONE"
+    private val ONBOARDING_STEP = "ONBOARDING_STEP"
+    private val PERMISSION_ASKED_AT_PREFIX = "PERMISSION_ASKED_AT_"
     private val USER_STATE = "USER_STATE"
     private val LOCK_MODE = "LOCK_MODE"
     private val HOME_APPS_NUM = "HOME_APPS_NUM"
@@ -99,6 +102,10 @@ class Prefs(context: Context) {
     private val GLANCE_SHOW_SPEND = "GLANCE_SHOW_SPEND"
     private val GLANCE_SHOW_ALARM = "GLANCE_SHOW_ALARM"
     private val GLANCE_SHOW_STEPS = "GLANCE_SHOW_STEPS"
+    private val TIPS_ENABLED = "TIPS_ENABLED"
+    private val TIP_INDEX = "TIP_INDEX"
+    private val TIP_LAST_SHOWN_YEAR = "TIP_LAST_SHOWN_YEAR"
+    private val TIP_LAST_SHOWN_DAY_OF_YEAR = "TIP_LAST_SHOWN_DAY_OF_YEAR"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -125,6 +132,35 @@ class Prefs(context: Context) {
     var firstOpenTime: Long
         get() = prefs.getLong(FIRST_OPEN_TIME, 0L)
         set(value) = prefs.edit { putLong(FIRST_OPEN_TIME, value).apply() }
+
+    /**
+     * True once the user has finished (or explicitly skipped through) the
+     * welcome flow. Existing users that updated from a build without
+     * onboarding are migrated to true on first launch in MainActivity.
+     */
+    var onboardingDone: Boolean
+        get() = prefs.getBoolean(ONBOARDING_DONE, false)
+        set(value) = prefs.edit { putBoolean(ONBOARDING_DONE, value).apply() }
+
+    /**
+     * Index of the welcome card the user is currently on. Lets us resume
+     * if the user backs out mid-flow.
+     */
+    var onboardingStep: Int
+        get() = prefs.getInt(ONBOARDING_STEP, 0)
+        set(value) = prefs.edit { putInt(ONBOARDING_STEP, value).apply() }
+
+    /**
+     * Last time (epoch millis) we surfaced the just-in-time rationale for a
+     * given permission key. 0 means never. Used to throttle re-prompts after
+     * a "later" so we don't badger the user.
+     */
+    fun permissionAskedAt(key: String): Long =
+        prefs.getLong(PERMISSION_ASKED_AT_PREFIX + key, 0L)
+
+    fun setPermissionAskedAt(key: String, value: Long) {
+        prefs.edit { putLong(PERMISSION_ASKED_AT_PREFIX + key, value).apply() }
+    }
 
     var firstSettingsOpen: Boolean
         get() = prefs.getBoolean(FIRST_SETTINGS_OPEN, true)
@@ -519,4 +555,35 @@ class Prefs(context: Context) {
     var privacyMode: Boolean
         get() = prefs.getBoolean(PRIVACY_MODE, false)
         set(value) = prefs.edit { putBoolean(PRIVACY_MODE, value).apply() }
+
+    /**
+     * User-facing toggle for the daily launcher tip dialog. Mirrored to
+     * `config.json` via [com.vkpdeveloper.ftw.config.AppConfigStore]. When
+     * `false`, the dialog is suppressed entirely until the user re-enables
+     * it from Settings.
+     */
+    var tipsEnabled: Boolean
+        get() = prefs.getBoolean(TIPS_ENABLED, true)
+        set(value) = prefs.edit { putBoolean(TIPS_ENABLED, value).apply() }
+
+    /**
+     * Index of the next tip to surface in [com.vkpdeveloper.ftw.tips.LauncherTips.ALL].
+     * Pure app state — kept in [Prefs] only, never mirrored to `config.json`.
+     */
+    var tipIndex: Int
+        get() = prefs.getInt(TIP_INDEX, 0)
+        set(value) = prefs.edit { putInt(TIP_INDEX, value).apply() }
+
+    /**
+     * Year of the last day on which we displayed a tip. Combined with
+     * [tipLastShownDayOfYear] this gives a unique day key without needing
+     * `java.time` (which is API 26+).
+     */
+    var tipLastShownYear: Int
+        get() = prefs.getInt(TIP_LAST_SHOWN_YEAR, 0)
+        set(value) = prefs.edit { putInt(TIP_LAST_SHOWN_YEAR, value).apply() }
+
+    var tipLastShownDayOfYear: Int
+        get() = prefs.getInt(TIP_LAST_SHOWN_DAY_OF_YEAR, -1)
+        set(value) = prefs.edit { putInt(TIP_LAST_SHOWN_DAY_OF_YEAR, value).apply() }
 }

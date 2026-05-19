@@ -1,0 +1,153 @@
+package com.vkpdeveloper.ftw.onboarding
+
+import android.Manifest
+import android.app.Activity
+import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.MyAccessibilityService
+import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
+import com.vkpdeveloper.ftw.helper.isDefaultLauncher
+
+/**
+ * Single source of truth for "is this capability turned on?" checks and
+ * the corresponding intent that walks the user to the right system page.
+ *
+ * Used by:
+ *  - [OnboardingActivity] to render card states.
+ *  - The Settings → System → Setup hub to render row states.
+ *  - Just-in-time rationale dialogs at feature entry points.
+ *
+ * Each capability is keyed by [Capability] enum entries; the same key is
+ * used by [Prefs.permissionAskedAt] for throttling JIT prompts.
+ */
+object PermissionStatus {
+
+    enum class Capability(val key: String) {
+        DEFAULT_LAUNCHER("default_launcher"),
+        FINANCE_FOLDER("finance_folder"),
+        SMS("sms"),
+        OVERLAY("overlay"),
+        NOTIFICATION_LISTENER("notification_listener"),
+        BATTERY_OPTIMIZATION("battery_optimization"),
+        CONTACTS("contacts"),
+        CALL_PHONE("call_phone"),
+        USAGE_STATS("usage_stats"),
+        ACCESSIBILITY("accessibility"),
+        POST_NOTIFICATIONS("post_notifications"),
+    }
+
+    fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
+        Capability.DEFAULT_LAUNCHER -> context.isDefaultLauncher()
+        Capability.FINANCE_FOLDER -> prefs.moneyLogDirectoryUri.isNotBlank()
+        Capability.SMS -> isSmsGranted(context)
+        Capability.OVERLAY -> isOverlayGranted(context)
+        Capability.NOTIFICATION_LISTENER -> isNotificationListenerEnabled(context)
+        Capability.BATTERY_OPTIMIZATION -> isBatteryOptimizationOff(context)
+        Capability.CONTACTS -> isPermissionGranted(context, Manifest.permission.READ_CONTACTS)
+        Capability.CALL_PHONE -> isPermissionGranted(context, Manifest.permission.CALL_PHONE)
+        Capability.USAGE_STATS -> isUsageStatsGranted(context)
+        Capability.ACCESSIBILITY -> isAccessibilityEnabled(context)
+        Capability.POST_NOTIFICATIONS ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                isPermissionGranted(context, Manifest.permission.POST_NOTIFICATIONS)
+            else true
+    }
+
+    fun isSmsGranted(context: Context): Boolean =
+        isPermissionGranted(context, Manifest.permission.RECEIVE_SMS) &&
+            isPermissionGranted(context, Manifest.permission.READ_SMS)
+
+    fun isOverlayGranted(context: Context): Boolean =
+        Settings.canDrawOverlays(context)
+
+    fun isNotificationListenerEnabled(context: Context): Boolean {
+        val enabled = Settings.Secure.getString(
+            context.contentResolver, "enabled_notification_listeners"
+        )
+        return enabled?.contains(context.packageName, ignoreCase = true) == true
+    }
+
+    fun isBatteryOptimizationOff(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun isUsageStatsGranted(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        return runCatching { context.appUsagePermissionGranted() }.getOrDefault(false)
+    }
+
+    fun isAccessibilityEnabled(context: Context): Boolean {
+        val enabled = Settings.Secure.getString(
+            context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val expected = ComponentName(context, MyAccessibilityService::class.java).flattenToString()
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+    }
+
+    private fun isPermissionGranted(context: Context, permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Builds the Intent to walk the user to the right system page for a
+     * capability that the OS only grants via Settings (not a runtime
+     * dialog). Returns null for capabilities granted via the runtime
+     * permission dialog — the caller should request those directly.
+     */
+    fun systemSettingsIntent(context: Context, capability: Capability): Intent? = when (capability) {
+        Capability.OVERLAY ->
+            Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+        Capability.NOTIFICATION_LISTENER ->
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        Capability.BATTERY_OPTIMIZATION ->
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(Uri.parse("package:${context.packageName}"))
+        Capability.USAGE_STATS ->
+            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        Capability.ACCESSIBILITY ->
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        Capability.DEFAULT_LAUNCHER, Capability.FINANCE_FOLDER,
+        Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE,
+        Capability.POST_NOTIFICATIONS -> null
+    }
+
+    /**
+     * For capabilities granted via runtime permission dialog, returns the
+     * permission strings to pass to RequestMultiplePermissions. Returns
+     * empty for non-runtime capabilities.
+     */
+    fun runtimePermissions(capability: Capability): Array<String> = when (capability) {
+        Capability.SMS -> arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
+        Capability.CONTACTS -> arrayOf(Manifest.permission.READ_CONTACTS)
+        Capability.CALL_PHONE -> arrayOf(Manifest.permission.CALL_PHONE)
+        Capability.POST_NOTIFICATIONS ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+            else emptyArray()
+        else -> emptyArray()
+    }
+
+    /**
+     * Build the role-manager intent for ROLE_HOME. Returns null on
+     * pre-Q where the role manager is unavailable (caller should fall
+     * back to ACTION_HOME_SETTINGS).
+     */
+    fun homeRoleIntent(activity: Activity): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val rm = activity.getSystemService(Context.ROLE_SERVICE) as? RoleManager ?: return null
+        if (!rm.isRoleAvailable(RoleManager.ROLE_HOME)) return null
+        return rm.createRequestRoleIntent(RoleManager.ROLE_HOME)
+    }
+}

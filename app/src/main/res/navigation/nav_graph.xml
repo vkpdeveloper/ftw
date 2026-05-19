@@ -64,7 +64,19 @@
             app:exitAnim="@anim/fade_exit"
             app:popEnterAnim="@anim/fade_enter"
             app:popExitAnim="@anim/fade_exit" />
+        <action
+            android:id="@+id/action_settingsFragment_to_setupFragment"
+            app:destination="@id/setupFragment"
+            app:enterAnim="@anim/fade_enter"
+            app:exitAnim="@anim/fade_exit"
+            app:popEnterAnim="@anim/fade_enter"
+            app:popExitAnim="@anim/fade_exit" />
     </fragment>
+
+    <fragment
+        android:id="@+id/setupFragment"
+        android:name="com.vkpdeveloper.ftw.ui.SetupFragment"
+        android:label="SetupFragment" />
 
     <fragment
         android:id="@+id/workflowListFragment"

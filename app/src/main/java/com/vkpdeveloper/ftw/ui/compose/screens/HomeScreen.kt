@@ -61,6 +61,10 @@ import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.tips.LauncherTip
+import com.vkpdeveloper.ftw.tips.LauncherTips
+import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialog
+import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialogState
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -71,6 +75,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -97,6 +102,13 @@ fun HomeScreen(
     var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
     var glanceText by remember { mutableStateOf("") }
+
+    // Daily tip dialog state. `tipShown` decides whether the overlay is
+    // visible at all; `tipCursor` is the index inside [LauncherTips.ALL]
+    // currently being displayed (lets "Next" walk forward without
+    // dismissing the dialog).
+    var tipShown by remember { mutableStateOf(false) }
+    var tipCursor by remember { mutableStateOf(0) }
 
     val homeAlignment = homeAlignmentInt ?: prefs.homeAlignment
     // Reading refreshTrigger here subscribes the composable to it, so any
@@ -192,6 +204,17 @@ fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.isFtwDefault()
                 if (prefs.showStatusBar) showStatusBar(context) else hideStatusBar(context)
+                // Decide whether to surface today's launcher tip. Only fires
+                // when (a) the user hasn't muted tips, (b) it's daytime
+                // locally, and (c) we haven't already shown one today.
+                if (!tipShown && shouldShowTipNow(prefs)) {
+                    val tips = LauncherTips.ALL
+                    if (tips.isNotEmpty()) {
+                        markTipShownToday(prefs)
+                        tipCursor = prefs.tipIndex.coerceIn(0, tips.size - 1)
+                        tipShown = true
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -439,6 +462,36 @@ fun HomeScreen(
                     ),
             )
         }
+
+        // Daily tip overlay. Sits last in the Box so it draws on top of
+        // everything else and the scrim catches stray gestures.
+        if (tipShown) {
+            val tips = LauncherTips.ALL
+            val safeIndex = tipCursor.coerceIn(0, tips.size - 1)
+            val tip: LauncherTip = tips[safeIndex]
+            TipDialog(
+                state = TipDialogState(
+                    title = tip.title,
+                    body = tip.body,
+                    position = safeIndex + 1,
+                    total = tips.size,
+                    onNext = {
+                        tipCursor = (safeIndex + 1) % tips.size
+                    },
+                    onClose = {
+                        // Whatever tip the user last looked at, advance the
+                        // catalogue so tomorrow they see the next one.
+                        prefs.tipIndex = (safeIndex + 1) % tips.size
+                        tipShown = false
+                    },
+                    onDontShowAgain = {
+                        prefs.tipsEnabled = false
+                        prefs.tipIndex = (safeIndex + 1) % tips.size
+                        tipShown = false
+                    },
+                )
+            )
+        }
     }
 }
 
@@ -461,6 +514,32 @@ private const val HABIT_ALPHA_SEPARATOR = 0.35f
 private fun isDarkColors(ctx: Context): Boolean {
     val mode = ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
     return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+}
+
+/** Hours [start, end) considered "day time" in the device's local timezone. */
+private const val TIP_DAY_START_HOUR = 6
+private const val TIP_DAY_END_HOUR = 20
+
+/**
+ * True when the daily launcher tip should be surfaced right now: the user
+ * hasn't muted tips, the local time is between [TIP_DAY_START_HOUR] and
+ * [TIP_DAY_END_HOUR], and we haven't already shown one today.
+ */
+private fun shouldShowTipNow(prefs: com.vkpdeveloper.ftw.data.Prefs): Boolean {
+    if (!prefs.tipsEnabled) return false
+    val cal = Calendar.getInstance()
+    val hour = cal.get(Calendar.HOUR_OF_DAY)
+    if (hour !in TIP_DAY_START_HOUR until TIP_DAY_END_HOUR) return false
+    val year = cal.get(Calendar.YEAR)
+    val day = cal.get(Calendar.DAY_OF_YEAR)
+    return prefs.tipLastShownYear != year || prefs.tipLastShownDayOfYear != day
+}
+
+/** Stamp "shown" with today's local date so we don't surface again until tomorrow. */
+private fun markTipShownToday(prefs: com.vkpdeveloper.ftw.data.Prefs) {
+    val cal = Calendar.getInstance()
+    prefs.tipLastShownYear = cal.get(Calendar.YEAR)
+    prefs.tipLastShownDayOfYear = cal.get(Calendar.DAY_OF_YEAR)
 }
 
 private fun buildDateText(context: Context, prefs: Prefs): String {
@@ -543,8 +622,7 @@ private fun flagForHomeApp(location: Int): Int = when (location) {
     else -> Constants.FLAG_SET_HOME_APP_1
 }
 
-private fun openScreenTimeDigitalWellbeing(ctx: Context) {
-    val intent = Intent()
+private fun openScreenTimeDigitalWellbeing(ctx: Context) {    val intent = Intent()
     try {
         intent.setClassName(
             Constants.DIGITAL_WELLBEING_PACKAGE_NAME,
