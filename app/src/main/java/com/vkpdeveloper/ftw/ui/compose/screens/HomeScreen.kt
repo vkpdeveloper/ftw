@@ -335,6 +335,46 @@ fun HomeScreen(
                             ),
                     )
                 }
+                if (habits.isNotEmpty() && !prefs.deepModeActive) {
+                    Row(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        habits.forEachIndexed { index, item ->
+                            if (index > 0) {
+                                FtwText(
+                                    text = "  ·  ",
+                                    style = FtwTheme.typography.textSmall,
+                                    modifier = Modifier,
+                                    alpha = HABIT_ALPHA_SEPARATOR,
+                                )
+                            }
+                            HabitChip(
+                                item = item,
+                                onTap = {
+                                    if (item.display.canTapToday) {
+                                        kotlinx.coroutines.MainScope().launch {
+                                            runCatching {
+                                                HabitsRepository(context.applicationContext)
+                                                    .markToday(item.definition.id)
+                                            }
+                                        }
+                                    }
+                                },
+                                onLongPress = {
+                                    if (item.display.isDoneToday) {
+                                        kotlinx.coroutines.MainScope().launch {
+                                            runCatching {
+                                                HabitsRepository(context.applicationContext)
+                                                    .unmarkToday(item.definition.id)
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -483,51 +523,6 @@ fun HomeScreen(
                 )
             }
         }
-        }
-
-        // Habits day-sentence (bottom)
-        if (habits.isNotEmpty() && !deepModeActive) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 20.dp, vertical = 0.dp)
-                    .padding(bottom = 52.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                habits.forEachIndexed { index, item ->
-                    if (index > 0) {
-                        FtwText(
-                            text = "  ·  ",
-                            style = FtwTheme.typography.textSmall,
-                            modifier = Modifier,
-                            alpha = HABIT_ALPHA_SEPARATOR,
-                        )
-                    }
-                    HabitChip(
-                        item = item,
-                        onTap = {
-                            if (item.display.canTapToday) {
-                                kotlinx.coroutines.MainScope().launch {
-                                    runCatching {
-                                        HabitsRepository(context.applicationContext)
-                                            .markToday(item.definition.id)
-                                    }
-                                }
-                            }
-                        },
-                        onLongPress = {
-                            if (item.display.isDoneToday) {
-                                kotlinx.coroutines.MainScope().launch {
-                                    runCatching {
-                                        HabitsRepository(context.applicationContext)
-                                            .unmarkToday(item.definition.id)
-                                    }
-                                }
-                            }
-                        }
-                    )
-                }
-            }
         }
 
         // Glance bar — native Compose icons + draggable
