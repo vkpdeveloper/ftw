@@ -108,6 +108,8 @@ fun AppDrawerScreen(
     onAskAiClick: (SearchResult.AskAi) -> Unit,
     onAiBackClick: () -> Unit,
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
+    onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
+    onSubscriptionsBackClick: () -> Unit,
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
 ) {
@@ -218,8 +220,14 @@ fun AppDrawerScreen(
             // a spurious close on release.  The nested-scroll connection
             // on the LazyColumn still handles the over-scroll-up case
             // for in-list pulls.
-            .ftwGestures(
-                FtwGestures(onSwipeDown = onOverScrollExit),
+            // Only enable swipe-down when the list is at the top to avoid
+            // blocking scroll-up in long lists.
+            .then(
+                if (!listState.canScrollBackward) {
+                    Modifier.ftwGestures(FtwGestures(onSwipeDown = onOverScrollExit))
+                } else {
+                    Modifier
+                }
             )
     ) {
         // Search bar
@@ -385,6 +393,8 @@ fun AppDrawerScreen(
                                 onAskAiClick = onAskAiClick,
                                 onAiBackClick = onAiBackClick,
                                 onAiFileClick = onAiFileClick,
+                                onSubscriptionsClick = onSubscriptionsClick,
+                                onSubscriptionsBackClick = onSubscriptionsBackClick,
                             )
                         }
                     }
@@ -418,6 +428,8 @@ private fun ResultRow(
     onAskAiClick: (SearchResult.AskAi) -> Unit,
     onAiBackClick: () -> Unit,
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
+    onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
+    onSubscriptionsBackClick: () -> Unit,
 ) {
     when (item) {
         is SearchResult.App -> {
@@ -495,7 +507,7 @@ private fun ResultRow(
         )
         is SearchResult.ClipboardBack -> TwoLineRow(
             title = "← Apps",
-            subtitle = "Back to app drawer",
+            subtitle = "",
             appLabelGravity = appLabelGravity,
             onClick = { onClipboardBackClick() },
         )
@@ -514,7 +526,7 @@ private fun ResultRow(
         )
         is SearchResult.AiBack -> TwoLineRow(
             title = "← Apps",
-            subtitle = "Back to app drawer",
+            subtitle = "",
             appLabelGravity = appLabelGravity,
             onClick = { onAiBackClick() },
         )
@@ -523,6 +535,24 @@ private fun ResultRow(
             subtitle = "",
             appLabelGravity = appLabelGravity,
             onClick = { onAiFileClick(item) },
+        )
+        is SearchResult.SubscriptionsList -> TwoLineRow(
+            title = "Subscriptions",
+            subtitle = "${item.count} active",
+            appLabelGravity = appLabelGravity,
+            onClick = { onSubscriptionsClick(item) },
+        )
+        is SearchResult.SubscriptionsBack -> TwoLineRow(
+            title = "← Apps",
+            subtitle = "",
+            appLabelGravity = appLabelGravity,
+            onClick = { onSubscriptionsBackClick() },
+        )
+        is SearchResult.SubscriptionItem -> TwoLineRow(
+            title = item.name,
+            subtitle = "₹${item.amount.toLong()} · ${item.nextDue}",
+            appLabelGravity = appLabelGravity,
+            onClick = {},
         )
     }
 }
@@ -556,6 +586,9 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.AskAi -> "ai:ask"
     is SearchResult.AiBack -> "ai:back"
     is SearchResult.AiFileItem -> "ai:file:${item.fileLabel}"
+    is SearchResult.SubscriptionsList -> "subs:list"
+    is SearchResult.SubscriptionsBack -> "subs:back"
+    is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
 }
 
 private fun Modifier.fadingEdge(bgColor: Color): Modifier = this.drawWithContent {

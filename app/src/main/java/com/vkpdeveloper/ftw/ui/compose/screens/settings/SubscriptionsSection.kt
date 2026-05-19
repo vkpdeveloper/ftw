@@ -170,7 +170,7 @@ fun SubscriptionsSection(
     }
 }
 
-private fun nextDueDate(debitDay: Int): String {
+internal fun nextDueDate(debitDay: Int): String {
     val cal = Calendar.getInstance()
     val today = cal.get(Calendar.DAY_OF_MONTH)
     if (debitDay <= today) cal.add(Calendar.MONTH, 1)

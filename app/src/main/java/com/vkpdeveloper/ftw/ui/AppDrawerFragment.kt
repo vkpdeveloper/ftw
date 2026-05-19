@@ -125,6 +125,7 @@ class AppDrawerFragment : Fragment() {
         if (flag == Constants.FLAG_LAUNCH_APP) {
             ClipboardWatcher.captureNow(requireContext())
             startCollectingClipboard()
+            loadSubscriptionItems()
         }
 
         return ComposeView(requireContext()).apply {
@@ -163,6 +164,8 @@ class AppDrawerFragment : Fragment() {
                         onAskAiClick = { enterAiMode() },
                         onAiBackClick = { exitAiMode() },
                         onAiFileClick = ::onAiFileClick,
+                        onSubscriptionsClick = { enterSubscriptionsMode() },
+                        onSubscriptionsBackClick = { exitSubscriptionsMode() },
                         onOverScrollExit = ::checkMessageAndExit,
                         onKeyboardHidden = {},
                     )
@@ -384,6 +387,18 @@ class AppDrawerFragment : Fragment() {
         lifecycleScope.launch { drawerState.filter("") }
     }
 
+    private fun enterSubscriptionsMode() {
+        query = ""
+        drawerState.subscriptionsMode = true
+        lifecycleScope.launch { drawerState.filter("") }
+    }
+
+    private fun exitSubscriptionsMode() {
+        drawerState.subscriptionsMode = false
+        query = ""
+        lifecycleScope.launch { drawerState.filter("") }
+    }
+
     private fun onAiFileClick(item: SearchResult.AiFileItem) {
         val context = requireContext()
         val prefs = Prefs(context)
@@ -527,6 +542,17 @@ class AppDrawerFragment : Fragment() {
                         SearchResult.ClipboardItem(id = it.id, text = it.text, timestamp = it.timestamp)
                     }
                 }
+        }
+    }
+
+    private fun loadSubscriptionItems() {
+        val subs = com.vkpdeveloper.ftw.finance.SubscriptionStore.read(requireContext())
+        drawerState.subscriptionItems = subs.filter { !it.deleted }.map { sub ->
+            SearchResult.SubscriptionItem(
+                name = sub.name,
+                amount = sub.amount,
+                nextDue = com.vkpdeveloper.ftw.ui.compose.screens.settings.nextDueDate(sub.debitDay),
+            )
         }
     }
 
@@ -689,7 +715,10 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.ClipboardItem,
                 is SearchResult.AskAi,
                 is SearchResult.AiBack,
-                is SearchResult.AiFileItem -> null
+                is SearchResult.AiFileItem,
+                is SearchResult.SubscriptionsList,
+                is SearchResult.SubscriptionsBack,
+                is SearchResult.SubscriptionItem -> null
             }
         }
 
@@ -745,6 +774,9 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.AskAi -> "ai:ask"
         is SearchResult.AiBack -> "ai:back"
         is SearchResult.AiFileItem -> "ai:file:$fileLabel"
+        is SearchResult.SubscriptionsList -> "subs:list"
+        is SearchResult.SubscriptionsBack -> "subs:back"
+        is SearchResult.SubscriptionItem -> "subs:item:$name"
     }
 
     private fun buildMruJson(list: List<String>): String = JSONArray(list).toString()

@@ -152,4 +152,25 @@ sealed class SearchResult {
     ) : SearchResult() {
         override val label: String = fileLabel
     }
+
+    /** Smart entry that switches the drawer into subscriptions mode. */
+    data class SubscriptionsList(
+        val count: Int,
+    ) : SearchResult() {
+        override val label: String = "Subscriptions"
+    }
+
+    /** Back row pinned at the top while in subscriptions mode. */
+    object SubscriptionsBack : SearchResult() {
+        override val label: String = "← Apps"
+    }
+
+    /** One subscription entry shown in subscriptions mode. */
+    data class SubscriptionItem(
+        val name: String,
+        val amount: Double,
+        val nextDue: String,
+    ) : SearchResult() {
+        override val label: String = name
+    }
 }

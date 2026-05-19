@@ -157,6 +157,46 @@ fun BudgetSection(
         builder.show()
     }
 
+    fun showAddSubscriptionDialog() {
+        val dp = context.resources.displayMetrics.density
+        val nameInput = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            hint = "Name (e.g. Netflix)"
+        }
+        val amountInput = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = context.getString(R.string.budget_amount_hint)
+        }
+        val dayPicker = NumberPicker(context).apply {
+            minValue = 1; maxValue = 28; value = 1; wrapSelectorWheel = true
+        }
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val px = (20 * dp).toInt()
+            setPadding(px, (12 * dp).toInt(), px, 0)
+            addView(nameInput)
+            addView(amountInput, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() })
+            addView(dayPicker, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() })
+        }
+        AlertDialog.Builder(context)
+            .setTitle("Add subscription")
+            .setView(container)
+            .setPositiveButton(R.string.budget_save) { _, _ ->
+                val name = nameInput.text.toString().trim()
+                val amount = amountInput.text.toString().trim().toDoubleOrNull() ?: 0.0
+                if (name.isBlank() || amount <= 0.0) return@setPositiveButton
+                SubscriptionStore.addSubscription(context, name, amount, dayPicker.value)
+                com.vkpdeveloper.ftw.finance.SubscriptionReminderScheduler.schedule(context)
+                refreshKey++
+            }
+            .setNegativeButton(R.string.budget_cancel, null)
+            .show()
+    }
+
     fun toggleBudgetReminder() {
         if (prefs.budgetReminderEnabled) {
             prefs.budgetReminderEnabled = false
@@ -295,6 +335,21 @@ fun BudgetSection(
             }
         }
 
+        // Subscriptions as single fixed row
+        if (subscriptionsTotal > 0.0) {
+            val privacyOn by LocalPrivacyMode.current
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FtwText(text = "Subscriptions", style = FtwTheme.typography.textSmall)
+                Spacer(Modifier.width(6.dp))
+                FtwText(text = pctText(subscriptionsTotal), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
+                Spacer(Modifier.weight(1f))
+                FtwText(text = formatAmount(subscriptionsTotal), style = FtwTheme.typography.textSmallBold, modifier = Modifier.privacyBlur(privacyOn))
+            }
+        }
+
         // Add fixed payment
         FtwText(
             text = context.getString(R.string.budget_add_fixed_payment),
@@ -303,21 +358,6 @@ fun BudgetSection(
                 .clickable { showFixedPaymentDialog(null) }
                 .padding(start = 8.dp, top = 4.dp, bottom = 8.dp, end = 8.dp),
         )
-
-        // Subscriptions total
-        if (subscriptionsTotal > 0.0) {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 8.dp)
-            ) {
-                val privacyOn by LocalPrivacyMode.current
-                Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-                    FtwText(text = "Subscriptions", style = FtwTheme.typography.textSmall)
-                    Spacer(Modifier.width(6.dp))
-                    FtwText(text = pctText(subscriptionsTotal), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
-                }
-                FtwText(text = formatAmount(subscriptionsTotal), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn))
-            }
-        }
 
         SectionDivider()
 

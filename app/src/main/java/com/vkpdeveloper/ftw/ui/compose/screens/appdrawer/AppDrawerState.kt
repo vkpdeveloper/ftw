@@ -49,6 +49,9 @@ class AppDrawerState(
 
     var aiMode: Boolean = false
 
+    var subscriptionsMode: Boolean = false
+    var subscriptionItems: List<SearchResult.SubscriptionItem> = emptyList()
+
     private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
     val searchResults: StateFlow<List<SearchResult>> = _searchResults
 
@@ -107,6 +110,16 @@ class AppDrawerState(
             else clipboardEntries.filter { it.text.lowercase().contains(q) }
             val results = mutableListOf<SearchResult>()
             results += SearchResult.ClipboardBack
+            results += filtered
+            return results
+        }
+
+        if (subscriptionsMode) {
+            val q = query.lowercase()
+            val filtered = if (q.isBlank()) subscriptionItems
+            else subscriptionItems.filter { it.name.lowercase().contains(q) }
+            val results = mutableListOf<SearchResult>()
+            results += SearchResult.SubscriptionsBack
             results += filtered
             return results
         }
@@ -209,12 +222,20 @@ class AppDrawerState(
             AiAppDetector.hasAny() &&
             matchesAiTrigger(query)
 
+        val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
+            query.isNotBlank() &&
+            subscriptionItems.isNotEmpty() &&
+            matchesSubscriptionsTrigger(query)
+
         val results = mutableListOf<SearchResult>()
         if (askAiHit) {
             results += SearchResult.AskAi(appCount = AiAppDetector.installedAiApps.size)
         }
         if (clipboardEntryHit) {
             results += SearchResult.ClipboardHistory(count = clipboardEntries.size)
+        }
+        if (subscriptionsHit) {
+            results += SearchResult.SubscriptionsList(count = subscriptionItems.size)
         }
         if (smartResults.isNotEmpty()) {
             results.addAll(smartResults)
@@ -286,6 +307,13 @@ class AppDrawerState(
         val q = query.trim().lowercase()
         if (q.isBlank()) return false
         val triggers = listOf("ask ai", "ai", "ask")
+        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+    }
+
+    private fun matchesSubscriptionsTrigger(query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return false
+        val triggers = listOf("subscriptions", "subscription", "subs", "sub")
         return triggers.any { it.startsWith(q) || q.startsWith(it) }
     }
 

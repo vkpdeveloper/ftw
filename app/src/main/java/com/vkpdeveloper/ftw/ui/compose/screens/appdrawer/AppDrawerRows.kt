@@ -185,14 +185,16 @@ fun TwoLineRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
         )
-        FtwText(
-            text = subtitle,
-            style = FtwTheme.typography.textSmall,
-            textAlign = gravityToTextAlign(appLabelGravity),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (subtitle.isNotBlank()) {
+            FtwText(
+                text = subtitle,
+                style = FtwTheme.typography.textSmall,
+                textAlign = gravityToTextAlign(appLabelGravity),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
