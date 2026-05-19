@@ -50,10 +50,10 @@ object DeepModeManager {
 
     fun enable(context: Context): Boolean {
         val prefs = Prefs(context)
+        showNotification(context)
         setDnd(context, true)
         prefs.deepModeStartedAt = System.currentTimeMillis()
         prefs.deepModeActive = true
-        showNotification(context)
         return true
     }
 
@@ -100,27 +100,26 @@ object DeepModeManager {
     private fun showNotification(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    "Deep Mode",
-                    NotificationManager.IMPORTANCE_HIGH,
-                ).apply {
-                    description = "Persistent notification while deep mode is active"
-                    setBypassDnd(true)
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                    setSound(null, null)
-                    enableVibration(false)
-                }
-                nm.createNotificationChannel(channel)
+            nm.deleteNotificationChannel(CHANNEL_ID)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Deep Mode",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Persistent notification while deep mode is active"
+                setBypassDnd(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                setSound(null, null)
+                enableVibration(false)
             }
+            nm.createNotificationChannel(channel)
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Deep mode active")
             .setContentText("Stay focused. Long-press timer to end session.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setSound(null)
@@ -144,7 +143,7 @@ object DeepModeManager {
             } catch (_: Exception) {}
             return false
         }
-        val filter = if (on) NotificationManager.INTERRUPTION_FILTER_NONE
+        val filter = if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY
                      else NotificationManager.INTERRUPTION_FILTER_ALL
         nm.setInterruptionFilter(filter)
         return true

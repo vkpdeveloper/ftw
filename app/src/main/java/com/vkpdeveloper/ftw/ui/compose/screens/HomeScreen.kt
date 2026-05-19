@@ -360,13 +360,13 @@ fun HomeScreen(
         // Home apps (hidden during deep mode — replaced by elapsed timer)
         var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
         var showDescriptionDialog by remember { mutableStateOf(false) }
-        val deepModeEndSignal by viewModel.showDeepModeEndDialog.observeAsStateNullable()
-        var lastEndSignal by remember { mutableStateOf(deepModeEndSignal) }
-        LaunchedEffect(deepModeEndSignal) {
-            if (deepModeEndSignal !== lastEndSignal) {
-                lastEndSignal = deepModeEndSignal
-                if (deepModeActive) showDescriptionDialog = true
+        val endDialogLifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(endDialogLifecycleOwner) {
+            val observer = androidx.lifecycle.Observer<Unit?> {
+                if (prefs.deepModeActive) showDescriptionDialog = true
             }
+            viewModel.showDeepModeEndDialog.observe(endDialogLifecycleOwner, observer)
+            onDispose { viewModel.showDeepModeEndDialog.removeObserver(observer) }
         }
         val deepModeAlpha by animateFloatAsState(
             targetValue = if (deepModeActive) 1f else 0f,
