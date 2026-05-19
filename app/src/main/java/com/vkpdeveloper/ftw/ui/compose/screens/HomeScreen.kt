@@ -11,6 +11,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.widget.TextClock
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -355,8 +358,19 @@ fun HomeScreen(
         }
 
         // Home apps (hidden during deep mode — replaced by elapsed timer)
-        val deepModeActive = remember(refreshTrigger) { prefs.deepModeActive }
-        if (deepModeActive) {
+        var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
+        val deepModeAlpha by animateFloatAsState(
+            targetValue = if (deepModeActive) 1f else 0f,
+            animationSpec = tween(durationMillis = 400),
+            label = "deepModeAlpha",
+        )
+        val appsAlpha by animateFloatAsState(
+            targetValue = if (deepModeActive) 0f else 1f,
+            animationSpec = tween(durationMillis = 400),
+            label = "appsAlpha",
+        )
+
+        if (deepModeActive || deepModeAlpha > 0f) {
             val startedAt = remember { prefs.deepModeStartedAt }
             var elapsedText by remember { mutableStateOf(formatElapsed(startedAt)) }
             var showDescriptionDialog by remember { mutableStateOf(false) }
@@ -371,7 +385,8 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 20.dp)
+                    .alpha(deepModeAlpha),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -402,15 +417,18 @@ fun HomeScreen(
                     onSubmit = { description ->
                         showDescriptionDialog = false
                         DeepModeManager.disable(context, description)
+                        deepModeActive = false
                     },
                 )
             }
-        } else {
+        }
+        if (!deepModeActive) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
-                .padding(top = 112.dp, bottom = 48.dp),
+                .padding(top = 112.dp, bottom = 48.dp)
+                .alpha(appsAlpha),
             verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
             horizontalAlignment = horizontalAlignment,
         ) {

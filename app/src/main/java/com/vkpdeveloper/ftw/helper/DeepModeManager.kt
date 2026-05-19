@@ -1,12 +1,15 @@
 package com.vkpdeveloper.ftw.helper
 
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.app.NotificationCompat
 import androidx.documentfile.provider.DocumentFile
+import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,6 +18,9 @@ import java.util.Date
 import java.util.Locale
 
 object DeepModeManager {
+
+    private const val CHANNEL_ID = "deep_mode_channel"
+    private const val NOTIFICATION_ID = 0xDE_E9
 
     private val SOCIAL_PACKAGES = setOf(
         "com.instagram.android",
@@ -47,6 +53,7 @@ object DeepModeManager {
         setDnd(context, true)
         prefs.deepModeStartedAt = System.currentTimeMillis()
         prefs.deepModeActive = true
+        showNotification(context)
         return true
     }
 
@@ -57,6 +64,7 @@ object DeepModeManager {
         setDnd(context, false)
         prefs.deepModeActive = false
         prefs.deepModeStartedAt = 0L
+        dismissNotification(context)
         if (startedAt > 0L) {
             recordSession(context, startedAt, endedAt, description)
         }
@@ -87,6 +95,42 @@ object DeepModeManager {
         context.contentResolver.openOutputStream(file.uri, "wt")?.use {
             it.write(sessions.toString(2).toByteArray())
         }
+    }
+
+    private fun showNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Deep Mode",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Persistent notification while deep mode is active"
+                    setBypassDnd(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(channel)
+            }
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Deep mode active")
+            .setContentText("Stay focused. Long-press timer to end session.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setSound(null)
+            .build()
+        nm.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun dismissNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(NOTIFICATION_ID)
     }
 
     private fun setDnd(context: Context, on: Boolean): Boolean {
