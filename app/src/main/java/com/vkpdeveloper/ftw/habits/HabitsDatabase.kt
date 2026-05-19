@@ -96,6 +96,9 @@ interface HabitsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCheckIns(rows: List<HabitCheckInEntity>)
 
+    @Query("DELETE FROM habit_check_ins WHERE habitId = :id AND date = :day")
+    suspend fun deleteCheckIn(id: String, day: String)
+
     @Query("DELETE FROM habit_check_ins WHERE habitId = :id")
     suspend fun deleteCheckIns(id: String)
 

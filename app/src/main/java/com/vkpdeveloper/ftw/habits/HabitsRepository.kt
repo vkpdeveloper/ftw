@@ -96,6 +96,17 @@ class HabitsRepository(private val context: Context) {
         return evaluate(habitId, today)
     }
 
+    suspend fun unmarkToday(
+        habitId: String,
+        today: String = HabitDay.today(),
+    ): HabitDisplayState? {
+        val existing = dao.checkIn(habitId, today) ?: return evaluate(habitId, today)
+        if (existing.type != HabitCheckInEntity.TYPE_TAPPED) return evaluate(habitId, today)
+        dao.deleteCheckIn(habitId, today)
+        scheduleMirror()
+        return evaluate(habitId, today)
+    }
+
     /**
      * Wipe Room rows for habits that no longer exist in the registry (deleted
      * by the user). Disabled habits keep their data.
