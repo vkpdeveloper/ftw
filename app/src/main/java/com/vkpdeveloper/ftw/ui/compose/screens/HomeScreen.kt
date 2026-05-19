@@ -408,6 +408,16 @@ fun HomeScreen(
                                     }
                                 }
                             }
+                        },
+                        onLongPress = {
+                            if (item.display.isDoneToday) {
+                                kotlinx.coroutines.MainScope().launch {
+                                    runCatching {
+                                        HabitsRepository(context.applicationContext)
+                                            .unmarkToday(item.definition.id)
+                                    }
+                                }
+                            }
                         }
                     )
                 }
@@ -496,14 +506,14 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HabitChip(item: HabitOnHome, onTap: () -> Unit) {
+private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> Unit) {
     val alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING
     FtwText(
         text = "${item.definition.name} ${item.display.streakInCycle}",
         style = FtwTheme.typography.textSmall,
         alpha = alpha,
         maxLines = 1,
-        modifier = Modifier.ftwGestures(FtwGestures(onClick = onTap))
+        modifier = Modifier.ftwGestures(FtwGestures(onClick = onTap, onLongClick = onLongPress))
     )
 }
 
