@@ -7,6 +7,7 @@ import android.os.Build
 import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
 import com.vkpdeveloper.ftw.agentic.triggers.SystemEventReceiver
 import com.vkpdeveloper.ftw.agentic.triggers.TimeWorkflowScheduler
+import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ class FtwApp : Application() {
         registerSystemEventReceiver()
         ClipboardWatcher.start(this)
         scope.launch {
+            AiAppDetector.scan(this@FtwApp)
             WorkflowRegistry.reload(this@FtwApp)
             TimeWorkflowScheduler.rescheduleAll(this@FtwApp)
         }

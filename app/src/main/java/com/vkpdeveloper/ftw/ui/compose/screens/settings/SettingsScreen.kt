@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.MainViewModel
+import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
@@ -46,6 +47,7 @@ fun SettingsScreen(
     // Accordion expanded states
     var spentsExpanded by remember { mutableStateOf(false) }
     var budgetExpanded by remember { mutableStateOf(false) }
+    var aiExpanded by remember { mutableStateOf(false) }
     var homeExpanded by remember { mutableStateOf(false) }
     var glanceExpanded by remember { mutableStateOf(false) }
     var appearanceExpanded by remember { mutableStateOf(false) }
@@ -108,6 +110,16 @@ fun SettingsScreen(
                 prefs = prefs,
                 notificationPermissionLauncher = notificationPermissionLauncher,
             )
+
+            if (AiAppDetector.hasAny()) {
+                Spacer(Modifier.height(12.dp))
+
+                AiSection(
+                    expanded = aiExpanded,
+                    onToggle = { aiExpanded = !aiExpanded },
+                    prefs = prefs,
+                )
+            }
 
             Spacer(Modifier.height(12.dp))
 
