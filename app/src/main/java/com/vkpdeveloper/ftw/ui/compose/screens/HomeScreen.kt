@@ -12,6 +12,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.widget.TextClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -27,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,14 +37,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
@@ -102,6 +108,10 @@ fun HomeScreen(
     var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
     var glanceText by remember { mutableStateOf("") }
+
+    // Glance bar drag offset (persisted across sessions)
+    var glanceOffsetX by remember { mutableFloatStateOf(prefs.glanceBarOffsetX) }
+    var glanceOffsetY by remember { mutableFloatStateOf(prefs.glanceBarOffsetY) }
 
     // Daily tip dialog state. `tipShown` decides whether the overlay is
     // visible at all; `tipCursor` is the index inside [LauncherTips.ALL]
@@ -432,7 +442,20 @@ fun HomeScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = 24.dp)
+                    .offset { IntOffset(glanceOffsetX.roundToInt(), glanceOffsetY.roundToInt()) }
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragEnd = {
+                                prefs.glanceBarOffsetX = glanceOffsetX
+                                prefs.glanceBarOffsetY = glanceOffsetY
+                            },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            glanceOffsetX += dragAmount.x
+                            glanceOffsetY += dragAmount.y
+                        }
+                    },
                 alpha = 0.6f,
                 textAlign = TextAlign.Center,
                 maxLines = 1,

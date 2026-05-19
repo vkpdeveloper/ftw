@@ -103,12 +103,15 @@ class HabitsSyncWorker(
                     .put("createdAt", row.createdAt)
             )
         }
+        val daysArr = JSONArray()
+        def.daysOfWeek.sorted().forEach { daysArr.put(it) }
         return JSONObject()
             .put("id", def.id)
             .put("name", def.name)
             .put("startDate", def.startDate)
             .put("enabled", def.enabled)
             .put("order", def.order)
+            .put("daysOfWeek", daysArr)
             .put("cycleStartDate", runtime?.cycleStartDate ?: JSONObject.NULL)
             .put("graceUsedInCycle", runtime?.graceUsedInCycle ?: false)
             .put("lastEvaluatedDate", runtime?.lastEvaluatedDate ?: JSONObject.NULL)

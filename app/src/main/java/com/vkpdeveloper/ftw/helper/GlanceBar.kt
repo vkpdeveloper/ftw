@@ -64,7 +64,7 @@ object GlanceBar {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return null
         val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         if (level !in 1..100) return null
-        return Part(iconRes = null, text = "$level%")
+        return Part(iconRes = R.drawable.ic_battery, text = "$level%")
     }
 
     private fun spendPart(amount: Double): Part? {

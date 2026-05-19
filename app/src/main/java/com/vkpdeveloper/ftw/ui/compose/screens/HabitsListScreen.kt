@@ -195,5 +195,17 @@ private fun HabitRow(
 
 private fun describeHabit(habit: HabitDefinition): String {
     val enabledLabel = if (habit.enabled) "active" else "off"
-    return "$enabledLabel · starts ${habit.startDate}"
+    val scheduleLabel = describeSchedule(habit.daysOfWeek)
+    return "$enabledLabel · $scheduleLabel · starts ${habit.startDate}"
 }
+
+private fun describeSchedule(days: Set<Int>): String {
+    if (days.size == 7) return "every day"
+    if (days == WEEKDAYS) return "weekdays"
+    if (days == WEEKENDS) return "weekends"
+    return (1..7).filter { it in days }.joinToString(" ") { DAY_SHORT[it - 1] }
+}
+
+private val WEEKDAYS: Set<Int> = setOf(1, 2, 3, 4, 5)
+private val WEEKENDS: Set<Int> = setOf(6, 7)
+private val DAY_SHORT: List<String> = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")

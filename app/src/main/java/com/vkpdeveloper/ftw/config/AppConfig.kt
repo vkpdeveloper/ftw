@@ -223,12 +223,16 @@ data class GlanceBarConfig(
     val showSpend: Boolean = true,
     val showAlarm: Boolean = true,
     val showSteps: Boolean = false,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("showBattery", showBattery)
         .put("showSpend", showSpend)
         .put("showAlarm", showAlarm)
         .put("showSteps", showSteps)
+        .put("offsetX", offsetX.toDouble())
+        .put("offsetY", offsetY.toDouble())
 
     companion object {
         fun fromJson(json: JSONObject?): GlanceBarConfig {
@@ -238,6 +242,8 @@ data class GlanceBarConfig(
                 showSpend = json.optBoolean("showSpend", true),
                 showAlarm = json.optBoolean("showAlarm", true),
                 showSteps = json.optBoolean("showSteps", false),
+                offsetX = json.optDouble("offsetX", 0.0).toFloat(),
+                offsetY = json.optDouble("offsetY", 0.0).toFloat(),
             )
         }
     }

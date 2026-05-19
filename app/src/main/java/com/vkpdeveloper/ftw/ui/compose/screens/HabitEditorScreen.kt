@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.habits.HabitDay
 import com.vkpdeveloper.ftw.habits.HabitDefinition
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -66,6 +67,9 @@ fun HabitEditorScreen(
         mutableStateOf(existing?.startDate?.takeIf { it.isNotBlank() } ?: HabitDay.today())
     }
     var enabled by remember { mutableStateOf(existing?.enabled ?: true) }
+    var daysOfWeek by remember {
+        mutableStateOf(existing?.daysOfWeek ?: HabitDefinition.ALL_DAYS)
+    }
     var message by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -91,6 +95,7 @@ fun HabitEditorScreen(
                             nameInput = name,
                             startDate = startDate,
                             wantEnabled = enabled,
+                            daysOfWeek = daysOfWeek,
                             onMessage = { message = it },
                             onDone = onDone,
                         )
@@ -107,6 +112,13 @@ fun HabitEditorScreen(
                                 val next = HabitsRegistry.snapshot().filterNot { it.id == existing.id }
                                 withContext(Dispatchers.IO) {
                                     HabitsRegistry.replaceAll(context, next)
+                                    // Tear down any leftover Room state so a future
+                                    // habit reusing the same id (very unlikely) doesn't
+                                    // inherit stale check-ins.
+                                    runCatching {
+                                        HabitsRepository(context.applicationContext)
+                                            .resetCycle(existing.id)
+                                    }
                                 }
                                 onDone()
                             }
@@ -167,6 +179,24 @@ fun HabitEditorScreen(
         )
 
         Spacer(modifier = Modifier.height(24.dp))
+        FtwText(text = "DAYS", style = FtwTheme.typography.textSmallBold)
+        Spacer(modifier = Modifier.height(8.dp))
+        DaysOfWeekRow(
+            selected = daysOfWeek,
+            onToggle = { day ->
+                val next = if (day in daysOfWeek) daysOfWeek - day else daysOfWeek + day
+                if (next.isNotEmpty()) daysOfWeek = next
+            },
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        FtwText(
+            text = "tap to toggle. off-days are hidden on home and don't count toward the cycle.",
+            style = FtwTheme.typography.textSmall,
+            alpha = 0.6f,
+            color = FtwTheme.colors.primaryTrans80,
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
@@ -190,6 +220,51 @@ fun HabitEditorScreen(
         }
     }
 }
+
+@Composable
+private fun DaysOfWeekRow(
+    selected: Set<Int>,
+    onToggle: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for ((iso, label) in DAY_LABELS) {
+            val isOn = iso in selected
+            Box(
+                modifier = Modifier
+                    .clickable { onToggle(iso) }
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+            ) {
+                if (isOn) {
+                    FtwText(
+                        text = label,
+                        style = FtwTheme.typography.textSmallBold,
+                    )
+                } else {
+                    FtwText(
+                        text = label,
+                        style = FtwTheme.typography.textSmall,
+                        alpha = 0.4f,
+                        color = FtwTheme.colors.primaryTrans80,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val DAY_LABELS: List<Pair<Int, String>> = listOf(
+    1 to "mon",
+    2 to "tue",
+    3 to "wed",
+    4 to "thu",
+    5 to "fri",
+    6 to "sat",
+    7 to "sun",
+)
 
 private fun showDatePicker(
     context: android.content.Context,
@@ -237,6 +312,7 @@ private fun saveHabit(
     nameInput: String,
     startDate: String,
     wantEnabled: Boolean,
+    daysOfWeek: Set<Int>,
     onMessage: (String) -> Unit,
     onDone: () -> Unit,
 ) {
@@ -247,6 +323,10 @@ private fun saveHabit(
     }
     if (!HabitDefinition.isValidDate(startDate)) {
         onMessage("pick a start date")
+        return
+    }
+    if (!HabitDefinition.isValidDaysOfWeek(daysOfWeek)) {
+        onMessage("pick at least one day")
         return
     }
     val current = HabitsRegistry.snapshot()
@@ -269,15 +349,26 @@ private fun saveHabit(
         startDate = startDate,
         enabled = wantEnabled,
         order = order,
+        daysOfWeek = daysOfWeek,
     )
     val nextList = if (existing != null) {
         current.map { if (it.id == id) next else it }
     } else {
         current + next
     }
+    // A schedule change mid-cycle would otherwise leave Rule-Z math in a
+    // confusing state (cycleStart pinned to a now-off day, partial cycle
+    // counted under the old schedule). Restart the cycle in that case.
+    val scheduleChanged = existing != null && existing.daysOfWeek != daysOfWeek
     kotlinx.coroutines.MainScope().launch {
         val ok = withContext(Dispatchers.IO) {
-            HabitsRegistry.replaceAll(context, nextList)
+            val saved = HabitsRegistry.replaceAll(context, nextList)
+            if (saved && scheduleChanged) {
+                runCatching {
+                    HabitsRepository(context.applicationContext).resetCycle(id)
+                }
+            }
+            saved
         }
         if (ok) onDone()
         else onMessage("save failed — set FTW Root in Settings first")

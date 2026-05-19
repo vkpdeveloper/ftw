@@ -102,6 +102,8 @@ class Prefs(context: Context) {
     private val GLANCE_SHOW_SPEND = "GLANCE_SHOW_SPEND"
     private val GLANCE_SHOW_ALARM = "GLANCE_SHOW_ALARM"
     private val GLANCE_SHOW_STEPS = "GLANCE_SHOW_STEPS"
+    private val GLANCE_BAR_OFFSET_X = "GLANCE_BAR_OFFSET_X"
+    private val GLANCE_BAR_OFFSET_Y = "GLANCE_BAR_OFFSET_Y"
     private val TIPS_ENABLED = "TIPS_ENABLED"
     private val TIP_INDEX = "TIP_INDEX"
     private val TIP_LAST_SHOWN_YEAR = "TIP_LAST_SHOWN_YEAR"
@@ -124,6 +126,14 @@ class Prefs(context: Context) {
     var glanceShowSteps: Boolean
         get() = prefs.getBoolean(GLANCE_SHOW_STEPS, false)
         set(value) = prefs.edit { putBoolean(GLANCE_SHOW_STEPS, value).apply() }
+
+    var glanceBarOffsetX: Float
+        get() = prefs.getFloat(GLANCE_BAR_OFFSET_X, 0f)
+        set(value) = prefs.edit { putFloat(GLANCE_BAR_OFFSET_X, value).apply() }
+
+    var glanceBarOffsetY: Float
+        get() = prefs.getFloat(GLANCE_BAR_OFFSET_Y, 0f)
+        set(value) = prefs.edit { putFloat(GLANCE_BAR_OFFSET_Y, value).apply() }
 
     var firstOpen: Boolean
         get() = prefs.getBoolean(FIRST_OPEN, true)

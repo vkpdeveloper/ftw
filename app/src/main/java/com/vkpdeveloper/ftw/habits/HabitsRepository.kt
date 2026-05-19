@@ -123,17 +123,32 @@ class HabitsRepository(private val context: Context) {
 
     /**
      * Pre-load the snapshot for the home day-sentence. Returns the cached
-     * pre-evaluation display state for every habit that is both enabled
-     * AND whose [HabitDefinition.startDate] is today or in the past — a
-     * habit scheduled to start tomorrow stays hidden until tomorrow.
+     * pre-evaluation display state for every habit that is enabled, has
+     * already started ([HabitDefinition.startDate] in the past or today),
+     * and is scheduled for today's weekday ([HabitDefinition.daysOfWeek]).
      * Pair the result with [observeChangeTicks] to know when to recompute.
      */
     suspend fun snapshotForHome(today: String = HabitDay.today()): List<HabitOnHome> {
+        val todayWeekday = HabitDay.isoWeekday(today)
         return evaluateAll(today)
-            .filter { (def, _) -> today >= def.startDate }
+            .filter { (def, _) ->
+                today >= def.startDate && todayWeekday in def.daysOfWeek
+            }
             .map { (def, state) ->
                 HabitOnHome(definition = def, display = state)
             }
+    }
+
+    /**
+     * Wipe runtime + every check-in for [habitId] so the next evaluation
+     * starts a fresh cycle. Used by the editor when the user changes
+     * [HabitDefinition.daysOfWeek] mid-cycle — translating partial cycles
+     * across schedules produces confusing streak counts, so we restart.
+     */
+    suspend fun resetCycle(habitId: String) {
+        dao.deleteCheckIns(habitId)
+        dao.deleteRuntime(habitId)
+        scheduleMirror()
     }
 
     /**

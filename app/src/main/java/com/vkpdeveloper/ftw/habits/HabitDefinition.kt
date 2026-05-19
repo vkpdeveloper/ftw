@@ -13,6 +13,7 @@ import java.util.UUID
  * Constraints enforced at the editor:
  *  - [name]: lowercase, single word (no whitespace), trimmed
  *  - [startDate]: yyyy-MM-dd, today or in the future
+ *  - [daysOfWeek]: at least one day, ISO weekday numbers (1=Mon..7=Sun)
  *  - At most 5 [enabled] habits at any time across the full list
  */
 data class HabitDefinition(
@@ -23,18 +24,36 @@ data class HabitDefinition(
     val enabled: Boolean = true,
     /** Lower number = earlier in the day-sentence on home. */
     val order: Int = 0,
+    /**
+     * Days of the week this habit is scheduled for. ISO weekday numbers:
+     * 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat, 7=Sun. Defaults to all 7
+     * days for backward compatibility — habits saved before this field
+     * existed are treated as "every day".
+     *
+     * Off-days are hidden from the home day-sentence, don't count toward
+     * the 21-day cycle, and don't consume the per-cycle grace.
+     */
+    val daysOfWeek: Set<Int> = ALL_DAYS,
 ) {
-    fun toJson(): JSONObject = JSONObject()
-        .put("id", id)
-        .put("name", name)
-        .put("startDate", startDate)
-        .put("enabled", enabled)
-        .put("order", order)
+    fun toJson(): JSONObject {
+        val daysArr = JSONArray()
+        daysOfWeek.sorted().forEach { daysArr.put(it) }
+        return JSONObject()
+            .put("id", id)
+            .put("name", name)
+            .put("startDate", startDate)
+            .put("enabled", enabled)
+            .put("order", order)
+            .put("daysOfWeek", daysArr)
+    }
 
     companion object {
         const val MAX_ENABLED = 5
         const val RECOMMENDED_ENABLED = 3
         const val CYCLE_LENGTH_DAYS = 21
+
+        /** ISO weekday numbers for "every day". */
+        val ALL_DAYS: Set<Int> = (1..7).toSet()
 
         fun fromJson(json: JSONObject): HabitDefinition? {
             val name = json.optString("name").trim()
@@ -47,6 +66,7 @@ data class HabitDefinition(
                 startDate = startDate,
                 enabled = json.optBoolean("enabled", true),
                 order = json.optInt("order", 0),
+                daysOfWeek = parseDaysOfWeek(json.optJSONArray("daysOfWeek")),
             )
         }
 
@@ -60,6 +80,26 @@ data class HabitDefinition(
 
         fun isValidDate(candidate: String): Boolean {
             return Regex("""^\d{4}-\d{2}-\d{2}$""").matches(candidate)
+        }
+
+        fun isValidDaysOfWeek(candidate: Set<Int>): Boolean {
+            if (candidate.isEmpty()) return false
+            return candidate.all { it in 1..7 }
+        }
+
+        /**
+         * Parse the `daysOfWeek` JSON array. Falls back to [ALL_DAYS] when
+         * missing, malformed, or empty — that's the implicit value for
+         * habits saved before this field existed.
+         */
+        private fun parseDaysOfWeek(arr: JSONArray?): Set<Int> {
+            if (arr == null || arr.length() == 0) return ALL_DAYS
+            val out = HashSet<Int>(7)
+            for (i in 0 until arr.length()) {
+                val v = arr.optInt(i, -1)
+                if (v in 1..7) out.add(v)
+            }
+            return if (out.isEmpty()) ALL_DAYS else out
         }
     }
 }

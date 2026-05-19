@@ -65,6 +65,8 @@ object AppConfigStore {
         "GLANCE_SHOW_SPEND",
         "GLANCE_SHOW_ALARM",
         "GLANCE_SHOW_STEPS",
+        "GLANCE_BAR_OFFSET_X",
+        "GLANCE_BAR_OFFSET_Y",
         // tips
         "TIPS_ENABLED",
     ) + (1..8).flatMap { i ->
@@ -414,6 +416,8 @@ object AppConfigStore {
             showSpend = prefs.glanceShowSpend,
             showAlarm = prefs.glanceShowAlarm,
             showSteps = prefs.glanceShowSteps,
+            offsetX = prefs.glanceBarOffsetX,
+            offsetY = prefs.glanceBarOffsetY,
         ),
         tips = TipsConfig(
             enabled = prefs.tipsEnabled,
@@ -510,6 +514,8 @@ object AppConfigStore {
         prefs.glanceShowSpend = config.glanceBar.showSpend
         prefs.glanceShowAlarm = config.glanceBar.showAlarm
         prefs.glanceShowSteps = config.glanceBar.showSteps
+        prefs.glanceBarOffsetX = config.glanceBar.offsetX
+        prefs.glanceBarOffsetY = config.glanceBar.offsetY
         // Tips
         prefs.tipsEnabled = config.tips.enabled
         // Renames: apply only entries whose packages are still installed.

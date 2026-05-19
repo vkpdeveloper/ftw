@@ -64,6 +64,53 @@ object HabitDay {
         cal.add(Calendar.DAY_OF_YEAR, n)
         return isoFmt.format(cal.time)
     }
+
+    /**
+     * ISO weekday for [date]: 1=Mon, 2=Tue, …, 7=Sun. Matches the encoding
+     * stored in [HabitDefinition.daysOfWeek].
+     */
+    fun isoWeekday(date: String): Int {
+        val raw = parseAtNoon(date).get(Calendar.DAY_OF_WEEK)
+        // Calendar: 1=Sun..7=Sat. ISO: 1=Mon..7=Sun.
+        return if (raw == Calendar.SUNDAY) 7 else raw - 1
+    }
+
+    /** True iff [date] falls on one of the scheduled [days]. */
+    fun isScheduled(date: String, days: Set<Int>): Boolean = isoWeekday(date) in days
+
+    /**
+     * First scheduled day on or after [date]. Returns [date] itself if it's
+     * already scheduled. If [days] is empty (shouldn't happen — validation
+     * prevents it) returns [date] unchanged to avoid an infinite loop.
+     */
+    fun firstScheduledOnOrAfter(date: String, days: Set<Int>): String {
+        if (days.isEmpty()) return date
+        var cur = date
+        var hops = 0
+        while (isoWeekday(cur) !in days && hops < 7) {
+            cur = addDays(cur, 1)
+            hops++
+        }
+        return cur
+    }
+
+    /**
+     * Number of scheduled days strictly between [from] and [to] (i.e. in
+     * the half-open range `[from, to)`). Used to compute "day in cycle"
+     * when only scheduled days advance the counter. Returns 0 when
+     * [to] <= [from].
+     */
+    fun scheduledDaysBetween(from: String, to: String, days: Set<Int>): Int {
+        if (to <= from) return 0
+        if (days.isEmpty()) return 0
+        var count = 0
+        var cur = from
+        while (cur < to) {
+            if (isoWeekday(cur) in days) count++
+            cur = addDays(cur, 1)
+        }
+        return count
+    }
 }
 
 /**
@@ -102,16 +149,21 @@ data class HabitEvaluation(
  *
  * Rule Z (the strict-with-grace rule the user picked):
  *  - The cycle starts on the day of the user's first TAPPED check-in
- *    (lazily; before that the cycle hasn't started).
- *  - Each habit day inside the cycle is either TAPPED, GRACED, or "missed".
- *  - At rollover, each past day is settled:
+ *    (lazily; before that the cycle hasn't started). The first tap can
+ *    only happen on a day matching [HabitDefinition.daysOfWeek].
+ *  - Each *scheduled* habit day inside the cycle is either TAPPED, GRACED,
+ *    or "missed". Unscheduled days are no-ops: they don't advance the
+ *    cycle counter, don't consume grace, and can't trigger a hard reset.
+ *  - At rollover, each past scheduled day is settled:
  *      • TAPPED → keep going.
  *      • Missed AND grace not yet used in this cycle → mark GRACED, consume
  *        grace.
  *      • Missed AND grace already used → HARD RESET: a fresh cycle starts
- *        the day after the missed day, grace becomes available again.
- *  - Reaching day 21 of the cycle (whether by tap or grace) completes the
- *    cycle: a fresh cycle starts the next day, grace resets.
+ *        on the next scheduled day after the missed day, grace becomes
+ *        available again.
+ *  - Reaching the 21st scheduled day of the cycle (whether by tap or
+ *    grace) completes the cycle: a fresh cycle starts on the next
+ *    scheduled day, grace resets.
  */
 object StreakCalculator {
 
@@ -123,6 +175,7 @@ object StreakCalculator {
         now: Long = System.currentTimeMillis(),
     ): HabitEvaluation {
         val cycleLen = HabitDefinition.CYCLE_LENGTH_DAYS
+        val sched = habit.daysOfWeek
 
         // 1. Future startDate → habit hasn't begun. No cycle, no tap.
         if (today < habit.startDate) {
@@ -148,8 +201,10 @@ object StreakCalculator {
 
         val byDate = checkIns.associateBy { it.date }
         val firstTap = checkIns.firstOrNull { it.type == HabitCheckInEntity.TYPE_TAPPED }?.date
+        val todayScheduled = HabitDay.isScheduled(today, sched)
 
-        // 2. No tap yet AND no runtime cycleStart → cycle not started; tap allowed today.
+        // 2. No tap yet AND no runtime cycleStart → cycle not started; tap
+        //    allowed today only if today is on the schedule.
         if (firstTap == null && (runtime?.cycleStartDate == null)) {
             return HabitEvaluation(
                 runtime = HabitRuntimeEntity(
@@ -164,14 +219,22 @@ object StreakCalculator {
                     streakInCycle = 0,
                     cycleDay = 0,
                     isDoneToday = false,
-                    canTapToday = true,
+                    canTapToday = todayScheduled,
                     cycleStartDate = null,
                     graceUsedInCycle = false,
                 ),
             )
         }
 
-        var cycleStart = runtime?.cycleStartDate ?: firstTap!!
+        // Pin cycleStart to a scheduled day. The first TAPPED check-in is
+        // always on a scheduled day (off-days hide the habit from home and
+        // reject taps), so this is normally a no-op; the bump defends
+        // against hand-edited check-ins or schedule changes that didn't go
+        // through resetCycle.
+        var cycleStart = HabitDay.firstScheduledOnOrAfter(
+            runtime?.cycleStartDate ?: firstTap!!,
+            sched,
+        )
         var grace = runtime?.graceUsedInCycle ?: false
         var lastEval: String? = runtime?.lastEvaluatedDate
 
@@ -183,18 +246,28 @@ object StreakCalculator {
 
         val newCheckIns = mutableListOf<HabitCheckInEntity>()
 
-        // 3. Walk every fully-elapsed day from walkStart up to (but not including) today.
+        // 3. Walk every fully-elapsed day from walkStart up to (but not including)
+        //    today. Unscheduled days are skipped — they don't advance the cycle,
+        //    don't consume grace, and don't trigger resets.
         var cursor = walkStart
         while (cursor < today) {
-            val dayInCycle = HabitDay.daysBetween(cycleStart, cursor) + 1
+            if (!HabitDay.isScheduled(cursor, sched)) {
+                lastEval = cursor
+                cursor = HabitDay.addDays(cursor, 1)
+                continue
+            }
+
+            val dayInCycle = HabitDay.scheduledDaysBetween(cycleStart, cursor, sched) + 1
             val ci = byDate[cursor]
             val tappedOrGraced = ci != null &&
                 (ci.type == HabitCheckInEntity.TYPE_TAPPED || ci.type == HabitCheckInEntity.TYPE_GRACED)
 
             if (tappedOrGraced) {
                 if (dayInCycle == cycleLen) {
-                    // Cycle completes after this day.
-                    cycleStart = HabitDay.addDays(cursor, 1)
+                    // Cycle completes after this scheduled day.
+                    cycleStart = HabitDay.firstScheduledOnOrAfter(
+                        HabitDay.addDays(cursor, 1), sched,
+                    )
                     grace = false
                 }
             } else if (!grace) {
@@ -207,13 +280,17 @@ object StreakCalculator {
                 )
                 grace = true
                 if (dayInCycle == cycleLen) {
-                    cycleStart = HabitDay.addDays(cursor, 1)
+                    cycleStart = HabitDay.firstScheduledOnOrAfter(
+                        HabitDay.addDays(cursor, 1), sched,
+                    )
                     grace = false
                 }
             } else {
-                // Second miss in this cycle → hard reset; a new cycle starts the
-                // day after this missed day. Grace becomes available again.
-                cycleStart = HabitDay.addDays(cursor, 1)
+                // Second miss in this cycle → hard reset; a new cycle starts
+                // the next scheduled day after this missed day. Grace resets.
+                cycleStart = HabitDay.firstScheduledOnOrAfter(
+                    HabitDay.addDays(cursor, 1), sched,
+                )
                 grace = false
             }
             lastEval = cursor
@@ -229,29 +306,33 @@ object StreakCalculator {
         )
 
         // 4. Compute today's display from the (possibly updated) cycleStart and the
-        //    union of stored + freshly-graced check-ins.
+        //    union of stored + freshly-graced check-ins. Only scheduled days count.
         val mergedByDate = byDate + newCheckIns.associateBy { it.date }
         val cycleDay = if (today < cycleStart) {
             0
         } else {
-            (HabitDay.daysBetween(cycleStart, today) + 1).coerceAtMost(cycleLen)
+            val before = HabitDay.scheduledDaysBetween(cycleStart, today, sched)
+            val incToday = if (todayScheduled) 1 else 0
+            (before + incToday).coerceAtMost(cycleLen)
         }
 
         var streak = 0
         var d = cycleStart
         while (d <= today) {
-            val ci = mergedByDate[d]
-            when {
-                ci?.type == HabitCheckInEntity.TYPE_TAPPED -> streak++
-                d < today && ci?.type == HabitCheckInEntity.TYPE_GRACED -> streak++
-                // today not counted unless tapped
+            if (HabitDay.isScheduled(d, sched)) {
+                val ci = mergedByDate[d]
+                when {
+                    ci?.type == HabitCheckInEntity.TYPE_TAPPED -> streak++
+                    d < today && ci?.type == HabitCheckInEntity.TYPE_GRACED -> streak++
+                    // today not counted unless tapped
+                }
             }
             d = HabitDay.addDays(d, 1)
         }
         if (streak > cycleLen) streak = cycleLen
 
         val isDoneToday = byDate[today]?.type == HabitCheckInEntity.TYPE_TAPPED
-        val canTapToday = !isDoneToday && today >= habit.startDate
+        val canTapToday = !isDoneToday && today >= habit.startDate && todayScheduled
 
         return HabitEvaluation(
             runtime = updatedRuntime,
