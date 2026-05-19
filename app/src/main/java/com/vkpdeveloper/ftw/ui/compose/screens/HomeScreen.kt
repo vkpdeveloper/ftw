@@ -12,7 +12,9 @@ import android.view.View
 import android.view.WindowInsets
 import android.widget.TextClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -40,14 +43,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -63,6 +69,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitOnHome
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
+import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.GlanceBar
 import com.vkpdeveloper.ftw.helper.GlancePart
 import com.vkpdeveloper.ftw.helper.HealthSteps
@@ -81,6 +88,7 @@ import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.SimpleTextField
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
@@ -346,7 +354,58 @@ fun HomeScreen(
             }
         }
 
-        // Home apps
+        // Home apps (hidden during deep mode — replaced by elapsed timer)
+        val deepModeActive = remember(refreshTrigger) { prefs.deepModeActive }
+        if (deepModeActive) {
+            val startedAt = remember { prefs.deepModeStartedAt }
+            var elapsedText by remember { mutableStateOf(formatElapsed(startedAt)) }
+            var showDescriptionDialog by remember { mutableStateOf(false) }
+
+            LaunchedEffect(startedAt) {
+                while (isActive) {
+                    elapsedText = formatElapsed(startedAt)
+                    delay(1000L)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                FtwText(
+                    text = elapsedText,
+                    style = FtwTheme.typography.textLarge.copy(
+                        fontSize = 48.sp,
+                    ),
+                    modifier = Modifier.ftwGestures(
+                        FtwGestures(
+                            onLongClick = { showDescriptionDialog = true },
+                            onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                            onSwipeDown = { expandNotificationDrawer(context) },
+                        )
+                    ),
+                )
+                FtwText(
+                    text = "deep work",
+                    style = FtwTheme.typography.textSmall,
+                    alpha = 0.5f,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+
+            if (showDescriptionDialog) {
+                DeepModeDescriptionDialog(
+                    onDismiss = { showDescriptionDialog = false },
+                    onSubmit = { description ->
+                        showDescriptionDialog = false
+                        DeepModeManager.disable(context, description)
+                    },
+                )
+            }
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -396,6 +455,7 @@ fun HomeScreen(
                         ),
                 )
             }
+        }
         }
 
         // Habits day-sentence (bottom)
@@ -758,4 +818,87 @@ private fun <T> androidx.lifecycle.LiveData<T>.observeAsStateNullable(): android
         onDispose { removeObserver(observer) }
     }
     return state
+}
+
+private fun formatElapsed(startedAt: Long): String {
+    val elapsed = (System.currentTimeMillis() - startedAt) / 1000L
+    val h = elapsed / 3600
+    val m = (elapsed % 3600) / 60
+    val s = elapsed % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+@Composable
+private fun DeepModeDescriptionDialog(
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    val charCount = text.length
+    val isValid = charCount >= 100
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FtwTheme.colors.dialogShade)
+            .pointerInput(Unit) { /* block clicks behind */ }
+            .padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(FtwTheme.colors.primaryInverse)
+                .padding(24.dp),
+        ) {
+            FtwText(
+                text = "What did you accomplish?",
+                style = FtwTheme.typography.textLarge,
+                color = FtwTheme.colors.primary,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            SimpleTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = "Describe your deep work session…",
+                singleLine = false,
+                capitalization = KeyboardCapitalization.Sentences,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FtwText(
+                text = "$charCount / 100 chars minimum",
+                style = FtwTheme.typography.textSmall,
+                alpha = if (isValid) 0.5f else 0.8f,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onDismiss() }
+                        .padding(8.dp),
+                ) {
+                    FtwText(text = "Cancel", style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primary)
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .then(if (isValid) Modifier.clickable { onSubmit(text) } else Modifier)
+                        .padding(8.dp),
+                ) {
+                    FtwText(
+                        text = "End session",
+                        style = FtwTheme.typography.textSmallBold,
+                        color = FtwTheme.colors.primary,
+                        alpha = if (isValid) 1f else 0.3f,
+                    )
+                }
+            }
+        }
+    }
 }

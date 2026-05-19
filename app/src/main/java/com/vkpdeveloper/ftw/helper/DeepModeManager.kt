@@ -1,0 +1,108 @@
+package com.vkpdeveloper.ftw.helper
+
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.documentfile.provider.DocumentFile
+import com.vkpdeveloper.ftw.data.Prefs
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object DeepModeManager {
+
+    private val SOCIAL_PACKAGES = setOf(
+        "com.instagram.android",
+        "com.twitter.android",
+        "com.twitter.android.lite",
+        "com.facebook.katana",
+        "com.facebook.lite",
+        "com.facebook.orca",
+        "com.snapchat.android",
+        "com.zhiliaoapp.musically",
+        "com.reddit.frontpage",
+        "com.linkedin.android",
+        "org.telegram.messenger",
+        "com.discord",
+        "com.pinterest",
+        "com.tumblr",
+        "com.vkontakte.android",
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "com.google.android.youtube",
+        "tv.twitch.android.app",
+    )
+
+    fun isActive(context: Context): Boolean = Prefs(context).deepModeActive
+
+    fun isBlockedApp(packageName: String): Boolean = packageName in SOCIAL_PACKAGES
+
+    fun enable(context: Context): Boolean {
+        val prefs = Prefs(context)
+        setDnd(context, true)
+        prefs.deepModeStartedAt = System.currentTimeMillis()
+        prefs.deepModeActive = true
+        return true
+    }
+
+    fun disable(context: Context, description: String = "") {
+        val prefs = Prefs(context)
+        val startedAt = prefs.deepModeStartedAt
+        val endedAt = System.currentTimeMillis()
+        setDnd(context, false)
+        prefs.deepModeActive = false
+        prefs.deepModeStartedAt = 0L
+        if (startedAt > 0L) {
+            recordSession(context, startedAt, endedAt, description)
+        }
+    }
+
+    fun recordSession(context: Context, startedAt: Long, endedAt: Long, description: String) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return
+        if (!root.canWrite()) return
+
+        val fileName = "deep-work.json"
+        val file = root.findFile(fileName) ?: root.createFile("application/json", fileName) ?: return
+
+        val existingText = context.contentResolver.openInputStream(file.uri)
+            ?.bufferedReader()?.use { it.readText() }?.takeIf { it.isNotBlank() }
+        val sessions = existingText?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
+
+        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
+        val totalMinutes = ((endedAt - startedAt) / 60_000L).toInt()
+        sessions.put(JSONObject().apply {
+            put("startedAt", iso.format(Date(startedAt)))
+            put("endedAt", iso.format(Date(endedAt)))
+            put("totalMinutes", totalMinutes)
+            put("description", description)
+        })
+
+        context.contentResolver.openOutputStream(file.uri, "wt")?.use {
+            it.write(sessions.toString(2).toByteArray())
+        }
+    }
+
+    private fun setDnd(context: Context, on: Boolean): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !nm.isNotificationPolicyAccessGranted) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {}
+            return false
+        }
+        val filter = if (on) NotificationManager.INTERRUPTION_FILTER_NONE
+                     else NotificationManager.INTERRUPTION_FILTER_ALL
+        nm.setInterruptionFilter(filter)
+        return true
+    }
+}

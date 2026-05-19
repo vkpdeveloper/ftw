@@ -45,6 +45,8 @@ object SystemCommandHelper {
     private const val ID_BT_PANEL = "bluetooth_panel"
     private const val ID_INTERNET_PANEL = "internet_panel"
     private const val ID_VOLUME_PANEL = "volume_panel"
+    private const val ID_DEEP_MODE_ON = "deep_mode_on"
+    private const val ID_DEEP_MODE_OFF = "deep_mode_off"
 
     private data class Spec(
         val id: String,
@@ -87,6 +89,12 @@ object SystemCommandHelper {
             available = { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }),
         Spec(ID_VOLUME_PANEL, "Volume", "Show volume controls",
             listOf("volume", "audio", "sound")),
+        Spec(ID_DEEP_MODE_ON, "Enable deep mode", "DND + block social apps & calls",
+            listOf("deep mode", "deep work", "focus", "enable deep mode", "deep mode on"),
+            available = { !DeepModeManager.isActive(it) }),
+        Spec(ID_DEEP_MODE_OFF, "Disable deep mode", "Resume normal mode",
+            listOf("deep mode off", "disable deep mode", "stop deep mode", "exit deep mode"),
+            available = { DeepModeManager.isActive(it) }),
     )
 
     fun search(context: Context, query: String): List<SearchResult.SystemCommand> {
@@ -136,6 +144,8 @@ object SystemCommandHelper {
             ID_BT_PANEL -> openPanel(context, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             ID_INTERNET_PANEL -> openPanel(context, Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             ID_VOLUME_PANEL -> openPanel(context, panelOrSettings(Settings.Panel.ACTION_VOLUME, Settings.ACTION_SOUND_SETTINGS))
+            ID_DEEP_MODE_ON -> DeepModeManager.enable(context)
+            ID_DEEP_MODE_OFF -> { DeepModeManager.disable(context); true }
             else -> false
         }
     } catch (e: Exception) {

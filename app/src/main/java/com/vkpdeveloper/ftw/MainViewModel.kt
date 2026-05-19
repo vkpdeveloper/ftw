@@ -21,6 +21,7 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.SingleLiveEvent
+import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.WallpaperWorker
 import com.vkpdeveloper.ftw.helper.ExchangeRatesWorker
 import com.vkpdeveloper.ftw.helper.formattedTimeSpent
@@ -156,6 +157,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun launchApp(packageName: String, activityClassName: String?, userHandle: UserHandle) {
+        if (DeepModeManager.isActive(appContext) && DeepModeManager.isBlockedApp(packageName)) {
+            appContext.showToast("Blocked — deep mode is active")
+            return
+        }
         val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
         val activityInfo = launcher.getActivityList(packageName, userHandle)
 

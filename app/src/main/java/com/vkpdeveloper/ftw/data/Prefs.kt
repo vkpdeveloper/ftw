@@ -109,6 +109,8 @@ class Prefs(context: Context) {
     private val TIP_INDEX = "TIP_INDEX"
     private val TIP_LAST_SHOWN_YEAR = "TIP_LAST_SHOWN_YEAR"
     private val TIP_LAST_SHOWN_DAY_OF_YEAR = "TIP_LAST_SHOWN_DAY_OF_YEAR"
+    private val DEEP_MODE_ACTIVE = "DEEP_MODE_ACTIVE"
+    private val DEEP_MODE_STARTED_AT = "DEEP_MODE_STARTED_AT"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -601,4 +603,12 @@ class Prefs(context: Context) {
     var tipLastShownDayOfYear: Int
         get() = prefs.getInt(TIP_LAST_SHOWN_DAY_OF_YEAR, -1)
         set(value) = prefs.edit { putInt(TIP_LAST_SHOWN_DAY_OF_YEAR, value).apply() }
+
+    var deepModeActive: Boolean
+        get() = prefs.getBoolean(DEEP_MODE_ACTIVE, false)
+        set(value) = prefs.edit { putBoolean(DEEP_MODE_ACTIVE, value).apply() }
+
+    var deepModeStartedAt: Long
+        get() = prefs.getLong(DEEP_MODE_STARTED_AT, 0L)
+        set(value) = prefs.edit { putLong(DEEP_MODE_STARTED_AT, value).apply() }
 }
