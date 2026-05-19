@@ -261,6 +261,9 @@ class AppDrawerFragment : Fragment() {
     private fun onSystemCommandClick(command: SearchResult.SystemCommand) {
         val launched = SystemCommandHelper.perform(requireContext(), command.id)
         if (launched) {
+            if (command.id == "deep_mode_off") {
+                viewModel.showDeepModeEndDialog.call()
+            }
             findNavController().popBackStack(R.id.mainFragment, false)
         } else {
             requireContext().showToast("Couldn't run ${command.title}")

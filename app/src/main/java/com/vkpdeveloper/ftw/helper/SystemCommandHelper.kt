@@ -145,7 +145,7 @@ object SystemCommandHelper {
             ID_INTERNET_PANEL -> openPanel(context, Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             ID_VOLUME_PANEL -> openPanel(context, panelOrSettings(Settings.Panel.ACTION_VOLUME, Settings.ACTION_SOUND_SETTINGS))
             ID_DEEP_MODE_ON -> DeepModeManager.enable(context)
-            ID_DEEP_MODE_OFF -> { DeepModeManager.disable(context); true }
+            ID_DEEP_MODE_OFF -> true // handled by caller to show description dialog
             else -> false
         }
     } catch (e: Exception) {

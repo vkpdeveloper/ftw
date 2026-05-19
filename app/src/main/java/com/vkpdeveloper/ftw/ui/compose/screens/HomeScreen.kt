@@ -359,6 +359,15 @@ fun HomeScreen(
 
         // Home apps (hidden during deep mode — replaced by elapsed timer)
         var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
+        var showDescriptionDialog by remember { mutableStateOf(false) }
+        val deepModeEndSignal by viewModel.showDeepModeEndDialog.observeAsStateNullable()
+        var lastEndSignal by remember { mutableStateOf(deepModeEndSignal) }
+        LaunchedEffect(deepModeEndSignal) {
+            if (deepModeEndSignal !== lastEndSignal) {
+                lastEndSignal = deepModeEndSignal
+                if (deepModeActive) showDescriptionDialog = true
+            }
+        }
         val deepModeAlpha by animateFloatAsState(
             targetValue = if (deepModeActive) 1f else 0f,
             animationSpec = tween(durationMillis = 400),
@@ -373,7 +382,6 @@ fun HomeScreen(
         if (deepModeActive || deepModeAlpha > 0f) {
             val startedAt = remember { prefs.deepModeStartedAt }
             var elapsedText by remember { mutableStateOf(formatElapsed(startedAt)) }
-            var showDescriptionDialog by remember { mutableStateOf(false) }
 
             LaunchedEffect(startedAt) {
                 while (isActive) {
@@ -410,18 +418,19 @@ fun HomeScreen(
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-
-            if (showDescriptionDialog) {
-                DeepModeDescriptionDialog(
-                    onDismiss = { showDescriptionDialog = false },
-                    onSubmit = { description ->
-                        showDescriptionDialog = false
-                        DeepModeManager.disable(context, description)
-                        deepModeActive = false
-                    },
-                )
-            }
         }
+
+        if (showDescriptionDialog) {
+            DeepModeDescriptionDialog(
+                onDismiss = { showDescriptionDialog = false },
+                onSubmit = { description ->
+                    showDescriptionDialog = false
+                    DeepModeManager.disable(context, description)
+                    deepModeActive = false
+                },
+            )
+        }
+
         if (!deepModeActive) {
         Column(
             modifier = Modifier
@@ -477,7 +486,7 @@ fun HomeScreen(
         }
 
         // Habits day-sentence (bottom)
-        if (habits.isNotEmpty()) {
+        if (habits.isNotEmpty() && !deepModeActive) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
