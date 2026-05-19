@@ -97,6 +97,8 @@ class Prefs(context: Context) {
     private val BUDGET_REMINDER_ENABLED = "BUDGET_REMINDER_ENABLED"
     private val BUDGET_REMINDER_DAY = "BUDGET_REMINDER_DAY"
     private val BUDGET_REMINDER_LAST_FIRED_DATE = "BUDGET_REMINDER_LAST_FIRED_DATE"
+    private val SAVINGS_GOAL = "SAVINGS_GOAL"
+    private val SAVINGS_ENTRIES_JSON = "SAVINGS_ENTRIES_JSON"
     private val PRIVACY_MODE = "PRIVACY_MODE"
     private val GLANCE_SHOW_BATTERY = "GLANCE_SHOW_BATTERY"
     private val GLANCE_SHOW_SPEND = "GLANCE_SHOW_SPEND"
@@ -568,6 +570,14 @@ class Prefs(context: Context) {
     var budgetReminderLastFiredDate: String
         get() = prefs.getString(BUDGET_REMINDER_LAST_FIRED_DATE, "").toString()
         set(value) = prefs.edit { putString(BUDGET_REMINDER_LAST_FIRED_DATE, value).apply() }
+
+    var savingsGoal: Double
+        get() = java.lang.Double.longBitsToDouble(prefs.getLong(SAVINGS_GOAL, 0L))
+        set(value) = prefs.edit { putLong(SAVINGS_GOAL, java.lang.Double.doubleToRawLongBits(value)).apply() }
+
+    var savingsEntriesJson: String
+        get() = prefs.getString(SAVINGS_ENTRIES_JSON, "[]").toString()
+        set(value) = prefs.edit { putString(SAVINGS_ENTRIES_JSON, value).apply() }
 
     var privacyMode: Boolean
         get() = prefs.getBoolean(PRIVACY_MODE, false)

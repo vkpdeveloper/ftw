@@ -138,6 +138,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".finance.SubscriptionReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".agentic.triggers.BootReceiver"
             android:exported="true">
             <intent-filter>

@@ -46,6 +46,7 @@ fun SettingsScreen(
     // Accordion expanded states
     var spentsExpanded by remember { mutableStateOf(false) }
     var budgetExpanded by remember { mutableStateOf(false) }
+    var subscriptionsExpanded by remember { mutableStateOf(false) }
     var aiExpanded by remember { mutableStateOf(false) }
     var homeExpanded by remember { mutableStateOf(false) }
     var glanceExpanded by remember { mutableStateOf(false) }
@@ -108,6 +109,13 @@ fun SettingsScreen(
                 onToggle = { budgetExpanded = !budgetExpanded },
                 prefs = prefs,
                 notificationPermissionLauncher = notificationPermissionLauncher,
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            SubscriptionsSection(
+                expanded = subscriptionsExpanded,
+                onToggle = { subscriptionsExpanded = !subscriptionsExpanded },
             )
 
             if (AiAppDetector.hasAny()) {

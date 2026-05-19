@@ -162,7 +162,7 @@
     <string name="notification_bar">Notification bar</string>
 
     <!-- Budget planning -->
-    <string name="budget_planning">Budget planning</string>
+    <string name="budget_planning">Finances</string>
     <string name="budget_income">Monthly income</string>
     <string name="budget_investment">Investment</string>
     <string name="budget_rent">Rent</string>

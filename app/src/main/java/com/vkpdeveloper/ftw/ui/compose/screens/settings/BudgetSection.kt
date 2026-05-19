@@ -13,11 +13,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +42,11 @@ import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToLong
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -309,6 +317,80 @@ fun BudgetSection(
 
         SectionDivider()
 
+        // Savings goal
+        val savingsGoal = remember(refreshKey) { prefs.savingsGoal }
+        val savingsEntries = remember(refreshKey) { parseSavingsEntries(prefs.savingsEntriesJson) }
+        val totalSaved = savingsEntries.sumOf { it.optDouble("amount", 0.0) }
+
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    showAmountDialog("Savings goal", savingsGoal) {
+                        prefs.savingsGoal = it; refreshKey++
+                    }
+                }
+                .padding(vertical = 8.dp, horizontal = 8.dp)
+        ) {
+            val privacyOn by LocalPrivacyMode.current
+            FtwText(text = "Savings goal", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
+            FtwText(
+                text = if (savingsGoal > 0.0) formatAmount(savingsGoal) else "Tap to set",
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn),
+            )
+        }
+
+        if (savingsGoal > 0.0) {
+            val progress = (totalSaved / savingsGoal).coerceIn(0.0, 1.0).toFloat()
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                val privacyOn by LocalPrivacyMode.current
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                    color = FtwTheme.colors.primary,
+                    trackColor = FtwTheme.colors.primaryTrans50,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    FtwText(
+                        text = "${formatAmount(totalSaved)} / ${formatAmount(savingsGoal)}",
+                        style = FtwTheme.typography.textSmall,
+                        color = FtwTheme.colors.primaryTrans80,
+                        modifier = Modifier.privacyBlur(privacyOn),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    FtwText(
+                        text = "${(progress * 100).toInt()}%",
+                        style = FtwTheme.typography.textSmallBold,
+                        color = FtwTheme.colors.primaryTrans80,
+                        modifier = Modifier.privacyBlur(privacyOn),
+                    )
+                }
+            }
+
+            // Add savings
+            FtwText(
+                text = "+ Add savings",
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier
+                    .clickable {
+                        showAmountDialog("Add savings", 0.0) { amount ->
+                            if (amount <= 0.0) return@showAmountDialog
+                            val entry = JSONObject()
+                                .put("amount", amount)
+                                .put("date", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date()))
+                            val arr = runCatching { JSONArray(prefs.savingsEntriesJson) }.getOrDefault(JSONArray())
+                            arr.put(entry)
+                            prefs.savingsEntriesJson = arr.toString()
+                            refreshKey++
+                        }
+                    }
+                    .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 8.dp),
+            )
+        }
+
+        SectionDivider()
+
         // Reminder toggle
         Box(
             modifier = Modifier.fillMaxWidth()
@@ -412,4 +494,9 @@ fun FixedPaymentRow(
             modifier = Modifier.privacyBlur(privacyOn),
         )
     }
+}
+
+private fun parseSavingsEntries(json: String): List<JSONObject> {
+    val arr = runCatching { JSONArray(json) }.getOrDefault(JSONArray())
+    return (0 until arr.length()).map { arr.getJSONObject(it) }
 }

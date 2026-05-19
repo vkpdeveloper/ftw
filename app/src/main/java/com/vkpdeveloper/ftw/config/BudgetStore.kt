@@ -40,6 +40,8 @@ object BudgetStore {
         "BUDGET_FIXED_PAYMENTS_JSON",
         "BUDGET_REMINDER_ENABLED",
         "BUDGET_REMINDER_DAY",
+        "SAVINGS_GOAL",
+        "SAVINGS_ENTRIES_JSON",
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -134,6 +136,8 @@ object BudgetStore {
         fixedPaymentsJson = prefs.budgetFixedPaymentsJson,
         reminderEnabled = prefs.budgetReminderEnabled,
         reminderDay = prefs.budgetReminderDay,
+        savingsGoal = prefs.savingsGoal,
+        savingsEntriesJson = prefs.savingsEntriesJson,
     )
 
     private fun applyToPrefs(prefs: Prefs, s: BudgetSnapshot) {
@@ -143,6 +147,8 @@ object BudgetStore {
         prefs.budgetFixedPaymentsJson = s.fixedPaymentsJson
         prefs.budgetReminderEnabled = s.reminderEnabled
         prefs.budgetReminderDay = s.reminderDay.coerceIn(1, 28)
+        prefs.savingsGoal = s.savingsGoal
+        prefs.savingsEntriesJson = s.savingsEntriesJson
     }
 
     private fun writeBudgetFile(
@@ -175,6 +181,8 @@ private data class BudgetSnapshot(
     val fixedPaymentsJson: String,
     val reminderEnabled: Boolean,
     val reminderDay: Int,
+    val savingsGoal: Double,
+    val savingsEntriesJson: String,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("income", income)
@@ -183,6 +191,8 @@ private data class BudgetSnapshot(
         .put("fixedPayments", parseArray(fixedPaymentsJson))
         .put("reminderEnabled", reminderEnabled)
         .put("reminderDay", reminderDay)
+        .put("savingsGoal", savingsGoal)
+        .put("savingsEntries", parseArray(savingsEntriesJson))
 
     private fun parseArray(raw: String): JSONArray =
         runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
@@ -195,6 +205,8 @@ private data class BudgetSnapshot(
             fixedPaymentsJson = (json.optJSONArray("fixedPayments") ?: JSONArray()).toString(),
             reminderEnabled = json.optBoolean("reminderEnabled", false),
             reminderDay = json.optInt("reminderDay", 5).coerceIn(1, 28),
+            savingsGoal = json.optDouble("savingsGoal", 0.0),
+            savingsEntriesJson = (json.optJSONArray("savingsEntries") ?: JSONArray()).toString(),
         )
     }
 }
