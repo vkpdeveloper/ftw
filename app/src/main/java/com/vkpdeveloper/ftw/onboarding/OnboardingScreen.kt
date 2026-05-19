@@ -54,7 +54,7 @@ fun OnboardingScreen(
     var step by remember { mutableIntStateOf(initialStep.coerceIn(0, TOTAL_STEPS - 1)) }
     LaunchedEffect(step) { onStepChanged(step) }
 
-    val statusBarsPadding = WindowInsets.statusBars.asPaddingValues()
+
     val navBarsPadding = WindowInsets.navigationBars.asPaddingValues()
 
     Box(
@@ -65,7 +65,7 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = statusBarsPadding.calculateTopPadding() + 24.dp)
+                .padding(top = 30.dp)
                 .padding(horizontal = 32.dp),
         ) {
             StepIndicator(currentStep = step, totalSteps = TOTAL_STEPS)
