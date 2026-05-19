@@ -37,6 +37,7 @@ import com.vkpdeveloper.ftw.data.BudgetData
 import com.vkpdeveloper.ftw.data.FixedPayment
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.BudgetReminderScheduler
+import com.vkpdeveloper.ftw.finance.SubscriptionStore
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
@@ -70,7 +71,10 @@ fun BudgetSection(
         BudgetData.fixedPaymentsFromJson(prefs.budgetFixedPaymentsJson).toMutableList()
     }
     val fixedTotal = BudgetData.totalFixedPayments(fixedPayments)
-    val left = income - investment - rent - fixedTotal
+    val subscriptionsTotal = remember(refreshKey) {
+        SubscriptionStore.read(context).filter { !it.deleted }.sumOf { it.amount }
+    }
+    val left = income - investment - rent - fixedTotal - subscriptionsTotal
     val safeIncome = if (income > 0.0) income else 0.0
 
     fun pctText(value: Double): String {
@@ -299,6 +303,21 @@ fun BudgetSection(
                 .clickable { showFixedPaymentDialog(null) }
                 .padding(start = 8.dp, top = 4.dp, bottom = 8.dp, end = 8.dp),
         )
+
+        // Subscriptions total
+        if (subscriptionsTotal > 0.0) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 8.dp)
+            ) {
+                val privacyOn by LocalPrivacyMode.current
+                Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                    FtwText(text = "Subscriptions", style = FtwTheme.typography.textSmall)
+                    Spacer(Modifier.width(6.dp))
+                    FtwText(text = pctText(subscriptionsTotal), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
+                }
+                FtwText(text = formatAmount(subscriptionsTotal), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn))
+            }
+        }
 
         SectionDivider()
 

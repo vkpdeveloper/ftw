@@ -3,7 +3,11 @@ package com.vkpdeveloper.ftw.finance
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.vkpdeveloper.ftw.config.BudgetStore
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -52,6 +56,7 @@ object SubscriptionStore {
             })
         }
         writeFile(context, arr.toString(2))
+        syncBudget(context)
     }
 
     fun addSubscription(context: Context, name: String, amount: Double, debitDay: Int) {
@@ -131,5 +136,9 @@ object SubscriptionStore {
         val existing = root.findFile(FINANCE_DIR)
         if (existing != null && existing.isDirectory) return existing
         return root.createDirectory(FINANCE_DIR)
+    }
+
+    private fun syncBudget(context: Context) {
+        CoroutineScope(Dispatchers.IO).launch { runCatching { BudgetStore.snapshotNow(context) } }
     }
 }

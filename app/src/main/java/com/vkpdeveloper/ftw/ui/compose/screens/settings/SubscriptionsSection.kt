@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,9 @@ import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.roundToLong
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -120,19 +124,20 @@ fun SubscriptionsSection(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FtwText(
-                        text = sub.name,
-                        style = FtwTheme.typography.textSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    FtwText(
-                        text = "Day ${sub.debitDay}",
-                        style = FtwTheme.typography.textSmall,
-                        color = FtwTheme.colors.primaryTrans80,
-                    )
-                    Spacer(Modifier.weight(1f))
+                    Column(modifier = Modifier.weight(1f)) {
+                        FtwText(
+                            text = sub.name,
+                            style = FtwTheme.typography.textSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        FtwText(
+                            text = nextDueDate(sub.debitDay),
+                            style = FtwTheme.typography.textSmall,
+                            color = FtwTheme.colors.primaryTrans50,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
                     FtwText(
                         text = formatAmount(sub.amount),
                         style = FtwTheme.typography.textSmallBold,
@@ -163,4 +168,12 @@ fun SubscriptionsSection(
                 .padding(start = 8.dp, top = 4.dp, bottom = 8.dp, end = 8.dp),
         )
     }
+}
+
+private fun nextDueDate(debitDay: Int): String {
+    val cal = Calendar.getInstance()
+    val today = cal.get(Calendar.DAY_OF_MONTH)
+    if (debitDay <= today) cal.add(Calendar.MONTH, 1)
+    cal.set(Calendar.DAY_OF_MONTH, debitDay.coerceAtMost(cal.getActualMaximum(Calendar.DAY_OF_MONTH)))
+    return "Due ${SimpleDateFormat("d MMM", Locale.getDefault()).format(cal.time)}"
 }

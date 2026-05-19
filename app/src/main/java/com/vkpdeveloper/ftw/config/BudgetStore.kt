@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.SubscriptionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,7 +58,7 @@ object BudgetStore {
         val financeDir = financeDir(context, prefs) ?: return@withContext false
         val existing = financeDir.findFile(FILE_NAME)
         if (existing != null && existing.isFile) return@withContext true
-        writeBudgetFile(context, financeDir, snapshotFromPrefs(prefs))
+        writeBudgetFile(context, financeDir, snapshotFromPrefs(context, prefs))
         true
     }
 
@@ -65,7 +66,7 @@ object BudgetStore {
     suspend fun snapshotNow(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val financeDir = financeDir(context, prefs) ?: return@withContext false
-        writeBudgetFile(context, financeDir, snapshotFromPrefs(prefs))
+        writeBudgetFile(context, financeDir, snapshotFromPrefs(context, prefs))
         true
     }
 
@@ -129,7 +130,7 @@ object BudgetStore {
         pendingWrite.set(job)
     }
 
-    private fun snapshotFromPrefs(prefs: Prefs): BudgetSnapshot = BudgetSnapshot(
+    private fun snapshotFromPrefs(context: Context, prefs: Prefs): BudgetSnapshot = BudgetSnapshot(
         income = prefs.budgetIncome,
         investment = prefs.budgetInvestment,
         rent = prefs.budgetRent,
@@ -138,6 +139,7 @@ object BudgetStore {
         reminderDay = prefs.budgetReminderDay,
         savingsGoal = prefs.savingsGoal,
         savingsEntriesJson = prefs.savingsEntriesJson,
+        subscriptionsTotal = SubscriptionStore.read(context).filter { !it.deleted }.sumOf { it.amount },
     )
 
     private fun applyToPrefs(prefs: Prefs, s: BudgetSnapshot) {
@@ -183,6 +185,7 @@ private data class BudgetSnapshot(
     val reminderDay: Int,
     val savingsGoal: Double,
     val savingsEntriesJson: String,
+    val subscriptionsTotal: Double,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("income", income)
@@ -193,6 +196,7 @@ private data class BudgetSnapshot(
         .put("reminderDay", reminderDay)
         .put("savingsGoal", savingsGoal)
         .put("savingsEntries", parseArray(savingsEntriesJson))
+        .put("subscriptionsTotal", subscriptionsTotal)
 
     private fun parseArray(raw: String): JSONArray =
         runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
@@ -207,6 +211,7 @@ private data class BudgetSnapshot(
             reminderDay = json.optInt("reminderDay", 5).coerceIn(1, 28),
             savingsGoal = json.optDouble("savingsGoal", 0.0),
             savingsEntriesJson = (json.optJSONArray("savingsEntries") ?: JSONArray()).toString(),
+            subscriptionsTotal = json.optDouble("subscriptionsTotal", 0.0),
         )
     }
 }
