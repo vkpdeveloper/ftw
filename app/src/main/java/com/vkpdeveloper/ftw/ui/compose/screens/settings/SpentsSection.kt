@@ -68,6 +68,8 @@ fun SpentsSection(
     var weekRange by remember { mutableStateOf(SpentsCalendar.formatRange(selectedWeekStart)) }
     var merchantRows by remember { mutableStateOf<List<MerchantSum>>(emptyList()) }
     var categoryRows by remember { mutableStateOf<List<CategorySum>>(emptyList()) }
+    var showAiPicker by remember { mutableStateOf(false) }
+    var pendingAiUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     // Kickoff sync
     LaunchedEffect(Unit) {
@@ -196,6 +198,42 @@ fun SpentsSection(
 
         SectionDivider()
 
+        // Ask AI — sends current week's spend file
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
+                    if (rootUri == null) { context.showToast("Set root first"); return@clickable }
+                    val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, android.net.Uri.parse(rootUri))
+                    val financeDir = root?.findFile("finance")
+                    val weekEnd = SpentsCalendar.weekEndOf(selectedWeekStart)
+                    val fileName = "${selectedWeekStart}_${weekEnd}.json"
+                    val file = financeDir?.findFile(fileName)
+                    if (file == null) { context.showToast("$fileName not found"); return@clickable }
+                    val apps = com.vkpdeveloper.ftw.ai.AiAppDetector.installedAiApps
+                    if (apps.isEmpty()) { context.showToast("No AI apps found"); return@clickable }
+                    if (apps.size == 1) {
+                        launchAiAppFromSettings(context, apps.first(), file.uri)
+                    } else {
+                        pendingAiUri = file.uri
+                        showAiPicker = true
+                    }
+                }
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(
+                text = "Ask AI",
+                style = FtwTheme.typography.textSmall,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+            )
+            FtwText(
+                text = weekRange,
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            )
+        }
+
         // Rebuild database
         Box(
             modifier = Modifier
@@ -221,6 +259,17 @@ fun SpentsSection(
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
             )
         }
+    }
+
+    if (showAiPicker && pendingAiUri != null) {
+        AiPickerDialog(
+            onPick = { app ->
+                showAiPicker = false
+                launchAiAppFromSettings(context, app, pendingAiUri!!)
+                pendingAiUri = null
+            },
+            onDismiss = { showAiPicker = false; pendingAiUri = null },
+        )
     }
 }
 

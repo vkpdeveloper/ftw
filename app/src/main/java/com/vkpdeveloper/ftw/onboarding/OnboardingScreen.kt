@@ -65,7 +65,7 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 30.dp)
+                .padding(top = 35.dp)
                 .padding(horizontal = 32.dp),
         ) {
             StepIndicator(currentStep = step, totalSteps = TOTAL_STEPS)

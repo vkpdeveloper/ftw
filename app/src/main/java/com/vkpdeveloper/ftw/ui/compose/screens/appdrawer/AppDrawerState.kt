@@ -7,6 +7,7 @@ import android.os.Process
 import android.os.UserHandle
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
+import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
@@ -45,6 +46,8 @@ class AppDrawerState(
 
     var clipboardMode: Boolean = false
     var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
+
+    var aiMode: Boolean = false
 
     private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
     val searchResults: StateFlow<List<SearchResult>> = _searchResults
@@ -104,6 +107,21 @@ class AppDrawerState(
             else clipboardEntries.filter { it.text.lowercase().contains(q) }
             val results = mutableListOf<SearchResult>()
             results += SearchResult.ClipboardBack
+            results += filtered
+            return results
+        }
+
+        if (aiMode) {
+            val aiFiles = listOf(
+                SearchResult.AiFileItem("Habits", listOf("habit.json")),
+                SearchResult.AiFileItem("Budget", listOf("finance", "budget.json")),
+                SearchResult.AiFileItem("Deep Work", listOf("deep-work.json")),
+            )
+            val q = query.lowercase()
+            val filtered = if (q.isBlank()) aiFiles
+            else aiFiles.filter { it.fileLabel.lowercase().contains(q) }
+            val results = mutableListOf<SearchResult>()
+            results += SearchResult.AiBack
             results += filtered
             return results
         }
@@ -186,7 +204,15 @@ class AppDrawerState(
             query.isNotBlank() &&
             matchesClipboardTrigger(query)
 
+        val askAiHit = flag == Constants.FLAG_LAUNCH_APP &&
+            query.isNotBlank() &&
+            AiAppDetector.hasAny() &&
+            matchesAiTrigger(query)
+
         val results = mutableListOf<SearchResult>()
+        if (askAiHit) {
+            results += SearchResult.AskAi(appCount = AiAppDetector.installedAiApps.size)
+        }
         if (clipboardEntryHit) {
             results += SearchResult.ClipboardHistory(count = clipboardEntries.size)
         }
@@ -253,6 +279,13 @@ class AppDrawerState(
         val q = query.trim().lowercase().removePrefix("/")
         if (q.isBlank()) return false
         val triggers = listOf("clipboard", "clip", "history", "clipboard history")
+        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+    }
+
+    private fun matchesAiTrigger(query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return false
+        val triggers = listOf("ask ai", "ai", "ask")
         return triggers.any { it.startsWith(q) || q.startsWith(it) }
     }
 

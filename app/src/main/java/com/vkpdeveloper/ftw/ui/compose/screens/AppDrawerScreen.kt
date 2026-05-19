@@ -105,6 +105,9 @@ fun AppDrawerScreen(
     onClipboardBackClick: () -> Unit,
     onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
+    onAskAiClick: (SearchResult.AskAi) -> Unit,
+    onAiBackClick: () -> Unit,
+    onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
 ) {
@@ -379,6 +382,9 @@ fun AppDrawerScreen(
                                 onClipboardBackClick = onClipboardBackClick,
                                 onClipboardItemClick = onClipboardItemClick,
                                 onClipboardItemDelete = onClipboardItemDelete,
+                                onAskAiClick = onAskAiClick,
+                                onAiBackClick = onAiBackClick,
+                                onAiFileClick = onAiFileClick,
                             )
                         }
                     }
@@ -409,6 +415,9 @@ private fun ResultRow(
     onClipboardBackClick: () -> Unit,
     onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
+    onAskAiClick: (SearchResult.AskAi) -> Unit,
+    onAiBackClick: () -> Unit,
+    onAiFileClick: (SearchResult.AiFileItem) -> Unit,
 ) {
     when (item) {
         is SearchResult.App -> {
@@ -497,6 +506,24 @@ private fun ResultRow(
             onClick = { onClipboardItemClick(item) },
             onLongClick = { onClipboardItemDelete(item) },
         )
+        is SearchResult.AskAi -> TwoLineRow(
+            title = "Ask AI",
+            subtitle = "Habits, budget & deep work",
+            appLabelGravity = appLabelGravity,
+            onClick = { onAskAiClick(item) },
+        )
+        is SearchResult.AiBack -> TwoLineRow(
+            title = "← Apps",
+            subtitle = "Back to app drawer",
+            appLabelGravity = appLabelGravity,
+            onClick = { onAiBackClick() },
+        )
+        is SearchResult.AiFileItem -> TwoLineRow(
+            title = item.fileLabel,
+            subtitle = "",
+            appLabelGravity = appLabelGravity,
+            onClick = { onAiFileClick(item) },
+        )
     }
 }
 
@@ -526,6 +553,9 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.ClipboardHistory -> "clipboard:history"
     is SearchResult.ClipboardBack -> "clipboard:back"
     is SearchResult.ClipboardItem -> "clipboard:item:${item.id}"
+    is SearchResult.AskAi -> "ai:ask"
+    is SearchResult.AiBack -> "ai:back"
+    is SearchResult.AiFileItem -> "ai:file:${item.fileLabel}"
 }
 
 private fun Modifier.fadingEdge(bgColor: Color): Modifier = this.drawWithContent {

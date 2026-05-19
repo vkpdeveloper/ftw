@@ -74,7 +74,7 @@ fun SetupScreen(
             .fillMaxSize()
             .background(FtwTheme.colors.primaryShadeDark)
             .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 30.dp, bottom = 28.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
     ) {
         FtwText(
             text = "SETUP",

@@ -80,7 +80,7 @@ fun HabitEditorScreen(
             .fillMaxSize()
             .background(FtwTheme.colors.primaryShadeDark)
             .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 30.dp, bottom = 28.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
     ) {
         // Header
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {

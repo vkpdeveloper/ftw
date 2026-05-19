@@ -51,6 +51,8 @@ fun BudgetSection(
 ) {
     val context = LocalContext.current
     var refreshKey by remember { mutableStateOf(0) }
+    var showAiPicker by remember { mutableStateOf(false) }
+    var pendingAiUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
     // Read budget state
     val income = prefs.budgetIncome
@@ -334,6 +336,43 @@ fun BudgetSection(
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
+
+        SectionDivider()
+
+        // Ask AI
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
+                    if (rootUri == null) { context.showToast("Set root first"); return@clickable }
+                    val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, android.net.Uri.parse(rootUri))
+                    val file = root?.findFile("finance")?.findFile("budget.json")
+                    if (file == null) { context.showToast("budget.json not found"); return@clickable }
+                    val apps = com.vkpdeveloper.ftw.ai.AiAppDetector.installedAiApps
+                    if (apps.isEmpty()) { context.showToast("No AI apps found"); return@clickable }
+                    if (apps.size == 1) {
+                        launchAiAppFromSettings(context, apps.first(), file.uri)
+                    } else {
+                        pendingAiUri = file.uri
+                        showAiPicker = true
+                    }
+                }
+                .padding(vertical = 8.dp, horizontal = 8.dp)
+        ) {
+            FtwText(text = "Ask AI", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
+            FtwText(text = "Budget plan", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+        }
+    }
+
+    if (showAiPicker && pendingAiUri != null) {
+        AiPickerDialog(
+            onPick = { app ->
+                showAiPicker = false
+                launchAiAppFromSettings(context, app, pendingAiUri!!)
+                pendingAiUri = null
+            },
+            onDismiss = { showAiPicker = false; pendingAiUri = null },
+        )
     }
 }
 

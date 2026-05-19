@@ -132,4 +132,24 @@ sealed class SearchResult {
     ) : SearchResult() {
         override val label: String = text
     }
+
+    /** Smart entry that switches the drawer into AI file-sharing mode. */
+    data class AskAi(
+        val appCount: Int,
+    ) : SearchResult() {
+        override val label: String = "Ask AI"
+    }
+
+    /** Back row pinned at the top while in AI mode. */
+    object AiBack : SearchResult() {
+        override val label: String = "← Apps"
+    }
+
+    /** One AI-shareable file entry. */
+    data class AiFileItem(
+        val fileLabel: String,
+        val path: List<String>,
+    ) : SearchResult() {
+        override val label: String = fileLabel
+    }
 }

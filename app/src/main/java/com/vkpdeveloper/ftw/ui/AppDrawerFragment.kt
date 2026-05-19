@@ -87,6 +87,8 @@ class AppDrawerFragment : Fragment() {
     // Compose state
     private var query by mutableStateOf("")
     private var showTip by mutableStateOf(false)
+    private var showAiPicker by mutableStateOf(false)
+    private var pendingAiUri by mutableStateOf<Uri?>(null)
 
     private val contactsPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -158,9 +160,22 @@ class AppDrawerFragment : Fragment() {
                         onClipboardBackClick = { exitClipboardMode() },
                         onClipboardItemClick = ::onClipboardItemClick,
                         onClipboardItemDelete = ::onClipboardItemDelete,
+                        onAskAiClick = { enterAiMode() },
+                        onAiBackClick = { exitAiMode() },
+                        onAiFileClick = ::onAiFileClick,
                         onOverScrollExit = ::checkMessageAndExit,
                         onKeyboardHidden = {},
                     )
+                    if (showAiPicker && pendingAiUri != null) {
+                        com.vkpdeveloper.ftw.ui.compose.screens.settings.AiPickerDialog(
+                            onPick = { app ->
+                                showAiPicker = false
+                                launchAiApp(app, pendingAiUri!!)
+                                pendingAiUri = null
+                            },
+                            onDismiss = { showAiPicker = false; pendingAiUri = null },
+                        )
+                    }
                 }
             }
         }
@@ -353,6 +368,56 @@ class AppDrawerFragment : Fragment() {
         drawerState.clipboardMode = false
         query = ""
         lifecycleScope.launch { drawerState.filter("") }
+    }
+
+    // ── AI mode ──
+
+    private fun enterAiMode() {
+        query = ""
+        drawerState.aiMode = true
+        lifecycleScope.launch { drawerState.filter("") }
+    }
+
+    private fun exitAiMode() {
+        drawerState.aiMode = false
+        query = ""
+        lifecycleScope.launch { drawerState.filter("") }
+    }
+
+    private fun onAiFileClick(item: SearchResult.AiFileItem) {
+        val context = requireContext()
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
+        if (rootUri == null) { context.showToast("Set root first"); return }
+        val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, Uri.parse(rootUri))
+        var doc = root
+        for (segment in item.path) { doc = doc?.findFile(segment) }
+        if (doc == null) { context.showToast("${item.path.last()} not found"); return }
+
+        val apps = com.vkpdeveloper.ftw.ai.AiAppDetector.installedAiApps
+        if (apps.size == 1) {
+            launchAiApp(apps.first(), doc.uri)
+        } else {
+            pendingAiUri = doc.uri
+            showAiPicker = true
+        }
+    }
+
+    private fun launchAiApp(app: com.vkpdeveloper.ftw.ai.AiApp, uri: Uri) {
+        val context = requireContext()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            setPackage(app.packageName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (app.packageName == "com.openai.chatgpt") {
+                putExtra(Intent.EXTRA_STREAM, uri)
+            } else {
+                val text = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()?.use { it.readText() } ?: ""
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+        }
+        context.startActivity(intent)
     }
 
     private fun copyClipboardItem(text: String) {
@@ -621,7 +686,10 @@ class AppDrawerFragment : Fragment() {
                 )
                 is SearchResult.ClipboardHistory,
                 is SearchResult.ClipboardBack,
-                is SearchResult.ClipboardItem -> null
+                is SearchResult.ClipboardItem,
+                is SearchResult.AskAi,
+                is SearchResult.AiBack,
+                is SearchResult.AiFileItem -> null
             }
         }
 
@@ -674,6 +742,9 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.ClipboardHistory -> "clipboard:history"
         is SearchResult.ClipboardBack -> "clipboard:back"
         is SearchResult.ClipboardItem -> "clipboard:item:$id"
+        is SearchResult.AskAi -> "ai:ask"
+        is SearchResult.AiBack -> "ai:back"
+        is SearchResult.AiFileItem -> "ai:file:$fileLabel"
     }
 
     private fun buildMruJson(list: List<String>): String = JSONArray(list).toString()
