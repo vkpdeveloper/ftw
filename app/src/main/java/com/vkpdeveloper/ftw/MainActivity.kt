@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 import androidx.activity.OnBackPressedCallback
+import androidx.core.view.WindowCompat
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -202,6 +203,7 @@ class MainActivity : AppCompatActivity() {
             if (!pulled) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
         }
 
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
     }
 

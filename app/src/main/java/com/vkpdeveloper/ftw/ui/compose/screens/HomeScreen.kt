@@ -12,18 +12,22 @@ import android.view.View
 import android.view.WindowInsets
 import android.widget.TextClock
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -59,6 +64,7 @@ import com.vkpdeveloper.ftw.habits.HabitOnHome
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.GlanceBar
+import com.vkpdeveloper.ftw.helper.GlancePart
 import com.vkpdeveloper.ftw.helper.HealthSteps
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
@@ -107,7 +113,7 @@ fun HomeScreen(
     var todaySteps by remember { mutableStateOf<Long?>(null) }
     var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
-    var glanceText by remember { mutableStateOf("") }
+    var glanceParts by remember { mutableStateOf<List<GlancePart>>(emptyList()) }
 
     // Glance bar drag offset (persisted across sessions)
     var glanceOffsetX by remember { mutableFloatStateOf(prefs.glanceBarOffsetX) }
@@ -147,12 +153,11 @@ fun HomeScreen(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
                 dateText = buildDateText(context, prefs)
-                glanceText = GlanceBar.build(
+                glanceParts = GlanceBar.buildParts(
                     context = context,
                     todaySpend = todaySpend,
                     todaySteps = todaySteps,
-                    iconSizePx = 18f * context.resources.displayMetrics.scaledDensity,
-                ).toString()
+                )
             }
         }
         val filter = IntentFilter().apply {
@@ -171,12 +176,11 @@ fun HomeScreen(
                 .observeDailySpend(SpentsCalendar.today())
                 .collect { total ->
                     todaySpend = total
-                    glanceText = GlanceBar.build(
+                    glanceParts = GlanceBar.buildParts(
                         context = context,
                         todaySpend = total,
                         todaySteps = todaySteps,
-                        iconSizePx = 18f * context.resources.displayMetrics.scaledDensity,
-                    ).toString()
+                    )
                 }
         }
     }
@@ -189,12 +193,11 @@ fun HomeScreen(
         }
         while (isActive) {
             todaySteps = runCatching { HealthSteps.readTodaySteps(context.applicationContext) }.getOrNull()
-            glanceText = GlanceBar.build(
+            glanceParts = GlanceBar.buildParts(
                 context = context,
                 todaySpend = todaySpend,
                 todaySteps = todaySteps,
-                iconSizePx = 18f * context.resources.displayMetrics.scaledDensity,
-            ).toString()
+            )
             delay(15_000L)
         }
     }
@@ -214,6 +217,12 @@ fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.isFtwDefault()
                 if (prefs.showStatusBar) showStatusBar(context) else hideStatusBar(context)
+                // Refresh glance parts on every resume so battery/alarm stay current
+                glanceParts = GlanceBar.buildParts(
+                    context = context,
+                    todaySpend = todaySpend,
+                    todaySteps = todaySteps,
+                )
                 // Decide whether to surface today's launcher tip. Only fires
                 // when (a) the user hasn't muted tips, (b) it's daytime
                 // locally, and (c) we haven't already shown one today.
@@ -434,32 +443,74 @@ fun HomeScreen(
             }
         }
 
-        // Glance bar
-        if (glanceText.isNotEmpty()) {
-            FtwText(
-                text = glanceText,
-                style = FtwTheme.typography.textSmall,
+        // Glance bar — native Compose icons + draggable
+        if (glanceParts.isNotEmpty()) {
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp)
                     .offset { IntOffset(glanceOffsetX.roundToInt(), glanceOffsetY.roundToInt()) }
                     .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragEnd = {
-                                prefs.glanceBarOffsetX = glanceOffsetX
-                                prefs.glanceBarOffsetY = glanceOffsetY
-                            },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            glanceOffsetX += dragAmount.x
-                            glanceOffsetY += dragAmount.y
+                        // Low-level handler: consume DOWN immediately so the outer
+                        // ftwGestures cannot race with this drag (it uses
+                        // awaitFirstDown(requireUnconsumed=false) but only
+                        // accumulates unconsumed moves, so consuming everything
+                        // here keeps it neutral).
+                        awaitPointerEventScope {
+                            while (true) {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                var lastPosition = down.position
+                                var moved = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: break
+                                    change.consume()
+                                    if (change.pressed) {
+                                        val delta = change.position - lastPosition
+                                        glanceOffsetX += delta.x
+                                        glanceOffsetY += delta.y
+                                        lastPosition = change.position
+                                        moved = true
+                                    } else {
+                                        if (moved) {
+                                            prefs.glanceBarOffsetX = glanceOffsetX
+                                            prefs.glanceBarOffsetY = glanceOffsetY
+                                        }
+                                        break
+                                    }
+                                }
+                            }
                         }
-                    },
-                alpha = 0.6f,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-            )
+                    }
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                glanceParts.forEachIndexed { index, part ->
+                    if (index > 0) {
+                        FtwText(
+                            text = "  ·  ",
+                            style = FtwTheme.typography.textSmall,
+                            alpha = 0.4f,
+                        )
+                    }
+                    part.iconRes?.let { iconRes ->
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                    }
+                    FtwText(
+                        text = part.text,
+                        style = FtwTheme.typography.textSmall,
+                        alpha = 0.6f,
+                    )
+                }
+            }
         }
 
         // First-run tips OR set default launcher

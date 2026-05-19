@@ -418,6 +418,7 @@ object AppConfigStore {
             showSteps = prefs.glanceShowSteps,
             offsetX = prefs.glanceBarOffsetX,
             offsetY = prefs.glanceBarOffsetY,
+            itemOrder = prefs.glanceItemOrder.split(",").map { it.trim() },
         ),
         tips = TipsConfig(
             enabled = prefs.tipsEnabled,
@@ -516,6 +517,7 @@ object AppConfigStore {
         prefs.glanceShowSteps = config.glanceBar.showSteps
         prefs.glanceBarOffsetX = config.glanceBar.offsetX
         prefs.glanceBarOffsetY = config.glanceBar.offsetY
+        prefs.glanceItemOrder = config.glanceBar.itemOrder.joinToString(",")
         // Tips
         prefs.tipsEnabled = config.tips.enabled
         // Renames: apply only entries whose packages are still installed.

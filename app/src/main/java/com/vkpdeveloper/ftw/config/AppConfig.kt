@@ -225,6 +225,7 @@ data class GlanceBarConfig(
     val showSteps: Boolean = false,
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
+    val itemOrder: List<String> = listOf("battery", "spend", "alarm", "steps"),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("showBattery", showBattery)
@@ -233,10 +234,19 @@ data class GlanceBarConfig(
         .put("showSteps", showSteps)
         .put("offsetX", offsetX.toDouble())
         .put("offsetY", offsetY.toDouble())
+        .put("itemOrder", JSONArray(itemOrder))
 
     companion object {
+        private val DEFAULT_ORDER = listOf("battery", "spend", "alarm", "steps")
+
         fun fromJson(json: JSONObject?): GlanceBarConfig {
             if (json == null) return GlanceBarConfig()
+            val orderArray = json.optJSONArray("itemOrder")
+            val itemOrder = if (orderArray != null) {
+                (0 until orderArray.length()).map { orderArray.getString(it) }
+            } else {
+                DEFAULT_ORDER
+            }
             return GlanceBarConfig(
                 showBattery = json.optBoolean("showBattery", true),
                 showSpend = json.optBoolean("showSpend", true),
@@ -244,6 +254,7 @@ data class GlanceBarConfig(
                 showSteps = json.optBoolean("showSteps", false),
                 offsetX = json.optDouble("offsetX", 0.0).toFloat(),
                 offsetY = json.optDouble("offsetY", 0.0).toFloat(),
+                itemOrder = itemOrder,
             )
         }
     }
