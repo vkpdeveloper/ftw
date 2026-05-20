@@ -126,6 +126,7 @@ data class HomeConfig(
     /** "on", "off", "date_only". */
     val dateTimeVisibility: String = "on",
     val showStatusBar: Boolean = false,
+    val hideHomeApps: Boolean = false,
     val apps: List<HomeApp> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -134,6 +135,7 @@ data class HomeConfig(
         .put("bottomAlignment", bottomAlignment)
         .put("dateTimeVisibility", dateTimeVisibility)
         .put("showStatusBar", showStatusBar)
+        .put("hideHomeApps", hideHomeApps)
         .put("apps", JSONArray().apply { apps.forEach { put(it.toJson()) } })
 
     companion object {
@@ -150,6 +152,7 @@ data class HomeConfig(
                 bottomAlignment = json.optBoolean("bottomAlignment", true),
                 dateTimeVisibility = json.optString("dateTimeVisibility", "on"),
                 showStatusBar = json.optBoolean("showStatusBar", false),
+                hideHomeApps = json.optBoolean("hideHomeApps", false),
                 apps = apps,
             )
         }

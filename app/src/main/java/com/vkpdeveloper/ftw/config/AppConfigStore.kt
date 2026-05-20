@@ -400,6 +400,7 @@ object AppConfigStore {
             bottomAlignment = prefs.homeBottomAlignment,
             dateTimeVisibility = HomeConfig.dateTimeToString(prefs.dateTimeVisibility),
             showStatusBar = prefs.showStatusBar,
+            hideHomeApps = prefs.hideHomeApps,
             apps = collectHomeApps(prefs),
         ),
         appearance = AppearanceConfig(
@@ -502,6 +503,7 @@ object AppConfigStore {
         prefs.homeBottomAlignment = config.home.bottomAlignment
         prefs.dateTimeVisibility = HomeConfig.stringToDateTime(config.home.dateTimeVisibility)
         prefs.showStatusBar = config.home.showStatusBar
+        prefs.hideHomeApps = config.home.hideHomeApps
         applyHomeApps(context, prefs, config.home.apps)
         // Appearance
         prefs.appTheme = AppearanceConfig.stringToTheme(config.appearance.theme)

@@ -478,7 +478,7 @@ fun HomeScreen(
             )
         }
 
-        if (!deepModeActive) {
+        if (!deepModeActive && !prefs.hideHomeApps) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

@@ -35,6 +35,9 @@ fun HomeSection(
     var showDateTimeSelector by remember { mutableStateOf(false) }
     var showAlignmentSelector by remember { mutableStateOf(false) }
     var homeAppsNum by remember { mutableStateOf(prefs.homeAppsNum) }
+    var hideHomeAppsText by remember {
+        mutableStateOf(context.getString(if (prefs.hideHomeApps) R.string.on else R.string.off))
+    }
     var dateTimeText by remember {
         mutableStateOf(
             context.getString(
@@ -97,6 +100,28 @@ fun HomeSection(
                 viewModel.refreshHome(true)
                 showAppsNumSelector = false
             })
+        }
+
+        // Hide home apps
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    prefs.hideHomeApps = !prefs.hideHomeApps
+                    hideHomeAppsText = context.getString(if (prefs.hideHomeApps) R.string.on else R.string.off)
+                    viewModel.refreshHome(true)
+                }
+                .padding(top = 12.dp, bottom = 8.dp)
+        ) {
+            FtwText(
+                text = context.getString(R.string.hide_home_apps),
+                style = FtwTheme.typography.textSmall,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+            )
+            FtwText(
+                text = hideHomeAppsText,
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            )
         }
 
         // Show date time
