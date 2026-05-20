@@ -344,8 +344,15 @@ suspend fun setWallpaper(appContext: Context, url: String): Boolean {
 }
 
 fun getScreenDimensions(context: Context): Pair<Int, Int> {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val bounds = windowManager.currentWindowMetrics.bounds
+        return Pair(bounds.width(), bounds.height())
+    }
+    @Suppress("DEPRECATION")
     val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     val point = Point()
+    @Suppress("DEPRECATION")
     windowManager.defaultDisplay.getRealSize(point)
     return Pair(point.x, point.y)
 }
@@ -471,11 +478,21 @@ fun isAccessServiceEnabled(context: Context): Boolean {
 }
 
 fun isTablet(context: Context): Boolean {
-    val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    val metrics = DisplayMetrics()
-    windowManager.defaultDisplay.getMetrics(metrics)
-    val widthInches = metrics.widthPixels / metrics.xdpi
-    val heightInches = metrics.heightPixels / metrics.ydpi
+    val displayMetrics = context.resources.displayMetrics
+    val (widthPixels, heightPixels) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val bounds = windowManager.currentWindowMetrics.bounds
+        bounds.width() to bounds.height()
+    } else {
+        @Suppress("DEPRECATION")
+        val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getMetrics(metrics)
+        metrics.widthPixels to metrics.heightPixels
+    }
+    val widthInches = widthPixels / displayMetrics.xdpi
+    val heightInches = heightPixels / displayMetrics.ydpi
     val diagonalInches = sqrt(widthInches.toDouble().pow(2.0) + heightInches.toDouble().pow(2.0))
     if (diagonalInches >= 7.0) return true
     return false
