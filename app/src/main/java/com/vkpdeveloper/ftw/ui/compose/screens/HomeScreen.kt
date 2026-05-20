@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -214,7 +215,13 @@ fun HomeScreen(
     }
 
     // Observe habits
-    LaunchedEffect(Unit) {
+    var habitsRegistryTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val listener: () -> Unit = { habitsRegistryTick++ }
+        HabitsRegistry.listeners.add(listener)
+        onDispose { HabitsRegistry.listeners.remove(listener) }
+    }
+    LaunchedEffect(habitsRegistryTick) {
         val repo = HabitsRepository(context.applicationContext)
         habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
         repo.observeChangeTicks().collect {
