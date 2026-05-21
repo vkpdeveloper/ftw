@@ -2,10 +2,8 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.app.Activity
 import android.content.Intent
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -39,8 +37,6 @@ import kotlinx.coroutines.launch
 fun SystemScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
-    onNavigateToWorkflows: () -> Unit,
-    onNavigateToHabits: () -> Unit,
     onNavigateToSetup: () -> Unit,
 ) {
     var systemExpanded by remember { mutableStateOf(true) }
@@ -60,8 +56,6 @@ fun SystemScreen(
             onToggle = { systemExpanded = !systemExpanded },
             prefs = prefs,
             viewModel = viewModel,
-            onNavigateToWorkflows = onNavigateToWorkflows,
-            onNavigateToHabits = onNavigateToHabits,
             onNavigateToSetup = onNavigateToSetup,
         )
 
@@ -69,15 +63,12 @@ fun SystemScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SystemSection(
     expanded: Boolean,
     onToggle: () -> Unit,
     prefs: Prefs,
     viewModel: MainViewModel,
-    onNavigateToWorkflows: () -> Unit,
-    onNavigateToHabits: () -> Unit,
     onNavigateToSetup: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -121,48 +112,25 @@ fun SystemSection(
         // Refresh config
         Box(
             modifier = Modifier.fillMaxWidth()
-                .combinedClickable(
-                    onClick = {
-                        if (prefs.moneyLogDirectoryUri.isBlank()) {
-                            context.showToast("Set root first")
-                            return@combinedClickable
+                .clickable {
+                    if (prefs.moneyLogDirectoryUri.isBlank()) {
+                        context.showToast("Set root first")
+                        return@clickable
+                    }
+                    scope.launch {
+                        val config = AppConfigStore.refresh(context)
+                        if (config == null) {
+                            context.showToast("config.json not found — set Root then try again")
+                            return@launch
                         }
-                        scope.launch {
-                            val config = AppConfigStore.refresh(context)
-                            if (config == null) {
-                                context.showToast("config.json not found — set Root then try again")
-                                return@launch
-                            }
-                            context.showToast("Config reloaded")
-                            (context as? Activity)?.recreate()
-                        }
-                    },
-                    onLongClick = { onNavigateToWorkflows() },
-                )
+                        context.showToast("Config reloaded")
+                        (context as? Activity)?.recreate()
+                    }
+                }
                 .padding(vertical = 8.dp)
         ) {
             FtwText(text = "Refresh config", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
             FtwText(text = "Run", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
-        }
-
-        // Workflows
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable { onNavigateToWorkflows() }
-                .padding(vertical = 8.dp)
-        ) {
-            FtwText(text = "Workflows", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
-            FtwText(text = "Open", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
-        }
-
-        // Habits
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable { onNavigateToHabits() }
-                .padding(vertical = 8.dp)
-        ) {
-            FtwText(text = "Habits", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
-            FtwText(text = "Open", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
         }
 
         // Privacy toggle

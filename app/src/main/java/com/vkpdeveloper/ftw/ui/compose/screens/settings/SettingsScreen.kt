@@ -88,6 +88,7 @@ fun SettingsScreen(
                 SettingsSubScreen.Main -> SettingsMainMenu(
                     prefs = prefs,
                     onNavigate = { currentScreen = it },
+                    onNavigateToHabits = onNavigateToHabits,
                     onNavigateToWorkflows = onNavigateToWorkflows,
                 )
                 SettingsSubScreen.Personalization -> PersonalizationScreen(
@@ -107,8 +108,6 @@ fun SettingsScreen(
                 SettingsSubScreen.System -> SystemScreen(
                     prefs = prefs,
                     viewModel = viewModel,
-                    onNavigateToWorkflows = onNavigateToWorkflows,
-                    onNavigateToHabits = onNavigateToHabits,
                     onNavigateToSetup = onNavigateToSetup,
                 )
             }
@@ -120,6 +119,7 @@ fun SettingsScreen(
 private fun SettingsMainMenu(
     prefs: Prefs,
     onNavigate: (SettingsSubScreen) -> Unit,
+    onNavigateToHabits: () -> Unit,
     onNavigateToWorkflows: () -> Unit,
 ) {
     // Dynamic subtitles
@@ -138,7 +138,7 @@ private fun SettingsMainMenu(
     val swipeDown = if (prefs.swipeDownAction == Constants.SwipeDownAction.NOTIFICATIONS) "Notifications" else "Search"
     val gesturesSub = "Swipe down: $swipeDown"
 
-    val lifeOsSub = if (prefs.budgetIncome > 0) "Budget set · Spents active" else "Spents & Budget"
+    val financeSub = if (prefs.budgetIncome > 0) "Budget set · Spents active" else "Spents & Budget"
 
     val systemSub = if (prefs.moneyLogDirectoryUri.isNotBlank()) "Root set · Synced" else "Setup root"
 
@@ -168,9 +168,17 @@ private fun SettingsMainMenu(
         Spacer(Modifier.height(14.dp))
 
         MenuRow(
-            title = "Life OS",
-            subtitle = lifeOsSub,
+            title = "Finance",
+            subtitle = financeSub,
             onClick = { onNavigate(SettingsSubScreen.LifeOS) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "Habits",
+            subtitle = "Streaks & tracking",
+            onClick = { onNavigateToHabits() },
         )
 
         Spacer(Modifier.height(14.dp))
