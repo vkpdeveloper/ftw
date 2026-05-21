@@ -4,11 +4,18 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
@@ -27,6 +35,44 @@ import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+
+@Composable
+fun GesturesScreen(
+    prefs: Prefs,
+    viewModel: MainViewModel,
+) {
+    var gesturesExpanded by remember { mutableStateOf(true) }
+    var aiExpanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FtwTheme.colors.primaryShadeDark)
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
+    ) {
+        FtwText(text = "Gestures", style = FtwTheme.typography.textLarge)
+        Spacer(Modifier.height(20.dp))
+
+        GesturesSection(
+            expanded = gesturesExpanded,
+            onToggle = { gesturesExpanded = !gesturesExpanded },
+            prefs = prefs,
+            viewModel = viewModel,
+        )
+
+        if (AiAppDetector.hasAny()) {
+            Spacer(Modifier.height(12.dp))
+            AiSection(
+                expanded = aiExpanded,
+                onToggle = { aiExpanded = !aiExpanded },
+                prefs = prefs,
+            )
+        }
+
+        Spacer(Modifier.height(64.dp))
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

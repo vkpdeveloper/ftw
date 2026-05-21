@@ -3,11 +3,18 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import android.app.Activity
 import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +34,40 @@ import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.launch
+
+@Composable
+fun SystemScreen(
+    prefs: Prefs,
+    viewModel: MainViewModel,
+    onNavigateToWorkflows: () -> Unit,
+    onNavigateToHabits: () -> Unit,
+    onNavigateToSetup: () -> Unit,
+) {
+    var systemExpanded by remember { mutableStateOf(true) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FtwTheme.colors.primaryShadeDark)
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
+    ) {
+        FtwText(text = "System", style = FtwTheme.typography.textLarge)
+        Spacer(Modifier.height(20.dp))
+
+        SystemSection(
+            expanded = systemExpanded,
+            onToggle = { systemExpanded = !systemExpanded },
+            prefs = prefs,
+            viewModel = viewModel,
+            onNavigateToWorkflows = onNavigateToWorkflows,
+            onNavigateToHabits = onNavigateToHabits,
+            onNavigateToSetup = onNavigateToSetup,
+        )
+
+        Spacer(Modifier.height(64.dp))
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

@@ -1,14 +1,16 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.view.Gravity
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.ActivityResultLauncher
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -19,15 +21,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.MainViewModel
-import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+
+private sealed class SettingsSubScreen {
+    object Main : SettingsSubScreen()
+    object Personalization : SettingsSubScreen()
+    object Gestures : SettingsSubScreen()
+    object LifeOS : SettingsSubScreen()
+    object System : SettingsSubScreen()
+}
 
 @Composable
 fun SettingsScreen(
@@ -38,21 +46,8 @@ fun SettingsScreen(
     onNavigateToHabits: () -> Unit,
     onNavigateToSetup: () -> Unit,
 ) {
-    val context = LocalContext.current
-
-    // Privacy mode shared across all amount-displaying composables
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
-
-    // Accordion expanded states
-    var spentsExpanded by remember { mutableStateOf(false) }
-    var budgetExpanded by remember { mutableStateOf(false) }
-    var subscriptionsExpanded by remember { mutableStateOf(false) }
-    var aiExpanded by remember { mutableStateOf(false) }
-    var homeExpanded by remember { mutableStateOf(false) }
-    var glanceExpanded by remember { mutableStateOf(false) }
-    var appearanceExpanded by remember { mutableStateOf(false) }
-    var gesturesExpanded by remember { mutableStateOf(false) }
-    var systemExpanded by remember { mutableStateOf(false) }
+    var currentScreen by remember { mutableStateOf<SettingsSubScreen>(SettingsSubScreen.Main) }
 
     // First settings open: show about dialog
     remember {
@@ -82,100 +77,118 @@ fun SettingsScreen(
         onDispose { viewModel.isFtwDefault.removeObserver(observer) }
     }
 
-
+    // Back navigation: return to main menu from sub-screens
+    if (currentScreen != SettingsSubScreen.Main) {
+        BackHandler { currentScreen = SettingsSubScreen.Main }
+    }
 
     CompositionLocalProvider(LocalPrivacyMode provides privacyMode) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(FtwTheme.colors.primaryShadeDark)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
-        ) {
-            Spacer(Modifier.height(8.dp))
-
-            SpentsSection(
-                expanded = spentsExpanded,
-                onToggle = { spentsExpanded = !spentsExpanded },
-                viewModel = viewModel,
-                prefs = prefs,
-                onNavigateToSetup = onNavigateToSetup,
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            BudgetSection(
-                expanded = budgetExpanded,
-                onToggle = { budgetExpanded = !budgetExpanded },
-                prefs = prefs,
-                notificationPermissionLauncher = notificationPermissionLauncher,
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            SubscriptionsSection(
-                expanded = subscriptionsExpanded,
-                onToggle = { subscriptionsExpanded = !subscriptionsExpanded },
-            )
-
-            if (AiAppDetector.hasAny()) {
-                Spacer(Modifier.height(12.dp))
-
-                AiSection(
-                    expanded = aiExpanded,
-                    onToggle = { aiExpanded = !aiExpanded },
+        Crossfade(targetState = currentScreen, label = "settings_nav") { screen ->
+            when (screen) {
+                SettingsSubScreen.Main -> SettingsMainMenu(
                     prefs = prefs,
+                    onNavigate = { currentScreen = it },
+                    onNavigateToWorkflows = onNavigateToWorkflows,
+                )
+                SettingsSubScreen.Personalization -> PersonalizationScreen(
+                    prefs = prefs,
+                    viewModel = viewModel,
+                )
+                SettingsSubScreen.Gestures -> GesturesScreen(
+                    prefs = prefs,
+                    viewModel = viewModel,
+                )
+                SettingsSubScreen.LifeOS -> LifeOsScreen(
+                    prefs = prefs,
+                    viewModel = viewModel,
+                    notificationPermissionLauncher = notificationPermissionLauncher,
+                    onNavigateToSetup = onNavigateToSetup,
+                )
+                SettingsSubScreen.System -> SystemScreen(
+                    prefs = prefs,
+                    viewModel = viewModel,
+                    onNavigateToWorkflows = onNavigateToWorkflows,
+                    onNavigateToHabits = onNavigateToHabits,
+                    onNavigateToSetup = onNavigateToSetup,
                 )
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            HomeSection(
-                expanded = homeExpanded,
-                onToggle = { homeExpanded = !homeExpanded },
-                prefs = prefs,
-                viewModel = viewModel,
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            GlanceSection(
-                expanded = glanceExpanded,
-                onToggle = { glanceExpanded = !glanceExpanded },
-                prefs = prefs,
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            AppearanceSection(
-                expanded = appearanceExpanded,
-                onToggle = { appearanceExpanded = !appearanceExpanded },
-                prefs = prefs,
-                viewModel = viewModel,
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            GesturesSection(
-                expanded = gesturesExpanded,
-                onToggle = { gesturesExpanded = !gesturesExpanded },
-                prefs = prefs,
-                viewModel = viewModel,
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            SystemSection(
-                expanded = systemExpanded,
-                onToggle = { systemExpanded = !systemExpanded },
-                prefs = prefs,
-                viewModel = viewModel,
-                onNavigateToWorkflows = onNavigateToWorkflows,
-                onNavigateToHabits = onNavigateToHabits,
-                onNavigateToSetup = onNavigateToSetup,
-            )
-
-            Spacer(Modifier.height(64.dp))
         }
+    }
+}
+
+@Composable
+private fun SettingsMainMenu(
+    prefs: Prefs,
+    onNavigate: (SettingsSubScreen) -> Unit,
+    onNavigateToWorkflows: () -> Unit,
+) {
+    // Dynamic subtitles
+    val themeLabel = when (prefs.appTheme) {
+        AppCompatDelegate.MODE_NIGHT_YES -> "Dark"
+        AppCompatDelegate.MODE_NIGHT_NO -> "Light"
+        else -> "System"
+    }
+    val alignLabel = when (prefs.homeAlignment) {
+        Gravity.START -> "Left"
+        Gravity.END -> "Right"
+        else -> "Center"
+    }
+    val personalizationSub = "$themeLabel · ${prefs.homeAppsNum} apps · $alignLabel"
+
+    val swipeDown = if (prefs.swipeDownAction == Constants.SwipeDownAction.NOTIFICATIONS) "Notifications" else "Search"
+    val gesturesSub = "Swipe down: $swipeDown"
+
+    val lifeOsSub = if (prefs.budgetIncome > 0) "Budget set · Spents active" else "Spents & Budget"
+
+    val systemSub = if (prefs.moneyLogDirectoryUri.isNotBlank()) "Root set · Synced" else "Setup root"
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FtwTheme.colors.primaryShadeDark)
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+
+        MenuRow(
+            title = "Personalization",
+            subtitle = personalizationSub,
+            onClick = { onNavigate(SettingsSubScreen.Personalization) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "Gestures",
+            subtitle = gesturesSub,
+            onClick = { onNavigate(SettingsSubScreen.Gestures) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "Life OS",
+            subtitle = lifeOsSub,
+            onClick = { onNavigate(SettingsSubScreen.LifeOS) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "Automations",
+            subtitle = "Workflows engine",
+            onClick = { onNavigateToWorkflows() },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "System",
+            subtitle = systemSub,
+            onClick = { onNavigate(SettingsSubScreen.System) },
+        )
+
+        Spacer(Modifier.height(64.dp))
     }
 }

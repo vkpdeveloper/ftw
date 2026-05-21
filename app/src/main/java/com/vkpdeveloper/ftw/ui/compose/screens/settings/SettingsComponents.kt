@@ -25,6 +25,31 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
 @Composable
+fun MenuRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(FtwTheme.colors.primaryShade)
+            .clickable { onClick() }
+            .padding(horizontal = 20.dp, vertical = 18.dp)
+    ) {
+        FtwText(text = title, style = FtwTheme.typography.textLarge)
+        Spacer(Modifier.height(4.dp))
+        FtwText(
+            text = subtitle,
+            style = FtwTheme.typography.textSmall,
+            color = FtwTheme.colors.primaryTrans50,
+        )
+    }
+}
+
+@Composable
 fun SettingsRow(
     label: String,
     value: String,
