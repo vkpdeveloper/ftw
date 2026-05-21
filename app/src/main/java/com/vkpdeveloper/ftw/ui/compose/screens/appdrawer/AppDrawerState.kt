@@ -16,6 +16,7 @@ import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.DateMathHelper
+import com.vkpdeveloper.ftw.helper.DayOfWeekHelper
 import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
@@ -180,6 +181,7 @@ class AppDrawerState(
             CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
             TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
             DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
+            DayOfWeekHelper.evaluate(query)?.let { smartResults.add(it) }
 
             if (flag == Constants.FLAG_LAUNCH_APP) {
                 systemCommandResults.addAll(SystemCommandHelper.search(context, query))
