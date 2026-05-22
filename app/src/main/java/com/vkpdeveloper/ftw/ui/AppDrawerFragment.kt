@@ -34,6 +34,7 @@ import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.SmsTransactionParser
 import com.vkpdeveloper.ftw.helper.AppActionHelper
+import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.ContactsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.openAppInfo
@@ -53,6 +54,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -83,6 +85,12 @@ class AppDrawerFragment : Fragment() {
 
     private val viewModel: MainViewModel by activityViewModels()
     private var clipboardCollectJob: Job? = null
+    private var queryFilterJob: Job? = null
+    private var contactsLoaded = false
+    private var contactsPermissionRequested = false
+    private var clipboardLoaded = false
+    private var subscriptionsLoaded = false
+    private var aiAppsLoaded = false
 
     // Compose state
     private var query by mutableStateOf("")
@@ -119,13 +127,10 @@ class AppDrawerFragment : Fragment() {
         drawerState = AppDrawerState(requireContext(), flag)
 
         initRankerIfNeeded()
-        checkContactsPermission()
         initObservers()
 
         if (flag == Constants.FLAG_LAUNCH_APP) {
-            ClipboardWatcher.captureNow(requireContext())
-            startCollectingClipboard()
-            loadSubscriptionItems()
+            ClipboardWatcher.start(requireContext())
         }
 
         return ComposeView(requireContext()).apply {
@@ -189,7 +194,10 @@ class AppDrawerFragment : Fragment() {
     private fun onQueryChange(newText: String) {
         query = newText
         showTip = false
-        lifecycleScope.launch {
+        maybePrimeOptionalData(newText)
+        queryFilterJob?.cancel()
+        queryFilterJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(75)
             drawerState.filter(newText)
             if (
                 flag == Constants.FLAG_LAUNCH_APP &&
@@ -344,6 +352,7 @@ class AppDrawerFragment : Fragment() {
             newSet.add(appModel.appPackage + "|" + appModel.user.toString())
         }
         prefs.hiddenApps = newSet
+        AppIndex.invalidateDerived()
         if (newSet.isEmpty()) findNavController().popBackStack()
         if (prefs.firstHide) {
             prefs.firstHide = false
@@ -356,6 +365,7 @@ class AppDrawerFragment : Fragment() {
 
     private fun onAppRename(appModel: AppModel, renameLabel: String) {
         prefs.setAppRenameLabel(appModel.appPackage, renameLabel)
+        AppIndex.invalidateDerived()
         viewModel.getAppList()
     }
 
@@ -364,6 +374,7 @@ class AppDrawerFragment : Fragment() {
     private fun enterClipboardMode() {
         query = ""
         drawerState.clipboardMode = true
+        ensureClipboardLoaded()
         lifecycleScope.launch { drawerState.filter("") }
     }
 
@@ -378,6 +389,7 @@ class AppDrawerFragment : Fragment() {
     private fun enterAiMode() {
         query = ""
         drawerState.aiMode = true
+        ensureAiAppsLoaded()
         lifecycleScope.launch { drawerState.filter("") }
     }
 
@@ -390,6 +402,7 @@ class AppDrawerFragment : Fragment() {
     private fun enterSubscriptionsMode() {
         query = ""
         drawerState.subscriptionsMode = true
+        ensureSubscriptionItemsLoaded()
         lifecycleScope.launch { drawerState.filter("") }
     }
 
@@ -513,24 +526,52 @@ class AppDrawerFragment : Fragment() {
         }
     }
 
-    private fun checkContactsPermission() {
+    private fun maybePrimeOptionalData(query: String) {
+        if (flag != Constants.FLAG_LAUNCH_APP) return
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
+        if (matchesClipboardTrigger(trimmed)) ensureClipboardLoaded()
+        if (matchesSubscriptionsTrigger(trimmed)) ensureSubscriptionItemsLoaded()
+        if (matchesAiTrigger(trimmed)) {
+            ensureAiAppsLoaded()
+        }
+        if (looksLikeContactQuery(trimmed)) {
+            ensureContactsLoaded()
+        }
+    }
+
+    private fun ensureContactsLoaded() {
+        if (contactsLoaded) return
         when {
             ContextCompat.checkSelfPermission(
                 requireContext(), Manifest.permission.READ_CONTACTS
             ) == PackageManager.PERMISSION_GRANTED -> loadContacts()
-            else -> contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            !contactsPermissionRequested -> {
+                contactsPermissionRequested = true
+                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            }
         }
     }
 
     private fun loadContacts() {
-        CoroutineScope(Dispatchers.Main).launch {
+        if (contactsLoaded) return
+        viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val contacts = ContactsHelper.getAllContacts(requireContext())
                 drawerState.setContacts(contacts)
+                contactsLoaded = true
+                drawerState.filter(query)
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         }
+    }
+
+    private fun ensureClipboardLoaded() {
+        if (clipboardLoaded) return
+        clipboardLoaded = true
+        ClipboardWatcher.captureNow(requireContext())
+        startCollectingClipboard()
     }
 
     private fun startCollectingClipboard() {
@@ -556,6 +597,18 @@ class AppDrawerFragment : Fragment() {
         }
     }
 
+    private fun ensureSubscriptionItemsLoaded() {
+        if (subscriptionsLoaded) return
+        subscriptionsLoaded = true
+        loadSubscriptionItems()
+    }
+
+    private fun ensureAiAppsLoaded() {
+        if (aiAppsLoaded) return
+        aiAppsLoaded = true
+        com.vkpdeveloper.ftw.ai.AiAppDetector.scan(requireContext())
+    }
+
     // ── Neural ranker ──
 
     private fun initRankerIfNeeded() {
@@ -571,13 +624,13 @@ class AppDrawerFragment : Fragment() {
         val mruJson = sp.getString(PREF_MRU_LIST, "[]") ?: "[]"
         mruList = parseMruJson(mruJson).toMutableList()
 
-        CoroutineScope(Dispatchers.IO).launch {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             lastOpenedItemId?.let { prev ->
                 transitionScores = loadTransitionScores(prev)
             }
             val cutoff = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
             rankerDb?.selectionEventDao()?.pruneOlderThan(cutoff)
-            CoroutineScope(Dispatchers.Main).launch { pushRankerToState() }
+            launch(Dispatchers.Main) { pushRankerToState() }
         }
     }
 
@@ -623,7 +676,7 @@ class AppDrawerFragment : Fragment() {
 
         drawerState.selectionCount = selectionCount
 
-        CoroutineScope(Dispatchers.IO).launch {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val db = rankerDb ?: return@launch
             val ranker = neuralRanker ?: return@launch
 
@@ -664,6 +717,38 @@ class AppDrawerFragment : Fragment() {
                 ranker.train(chosenFeatures, unchosenFeatures, steps = 4)
             }
         }
+    }
+
+    override fun onDestroyView() {
+        queryFilterJob?.cancel()
+        clipboardCollectJob?.cancel()
+        super.onDestroyView()
+    }
+
+    private fun looksLikeContactQuery(query: String): Boolean {
+        val digitCount = query.count { it.isDigit() }
+        return digitCount >= 3 || query.length >= 3
+    }
+
+    private fun matchesClipboardTrigger(query: String): Boolean {
+        val q = query.trim().lowercase().removePrefix("/")
+        if (q.isBlank()) return false
+        val triggers = listOf("clipboard", "clip", "history", "clipboard history")
+        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+    }
+
+    private fun matchesAiTrigger(query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return false
+        val triggers = listOf("ask ai", "ai", "ask")
+        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+    }
+
+    private fun matchesSubscriptionsTrigger(query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) return false
+        val triggers = listOf("subscriptions", "subscription", "subs", "sub")
+        return triggers.any { it.startsWith(q) || q.startsWith(it) }
     }
 
     private suspend fun loadTransitionScores(prev: String): Map<String, Float> {
@@ -786,8 +871,4 @@ class AppDrawerFragment : Fragment() {
         (0 until arr.length()).map { arr.getString(it) }
     } catch (_: Exception) { emptyList() }
 
-    override fun onDestroyView() {
-        super.onDestroyView()
-        clipboardCollectJob?.cancel()
-    }
 }

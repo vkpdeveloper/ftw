@@ -58,7 +58,7 @@ object BudgetStore {
         val financeDir = financeDir(context, prefs) ?: return@withContext false
         val existing = financeDir.findFile(FILE_NAME)
         if (existing != null && existing.isFile) return@withContext true
-        writeBudgetFile(context, financeDir, snapshotFromPrefs(context, prefs))
+        writeBudgetFile(context, financeDir, snapshotFromPrefs(context, prefs), prefs)
         true
     }
 
@@ -66,8 +66,19 @@ object BudgetStore {
     suspend fun snapshotNow(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val financeDir = financeDir(context, prefs) ?: return@withContext false
-        writeBudgetFile(context, financeDir, snapshotFromPrefs(context, prefs))
+        writeBudgetFile(context, financeDir, snapshotFromPrefs(context, prefs), prefs)
         true
+    }
+
+    suspend fun refreshIfChanged(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val financeDir = financeDir(context, prefs) ?: return@withContext false
+        val file = financeDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+        val lastModified = file.lastModified().coerceAtLeast(0L)
+        if (prefs.budgetFileRootUri == prefs.moneyLogDirectoryUri && prefs.budgetFileLastModified == lastModified) {
+            return@withContext false
+        }
+        refresh(context)
     }
 
     /**
@@ -91,6 +102,7 @@ object BudgetStore {
         mirroringPaused = true
         try {
             applyToPrefs(prefs, snapshot)
+            updateRefreshMarker(prefs, file)
         } finally {
             mirroringPaused = false
         }
@@ -157,6 +169,7 @@ object BudgetStore {
         context: Context,
         financeDir: DocumentFile,
         snapshot: BudgetSnapshot,
+        prefs: Prefs,
     ) {
         val existing = financeDir.findFile(FILE_NAME)
         val target = existing ?: financeDir.createFile("application/json", FILE_NAME)
@@ -164,6 +177,12 @@ object BudgetStore {
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(snapshot.toJson().toString(2).toByteArray())
         } ?: error("Could not write $FILE_NAME")
+        updateRefreshMarker(prefs, target)
+    }
+
+    private fun updateRefreshMarker(prefs: Prefs, file: DocumentFile) {
+        prefs.budgetFileRootUri = prefs.moneyLogDirectoryUri
+        prefs.budgetFileLastModified = file.lastModified().coerceAtLeast(0L)
     }
 
     private fun financeDir(context: Context, prefs: Prefs): DocumentFile? {

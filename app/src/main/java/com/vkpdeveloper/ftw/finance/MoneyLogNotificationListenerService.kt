@@ -10,9 +10,11 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         if (notification.packageName != GMAIL_PACKAGE) return
+        if (notification.isOngoing) return
 
         val text = notification.fullText()
         if (text.isBlank()) return
+        if (!text.contains("axis", ignoreCase = true) && !text.contains("amount debited", ignoreCase = true)) return
 
         val transaction = SmsTransactionParser.parseGmailNotification(
             message = text,

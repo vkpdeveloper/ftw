@@ -43,6 +43,7 @@ import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isTablet
 import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.openHomeSettings
+import com.vkpdeveloper.ftw.helper.PerfLog
 import com.vkpdeveloper.ftw.helper.rateApp
 import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.shareApp
@@ -50,6 +51,7 @@ import com.vkpdeveloper.ftw.helper.showToast
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import android.os.SystemClock
 import java.util.Calendar
 
 class MainActivity : AppCompatActivity() {
@@ -62,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private var activePendingMoneyTransaction: PendingMoneyTransaction? = null
     private var selectedMoneyLogCategoryIndex = 0
     private var moneyLogCategories: List<String> = com.vkpdeveloper.ftw.config.AppConfig.DEFAULT_CATEGORIES
+    private var startupStartMs: Long = 0L
 
     /** SAF tree picker for the money-log root folder. Result is null if cancelled. */
     private val pickRootFolder: ActivityResultLauncher<Uri?> =
@@ -89,6 +92,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        startupStartMs = SystemClock.elapsedRealtime()
         prefs = Prefs(this)
         if (isEinkDisplay()) prefs.appTheme = AppCompatDelegate.MODE_NIGHT_NO
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
@@ -142,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        PerfLog.log("startup.content_view", SystemClock.elapsedRealtime() - startupStartMs)
 
         navController = this.findNavController(R.id.nav_host_fragment)
         viewModel = ViewModelProvider(this)[MainViewModel::class.java]
@@ -174,34 +179,13 @@ class MainActivity : AppCompatActivity() {
 
         initClickListeners()
         initObservers(viewModel)
-        viewModel.getAppList()
-        viewModel.setExchangeRatesWorker()
-        viewModel.setSpentsSyncWorker()
         setupOrientation()
         // Permission requests for SMS, overlay, notification listener, and
         // battery optimisation are no longer fired here. They are now
         // requested just-in-time at money-log entry points and from the
         // Settings → System → Setup hub. See OnboardingActivity for the
         // first-run flow.
-        MoneyLogScheduler.scheduleNightlyReconciliation(this)
-
-        AppConfigStore.startMirroring(this)
-        com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this)
-        com.vkpdeveloper.ftw.habits.HabitsRegistry.warmUp(this)
-        com.vkpdeveloper.ftw.habits.HabitsRolloverWorker.schedule(this)
-        lifecycleScope.launch {
-            if (AppConfigStore.configFileExists(this@MainActivity)) {
-                AppConfigStore.refresh(this@MainActivity)
-                // refresh() updated Prefs (homeAppsNum, app names, etc.); kick
-                // HomeScreen so its remember(refreshTrigger) re-reads them.
-                viewModel.refreshHome.postValue(true)
-            } else {
-                AppConfigStore.ensureExists(this@MainActivity)
-            }
-            moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
-            val pulled = com.vkpdeveloper.ftw.config.BudgetStore.refresh(this@MainActivity)
-            if (!pulled) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
-        }
+        binding.root.post { startDeferredInitialization() }
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
@@ -261,6 +245,33 @@ class MainActivity : AppCompatActivity() {
         }
         binding.moneyLogAction.setOnClickListener {
             saveActiveMoneyLog()
+        }
+    }
+
+    private fun startDeferredInitialization() {
+        val deferredInitStart = SystemClock.elapsedRealtime()
+        viewModel.getAppList()
+        viewModel.setExchangeRatesWorker()
+        viewModel.setSpentsSyncWorker()
+        MoneyLogScheduler.scheduleNightlyReconciliation(this)
+        AppConfigStore.startMirroring(this)
+        com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this)
+        com.vkpdeveloper.ftw.habits.HabitsRegistry.warmUp(this)
+        com.vkpdeveloper.ftw.habits.HabitsRolloverWorker.schedule(this)
+        lifecycleScope.launch {
+            val configChanged = if (AppConfigStore.configFileExists(this@MainActivity)) {
+                AppConfigStore.refreshIfChanged(this@MainActivity) != null
+            } else {
+                AppConfigStore.ensureExists(this@MainActivity)
+                false
+            }
+            if (configChanged) {
+                viewModel.refreshHome.postValue(true)
+            }
+            moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
+            val budgetChanged = com.vkpdeveloper.ftw.config.BudgetStore.refreshIfChanged(this@MainActivity)
+            if (!budgetChanged) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
+            PerfLog.log("startup.deferred_init", SystemClock.elapsedRealtime() - deferredInitStart)
         }
     }
 
@@ -438,9 +449,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun restartLauncherOrCheckTheme(forceRestart: Boolean = false) {
-        if (forceRestart || prefs.launcherRestartTimestamp.hasBeenHours(4)) {
-            prefs.launcherRestartTimestamp = System.currentTimeMillis()
-            cacheDir.deleteRecursively()
+        if (forceRestart) {
             recreate()
         } else
             checkTheme()

@@ -13,7 +13,12 @@ object SubscriptionReminderScheduler {
     fun schedule(context: Context) {
         val next = nextMorningMillis() ?: return
         val am = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pendingIntent(context.applicationContext))
+        am.setWindow(
+            AlarmManager.RTC_WAKEUP,
+            next,
+            60 * 60 * 1000L,
+            pendingIntent(context.applicationContext)
+        )
     }
 
     fun cancel(context: Context) {

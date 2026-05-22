@@ -42,7 +42,8 @@ android {
         resourceConfigurations += ["en", "ar", "de", "es-rES", "es-rUS", "fr", "he", "hr", "hu", "in", "it", "ja", "pl", "pt-rBR", "ru-rRU", "sv", "tr", "uk", "zh"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField "String", "EXCHANGE_RATE_API_KEY", "\"daec77afea01315defeb45c9\""
+        def exchangeRateApiKey = keystoreProperties.getProperty('exchangeRateApiKey', '')
+        buildConfigField "String", "EXCHANGE_RATE_API_KEY", "\"${exchangeRateApiKey}\""
     }
 
     buildTypes {

@@ -17,6 +17,8 @@ import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.DateMathHelper
 import com.vkpdeveloper.ftw.helper.DayOfWeekHelper
+import com.vkpdeveloper.ftw.helper.AppIndex
+import com.vkpdeveloper.ftw.helper.PerfLog
 import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
@@ -71,7 +73,9 @@ class AppDrawerState(
 
     suspend fun filter(rawQuery: String) {
         _lastQuery.value = rawQuery
-        val results = withContext(Dispatchers.Default) { performFiltering(rawQuery) }
+        val results = withContext(Dispatchers.Default) {
+            PerfLog.measure("drawer.filter") { performFiltering(rawQuery) }
+        }
         if (_lastQuery.value == rawQuery) {
             _searchResults.value = results
         }
@@ -150,7 +154,8 @@ class AppDrawerState(
 
         appsList.forEach { app ->
             if (shouldHideAppFromLauncherSearch(app)) return@forEach
-            if (query.isBlank() || appMatchScore(app.appLabel, query) > 0) {
+            val indexedApp = indexedAppFor(app)
+            if (query.isBlank() || indexedApp != null && AppIndex.matchScore(indexedApp, query) > 0) {
                 appResults.add(
                     SearchResult.App(
                         appLabel = app.appLabel,
@@ -340,6 +345,12 @@ class AppDrawerState(
 
     private fun appMatchScore(appLabel: String, query: String): Int =
         SearchMatcher.matchScore(query, appLabel)
+
+    private fun indexedAppFor(app: AppModel) = AppIndex.snapshot().firstOrNull {
+        it.model.appPackage == app.appPackage &&
+            it.model.user == app.user &&
+            it.model.activityClassName == app.activityClassName
+    }
 
     private fun shouldHideAppFromLauncherSearch(app: AppModel): Boolean {
         if (flag != Constants.FLAG_LAUNCH_APP) return false

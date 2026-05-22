@@ -31,7 +31,9 @@ import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -240,25 +242,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun getTodaysScreenTime() {
         if (prefs.screenTimeLastUpdated.hasBeenMinutes(1).not()) return
 
-        val eventLogWrapper = EventLogWrapper(appContext)
-        // Start of today in millis
-        val calendar = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val startTime = calendar.timeInMillis
-        val endTime = System.currentTimeMillis()
+        viewModelScope.launch {
+            val endTime = System.currentTimeMillis()
+            val viewTimeSpent = withContext(Dispatchers.Default) {
+                val eventLogWrapper = EventLogWrapper(appContext)
+                val calendar = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val startTime = calendar.timeInMillis
 
-        val timeSpent = eventLogWrapper.aggregateSimpleUsageStats(
-            eventLogWrapper.aggregateForegroundStats(
-                eventLogWrapper.getForegroundStatsByTimestamps(startTime, endTime)
-            )
-        )
-        val viewTimeSpent = appContext.formattedTimeSpent(timeSpent)
-        screenTimeValue.postValue(viewTimeSpent)
-        prefs.screenTimeLastUpdated = endTime
+                val timeSpent = eventLogWrapper.aggregateSimpleUsageStats(
+                    eventLogWrapper.aggregateForegroundStats(
+                        eventLogWrapper.getForegroundStatsByTimestamps(startTime, endTime)
+                    )
+                )
+                appContext.formattedTimeSpent(timeSpent)
+            }
+            screenTimeValue.postValue(viewTimeSpent)
+            prefs.screenTimeLastUpdated = endTime
+        }
     }
 
     fun setDefaultClockApp() {
@@ -316,7 +321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSpentsSyncWorker() {
         val workRequest = PeriodicWorkRequestBuilder<SpentsSyncWorker>(
-            1, java.util.concurrent.TimeUnit.HOURS
+            6, java.util.concurrent.TimeUnit.HOURS
         )
             .setBackoffCriteria(BackoffPolicy.LINEAR, 15, java.util.concurrent.TimeUnit.MINUTES)
             .build()

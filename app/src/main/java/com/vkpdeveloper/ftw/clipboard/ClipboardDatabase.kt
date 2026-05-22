@@ -20,7 +20,7 @@ abstract class ClipboardDatabase : RoomDatabase() {
                     context.applicationContext,
                     ClipboardDatabase::class.java,
                     "clipboard_history.db",
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                ).fallbackToDestructiveMigration(true).build().also { INSTANCE = it }
             }
     }
 }

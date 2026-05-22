@@ -33,6 +33,7 @@ class ExchangeRatesWorker(appContext: Context, workerParams: WorkerParameters) :
 
     private suspend fun fetchExchangeRates(): String = withContext(Dispatchers.IO) {
         try {
+            if (BuildConfig.EXCHANGE_RATE_API_KEY.isBlank()) return@withContext ""
             val url = "https://v6.exchangerate-api.com/v6/${BuildConfig.EXCHANGE_RATE_API_KEY}/latest/USD"
             val response = java.net.URL(url).readText()
             val json = JSONObject(response)

@@ -70,54 +70,9 @@ suspend fun getAppsList(
     includeHiddenApps: Boolean = false,
 ): MutableList<AppModel> {
     return withContext(Dispatchers.IO) {
-        val appList: MutableList<AppModel> = mutableListOf()
-
-        try {
-            if (!Prefs(context).hiddenAppsUpdated) upgradeHiddenApps(Prefs(context))
-            val hiddenApps = Prefs(context).hiddenApps
-
-            val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
-            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-            val collator = Collator.getInstance()
-
-            for (profile in userManager.userProfiles) {
-                for (app in launcherApps.getActivityList(null, profile)) {
-
-                    val appLabelShown = prefs.getAppRenameLabel(app.applicationInfo.packageName).ifBlank { app.label.toString() }
-                    val appModel = AppModel(
-                        appLabelShown,
-                        collator.getCollationKey(app.label.toString()),
-                        app.applicationInfo.packageName,
-                        app.componentName.className,
-                        (System.currentTimeMillis() - app.firstInstallTime) < Constants.ONE_HOUR_IN_MILLIS,
-                        profile
-                    )
-
-                    // if the current app is not FTW
-                    if (app.applicationInfo.packageName != BuildConfig.APPLICATION_ID) {
-                        // is this a hidden app?
-                        if (hiddenApps.contains(app.applicationInfo.packageName + "|" + profile.toString())) {
-                            if (includeHiddenApps) {
-                                appList.add(appModel)
-                            }
-                        } else {
-                            // this is a regular app
-                            if (includeRegularApps) {
-                                appList.add(appModel)
-                            }
-                        }
-                    }
-                }
-            }
-            val dedupedApps = dedupeSettingsActivities(appList.toList())
-            appList.clear()
-            appList.addAll(dedupedApps)
-            appList.sort()
-
-        } catch (e: Exception) {
-            e.printStackTrace()
+        PerfLog.measure("apps.load") {
+            AppIndex.apps(context, prefs, includeRegularApps, includeHiddenApps)
         }
-        appList
     }
 }
 

@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -94,9 +95,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SimpleTextField
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -137,6 +136,7 @@ fun HomeScreen(
     // dismissing the dialog).
     var tipShown by remember { mutableStateOf(false) }
     var tipCursor by remember { mutableStateOf(0) }
+    val coroutineScope = rememberCoroutineScope()
 
     val homeAlignment = homeAlignmentInt ?: prefs.homeAlignment
     // Reading refreshTrigger here subscribes the composable to it, so any
@@ -197,21 +197,27 @@ fun HomeScreen(
         }
     }
 
-    // Observe steps (poll every 15s)
-    LaunchedEffect(prefs.glanceShowSteps) {
+    fun refreshSteps() {
         if (!prefs.glanceShowSteps) {
             todaySteps = null
-            return@LaunchedEffect
+            return
         }
-        while (isActive) {
+        coroutineScope.launch {
             todaySteps = runCatching { HealthSteps.readTodaySteps(context.applicationContext) }.getOrNull()
             glanceParts = GlanceBar.buildParts(
                 context = context,
                 todaySpend = todaySpend,
                 todaySteps = todaySteps,
             )
-            delay(15_000L)
         }
+    }
+
+    LaunchedEffect(prefs.glanceShowSteps) {
+        if (!prefs.glanceShowSteps) {
+            todaySteps = null
+            return@LaunchedEffect
+        }
+        refreshSteps()
     }
 
     // Observe habits
@@ -234,6 +240,7 @@ fun HomeScreen(
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.isFtwDefault()
+                viewModel.getTodaysScreenTime()
                 if (prefs.showStatusBar) showStatusBar(context) else hideStatusBar(context)
                 // Refresh glance parts on every resume so battery/alarm stay current
                 glanceParts = GlanceBar.buildParts(
@@ -241,6 +248,7 @@ fun HomeScreen(
                     todaySpend = todaySpend,
                     todaySteps = todaySteps,
                 )
+                refreshSteps()
                 // Decide whether to surface today's launcher tip. Only fires
                 // when (a) the user hasn't muted tips, (b) it's daytime
                 // locally, and (c) we haven't already shown one today.
@@ -256,24 +264,6 @@ fun HomeScreen(
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-    }
-
-    // Habits registry listener
-    DisposableEffect(Unit) {
-        val scope = kotlinx.coroutines.MainScope()
-        val listener: () -> Unit = {
-            scope.launch {
-                val items = runCatching {
-                    HabitsRepository(context.applicationContext).snapshotForHome()
-                }.getOrDefault(emptyList())
-                habits = items
-            }
-        }
-        HabitsRegistry.listeners.add(listener)
-        onDispose {
-            HabitsRegistry.listeners.remove(listener)
-            scope.cancel()
-        }
     }
 
     val rootGestures = remember(prefs) {
@@ -360,7 +350,7 @@ fun HomeScreen(
                                 item = item,
                                 onTap = {
                                     if (item.display.canTapToday) {
-                                        kotlinx.coroutines.MainScope().launch {
+                                        coroutineScope.launch {
                                             runCatching {
                                                 HabitsRepository(context.applicationContext)
                                                     .markToday(item.definition.id)
@@ -370,7 +360,7 @@ fun HomeScreen(
                                 },
                                 onLongPress = {
                                     if (item.display.isDoneToday) {
-                                        kotlinx.coroutines.MainScope().launch {
+                                        coroutineScope.launch {
                                             runCatching {
                                                 HabitsRepository(context.applicationContext)
                                                     .unmarkToday(item.definition.id)
@@ -387,7 +377,6 @@ fun HomeScreen(
 
         // Screen time (top right or top left depending on alignment)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
-            LaunchedEffect(Unit) { viewModel.getTodaysScreenTime() }
             screenTime?.let { st ->
                 FtwText(
                     text = st,

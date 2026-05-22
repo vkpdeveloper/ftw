@@ -46,6 +46,10 @@ class Prefs(context: Context) {
     private val SHOWN_ON_DAY_OF_YEAR = "SHOWN_ON_DAY_OF_YEAR"
     private val EXCHANGE_RATES_JSON = "EXCHANGE_RATES_JSON"
     private val EXCHANGE_RATES_LAST_UPDATED = "EXCHANGE_RATES_LAST_UPDATED"
+    private val CONFIG_FILE_LAST_MODIFIED = "CONFIG_FILE_LAST_MODIFIED"
+    private val CONFIG_FILE_ROOT_URI = "CONFIG_FILE_ROOT_URI"
+    private val BUDGET_FILE_LAST_MODIFIED = "BUDGET_FILE_LAST_MODIFIED"
+    private val BUDGET_FILE_ROOT_URI = "BUDGET_FILE_ROOT_URI"
     private val URL_TITLE_CACHE = "URL_TITLE_CACHE"
     private val MONEY_LOG_DIRECTORY_URI = "MONEY_LOG_DIRECTORY_URI"
     private val PENDING_MONEY_TRANSACTIONS_JSON = "PENDING_MONEY_TRANSACTIONS_JSON"
@@ -521,6 +525,22 @@ class Prefs(context: Context) {
     var exchangeRatesLastUpdated: Long
         get() = prefs.getLong(EXCHANGE_RATES_LAST_UPDATED, 0L)
         set(value) = prefs.edit { putLong(EXCHANGE_RATES_LAST_UPDATED, value).apply() }
+
+    var configFileLastModified: Long
+        get() = prefs.getLong(CONFIG_FILE_LAST_MODIFIED, 0L)
+        set(value) = prefs.edit { putLong(CONFIG_FILE_LAST_MODIFIED, value).apply() }
+
+    var configFileRootUri: String
+        get() = prefs.getString(CONFIG_FILE_ROOT_URI, "").toString()
+        set(value) = prefs.edit { putString(CONFIG_FILE_ROOT_URI, value).apply() }
+
+    var budgetFileLastModified: Long
+        get() = prefs.getLong(BUDGET_FILE_LAST_MODIFIED, 0L)
+        set(value) = prefs.edit { putLong(BUDGET_FILE_LAST_MODIFIED, value).apply() }
+
+    var budgetFileRootUri: String
+        get() = prefs.getString(BUDGET_FILE_ROOT_URI, "").toString()
+        set(value) = prefs.edit { putString(BUDGET_FILE_ROOT_URI, value).apply() }
 
     var urlTitleCache: String
         get() = prefs.getString(URL_TITLE_CACHE, "{}").toString()

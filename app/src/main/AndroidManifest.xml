@@ -182,6 +182,8 @@
             </intent-filter>
         </service>
 
+        <profileable android:shell="true" />
+
     </application>
 
 </manifest>

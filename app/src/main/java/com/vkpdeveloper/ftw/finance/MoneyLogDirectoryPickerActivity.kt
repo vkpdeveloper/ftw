@@ -10,8 +10,8 @@ import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.config.BudgetStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
-import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 
 /**
  * Standalone (launchMode=standard) activity that launches SAF
@@ -75,14 +75,13 @@ class MoneyLogDirectoryPickerActivity : ComponentActivity() {
         Prefs(this).moneyLogDirectoryUri = uri.toString()
         showToast("Root set")
         val appCtx = applicationContext
-        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-        GlobalScope.launch {
+        lifecycleScope.launch {
             if (AppConfigStore.configFileExists(appCtx)) {
-                AppConfigStore.refresh(appCtx)
+                AppConfigStore.refreshIfChanged(appCtx)
             } else {
                 AppConfigStore.ensureExists(appCtx)
             }
-            val pulled = BudgetStore.refresh(appCtx)
+            val pulled = BudgetStore.refreshIfChanged(appCtx)
             if (!pulled) BudgetStore.ensureExists(appCtx)
         }
     }

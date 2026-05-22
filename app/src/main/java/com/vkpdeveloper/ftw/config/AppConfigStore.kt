@@ -93,7 +93,7 @@ object AppConfigStore {
         // writeConfigFile preserves user-edited categories/merchantCategories
         // while folding in any renames or gesture targets from Prefs that
         // weren't yet recorded on disk.
-        writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
+        writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
         true
     }
 
@@ -102,8 +102,21 @@ object AppConfigStore {
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
         val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
-        writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
+        writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
         true
+    }
+
+    suspend fun refreshIfChanged(context: Context): AppConfig? = withContext(Dispatchers.IO) {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext null
+        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
+        migrateLegacyLocation(context, rootDir)
+        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
+        val lastModified = file.lastModified().coerceAtLeast(0L)
+        if (prefs.configFileRootUri == rootUri && prefs.configFileLastModified == lastModified) {
+            return@withContext null
+        }
+        refresh(context)
     }
 
     /**
@@ -136,6 +149,7 @@ object AppConfigStore {
         mirroringPaused = true
         try {
             applyToPrefs(context, prefs, config)
+            updateRefreshMarker(prefs, rootUri, file)
         } finally {
             mirroringPaused = false
         }
@@ -191,7 +205,7 @@ object AppConfigStore {
         try {
             val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
                 ?: run {
-                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
+                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
                     rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
                 }
             val text = context.contentResolver.openInputStream(target.uri)
@@ -201,6 +215,7 @@ object AppConfigStore {
             context.contentResolver.openOutputStream(target.uri, "wt")?.use {
                 it.write(json.toString(2).toByteArray())
             } ?: return@withContext false
+            updateRefreshMarker(prefs, rootUri, target)
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to save workflows", t)
@@ -225,7 +240,7 @@ object AppConfigStore {
         try {
             val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
                 ?: run {
-                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
+                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
                     rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
                 }
             val text = context.contentResolver.openInputStream(target.uri)
@@ -235,6 +250,7 @@ object AppConfigStore {
             context.contentResolver.openOutputStream(target.uri, "wt")?.use {
                 it.write(json.toString(2).toByteArray())
             } ?: return@withContext false
+            updateRefreshMarker(prefs, rootUri, target)
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to save habits", t)
@@ -310,7 +326,7 @@ object AppConfigStore {
             val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
                 ?: run {
                     // No file yet — fall back to creating one from current prefs first.
-                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs))
+                    writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
                     rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
                 }
 
@@ -326,6 +342,7 @@ object AppConfigStore {
             context.contentResolver.openOutputStream(target.uri, "wt")?.use {
                 it.write(json.toString(2).toByteArray())
             } ?: return@withContext false
+            updateRefreshMarker(prefs, rootUri, target)
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to save merchant category", t)
@@ -393,7 +410,7 @@ object AppConfigStore {
         // defaults if no file existed). When the user wants to add custom
         // categories, they edit config.json directly and tap "Refresh config".
         categories = AppConfig.DEFAULT_CATEGORIES,
-        renamedApps = collectRenamedApps(context, prefs),
+        renamedApps = collectRenamedApps(context, installedPackages(context)),
         home = HomeConfig(
             appsNum = prefs.homeAppsNum,
             alignment = HomeConfig.gravityToString(prefs.homeAlignment),
@@ -431,11 +448,8 @@ object AppConfigStore {
      * currently installed; renames for uninstalled packages are dropped so
      * they don't accumulate in `config.json` forever.
      */
-    private fun applyHomeApps(context: Context, prefs: Prefs, apps: List<HomeApp>) {
+    private fun applyHomeApps(prefs: Prefs, apps: List<HomeApp>, installed: Set<String>) {
         if (apps.isEmpty()) return
-        val installed = runCatching {
-            context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
-        }.getOrDefault(emptySet())
         for (app in apps) {
             if (app.slot !in 1..8) continue
             if (installed.isNotEmpty() && app.pkg !in installed) continue
@@ -479,11 +493,8 @@ object AppConfigStore {
         return out
     }
 
-    private fun collectRenamedApps(context: Context, prefs: Prefs): Map<String, String> {
+    private fun collectRenamedApps(context: Context, installed: Set<String>): Map<String, String> {
         val sp = context.applicationContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
-        val installed = runCatching {
-            context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
-        }.getOrDefault(emptySet())
         if (installed.isEmpty()) return emptyMap()
         val out = LinkedHashMap<String, String>()
         for ((key, value) in sp.all) {
@@ -497,6 +508,7 @@ object AppConfigStore {
     }
 
     private fun applyToPrefs(context: Context, prefs: Prefs, config: AppConfig) {
+        val installed = installedPackages(context)
         // Home
         prefs.homeAppsNum = config.home.appsNum.coerceIn(0, 8)
         prefs.homeAlignment = HomeConfig.stringToGravity(config.home.alignment)
@@ -504,7 +516,7 @@ object AppConfigStore {
         prefs.dateTimeVisibility = HomeConfig.stringToDateTime(config.home.dateTimeVisibility)
         prefs.showStatusBar = config.home.showStatusBar
         prefs.hideHomeApps = config.home.hideHomeApps
-        applyHomeApps(context, prefs, config.home.apps)
+        applyHomeApps(prefs, config.home.apps, installed)
         // Appearance
         prefs.appTheme = AppearanceConfig.stringToTheme(config.appearance.theme)
         prefs.textSizeScale = config.appearance.textSizeScale
@@ -523,9 +535,6 @@ object AppConfigStore {
         // Tips
         prefs.tipsEnabled = config.tips.enabled
         // Renames: apply only entries whose packages are still installed.
-        val installed = runCatching {
-            context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
-        }.getOrDefault(emptySet())
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
             if (installed.isNotEmpty() && pkg !in installed) continue
@@ -537,6 +546,8 @@ object AppConfigStore {
         context: Context,
         rootDir: DocumentFile,
         config: AppConfig,
+        prefs: Prefs,
+        rootUri: String,
     ) {
         val existing = rootDir.findFile(FILE_NAME)
         // If a file is on disk we want to preserve its categories list (the
@@ -547,6 +558,12 @@ object AppConfigStore {
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(merged.toJson().toString(2).toByteArray())
         } ?: error("Could not write $FILE_NAME")
+        updateRefreshMarker(prefs, rootUri, target)
+    }
+
+    private fun updateRefreshMarker(prefs: Prefs, rootUri: String, file: DocumentFile) {
+        prefs.configFileRootUri = rootUri
+        prefs.configFileLastModified = file.lastModified().coerceAtLeast(0L)
     }
 
     private fun mergeWithExisting(
@@ -592,6 +609,10 @@ object AppConfigStore {
         if (!root.canWrite()) return null
         return root
     }
+
+    private fun installedPackages(context: Context): Set<String> = runCatching {
+        context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
+    }.getOrDefault(emptySet())
 
     /**
      * Earlier builds wrote `config.json` inside the `finance/` subfolder.
