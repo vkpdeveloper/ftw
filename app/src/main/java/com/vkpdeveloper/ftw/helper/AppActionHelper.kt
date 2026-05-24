@@ -211,6 +211,7 @@ object AppActionHelper {
         val matched = shortcuts.mapNotNull { shortcut ->
             if (shortcut.`package` in excludedShortcutPackages) return@mapNotNull null
             val labels = listOfNotNull(shortcut.shortLabel?.toString(), shortcut.longLabel?.toString())
+            if (labels.any { isPromotionalShortcut(it) }) return@mapNotNull null
             val score = labels.maxOfOrNull { SearchMatcher.matchScore(query, it) } ?: 0
             if (score == 0) return@mapNotNull null
             val title = labels.firstOrNull { it.isNotBlank() } ?: return@mapNotNull null
@@ -271,6 +272,18 @@ object AppActionHelper {
             e.printStackTrace()
             false
         }
+    }
+
+    private val promotionalKeywords = listOf(
+        "rate us", "rate app", "share app", "invite friend", "refer",
+        "upgrade", "premium", "subscribe", "buy", "offer", "deal",
+        "what's new", "whats new", "update now", "get pro", "go pro",
+        "feedback", "review", "tell a friend",
+    )
+
+    private fun isPromotionalShortcut(label: String): Boolean {
+        val l = label.lowercase()
+        return promotionalKeywords.any { l.contains(it) }
     }
 
     private fun isDefaultLauncherSafe(context: Context): Boolean = try {

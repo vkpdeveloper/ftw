@@ -8,6 +8,43 @@ import com.vkpdeveloper.ftw.data.SettingsItem
 
 object SettingsHelper {
     private var cachedSettings: List<SettingsItem>? = null
+    private var trie: SettingsTrie? = null
+
+    private class SettingsTrie {
+        private class Node {
+            val children = HashMap<Char, Node>(4)
+            val items = mutableSetOf<SettingsItem>()
+        }
+
+        private val root = Node()
+
+        fun insert(key: String, item: SettingsItem) {
+            var node = root
+            for (ch in key) {
+                node = node.children.getOrPut(ch) { Node() }
+                node.items.add(item)
+            }
+        }
+
+        fun search(prefix: String): Set<SettingsItem> {
+            var node = root
+            for (ch in prefix) {
+                node = node.children[ch] ?: return emptySet()
+            }
+            return node.items
+        }
+    }
+
+    private fun buildTrie(settings: List<SettingsItem>): SettingsTrie {
+        val t = SettingsTrie()
+        for (item in settings) {
+            t.insert(SearchMatcher.normalize(item.label), item)
+            for (kw in item.keywords) {
+                t.insert(SearchMatcher.normalize(kw), item)
+            }
+        }
+        return t
+    }
 
     private fun actionToIntent(action: String): Intent = Intent(action)
 
@@ -223,27 +260,27 @@ object SettingsHelper {
 
     fun searchSettings(context: Context, query: String): List<SettingsItem> {
         val allSettings = getSettings(context)
+        if (trie == null) trie = buildTrie(allSettings)
 
         if (query.isBlank()) {
             return allSettings.take(10)
         }
 
-        return allSettings.mapNotNull { settingsItem ->
-            val labelScore = SearchMatcher.matchScore(query, settingsItem.label)
-            val keywordScore = settingsItem.keywords.maxOfOrNull { keyword ->
+        val normalized = SearchMatcher.normalize(query)
+        val trieHits = trie!!.search(normalized)
+        if (trieHits.isEmpty()) return emptyList()
+
+        return trieHits.map { item ->
+            val labelScore = SearchMatcher.matchScore(query, item.label)
+            val keywordScore = item.keywords.maxOfOrNull { keyword ->
                 SearchMatcher.matchScore(query, keyword)
             } ?: 0
-            val score = maxOf(labelScore, keywordScore)
-
-            if (score == 0) {
-                null
-            } else {
-                settingsItem to score
-            }
-        }.sortedWith(
-            compareByDescending<Pair<SettingsItem, Int>> { it.second }
-                .thenBy { SearchMatcher.normalize(it.first.label) }
-        ).map { it.first }
+            item to maxOf(labelScore, keywordScore)
+        }.filter { it.second > 0 }
+            .sortedWith(
+                compareByDescending<Pair<SettingsItem, Int>> { it.second }
+                    .thenBy { SearchMatcher.normalize(it.first.label) }
+            ).map { it.first }
     }
 
     private fun isIntentResolvable(context: Context, intent: Intent): Boolean {
@@ -260,6 +297,7 @@ object SettingsHelper {
 
     fun clearCache() {
         cachedSettings = null
+        trie = null
     }
 
     private fun isDeveloperOptionsEnabled(context: Context): Boolean {

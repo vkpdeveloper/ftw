@@ -173,4 +173,11 @@ sealed class SearchResult {
     ) : SearchResult() {
         override val label: String = name
     }
+
+    /** Shown when no results match — offers web search fallback. */
+    data class WebSearch(
+        val query: String,
+    ) : SearchResult() {
+        override val label: String = "Search web for '$query'"
+    }
 }

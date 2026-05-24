@@ -47,6 +47,10 @@ class AppDrawerState(
     var selectionCount: Int = 0
     var featureExtractorFactory: (() -> FeatureExtractor)? = null
 
+    // Context signals for boosting
+    var isCharging: Boolean = false
+    var lastOpenedApp: String? = null
+
     var clipboardMode: Boolean = false
     var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
 
@@ -214,11 +218,24 @@ class AppDrawerState(
             }
         }
 
-        val sortedApps = rankResults(appResults.map { it as SearchResult }, query) {
-            appMatchScore((it as SearchResult.App).appLabel, query)
-        }
-        val sortedContacts = rankResults(contactResults.map { it as SearchResult }, query) {
-            contactMatchScore(it as SearchResult.Contact, query)
+        val allRankable = mutableListOf<SearchResult>()
+        allRankable.addAll(workflowResults)
+        allRankable.addAll(appActionResults)
+        allRankable.addAll(systemCommandResults)
+        allRankable.addAll(appResults)
+        allRankable.addAll(contactResults)
+        allRankable.addAll(settingsResults)
+
+        val ranked = rankResults(allRankable, query) { sr ->
+            when (sr) {
+                is SearchResult.App -> appMatchScore(sr.appLabel, query)
+                is SearchResult.Contact -> contactMatchScore(sr, query)
+                is SearchResult.Settings -> SearchMatcher.matchScore(query, sr.settingsLabel)
+                is SearchResult.SystemCommand -> SearchMatcher.matchScore(query, sr.title)
+                is SearchResult.AppAction -> SearchMatcher.matchScore(query, sr.title)
+                is SearchResult.WorkflowRun -> SearchMatcher.matchScore(query, sr.title)
+                else -> 0
+            }
         }
 
         val clipboardEntryHit = flag == Constants.FLAG_LAUNCH_APP &&
@@ -248,12 +265,11 @@ class AppDrawerState(
         if (smartResults.isNotEmpty()) {
             results.addAll(smartResults)
         } else {
-            results.addAll(workflowResults)
-            results.addAll(appActionResults)
-            results.addAll(systemCommandResults)
-            results.addAll(sortedApps)
-            results.addAll(sortedContacts)
-            results.addAll(settingsResults)
+            results.addAll(ranked)
+        }
+
+        if (query.isNotBlank() && results.isEmpty()) {
+            results.add(SearchResult.WebSearch(query.trim()))
         }
 
         return results
@@ -270,13 +286,13 @@ class AppDrawerState(
         val factory = featureExtractorFactory
         val maxCount = appsList.maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
         val extractor = if (ranker != null && factory != null) factory() else null
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
 
         val scored = items.map { sr ->
             val lexicalScore = if (query.isBlank()) 0 else lexicalScoreProvider(sr)
-            val frecency = if (sr is SearchResult.App) {
-                prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
-            } else {
-                0f
+            val frecency = when (sr) {
+                is SearchResult.App -> prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
+                else -> 0f
             }
             val di = toDrawerItem(sr)
             val modelScore = if (ranker != null && extractor != null && di != null) {
@@ -293,7 +309,13 @@ class AppDrawerState(
                 selectionCount < 50 -> 0.7f * frecency + 0.3f * modelScore
                 else -> 0.4f * frecency + 0.6f * modelScore
             }
-            val finalScore = lexicalScore * 100f + behavioralScore * 10f +
+            // Context boost: time-of-day affinity from stored per-bucket counts
+            val contextBoost = if (sr is SearchResult.App) {
+                val bucket = hour / 6 // 0=night, 1=morning, 2=afternoon, 3=evening
+                prefs.getTimeBucketAffinity(sr.appPackage, bucket)
+            } else 0f
+
+            val finalScore = lexicalScore * 100f + behavioralScore * 10f + contextBoost * 2f +
                 if (sr is SearchResult.App && sr.user == myUserHandle) 0.1f else 0f
             Pair(sr, finalScore)
         }
@@ -307,22 +329,21 @@ class AppDrawerState(
     private fun matchesClipboardTrigger(query: String): Boolean {
         val q = query.trim().lowercase().removePrefix("/")
         if (q.isBlank()) return false
-        val triggers = listOf("clipboard", "clip", "history", "clipboard history")
-        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+        val triggers = listOf("clipboard", "clip", "clipboard history")
+        return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
 
     private fun matchesAiTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.isBlank()) return false
-        val triggers = listOf("ask ai", "ai", "ask")
-        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+        return q == "ai" || q == "ask" || q == "ask ai" || "ask ai".startsWith(q) && q.length >= 4
     }
 
     private fun matchesSubscriptionsTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.isBlank()) return false
-        val triggers = listOf("subscriptions", "subscription", "subs", "sub")
-        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+        val triggers = listOf("subscriptions", "subscription", "subs")
+        return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
 
     private fun hasContactsPermission(): Boolean {
@@ -340,6 +361,26 @@ class AppDrawerState(
         is SearchResult.Contact -> DrawerItem.Contact(
             phoneNumber = sr.phoneNumber,
             name = sr.name
+        )
+        is SearchResult.SystemCommand -> DrawerItem.SmartResult(
+            type = SmartType.COMMAND,
+            query = _lastQuery.value,
+            displayText = sr.title
+        )
+        is SearchResult.Settings -> DrawerItem.SmartResult(
+            type = SmartType.SETTINGS,
+            query = _lastQuery.value,
+            displayText = sr.settingsLabel
+        )
+        is SearchResult.AppAction -> DrawerItem.SmartResult(
+            type = SmartType.APP_ACTION,
+            query = _lastQuery.value,
+            displayText = sr.title
+        )
+        is SearchResult.WorkflowRun -> DrawerItem.SmartResult(
+            type = SmartType.WORKFLOW,
+            query = _lastQuery.value,
+            displayText = sr.title
         )
         else -> null
     }

@@ -3,19 +3,22 @@ package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
 import android.view.Gravity
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,19 +74,34 @@ fun SettingsRow(
     settings: SearchResult.Settings,
     appLabelGravity: Int,
     onClick: () -> Unit,
+    iconRes: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    FtwText(
-        text = settings.settingsLabel,
-        style = FtwTheme.typography.textLarge,
-        textAlign = gravityToTextAlign(appLabelGravity),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = {})
             .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
-    )
+    ) {
+        if (iconRes != 0) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = FtwTheme.colors.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        FtwText(
+            text = settings.settingsLabel,
+            style = FtwTheme.typography.textLarge,
+            textAlign = gravityToTextAlign(appLabelGravity),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -92,30 +110,43 @@ fun ContactRow(
     contact: SearchResult.Contact,
     appLabelGravity: Int,
     onClick: () -> Unit,
+    iconRes: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = {})
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
-        FtwText(
-            text = contact.name,
-            style = FtwTheme.typography.textLarge,
-            textAlign = gravityToTextAlign(appLabelGravity),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        FtwText(
-            text = contact.phoneNumber,
-            style = FtwTheme.typography.textSmall,
-            textAlign = gravityToTextAlign(appLabelGravity),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (iconRes != 0) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = FtwTheme.colors.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            FtwText(
+                text = contact.name,
+                style = FtwTheme.typography.textLarge,
+                textAlign = gravityToTextAlign(appLabelGravity),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FtwText(
+                text = contact.phoneNumber,
+                style = FtwTheme.typography.textSmall,
+                textAlign = gravityToTextAlign(appLabelGravity),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -169,31 +200,44 @@ fun TwoLineRow(
     appLabelGravity: Int,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
+    iconRes: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
-        FtwText(
-            text = title,
-            style = FtwTheme.typography.textLarge,
-            textAlign = gravityToTextAlign(appLabelGravity),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (subtitle.isNotBlank()) {
+        if (iconRes != 0) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = FtwTheme.colors.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
             FtwText(
-                text = subtitle,
-                style = FtwTheme.typography.textSmall,
+                text = title,
+                style = FtwTheme.typography.textLarge,
                 textAlign = gravityToTextAlign(appLabelGravity),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (subtitle.isNotBlank()) {
+                FtwText(
+                    text = subtitle,
+                    style = FtwTheme.typography.textSmall,
+                    textAlign = gravityToTextAlign(appLabelGravity),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

@@ -110,6 +110,7 @@ fun AppDrawerScreen(
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
+    onWebSearchClick: (SearchResult.WebSearch) -> Unit,
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
 ) {
@@ -395,6 +396,7 @@ fun AppDrawerScreen(
                                 onAiFileClick = onAiFileClick,
                                 onSubscriptionsClick = onSubscriptionsClick,
                                 onSubscriptionsBackClick = onSubscriptionsBackClick,
+                                onWebSearchClick = onWebSearchClick,
                             )
                         }
                     }
@@ -430,6 +432,7 @@ private fun ResultRow(
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
+    onWebSearchClick: (SearchResult.WebSearch) -> Unit,
 ) {
     when (item) {
         is SearchResult.App -> {
@@ -453,6 +456,7 @@ private fun ResultRow(
             contact = item,
             appLabelGravity = appLabelGravity,
             onClick = { onContactClick(item) },
+            iconRes = R.drawable.ic_phone,
         )
         is SearchResult.Calculator -> CalculatorRow(
             calculator = item,
@@ -468,6 +472,7 @@ private fun ResultRow(
             settings = item,
             appLabelGravity = appLabelGravity,
             onClick = { onSettingsClick(item) },
+            iconRes = R.drawable.ic_settings_gear,
         )
         is SearchResult.TimeZone -> TwoLineRow(
             title = "${item.result} ${item.toTz}",
@@ -486,18 +491,21 @@ private fun ResultRow(
             subtitle = item.subtitle,
             appLabelGravity = appLabelGravity,
             onClick = { onSystemCommandClick(item) },
+            iconRes = R.drawable.ic_bolt,
         )
         is SearchResult.AppAction -> TwoLineRow(
             title = item.title,
             subtitle = item.subtitle,
             appLabelGravity = appLabelGravity,
             onClick = { onAppActionClick(item) },
+            iconRes = R.drawable.ic_arrow_up_right,
         )
         is SearchResult.WorkflowRun -> TwoLineRow(
             title = item.title,
             subtitle = item.subtitle,
             appLabelGravity = appLabelGravity,
             onClick = { onWorkflowRunClick(item) },
+            iconRes = R.drawable.ic_play,
         )
         is SearchResult.ClipboardHistory -> TwoLineRow(
             title = "Clipboard history",
@@ -554,6 +562,12 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = {},
         )
+        is SearchResult.WebSearch -> TwoLineRow(
+            title = "Search web for '${item.query}'",
+            subtitle = "",
+            appLabelGravity = appLabelGravity,
+            onClick = { onWebSearchClick(item) },
+        )
     }
 }
 
@@ -589,6 +603,7 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.SubscriptionsList -> "subs:list"
     is SearchResult.SubscriptionsBack -> "subs:back"
     is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
+    is SearchResult.WebSearch -> "websearch:${item.query}"
 }
 
 private fun Modifier.fadingEdge(bgColor: Color): Modifier = this.drawWithContent {

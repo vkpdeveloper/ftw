@@ -4,8 +4,12 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.UserHandle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -97,6 +101,7 @@ class AppDrawerFragment : Fragment() {
     private var showTip by mutableStateOf(false)
     private var showAiPicker by mutableStateOf(false)
     private var pendingAiUri by mutableStateOf<Uri?>(null)
+    private var suppressAutoLaunch = false
 
     private val contactsPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -128,6 +133,21 @@ class AppDrawerFragment : Fragment() {
 
         initRankerIfNeeded()
         initObservers()
+
+        // Undo auto-launch: if the user came back within 500ms, restore the query
+        val undoQuery = viewModel.autoLaunchUndoQuery
+        if (undoQuery != null && System.currentTimeMillis() - viewModel.autoLaunchUndoTimestamp < 500) {
+            query = undoQuery
+            suppressAutoLaunch = true
+        }
+        viewModel.autoLaunchUndoQuery = null
+
+        // Pre-load contacts on drawer open if permission already granted
+        if (flag == Constants.FLAG_LAUNCH_APP &&
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            loadContacts()
+        }
 
         if (flag == Constants.FLAG_LAUNCH_APP) {
             ClipboardWatcher.start(requireContext())
@@ -171,6 +191,7 @@ class AppDrawerFragment : Fragment() {
                         onAiFileClick = ::onAiFileClick,
                         onSubscriptionsClick = { enterSubscriptionsMode() },
                         onSubscriptionsBackClick = { exitSubscriptionsMode() },
+                        onWebSearchClick = { requireContext().openSearch(it.query) },
                         onOverScrollExit = ::checkMessageAndExit,
                         onKeyboardHidden = {},
                     )
@@ -200,14 +221,20 @@ class AppDrawerFragment : Fragment() {
             delay(75)
             drawerState.filter(newText)
             if (
+                !suppressAutoLaunch &&
                 flag == Constants.FLAG_LAUNCH_APP &&
                 newText.isNotBlank() &&
                 !newText.startsWith(" ") &&
                 SmsTransactionParser.parseManualSpend(newText, System.currentTimeMillis()) == null &&
                 query == newText
             ) {
-                drawerState.launchSingleAppIfAvailable(::onAppClick)
+                if (drawerState.launchSingleAppIfAvailable(::onAppClick)) {
+                    performHapticTick()
+                    viewModel.autoLaunchUndoQuery = newText
+                    viewModel.autoLaunchUndoTimestamp = System.currentTimeMillis()
+                }
             }
+            suppressAutoLaunch = false
         }
     }
 
@@ -501,6 +528,23 @@ class AppDrawerFragment : Fragment() {
             viewModel.checkForMessages.call()
     }
 
+    @Suppress("DEPRECATION")
+    private fun performHapticTick() {
+        try {
+            val ctx = context ?: return
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (ctx.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+            } else {
+                vibrator.vibrate(10L)
+            }
+        } catch (_: SecurityException) { }
+    }
+
     // ── Observers ──
 
     private fun initObservers() {
@@ -733,22 +777,21 @@ class AppDrawerFragment : Fragment() {
     private fun matchesClipboardTrigger(query: String): Boolean {
         val q = query.trim().lowercase().removePrefix("/")
         if (q.isBlank()) return false
-        val triggers = listOf("clipboard", "clip", "history", "clipboard history")
-        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+        val triggers = listOf("clipboard", "clip", "clipboard history")
+        return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
 
     private fun matchesAiTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.isBlank()) return false
-        val triggers = listOf("ask ai", "ai", "ask")
-        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+        return q == "ai" || q == "ask" || q == "ask ai" || "ask ai".startsWith(q) && q.length >= 4
     }
 
     private fun matchesSubscriptionsTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.isBlank()) return false
-        val triggers = listOf("subscriptions", "subscription", "subs", "sub")
-        return triggers.any { it.startsWith(q) || q.startsWith(it) }
+        val triggers = listOf("subscriptions", "subscription", "subs")
+        return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
 
     private suspend fun loadTransitionScores(prev: String): Map<String, Float> {
@@ -803,7 +846,8 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.AiFileItem,
                 is SearchResult.SubscriptionsList,
                 is SearchResult.SubscriptionsBack,
-                is SearchResult.SubscriptionItem -> null
+                is SearchResult.SubscriptionItem,
+                is SearchResult.WebSearch -> null
             }
         }
 
@@ -862,6 +906,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.SubscriptionsList -> "subs:list"
         is SearchResult.SubscriptionsBack -> "subs:back"
         is SearchResult.SubscriptionItem -> "subs:item:$name"
+        is SearchResult.WebSearch -> "websearch:$query"
     }
 
     private fun buildMruJson(list: List<String>): String = JSONArray(list).toString()

@@ -57,15 +57,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val resetLauncherLiveData = SingleLiveEvent<Unit?>()
     val showDeepModeEndDialog = SingleLiveEvent<Unit?>()
 
+    // Undo auto-launch: stores query + timestamp so the drawer can restore it
+    var autoLaunchUndoQuery: String? = null
+    var autoLaunchUndoTimestamp: Long = 0L
+
     fun selectedApp(appModel: AppModel, flag: Int) {
         when (flag) {
             Constants.FLAG_LAUNCH_APP -> {
                 prefs.incrementAppOpenCount(appModel.appPackage)
+                prefs.recordTimeBucketOpen(appModel.appPackage, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) / 6)
                 launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
             }
 
             Constants.FLAG_HIDDEN_APPS -> {
                 prefs.incrementAppOpenCount(appModel.appPackage)
+                prefs.recordTimeBucketOpen(appModel.appPackage, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) / 6)
                 launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
             }
 

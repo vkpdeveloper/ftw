@@ -568,6 +568,16 @@ class Prefs(context: Context) {
     fun incrementAppOpenCount(packageName: String) =
         prefs.edit { putInt("open_count_$packageName", getAppOpenCount(packageName) + 1) }
 
+    fun getTimeBucketAffinity(packageName: String, bucket: Int): Float {
+        val count = prefs.getInt("tb_${bucket}_$packageName", 0)
+        if (count == 0) return 0f
+        val maxBucket = (0..3).maxOf { prefs.getInt("tb_${it}_$packageName", 0) }
+        return if (maxBucket == 0) 0f else count.toFloat() / maxBucket
+    }
+
+    fun recordTimeBucketOpen(packageName: String, bucket: Int) =
+        prefs.edit { putInt("tb_${bucket}_$packageName", prefs.getInt("tb_${bucket}_$packageName", 0) + 1) }
+
     var budgetIncome: Double
         get() = java.lang.Double.longBitsToDouble(prefs.getLong(BUDGET_INCOME, 0L))
         set(value) = prefs.edit { putLong(BUDGET_INCOME, java.lang.Double.doubleToRawLongBits(value)).apply() }
