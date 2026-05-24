@@ -174,6 +174,17 @@ object AppActionHelper {
         return results
     }
 
+    private val excludedShortcutPackages = setOf(
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.android.phone",
+        "com.samsung.android.dialer",
+        "com.google.android.apps.messaging",
+        "com.android.mms",
+        "com.samsung.android.messaging",
+        "com.android.messaging",
+    )
+
     private fun searchShortcuts(context: Context, query: String): List<SearchResult.AppAction> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return emptyList()
         if (!isDefaultLauncherSafe(context)) return emptyList()
@@ -198,6 +209,7 @@ object AppActionHelper {
         }
 
         val matched = shortcuts.mapNotNull { shortcut ->
+            if (shortcut.`package` in excludedShortcutPackages) return@mapNotNull null
             val labels = listOfNotNull(shortcut.shortLabel?.toString(), shortcut.longLabel?.toString())
             val score = labels.maxOfOrNull { SearchMatcher.matchScore(query, it) } ?: 0
             if (score == 0) return@mapNotNull null

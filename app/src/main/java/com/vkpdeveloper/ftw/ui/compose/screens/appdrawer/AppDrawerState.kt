@@ -170,15 +170,16 @@ class AppDrawerState(
 
         if (query.isNotBlank()) {
             if (hasContactsPermission()) {
+                val contactQuery = stripContactVerb(query) ?: query
                 allContacts.forEach { contact ->
-                    if (contactMatchScore(contact, query) > 0) {
+                    if (contactMatchScore(contact, contactQuery) > 0) {
                         contactResults.add(contact)
                     }
                 }
             }
 
             val filteredSettings = SettingsHelper.searchSettings(context, query)
-            settingsResults.addAll(filteredSettings.map { settingsItem ->
+            settingsResults.addAll(filteredSettings.take(3).map { settingsItem ->
                 SearchResult.Settings(settingsItem.label, settingsItem.intent)
             })
 
@@ -377,6 +378,18 @@ class AppDrawerState(
             normalizedPhoneNumber.contains(normalizedQuery) -> 72
             else -> 0
         }
+    }
+
+    private val contactVerbs = listOf("call", "phone", "dial", "text", "msg", "message", "sms", "ring")
+
+    private fun stripContactVerb(query: String): String? {
+        val q = query.trim()
+        val spaceIdx = q.indexOf(' ')
+        if (spaceIdx <= 0) return null
+        val verb = q.substring(0, spaceIdx).lowercase()
+        if (verb !in contactVerbs) return null
+        val remainder = q.substring(spaceIdx + 1).trim()
+        return remainder.ifBlank { null }
     }
 
     private fun sigmoid(value: Float): Float =
