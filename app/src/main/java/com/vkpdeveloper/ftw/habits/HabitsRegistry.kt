@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -27,6 +29,14 @@ object HabitsRegistry {
 
     private val cache = CopyOnWriteArrayList<HabitDefinition>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * Serialises every mutation of [cache]. Without this, two concurrent
+     * `reload`s (e.g. `warmUp` racing `AppConfigStore.refreshIfChanged` at
+     * app start) can interleave their `clear()` + `addAll()` calls and
+     * produce duplicate entries — the home screen then renders the same
+     * habit twice until the next uncontended reload wins.
+     */
+    private val mutex = Mutex()
 
     @Volatile
     private var loaded: Boolean = false
@@ -51,9 +61,11 @@ object HabitsRegistry {
             .onFailure { Log.w(TAG, "Failed to load habits", it) }
             .getOrNull()
             ?: HabitsConfig()
-        cache.clear()
-        cache.addAll(config.items)
-        loaded = true
+        mutex.withLock {
+            cache.clear()
+            cache.addAll(config.items)
+            loaded = true
+        }
         Log.i(TAG, "Loaded ${cache.size} habits")
         notifyChanged()
     }
@@ -69,9 +81,11 @@ object HabitsRegistry {
         val ordered = habits.mapIndexed { idx, h -> h.copy(order = idx) }
         val ok = AppConfigStore.saveHabits(context, HabitsConfig(ordered))
         if (ok) {
-            cache.clear()
-            cache.addAll(ordered)
-            loaded = true
+            mutex.withLock {
+                cache.clear()
+                cache.addAll(ordered)
+                loaded = true
+            }
             notifyChanged()
         }
         return ok

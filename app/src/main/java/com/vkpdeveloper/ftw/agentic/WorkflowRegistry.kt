@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -24,6 +26,13 @@ object WorkflowRegistry {
 
     private val cache = CopyOnWriteArrayList<Workflow>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * Serialises every mutation of [cache]. Without this, two concurrent
+     * cache rewrites (e.g. `warmUp` racing `AppConfigStore.refresh`) can
+     * interleave their `clear()` + `addAll()` calls and produce duplicate
+     * entries that survive until the next uncontended reload.
+     */
+    private val mutex = Mutex()
 
     @Volatile
     private var loaded: Boolean = false
@@ -53,9 +62,11 @@ object WorkflowRegistry {
             .onFailure { Log.w(TAG, "Failed to load workflows", it) }
             .getOrNull()
             ?: WorkflowsConfig()
-        cache.clear()
-        cache.addAll(config.workflows)
-        loaded = true
+        mutex.withLock {
+            cache.clear()
+            cache.addAll(config.workflows)
+            loaded = true
+        }
         Log.i(TAG, "Loaded ${cache.size} workflows")
         notifyChanged()
     }
@@ -64,9 +75,11 @@ object WorkflowRegistry {
     suspend fun replaceAll(context: Context, workflows: List<Workflow>): Boolean {
         val ok = AppConfigStore.saveWorkflows(context, WorkflowsConfig(workflows))
         if (ok) {
-            cache.clear()
-            cache.addAll(workflows)
-            loaded = true
+            mutex.withLock {
+                cache.clear()
+                cache.addAll(workflows)
+                loaded = true
+            }
             notifyChanged()
         }
         return ok
