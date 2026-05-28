@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.coroutineContext
 
 /**
  * Reads and writes [AppConfig] at `<root>/finance/config.json`, where `<root>`
@@ -60,6 +61,11 @@ object AppConfigStore {
         "SWIPE_DOWN_ACTION",
         "APP_PACKAGE_SWIPE_LEFT",
         "APP_PACKAGE_SWIPE_RIGHT",
+        // search
+        "DRAWER_SHORTCUTS_ENABLED",
+        "DRAWER_SHORTCUT_SCOPE",
+        "DRAWER_SHORTCUT_DISABLED_PACKAGES",
+        "DRAWER_SHORTCUT_ENABLED_PACKAGES",
         // glance bar
         "GLANCE_SHOW_BATTERY",
         "GLANCE_SHOW_SPEND",
@@ -102,6 +108,10 @@ object AppConfigStore {
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
         val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val existing = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+        if (existing != null && hasExternalChanges(prefs, rootUri, existing)) {
+            return@withContext refreshFromFile(context, prefs, rootUri, existing, cancelScheduledMirror = false) != null
+        }
         writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
         true
     }
@@ -112,11 +122,10 @@ object AppConfigStore {
         val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
         migrateLegacyLocation(context, rootDir)
         val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
-        val lastModified = file.lastModified().coerceAtLeast(0L)
-        if (prefs.configFileRootUri == rootUri && prefs.configFileLastModified == lastModified) {
+        if (!hasExternalChanges(prefs, rootUri, file)) {
             return@withContext null
         }
-        refresh(context)
+        refreshFromFile(context, prefs, rootUri, file)
     }
 
     /**
@@ -132,30 +141,8 @@ object AppConfigStore {
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext null
         val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
         migrateLegacyLocation(context, rootDir)
-        val file = rootDir.findFile(FILE_NAME) ?: return@withContext null
-        if (!file.isFile) return@withContext null
-        val text = context.contentResolver.openInputStream(file.uri)
-            ?.bufferedReader()
-            ?.use { it.readText() }
-            ?: return@withContext null
-        val config = runCatching { AppConfig.fromJson(JSONObject(text)) }
-            .onFailure { Log.w(TAG, "Failed to parse config.json", it) }
-            .getOrNull()
-            ?: return@withContext null
-
-        // Drop any in-flight debounced mirror so it cannot stomp the file we
-        // just read, then mute the listener while we write into Prefs.
-        pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
-        mirroringPaused = true
-        try {
-            applyToPrefs(context, prefs, config)
-            updateRefreshMarker(prefs, rootUri, file)
-        } finally {
-            mirroringPaused = false
-        }
-        runCatching { WorkflowRegistry.reload(context) }
-        runCatching { HabitsRegistry.reload(context) }
-        config
+        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
+        refreshFromFile(context, prefs, rootUri, file)
     }
 
     /**
@@ -429,6 +416,12 @@ object AppConfigStore {
         gestures = GesturesConfig(
             swipeDownAction = GesturesConfig.swipeDownActionToString(prefs.swipeDownAction),
         ),
+        search = SearchConfig(
+            shortcutsEnabled = prefs.drawerShortcutsEnabled,
+            shortcutScope = prefs.drawerShortcutScope,
+            disabledShortcutPackages = prefs.drawerShortcutDisabledPackages.toList().sorted(),
+            enabledShortcutPackages = prefs.drawerShortcutEnabledPackages.toList().sorted(),
+        ),
         glanceBar = GlanceBarConfig(
             showBattery = prefs.glanceShowBattery,
             showSpend = prefs.glanceShowSpend,
@@ -524,6 +517,11 @@ object AppConfigStore {
         prefs.dailyWallpaper = config.appearance.dailyWallpaper
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
+        // Search
+        prefs.drawerShortcutsEnabled = config.search.shortcutsEnabled
+        prefs.drawerShortcutScope = config.search.shortcutScope
+        prefs.drawerShortcutDisabledPackages = config.search.disabledShortcutPackages.toSet()
+        prefs.drawerShortcutEnabledPackages = config.search.enabledShortcutPackages.toSet()
         // Glance bar
         prefs.glanceShowBattery = config.glanceBar.showBattery
         prefs.glanceShowSpend = config.glanceBar.showSpend
@@ -564,6 +562,51 @@ object AppConfigStore {
     private fun updateRefreshMarker(prefs: Prefs, rootUri: String, file: DocumentFile) {
         prefs.configFileRootUri = rootUri
         prefs.configFileLastModified = file.lastModified().coerceAtLeast(0L)
+    }
+
+    private fun hasExternalChanges(prefs: Prefs, rootUri: String, file: DocumentFile): Boolean {
+        val lastModified = file.lastModified().coerceAtLeast(0L)
+        return prefs.configFileRootUri != rootUri || prefs.configFileLastModified != lastModified
+    }
+
+    private suspend fun refreshFromFile(
+        context: Context,
+        prefs: Prefs,
+        rootUri: String,
+        file: DocumentFile,
+        cancelScheduledMirror: Boolean = true,
+    ): AppConfig? {
+        val text = context.contentResolver.openInputStream(file.uri)
+            ?.bufferedReader()
+            ?.use { it.readText() }
+            ?: return null
+        val config = runCatching { AppConfig.fromJson(JSONObject(text)) }
+            .onFailure { Log.w(TAG, "Failed to parse config.json", it) }
+            .getOrNull()
+            ?: return null
+
+        if (cancelScheduledMirror) {
+            cancelScheduledMirror()
+        }
+        mirroringPaused = true
+        try {
+            applyToPrefs(context, prefs, config)
+            updateRefreshMarker(prefs, rootUri, file)
+        } finally {
+            mirroringPaused = false
+        }
+        runCatching { WorkflowRegistry.reload(context) }
+        runCatching { HabitsRegistry.reload(context) }
+        return config
+    }
+
+    private suspend fun cancelScheduledMirror() {
+        val currentJob = coroutineContext[Job]
+        pendingWrite.getAndSet(null)?.let { pending ->
+            if (pending !== currentJob) {
+                runCatching { pending.cancelAndJoin() }
+            }
+        }
     }
 
     private fun mergeWithExisting(

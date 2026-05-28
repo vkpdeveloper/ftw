@@ -27,6 +27,7 @@ data class AppConfig(
     val home: HomeConfig = HomeConfig(),
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
+    val search: SearchConfig = SearchConfig(),
     val glanceBar: GlanceBarConfig = GlanceBarConfig(),
     val tips: TipsConfig = TipsConfig(),
     val workflows: WorkflowsConfig = WorkflowsConfig(),
@@ -40,6 +41,7 @@ data class AppConfig(
         .put("home", home.toJson())
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
+        .put("search", search.toJson())
         .put("glanceBar", glanceBar.toJson())
         .put("tips", tips.toJson())
         .put("workflows", workflows.toJson())
@@ -79,6 +81,7 @@ data class AppConfig(
                 home = HomeConfig.fromJson(json.optJSONObject("home")),
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
+                search = SearchConfig.fromJson(json.optJSONObject("search")),
                 glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
                 tips = TipsConfig.fromJson(json.optJSONObject("tips")),
                 workflows = WorkflowsConfig.fromJson(json.optJSONArray("workflows")),
@@ -286,6 +289,50 @@ data class GesturesConfig(
         fun stringToSwipeDownAction(value: String): Int = when (value.lowercase()) {
             "search" -> Constants.SwipeDownAction.SEARCH
             else -> Constants.SwipeDownAction.NOTIFICATIONS
+        }
+    }
+}
+
+data class SearchConfig(
+    val shortcutsEnabled: Boolean = true,
+    val shortcutScope: String = SHORTCUT_SCOPE_ALL,
+    val disabledShortcutPackages: List<String> = emptyList(),
+    val enabledShortcutPackages: List<String> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("shortcutsEnabled", shortcutsEnabled)
+        .put("shortcutScope", shortcutScope)
+        .put("disabledShortcutPackages", JSONArray().apply { disabledShortcutPackages.forEach { put(it) } })
+        .put("enabledShortcutPackages", JSONArray().apply { enabledShortcutPackages.forEach { put(it) } })
+
+    companion object {
+        const val SHORTCUT_SCOPE_ALL = "all"
+        const val SHORTCUT_SCOPE_SELECTED = "selected"
+
+        fun fromJson(json: JSONObject?): SearchConfig {
+            if (json == null) return SearchConfig()
+            val disabled = json.optJSONArray("disabledShortcutPackages")?.let { array ->
+                List(array.length()) { index -> array.optString(index) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .sorted()
+            } ?: emptyList()
+            val enabled = json.optJSONArray("enabledShortcutPackages")?.let { array ->
+                List(array.length()) { index -> array.optString(index) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .sorted()
+            } ?: emptyList()
+            val scope = when (json.optString("shortcutScope", SHORTCUT_SCOPE_ALL)) {
+                SHORTCUT_SCOPE_SELECTED -> SHORTCUT_SCOPE_SELECTED
+                else -> SHORTCUT_SCOPE_ALL
+            }
+            return SearchConfig(
+                shortcutsEnabled = json.optBoolean("shortcutsEnabled", true),
+                shortcutScope = scope,
+                disabledShortcutPackages = disabled,
+                enabledShortcutPackages = enabled,
+            )
         }
     }
 }

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
+import com.vkpdeveloper.ftw.config.SearchConfig
 
 class Prefs(context: Context) {
     private val PREFS_FILENAME = "com.vkpdeveloper.ftw"
@@ -118,6 +119,10 @@ class Prefs(context: Context) {
     private val TIP_LAST_SHOWN_DAY_OF_YEAR = "TIP_LAST_SHOWN_DAY_OF_YEAR"
     private val DEEP_MODE_ACTIVE = "DEEP_MODE_ACTIVE"
     private val DEEP_MODE_STARTED_AT = "DEEP_MODE_STARTED_AT"
+    private val DRAWER_SHORTCUTS_ENABLED = "DRAWER_SHORTCUTS_ENABLED"
+    private val DRAWER_SHORTCUT_SCOPE = "DRAWER_SHORTCUT_SCOPE"
+    private val DRAWER_SHORTCUT_DISABLED_PACKAGES = "DRAWER_SHORTCUT_DISABLED_PACKAGES"
+    private val DRAWER_SHORTCUT_ENABLED_PACKAGES = "DRAWER_SHORTCUT_ENABLED_PACKAGES"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -656,4 +661,58 @@ class Prefs(context: Context) {
     var deepModeStartedAt: Long
         get() = prefs.getLong(DEEP_MODE_STARTED_AT, 0L)
         set(value) = prefs.edit { putLong(DEEP_MODE_STARTED_AT, value).apply() }
+
+    var drawerShortcutsEnabled: Boolean
+        get() = prefs.getBoolean(DRAWER_SHORTCUTS_ENABLED, true)
+        set(value) = prefs.edit { putBoolean(DRAWER_SHORTCUTS_ENABLED, value).apply() }
+
+    var drawerShortcutScope: String
+        get() = when (prefs.getString(DRAWER_SHORTCUT_SCOPE, SearchConfig.SHORTCUT_SCOPE_ALL).orEmpty()) {
+            SearchConfig.SHORTCUT_SCOPE_SELECTED -> SearchConfig.SHORTCUT_SCOPE_SELECTED
+            else -> SearchConfig.SHORTCUT_SCOPE_ALL
+        }
+        set(value) = prefs.edit {
+            putString(
+                DRAWER_SHORTCUT_SCOPE,
+                if (value == SearchConfig.SHORTCUT_SCOPE_SELECTED) {
+                    SearchConfig.SHORTCUT_SCOPE_SELECTED
+                } else {
+                    SearchConfig.SHORTCUT_SCOPE_ALL
+                }
+            ).apply()
+        }
+
+    var drawerShortcutDisabledPackages: Set<String>
+        get() = prefs.getStringSet(DRAWER_SHORTCUT_DISABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_DISABLED_PACKAGES, value.toSortedSet()).apply() }
+
+    var drawerShortcutEnabledPackages: Set<String>
+        get() = prefs.getStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, value.toSortedSet()).apply() }
+
+    fun isDrawerShortcutAllowed(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        return when (drawerShortcutScope) {
+            SearchConfig.SHORTCUT_SCOPE_SELECTED -> drawerShortcutEnabledPackages.contains(packageName)
+            else -> !drawerShortcutDisabledPackages.contains(packageName)
+        }
+    }
+
+    fun setDrawerShortcutAllowed(packageName: String, allowed: Boolean) {
+        val normalizedPackage = packageName.trim()
+        if (normalizedPackage.isBlank()) return
+        when (drawerShortcutScope) {
+            SearchConfig.SHORTCUT_SCOPE_SELECTED -> {
+                val enabledPackages = drawerShortcutEnabledPackages.toMutableSet()
+                if (allowed) enabledPackages.add(normalizedPackage) else enabledPackages.remove(normalizedPackage)
+                drawerShortcutEnabledPackages = enabledPackages
+            }
+
+            else -> {
+                val disabledPackages = drawerShortcutDisabledPackages.toMutableSet()
+                if (allowed) disabledPackages.remove(normalizedPackage) else disabledPackages.add(normalizedPackage)
+                drawerShortcutDisabledPackages = disabledPackages
+            }
+        }
+    }
 }

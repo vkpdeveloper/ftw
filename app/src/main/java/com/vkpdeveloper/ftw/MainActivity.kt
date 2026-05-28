@@ -254,9 +254,6 @@ class MainActivity : AppCompatActivity() {
         viewModel.setExchangeRatesWorker()
         viewModel.setSpentsSyncWorker()
         MoneyLogScheduler.scheduleNightlyReconciliation(this)
-        AppConfigStore.startMirroring(this)
-        com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this)
-        com.vkpdeveloper.ftw.habits.HabitsRegistry.warmUp(this)
         com.vkpdeveloper.ftw.habits.HabitsRolloverWorker.schedule(this)
         lifecycleScope.launch {
             val configChanged = if (AppConfigStore.configFileExists(this@MainActivity)) {
@@ -265,6 +262,9 @@ class MainActivity : AppCompatActivity() {
                 AppConfigStore.ensureExists(this@MainActivity)
                 false
             }
+            AppConfigStore.startMirroring(this@MainActivity)
+            com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this@MainActivity)
+            com.vkpdeveloper.ftw.habits.HabitsRegistry.warmUp(this@MainActivity)
             if (configChanged) {
                 viewModel.refreshHome.postValue(true)
             }

@@ -33,6 +33,7 @@ private sealed class SettingsSubScreen {
     object Main : SettingsSubScreen()
     object Personalization : SettingsSubScreen()
     object Gestures : SettingsSubScreen()
+    object Search : SettingsSubScreen()
     object LifeOS : SettingsSubScreen()
     object System : SettingsSubScreen()
 }
@@ -99,6 +100,10 @@ fun SettingsScreen(
                     prefs = prefs,
                     viewModel = viewModel,
                 )
+                SettingsSubScreen.Search -> SearchScreen(
+                    prefs = prefs,
+                    viewModel = viewModel,
+                )
                 SettingsSubScreen.LifeOS -> LifeOsScreen(
                     prefs = prefs,
                     viewModel = viewModel,
@@ -138,6 +143,16 @@ private fun SettingsMainMenu(
     val swipeDown = if (prefs.swipeDownAction == Constants.SwipeDownAction.NOTIFICATIONS) "Notifications" else "Search"
     val gesturesSub = "Swipe down: $swipeDown"
 
+    val shortcutsSub = when {
+        !prefs.drawerShortcutsEnabled -> "Shortcuts off"
+        prefs.drawerShortcutScope == com.vkpdeveloper.ftw.config.SearchConfig.SHORTCUT_SCOPE_SELECTED -> {
+            val count = prefs.drawerShortcutEnabledPackages.size
+            if (count == 0) "Shortcuts on · no apps selected" else "Shortcuts on · $count apps selected"
+        }
+        prefs.drawerShortcutDisabledPackages.isEmpty() -> "Shortcuts on · all apps"
+        else -> "Shortcuts on · ${prefs.drawerShortcutDisabledPackages.size} apps hidden"
+    }
+
     val financeSub = if (prefs.budgetIncome > 0) "Budget set · Spents active" else "Spents & Budget"
 
     val systemSub = if (prefs.moneyLogDirectoryUri.isNotBlank()) "Root set · Synced" else "Setup root"
@@ -163,6 +178,14 @@ private fun SettingsMainMenu(
             title = "Gestures",
             subtitle = gesturesSub,
             onClick = { onNavigate(SettingsSubScreen.Gestures) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "Search",
+            subtitle = shortcutsSub,
+            onClick = { onNavigate(SettingsSubScreen.Search) },
         )
 
         Spacer(Modifier.height(14.dp))

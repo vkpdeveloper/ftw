@@ -161,6 +161,14 @@
     <string name="new_year_wish_1">It doesn\'t matter how January went. You still have the rest of the year to do better than ever.</string>
     <string name="cheers">Cheers!</string>
     <string name="notification_bar">Notification bar</string>
+    <string name="drawer_shortcuts">Drawer shortcuts</string>
+    <string name="shortcut_app_scope">Shortcut app scope</string>
+    <string name="shortcut_apps">Shortcut apps</string>
+    <string name="all_apps">All apps</string>
+    <string name="selected_apps">Selected apps</string>
+    <string name="none_selected">None</string>
+    <string name="apps_count">%1$d apps</string>
+    <string name="apps_hidden_count">%1$d hidden</string>
 
     <!-- Budget planning -->
     <string name="budget_planning">Finances</string>

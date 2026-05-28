@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
+import com.vkpdeveloper.ftw.config.SearchConfig
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 
 /**
@@ -185,9 +187,17 @@ object AppActionHelper {
         "com.android.messaging",
     )
 
+    fun isShortcutPackageSupported(packageName: String): Boolean = packageName !in excludedShortcutPackages
+
     private fun searchShortcuts(context: Context, query: String): List<SearchResult.AppAction> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return emptyList()
         if (!isDefaultLauncherSafe(context)) return emptyList()
+
+        val prefs = Prefs(context)
+        if (!prefs.drawerShortcutsEnabled) return emptyList()
+        val shortcutScope = prefs.drawerShortcutScope
+        val disabledPackages = prefs.drawerShortcutDisabledPackages
+        val enabledPackages = prefs.drawerShortcutEnabledPackages
 
         val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
             ?: return emptyList()
@@ -209,7 +219,12 @@ object AppActionHelper {
         }
 
         val matched = shortcuts.mapNotNull { shortcut ->
-            if (shortcut.`package` in excludedShortcutPackages) return@mapNotNull null
+            if (!isShortcutPackageSupported(shortcut.`package`)) return@mapNotNull null
+            val packageAllowed = when (shortcutScope) {
+                SearchConfig.SHORTCUT_SCOPE_SELECTED -> shortcut.`package` in enabledPackages
+                else -> shortcut.`package` !in disabledPackages
+            }
+            if (!packageAllowed) return@mapNotNull null
             val labels = listOfNotNull(shortcut.shortLabel?.toString(), shortcut.longLabel?.toString())
             if (labels.any { isPromotionalShortcut(it) }) return@mapNotNull null
             val score = labels.maxOfOrNull { SearchMatcher.matchScore(query, it) } ?: 0
