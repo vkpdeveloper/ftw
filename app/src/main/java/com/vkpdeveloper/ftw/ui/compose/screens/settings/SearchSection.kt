@@ -204,12 +204,13 @@ private fun ShortcutAppsPicker(
             .padding(top = 8.dp)
     ) {
         items(apps, key = { it.appPackage }) { app ->
-            val allowed = prefs.isDrawerShortcutAllowed(app.appPackage)
+            var allowed by remember { mutableStateOf(prefs.isDrawerShortcutAllowed(app.appPackage)) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
-                        prefs.setDrawerShortcutAllowed(app.appPackage, !allowed)
+                        allowed = !allowed
+                        prefs.setDrawerShortcutAllowed(app.appPackage, allowed)
                         onChanged()
                     }
                     .padding(horizontal = 8.dp, vertical = 10.dp),

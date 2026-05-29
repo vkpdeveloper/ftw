@@ -1,12 +1,16 @@
 package com.vkpdeveloper.ftw.habits
 
 import android.content.Context
+import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 /**
  * Glue between the [HabitsRegistry] (definitions in `config.json`) and the
@@ -105,6 +109,59 @@ class HabitsRepository(private val context: Context) {
         dao.deleteCheckIn(habitId, today)
         scheduleMirror()
         return evaluate(habitId, today)
+    }
+
+    /**
+     * Reverse of [scheduleMirror]: read `<root>/habit.json` and load its
+     * check-ins + runtime into Room verbatim, so a hand-edited (or synced)
+     * file becomes the source of truth. Existing Room rows are wiped first.
+     *
+     * Runtime (including `lastEvaluatedDate`) is imported as-is and we do NOT
+     * re-mirror or re-evaluate here — that way the next [evaluate] won't
+     * re-walk already-settled days and re-materialise graced rows the user
+     * removed in the file. Returns false if no Root / file is unavailable.
+     */
+    suspend fun importFromDisk(): Boolean {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return false
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return false
+        val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return false
+        val text = runCatching {
+            context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull() ?: return false
+        val habits = runCatching { JSONObject(text).optJSONArray("habits") }.getOrNull() ?: return false
+
+        val knownIds = HabitsRegistry.snapshot().map { it.id }.toSet()
+        dao.deleteAllCheckIns()
+        dao.deleteAllRuntime()
+        for (i in 0 until habits.length()) {
+            val h = habits.optJSONObject(i) ?: continue
+            val id = h.optString("id").takeIf { it.isNotBlank() && it in knownIds } ?: continue
+            val cycleStart = h.optString("cycleStartDate").takeIf { it.isNotBlank() && it != "null" }
+            val lastEval = h.optString("lastEvaluatedDate").takeIf { it.isNotBlank() && it != "null" }
+            dao.upsertRuntime(
+                HabitRuntimeEntity(
+                    habitId = id,
+                    cycleStartDate = cycleStart,
+                    graceUsedInCycle = h.optBoolean("graceUsedInCycle", false),
+                    lastEvaluatedDate = lastEval,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
+            val checkIns = h.optJSONArray("checkIns") ?: continue
+            val rows = (0 until checkIns.length()).mapNotNull { j ->
+                val c = checkIns.optJSONObject(j) ?: return@mapNotNull null
+                val date = c.optString("date").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                HabitCheckInEntity(
+                    habitId = id,
+                    date = date,
+                    type = c.optString("type", HabitCheckInEntity.TYPE_TAPPED),
+                    createdAt = c.optLong("createdAt", System.currentTimeMillis()),
+                )
+            }
+            if (rows.isNotEmpty()) dao.upsertCheckIns(rows)
+        }
+        return true
     }
 
     /**

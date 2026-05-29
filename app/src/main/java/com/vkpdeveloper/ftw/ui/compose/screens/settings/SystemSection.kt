@@ -133,6 +133,29 @@ fun SystemSection(
             FtwText(text = "Run", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
         }
 
+        // Pull — make on-disk files the source of truth: reload config.json
+        // into Prefs/registries, then import habit.json into Room (reverse of
+        // the normal Room→file mirror), so hand-edited/synced files win.
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    if (prefs.moneyLogDirectoryUri.isBlank()) {
+                        context.showToast("Set root first")
+                        return@clickable
+                    }
+                    scope.launch {
+                        AppConfigStore.refresh(context)
+                        val ok = com.vkpdeveloper.ftw.habits.HabitsRepository(context).importFromDisk()
+                        context.showToast(if (ok) "Pulled from disk" else "habit.json not found")
+                        (context as? Activity)?.recreate()
+                    }
+                }
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(text = "Pull", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = "Run", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+
         // Privacy toggle
         Box(
             modifier = Modifier.fillMaxWidth()
