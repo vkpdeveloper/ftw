@@ -51,6 +51,8 @@ class Prefs(context: Context) {
     private val CONFIG_FILE_ROOT_URI = "CONFIG_FILE_ROOT_URI"
     private val BUDGET_FILE_LAST_MODIFIED = "BUDGET_FILE_LAST_MODIFIED"
     private val BUDGET_FILE_ROOT_URI = "BUDGET_FILE_ROOT_URI"
+    private val HABIT_FILE_LAST_MODIFIED = "HABIT_FILE_LAST_MODIFIED"
+    private val HABIT_FILE_ROOT_URI = "HABIT_FILE_ROOT_URI"
     private val URL_TITLE_CACHE = "URL_TITLE_CACHE"
     private val MONEY_LOG_DIRECTORY_URI = "MONEY_LOG_DIRECTORY_URI"
     private val PENDING_MONEY_TRANSACTIONS_JSON = "PENDING_MONEY_TRANSACTIONS_JSON"
@@ -546,6 +548,14 @@ class Prefs(context: Context) {
     var budgetFileRootUri: String
         get() = prefs.getString(BUDGET_FILE_ROOT_URI, "").toString()
         set(value) = prefs.edit { putString(BUDGET_FILE_ROOT_URI, value).apply() }
+
+    var habitFileLastModified: Long
+        get() = prefs.getLong(HABIT_FILE_LAST_MODIFIED, 0L)
+        set(value) = prefs.edit { putLong(HABIT_FILE_LAST_MODIFIED, value).apply() }
+
+    var habitFileRootUri: String
+        get() = prefs.getString(HABIT_FILE_ROOT_URI, "").toString()
+        set(value) = prefs.edit { putString(HABIT_FILE_ROOT_URI, value).apply() }
 
     var urlTitleCache: String
         get() = prefs.getString(URL_TITLE_CACHE, "{}").toString()

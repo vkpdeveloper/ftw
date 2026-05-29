@@ -116,10 +116,11 @@ class HabitsRepository(private val context: Context) {
      * check-ins + runtime into Room verbatim, so a hand-edited (or synced)
      * file becomes the source of truth. Existing Room rows are wiped first.
      *
-     * Runtime (including `lastEvaluatedDate`) is imported as-is and we do NOT
-     * re-mirror or re-evaluate here — that way the next [evaluate] won't
-     * re-walk already-settled days and re-materialise graced rows the user
-     * removed in the file. Returns false if no Root / file is unavailable.
+     * Check-ins are the source of truth: the derived runtime (cycleStart,
+     * grace, lastEvaluatedDate) is recomputed from them via [evaluate] rather
+     * than trusted from the file, so a user who hand-edits only `checkIns`
+     * still gets a correct streak. Returns false if no Root / file is
+     * unavailable.
      */
     suspend fun importFromDisk(): Boolean {
         val prefs = Prefs(context)
@@ -137,17 +138,6 @@ class HabitsRepository(private val context: Context) {
         for (i in 0 until habits.length()) {
             val h = habits.optJSONObject(i) ?: continue
             val id = h.optString("id").takeIf { it.isNotBlank() && it in knownIds } ?: continue
-            val cycleStart = h.optString("cycleStartDate").takeIf { it.isNotBlank() && it != "null" }
-            val lastEval = h.optString("lastEvaluatedDate").takeIf { it.isNotBlank() && it != "null" }
-            dao.upsertRuntime(
-                HabitRuntimeEntity(
-                    habitId = id,
-                    cycleStartDate = cycleStart,
-                    graceUsedInCycle = h.optBoolean("graceUsedInCycle", false),
-                    lastEvaluatedDate = lastEval,
-                    updatedAt = System.currentTimeMillis(),
-                )
-            )
             val checkIns = h.optJSONArray("checkIns") ?: continue
             val rows = (0 until checkIns.length()).mapNotNull { j ->
                 val c = checkIns.optJSONObject(j) ?: return@mapNotNull null
@@ -161,6 +151,11 @@ class HabitsRepository(private val context: Context) {
             }
             if (rows.isNotEmpty()) dao.upsertCheckIns(rows)
         }
+        // Recompute runtime from the freshly-imported check-ins so a stale
+        // cycleStartDate in the file can't suppress the streak.
+        for (id in knownIds) evaluate(id)
+        prefs.habitFileRootUri = rootUri
+        prefs.habitFileLastModified = file.lastModified().coerceAtLeast(0L)
         return true
     }
 

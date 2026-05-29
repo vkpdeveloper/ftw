@@ -58,6 +58,25 @@ class HabitsSyncWorker(
                 ?: return Result.success()
             if (!root.canWrite()) return Result.success()
 
+            val existing = root.findFile(FILE_NAME)?.takeIf { it.isFile }
+            if (existing != null) {
+                val mtime = existing.lastModified().coerceAtLeast(0L)
+                if (prefs.habitFileRootUri.isBlank()) {
+                    // First run after install/upgrade: adopt whatever is on
+                    // disk as our baseline rather than clobbering a file the
+                    // user may have hand-edited/synced. Real changes from here
+                    // on will mirror normally.
+                    prefs.habitFileRootUri = rootUriRaw
+                    prefs.habitFileLastModified = mtime
+                    return Result.success()
+                }
+                // Edited/synced externally since we last wrote or imported it —
+                // leave it untouched; the user adopts it via System → Pull.
+                if (prefs.habitFileRootUri != rootUriRaw || prefs.habitFileLastModified != mtime) {
+                    return Result.success()
+                }
+            }
+
             val db = HabitsDatabase.getInstance(applicationContext)
             val dao = db.habitsDao()
             val runtimeByHabit = dao.allRuntime().associateBy { it.habitId }
@@ -75,13 +94,15 @@ class HabitsSyncWorker(
                 .put("exportedAt", System.currentTimeMillis())
                 .put("habits", habitsArray)
 
-            val target = root.findFile(FILE_NAME)?.takeIf { it.isFile }
+            val target = existing
                 ?: root.createFile("application/json", FILE_NAME)
                 ?: return Result.retry()
 
             applicationContext.contentResolver.openOutputStream(target.uri, "wt")?.use {
                 it.write(payload.toString(2).toByteArray())
             }
+            prefs.habitFileRootUri = rootUriRaw
+            prefs.habitFileLastModified = target.lastModified().coerceAtLeast(0L)
             Result.success()
         } catch (t: Throwable) {
             t.printStackTrace()
