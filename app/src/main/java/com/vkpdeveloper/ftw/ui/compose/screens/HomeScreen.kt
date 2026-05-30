@@ -550,7 +550,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 112.dp, bottom = 48.dp)
+                    .padding(top = 112.dp, bottom = 78.dp)
                     .alpha(appsAlpha),
                 verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
                 horizontalAlignment = horizontalAlignment,
