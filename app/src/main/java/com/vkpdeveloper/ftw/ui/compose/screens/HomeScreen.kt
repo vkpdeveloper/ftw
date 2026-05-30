@@ -5,14 +5,25 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
-import android.widget.TextClock
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,20 +60,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
@@ -128,7 +143,16 @@ fun HomeScreen(
     var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
     var recentHabits by remember { mutableStateOf<List<HabitHomeHistory>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
+    var timeText by remember { mutableStateOf(buildTimeText(context)) }
     var glanceParts by remember { mutableStateOf<List<GlancePart>>(emptyList()) }
+
+    // Dock mode: aesthetic full-screen clock shown only while charging AND
+    // physically held in landscape (detected via the accelerometer, since the
+    // launcher activity itself never rotates). Disabled by default.
+    val dockModeEnabled = remember(refreshTrigger) { prefs.dockModeEnabled }
+    var dockCharging by remember { mutableStateOf(isDeviceCharging(context)) }
+    var dockLandscape by remember { mutableStateOf(false) }
+    var dockClockwise by remember { mutableStateOf(true) }
 
     // Glance bar drag offset (persisted across sessions)
     var glanceOffsetX by remember { mutableFloatStateOf(prefs.glanceBarOffsetX) }
@@ -163,6 +187,7 @@ fun HomeScreen(
     // Recompute date text whenever date/time visibility changes or status bar pref changes
     LaunchedEffect(toggleDateTimeTick, prefs.dateTimeVisibility, prefs.showStatusBar) {
         dateText = buildDateText(context, prefs)
+        timeText = buildTimeText(context)
     }
 
     // Glance bar receiver: time tick, battery changed, alarm changed
@@ -170,6 +195,10 @@ fun HomeScreen(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
                 dateText = buildDateText(context, prefs)
+                timeText = buildTimeText(context)
+                if (i?.action == Intent.ACTION_BATTERY_CHANGED) {
+                    dockCharging = isChargingFromIntent(i)
+                }
                 glanceParts = GlanceBar.buildParts(
                     context = context,
                     todaySpend = todaySpend,
@@ -184,6 +213,38 @@ fun HomeScreen(
         }
         context.registerReceiver(receiver, filter)
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    // Accelerometer listener for dock mode — only registered while dock mode is
+    // enabled and the phone is charging, so it costs nothing the rest of the
+    // time. Decides "physical landscape" from gravity on the X/Y axes.
+    DisposableEffect(dockModeEnabled, dockCharging) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (!dockModeEnabled || !dockCharging || accel == null) {
+            dockLandscape = false
+            onDispose { }
+        } else {
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val ax = event.values[0]
+                    val ay = event.values[1]
+                    if (abs(ax) > abs(ay) && abs(ax) > DOCK_LANDSCAPE_THRESHOLD) {
+                        dockLandscape = true
+                        // ax > 0 → the device's right edge points up (rotated
+                        // counter-clockwise), so the clock rotates +90°
+                        // clockwise to read upright; ax < 0 → the mirror case.
+                        dockClockwise = ax > 0f
+                    } else if (abs(ay) > abs(ax) && abs(ay) > DOCK_LANDSCAPE_THRESHOLD) {
+                        dockLandscape = false
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+            }
+            sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+            onDispose { sensorManager.unregisterListener(listener) }
+        }
     }
 
     // Observe daily spend
@@ -307,8 +368,22 @@ fun HomeScreen(
             .fillMaxSize()
             .ftwGestures(rootGestures)
     ) {
+        // Dock mode is active only when enabled, charging, and the phone is
+        // physically in landscape. If the system already rotated the UI to
+        // landscape (e.g. a tablet with auto-rotate), the canvas is landscape
+        // so the clock needs no rotation; otherwise the activity stayed
+        // portrait and we rotate the clock ±90° to sit upright for the viewer.
+        val dockActive = dockModeEnabled && dockCharging && dockLandscape
+        val uiAlreadyLandscape =
+            LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val dockClockRotation = when {
+            uiAlreadyLandscape -> 0f
+            dockClockwise -> 90f
+            else -> -90f
+        }
+
         // Date / time header
-        if (prefs.dateTimeVisibility != Constants.DateTime.OFF) {
+        if (!dockActive && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
@@ -317,24 +392,19 @@ fun HomeScreen(
                 horizontalAlignment = horizontalAlignment,
             ) {
                 if (Constants.DateTime.isTimeVisible(prefs.dateTimeVisibility)) {
-                    AndroidView(
-                        factory = { ctx ->
-                            TextClock(ctx).apply {
-                                format12Hour = "h:mm"
-                                format24Hour = "H:mm"
-                                textSize = 66f
-                                typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
-                                setTextColor(if (isDarkColors(ctx)) android.graphics.Color.WHITE else android.graphics.Color.BLACK)
-                                setOnClickListener { openClock(ctx, prefs, viewModel) }
-                                setOnLongClickListener {
+                    CountUpClock(
+                        time = timeText,
+                        modifier = Modifier.ftwGestures(
+                            FtwGestures(
+                                onClick = { openClock(context, prefs, viewModel) },
+                                onLongClick = {
                                     onNavigateToAppDrawer(Constants.FLAG_SET_CLOCK_APP, false)
                                     prefs.clockAppPackage = ""
                                     prefs.clockAppClassName = ""
                                     prefs.clockAppUser = ""
-                                    true
-                                }
-                            }
-                        },
+                                },
+                            )
+                        ),
                     )
                 }
                 if (Constants.DateTime.isDateVisible(prefs.dateTimeVisibility)) {
@@ -400,7 +470,7 @@ fun HomeScreen(
         }
 
         // Screen time (top right or top left depending on alignment)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
+        if (!dockActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
             screenTime?.let { st ->
                 FtwText(
                     text = st,
@@ -439,7 +509,7 @@ fun HomeScreen(
             label = "appsAlpha",
         )
 
-        if (deepModeActive || deepModeAlpha > 0f) {
+        if (!dockActive && (deepModeActive || deepModeAlpha > 0f)) {
             val startedAt = remember { prefs.deepModeStartedAt }
             var elapsedText by remember { mutableStateOf(formatElapsed(startedAt)) }
 
@@ -491,7 +561,7 @@ fun HomeScreen(
             )
         }
 
-        if (!deepModeActive && homeContent == Constants.HomeContent.APPS) {
+        if (!dockActive && !deepModeActive && homeContent == Constants.HomeContent.APPS) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -545,7 +615,7 @@ fun HomeScreen(
         }
         }
 
-        if (!deepModeActive && homeContent == Constants.HomeContent.HABITS && recentHabits.isNotEmpty()) {
+        if (!dockActive && !deepModeActive && homeContent == Constants.HomeContent.HABITS && recentHabits.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -585,7 +655,7 @@ fun HomeScreen(
         }
 
         // Glance bar — native Compose icons + draggable
-        if (glanceParts.isNotEmpty()) {
+        if (!dockActive && glanceParts.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -658,7 +728,9 @@ fun HomeScreen(
         val showFirstRun = prefs.firstSettingsOpen
         val showSetDefault = !showFirstRun && (isDefault == false) && !prefs.hideSetDefaultLauncher
 
-        if (showFirstRun) {
+        if (dockActive) {
+            // nothing else on the home surface while docked
+        } else if (showFirstRun) {
             FtwText(
                 text = androidx.compose.ui.res.stringResource(R.string.swipe_up_for_apps),
                 style = FtwTheme.typography.textSmall,
@@ -688,9 +760,27 @@ fun HomeScreen(
             )
         }
 
+        // Dock mode overlay — transparent so the wallpaper shows through; the
+        // home content underneath is hidden separately. Consumes pointer
+        // events so the home gestures stay inert while docked.
+        if (dockActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent().changes.forEach { it.consume() } } } },
+                contentAlignment = Alignment.Center,
+            ) {
+                CountUpClock(
+                    time = timeText,
+                    modifier = Modifier.rotate(dockClockRotation),
+                    style = FtwTheme.typography.timeText.copy(fontSize = DOCK_CLOCK_FONT_SIZE),
+                )
+            }
+        }
+
         // Daily tip overlay. Sits last in the Box so it draws on top of
         // everything else and the scrim catches stray gestures.
-        if (tipShown) {
+        if (tipShown && !dockActive) {
             val tips = LauncherTips.ALL
             val safeIndex = tipCursor.coerceIn(0, tips.size - 1)
             val tip: LauncherTip = tips[safeIndex]
@@ -743,11 +833,13 @@ private const val DOT_ALPHA_DONE = 0.9f
 private const val DOT_ALPHA_GRACE = 0.45f
 private const val DOT_ALPHA_MISSED = 0.3f
 private const val DOT_ALPHA_PENDING = 0.5f
+private const val DOT_ALPHA_OFF = 0.2f
 
 /**
  * One habit row in the home "habits history" mode: the name + streak, then a
- * row of dots for recent scheduled days. Filled dot = tapped (full alpha),
- * filled-dim = graced, hollow = missed, hollow-faint = today not yet tapped.
+ * row of dots for this week (Monday→today). Filled dot = tapped (full alpha),
+ * filled-dim = graced, hollow = missed, hollow-faint = today not yet tapped,
+ * filled-faint = a non-scheduled (off) day.
  * Tap marks today done; long-press un-marks.
  */
 @Composable
@@ -779,16 +871,12 @@ private fun HabitHistoryRow(
                     HabitDayMark.GRACE -> DOT_FILLED to DOT_ALPHA_GRACE
                     HabitDayMark.MISSED -> DOT_HOLLOW to DOT_ALPHA_MISSED
                     HabitDayMark.TODAY_PENDING -> DOT_HOLLOW to DOT_ALPHA_PENDING
+                    HabitDayMark.OFF -> DOT_FILLED to DOT_ALPHA_OFF
                 }
                 FtwText(text = glyph, style = FtwTheme.typography.textSmall, alpha = dotAlpha)
             }
         }
     }
-}
-
-private fun isDarkColors(ctx: Context): Boolean {
-    val mode = ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
-    return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
 }
 
 /** Hours [start, end) considered "day time" in the device's local timezone. */
@@ -815,6 +903,61 @@ private fun markTipShownToday(prefs: com.vkpdeveloper.ftw.data.Prefs) {
     val cal = Calendar.getInstance()
     prefs.tipLastShownYear = cal.get(Calendar.YEAR)
     prefs.tipLastShownDayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+}
+
+private fun buildTimeText(context: Context): String {
+    val pattern = if (android.text.format.DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
+}
+
+/** Minimum gravity (m/s²) on an axis before we treat it as that orientation. */
+private const val DOCK_LANDSCAPE_THRESHOLD = 4.0f
+private val DOCK_CLOCK_FONT_SIZE = 120.sp
+
+private fun isChargingFromIntent(intent: Intent): Boolean {
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+    return status == BatteryManager.BATTERY_STATUS_CHARGING ||
+        status == BatteryManager.BATTERY_STATUS_FULL
+}
+
+/** Read current charging state from the sticky battery broadcast. */
+private fun isDeviceCharging(context: Context): Boolean {
+    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        ?: return false
+    return isChargingFromIntent(intent)
+}
+
+/**
+ * Home-screen clock that animates each changed character with an upward
+ * "count-up" roll: the outgoing glyph slides up and out while the incoming
+ * one rises into place. Only characters that actually change animate, so a
+ * minute tick rolls just the minute digits, not the whole string.
+ */
+@Composable
+private fun CountUpClock(
+    time: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = FtwTheme.typography.timeText,
+) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        time.forEachIndexed { index, ch ->
+            AnimatedContent(
+                targetState = ch,
+                transitionSpec = {
+                    (slideInVertically { h -> h } + fadeIn()) togetherWith
+                        (slideOutVertically { h -> -h } + fadeOut()) using
+                        SizeTransform(clip = false)
+                },
+                label = "clock_char_$index",
+            ) { c ->
+                FtwText(
+                    text = c.toString(),
+                    style = style,
+                    modifier = Modifier.clipToBounds(),
+                )
+            }
+        }
+    }
 }
 
 private fun buildDateText(context: Context, prefs: Prefs): String {

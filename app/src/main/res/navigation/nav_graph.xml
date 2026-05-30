@@ -76,7 +76,13 @@
     <fragment
         android:id="@+id/setupFragment"
         android:name="com.vkpdeveloper.ftw.ui.SetupFragment"
-        android:label="SetupFragment" />
+        android:label="SetupFragment">
+        <argument
+            android:name="mode"
+            android:defaultValue="@null"
+            app:argType="string"
+            app:nullable="true" />
+    </fragment>
 
     <fragment
         android:id="@+id/workflowListFragment"

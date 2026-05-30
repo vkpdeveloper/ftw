@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
+import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.showToast
@@ -17,6 +18,7 @@ import com.vkpdeveloper.ftw.onboarding.OnboardingActivity
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.screens.SetupScreen
+import com.vkpdeveloper.ftw.ui.compose.screens.SpendDetectionSetupScreen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 
 /**
@@ -59,20 +61,29 @@ class SetupFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         prefs = Prefs(requireContext())
+        val mode = arguments?.getString(ARG_MODE)
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 FtwTheme {
-                    SetupScreen(
-                        prefs = prefs,
-                        onEnable = ::enable,
-                        onRerunOnboarding = {
-                            prefs.onboardingDone = false
-                            prefs.onboardingStep = 0
-                            OnboardingActivity.start(requireContext())
-                            requireActivity().finish()
-                        },
-                    )
+                    if (mode == MODE_SPEND) {
+                        SpendDetectionSetupScreen(
+                            prefs = prefs,
+                            onEnable = ::enable,
+                            onDone = { findNavController().navigateUp() },
+                        )
+                    } else {
+                        SetupScreen(
+                            prefs = prefs,
+                            onEnable = ::enable,
+                            onRerunOnboarding = {
+                                prefs.onboardingDone = false
+                                prefs.onboardingStep = 0
+                                OnboardingActivity.start(requireContext())
+                                requireActivity().finish()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -118,5 +129,10 @@ class SetupFragment : Fragment() {
                 }
             }
         }
+    }
+
+    companion object {
+        const val ARG_MODE = "mode"
+        const val MODE_SPEND = "spend"
     }
 }

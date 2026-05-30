@@ -41,7 +41,7 @@ fun SearchScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
 ) {
-    var searchExpanded by remember { mutableStateOf(true) }
+    var searchExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier

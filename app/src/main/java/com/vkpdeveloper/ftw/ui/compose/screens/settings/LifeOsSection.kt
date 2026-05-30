@@ -26,9 +26,9 @@ fun LifeOsScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
     notificationPermissionLauncher: ActivityResultLauncher<String>,
-    onNavigateToSetup: () -> Unit,
+    onNavigateToSpendSetup: () -> Unit,
 ) {
-    var spentsExpanded by remember { mutableStateOf(true) }
+    var spentsExpanded by remember { mutableStateOf(false) }
     var budgetExpanded by remember { mutableStateOf(false) }
     var subscriptionsExpanded by remember { mutableStateOf(false) }
 
@@ -47,7 +47,7 @@ fun LifeOsScreen(
             onToggle = { spentsExpanded = !spentsExpanded },
             viewModel = viewModel,
             prefs = prefs,
-            onNavigateToSetup = onNavigateToSetup,
+            onNavigateToSetup = onNavigateToSpendSetup,
         )
 
         Spacer(Modifier.height(12.dp))

@@ -28,6 +28,7 @@ class Prefs(context: Context) {
     private val HOME_BOTTOM_ALIGNMENT = "HOME_BOTTOM_ALIGNMENT"
     private val HIDE_HOME_APPS = "HIDE_HOME_APPS"
     private val HOME_CONTENT = "HOME_CONTENT"
+    private val DOCK_MODE = "DOCK_MODE"
     private val APP_LABEL_ALIGNMENT = "APP_LABEL_ALIGNMENT"
     private val STATUS_BAR = "STATUS_BAR"
     private val DATE_TIME_VISIBILITY = "DATE_TIME_VISIBILITY"
@@ -656,6 +657,16 @@ class Prefs(context: Context) {
     var tipsEnabled: Boolean
         get() = prefs.getBoolean(TIPS_ENABLED, true)
         set(value) = prefs.edit { putBoolean(TIPS_ENABLED, value).apply() }
+
+    /**
+     * Aesthetic "dock mode": when enabled, the home screen hides its content
+     * and shows a large centered clock while the phone is charging AND held
+     * in physical landscape (detected via the accelerometer, not the app's
+     * own orientation). Disabled by default. Mirrored to `config.json`.
+     */
+    var dockModeEnabled: Boolean
+        get() = prefs.getBoolean(DOCK_MODE, false)
+        set(value) = prefs.edit { putBoolean(DOCK_MODE, value).apply() }
 
     /**
      * Index of the next tip to surface in [com.vkpdeveloper.ftw.tips.LauncherTips.ALL].

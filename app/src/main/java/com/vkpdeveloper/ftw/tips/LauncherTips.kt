@@ -112,5 +112,77 @@ object LauncherTips {
             body = "Try keeping just three apps on home for a week. The friction of " +
                     "opening the drawer is exactly the point.",
         ),
+        LauncherTip(
+            id = "dock-mode",
+            title = "A clock while you charge",
+            body = "Turn on Dock mode in Settings → Personalization → Home screen. " +
+                    "Put the phone on its side while charging and home clears to a big clock.",
+        ),
+        LauncherTip(
+            id = "log-spend",
+            title = "Log a spend in seconds",
+            body = "Type something like coffee 220 in the drawer to record a 220 spend. " +
+                    "See the day's total in the glance bar and the breakdown in Settings → Spents.",
+        ),
+        LauncherTip(
+            id = "sms-spend",
+            title = "Bank texts, sorted",
+            body = "When a bank SMS arrives, FTW reads the amount and merchant and floats a " +
+                    "money-log card so you categorise the spend in one tap.",
+        ),
+        LauncherTip(
+            id = "budget",
+            title = "Know what's left",
+            body = "Set income, rent, and an investment target in Settings → Spents → Budget. " +
+                    "FTW shows the money you have left for the month.",
+        ),
+        LauncherTip(
+            id = "privacy-mode",
+            title = "Blur the numbers",
+            body = "Turn on Privacy in Settings → System to blur every amount on screen. " +
+                    "Handy when someone's glancing over your shoulder.",
+        ),
+        LauncherTip(
+            id = "double-tap-lock",
+            title = "Double-tap to lock",
+            body = "Enable it in Settings → Gestures, then double-tap an empty part of home " +
+                    "to lock the phone — no power button needed.",
+        ),
+        LauncherTip(
+            id = "system-commands",
+            title = "Commands in the drawer",
+            body = "Type torch, screenshot, dnd on, wifi, or lock in the drawer to run them " +
+                    "instantly. No settings app, no digging.",
+        ),
+        LauncherTip(
+            id = "timezone",
+            title = "Time across the world",
+            body = "Type things like 5pm tokyo to bengaluru or now in nyc in the drawer. " +
+                    "Tap the result to copy it.",
+        ),
+        LauncherTip(
+            id = "date-math",
+            title = "Do the date math",
+            body = "Type today + 3 weeks or 2026-01-15 + 90 days in the drawer to jump " +
+                    "dates without a calendar. Tap to copy.",
+        ),
+        LauncherTip(
+            id = "clipboard",
+            title = "Your recent copies",
+            body = "Type clipboard in the drawer to browse what you've copied lately. " +
+                    "Tap any entry to copy it again.",
+        ),
+        LauncherTip(
+            id = "deep-work",
+            title = "Go deep, block the noise",
+            body = "Type deep mode in the drawer to start a focus session — it turns on " +
+                    "Do Not Disturb and blocks social apps until you end it.",
+        ),
+        LauncherTip(
+            id = "themes",
+            title = "Make it yours",
+            body = "Pick light, dark, or follow-system in Settings → Appearance, and turn on " +
+                    "a fresh wallpaper each day.",
+        ),
     )
 }

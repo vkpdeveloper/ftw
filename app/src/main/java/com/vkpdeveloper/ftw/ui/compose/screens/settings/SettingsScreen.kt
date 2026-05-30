@@ -46,6 +46,7 @@ fun SettingsScreen(
     onNavigateToWorkflows: () -> Unit,
     onNavigateToHabits: () -> Unit,
     onNavigateToSetup: () -> Unit,
+    onNavigateToSpendSetup: () -> Unit,
 ) {
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
     var currentScreen by remember { mutableStateOf<SettingsSubScreen>(SettingsSubScreen.Main) }
@@ -108,7 +109,7 @@ fun SettingsScreen(
                     prefs = prefs,
                     viewModel = viewModel,
                     notificationPermissionLauncher = notificationPermissionLauncher,
-                    onNavigateToSetup = onNavigateToSetup,
+                    onNavigateToSpendSetup = onNavigateToSpendSetup,
                 )
                 SettingsSubScreen.System -> SystemScreen(
                     prefs = prefs,

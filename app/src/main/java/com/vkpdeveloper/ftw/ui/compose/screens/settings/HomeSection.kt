@@ -71,6 +71,9 @@ fun HomeSection(
             else context.getString(R.string.off)
         )
     }
+    var dockText by remember {
+        mutableStateOf(context.getString(if (prefs.dockModeEnabled) R.string.on else R.string.off))
+    }
 
     AccordionSection(
         title = context.getString(R.string.home_screen),
@@ -246,6 +249,28 @@ fun HomeSection(
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
                 )
             }
+        }
+
+        // Dock mode — big centered clock while charging + physically landscape.
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable {
+                    prefs.dockModeEnabled = !prefs.dockModeEnabled
+                    dockText = context.getString(if (prefs.dockModeEnabled) R.string.on else R.string.off)
+                    viewModel.refreshHome(true)
+                }
+                .padding(top = 12.dp, bottom = 8.dp)
+        ) {
+            FtwText(
+                text = context.getString(R.string.dock_mode),
+                style = FtwTheme.typography.textSmall,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+            )
+            FtwText(
+                text = dockText,
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            )
         }
     }
 }

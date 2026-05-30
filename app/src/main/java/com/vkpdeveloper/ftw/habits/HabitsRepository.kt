@@ -235,37 +235,32 @@ class HabitsRepository(private val context: Context) {
 
     /**
      * Snapshot for the home "habits history" mode. For every enabled habit
-     * that has started, returns its display state plus the marks for the last
-     * [window] scheduled days up to and including [today] (oldest first), so
-     * home can paint a row of dots per habit.
+     * that has started, returns its display state plus one mark per day from
+     * the Monday of the current week up to and including [today] (oldest
+     * first), so home can paint this week's progress. Days the habit isn't
+     * scheduled (or that precede its start) are [HabitDayMark.OFF].
      */
     suspend fun recentForHome(
-        window: Int = HABIT_HOME_WINDOW,
         today: String = HabitDay.today(),
     ): List<HabitHomeHistory> {
+        val monday = HabitDay.addDays(today, -(HabitDay.isoWeekday(today) - 1))
+        val span = HabitDay.daysBetween(monday, today)
         return evaluateAll(today)
             .filter { (def, _) -> today >= def.startDate }
             .map { (def, state) ->
                 val checkIns = dao.checkIns(def.id).associateBy { it.date }
-                // Walk back from today collecting the last [window] scheduled days.
-                val marks = ArrayList<HabitDayMark>(window)
-                var cursor = today
-                while (marks.size < window) {
-                    if (HabitDay.isScheduled(cursor, def.daysOfWeek)) {
-                        val ci = checkIns[cursor]
-                        marks += when {
-                            ci?.type == HabitCheckInEntity.TYPE_TAPPED -> HabitDayMark.DONE
-                            ci?.type == HabitCheckInEntity.TYPE_GRACED -> HabitDayMark.GRACE
-                            cursor == today -> HabitDayMark.TODAY_PENDING
-                            else -> HabitDayMark.MISSED
-                        }
+                val marks = (0..span).map { offset ->
+                    val day = HabitDay.addDays(monday, offset)
+                    val ci = checkIns[day]
+                    when {
+                        day < def.startDate || !HabitDay.isScheduled(day, def.daysOfWeek) -> HabitDayMark.OFF
+                        ci?.type == HabitCheckInEntity.TYPE_TAPPED -> HabitDayMark.DONE
+                        ci?.type == HabitCheckInEntity.TYPE_GRACED -> HabitDayMark.GRACE
+                        day == today -> HabitDayMark.TODAY_PENDING
+                        else -> HabitDayMark.MISSED
                     }
-                    cursor = HabitDay.addDays(cursor, -1)
-                    // Guard: never walk back more than window*7 days even if the
-                    // schedule is sparse (e.g. one day a week and habit is new).
-                    if (HabitDay.daysBetween(cursor, today) > window * 7) break
                 }
-                HabitHomeHistory(def, state, marks.asReversed())
+                HabitHomeHistory(def, state, marks)
             }
     }
 
@@ -294,16 +289,13 @@ data class HabitOnHome(
     val display: HabitDisplayState,
 )
 
-/** Default number of recent scheduled days painted per habit on home. */
-const val HABIT_HOME_WINDOW = 7
-
-/** State of one scheduled day in the home dot history. */
-enum class HabitDayMark { DONE, GRACE, MISSED, TODAY_PENDING }
+/** State of one day in the home week dot history. */
+enum class HabitDayMark { DONE, GRACE, MISSED, TODAY_PENDING, OFF }
 
 /**
  * One habit's row in the home "habits history" mode: its definition, current
- * display state (for the streak number + tap affordance), and the marks for
- * the last [HABIT_HOME_WINDOW] scheduled days, oldest first.
+ * display state (for the streak number + tap affordance), and one mark per day
+ * for the current week (Monday→today), oldest first.
  */
 data class HabitHomeHistory(
     val definition: HabitDefinition,

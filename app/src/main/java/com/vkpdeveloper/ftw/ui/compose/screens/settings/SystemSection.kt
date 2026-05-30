@@ -39,7 +39,7 @@ fun SystemScreen(
     viewModel: MainViewModel,
     onNavigateToSetup: () -> Unit,
 ) {
-    var systemExpanded by remember { mutableStateOf(true) }
+    var systemExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier

@@ -62,6 +62,12 @@ class SettingsFragment : Fragment() {
                         onNavigateToSetup = {
                             findNavController().navigate(R.id.action_settingsFragment_to_setupFragment)
                         },
+                        onNavigateToSpendSetup = {
+                            findNavController().navigate(
+                                R.id.action_settingsFragment_to_setupFragment,
+                                bundleOf(SetupFragment.ARG_MODE to SetupFragment.MODE_SPEND),
+                            )
+                        },
                     )
                 }
             }

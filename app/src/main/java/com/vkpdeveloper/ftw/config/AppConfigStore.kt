@@ -50,6 +50,7 @@ object AppConfigStore {
         "HOME_BOTTOM_ALIGNMENT",
         "DATE_TIME_VISIBILITY",
         "STATUS_BAR",
+        "DOCK_MODE",
         // appearance
         "APP_THEME",
         "TEXT_SIZE_SCALE",
@@ -405,6 +406,7 @@ object AppConfigStore {
             dateTimeVisibility = HomeConfig.dateTimeToString(prefs.dateTimeVisibility),
             showStatusBar = prefs.showStatusBar,
             homeContent = HomeConfig.homeContentToString(prefs.homeContent),
+            dockMode = prefs.dockModeEnabled,
             apps = collectHomeApps(prefs),
         ),
         appearance = AppearanceConfig(
@@ -509,6 +511,7 @@ object AppConfigStore {
         prefs.dateTimeVisibility = HomeConfig.stringToDateTime(config.home.dateTimeVisibility)
         prefs.showStatusBar = config.home.showStatusBar
         prefs.homeContent = HomeConfig.stringToHomeContent(config.home.homeContent)
+        prefs.dockModeEnabled = config.home.dockMode
         applyHomeApps(prefs, config.home.apps, installed)
         // Appearance
         prefs.appTheme = AppearanceConfig.stringToTheme(config.appearance.theme)

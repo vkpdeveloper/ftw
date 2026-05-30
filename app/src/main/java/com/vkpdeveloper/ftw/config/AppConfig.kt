@@ -134,6 +134,8 @@ data class HomeConfig(
     val showStatusBar: Boolean = false,
     /** "apps", "habits", "off". Replaces the legacy hideHomeApps boolean. */
     val homeContent: String = "apps",
+    /** Aesthetic dock clock when charging + physically landscape. */
+    val dockMode: Boolean = false,
     val apps: List<HomeApp> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -143,6 +145,7 @@ data class HomeConfig(
         .put("dateTimeVisibility", dateTimeVisibility)
         .put("showStatusBar", showStatusBar)
         .put("homeContent", homeContent)
+        .put("dockMode", dockMode)
         .put("apps", JSONArray().apply { apps.forEach { put(it.toJson()) } })
 
     companion object {
@@ -165,6 +168,7 @@ data class HomeConfig(
                     "homeContent",
                     if (legacyHide) "off" else "apps",
                 ),
+                dockMode = json.optBoolean("dockMode", false),
                 apps = apps,
             )
         }

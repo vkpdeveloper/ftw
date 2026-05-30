@@ -25,7 +25,7 @@ fun PersonalizationScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
 ) {
-    var appearanceExpanded by remember { mutableStateOf(true) }
+    var appearanceExpanded by remember { mutableStateOf(false) }
     var homeExpanded by remember { mutableStateOf(false) }
     var glanceExpanded by remember { mutableStateOf(false) }
 

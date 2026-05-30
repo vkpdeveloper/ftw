@@ -41,7 +41,7 @@ fun GesturesScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
 ) {
-    var gesturesExpanded by remember { mutableStateOf(true) }
+    var gesturesExpanded by remember { mutableStateOf(false) }
     var aiExpanded by remember { mutableStateOf(false) }
 
     Column(
