@@ -34,9 +34,10 @@ fun HomeSection(
     var showAppsNumSelector by remember { mutableStateOf(false) }
     var showDateTimeSelector by remember { mutableStateOf(false) }
     var showAlignmentSelector by remember { mutableStateOf(false) }
+    var showHomeContentSelector by remember { mutableStateOf(false) }
     var homeAppsNum by remember { mutableStateOf(prefs.homeAppsNum) }
-    var hideHomeAppsText by remember {
-        mutableStateOf(context.getString(if (prefs.hideHomeApps) R.string.on else R.string.off))
+    var homeContentText by remember {
+        mutableStateOf(context.getString(homeContentLabel(prefs.homeContent)))
     }
     var dateTimeText by remember {
         mutableStateOf(
@@ -102,25 +103,41 @@ fun HomeSection(
             })
         }
 
-        // Hide home apps
+        // Show on home: apps / habits / off
         Box(
             modifier = Modifier.fillMaxWidth()
-                .clickable {
-                    prefs.hideHomeApps = !prefs.hideHomeApps
-                    hideHomeAppsText = context.getString(if (prefs.hideHomeApps) R.string.on else R.string.off)
-                    viewModel.refreshHome(true)
-                }
+                .clickable { showHomeContentSelector = !showHomeContentSelector; showAppsNumSelector = false; showDateTimeSelector = false; showAlignmentSelector = false }
                 .padding(top = 12.dp, bottom = 8.dp)
         ) {
             FtwText(
-                text = context.getString(R.string.hide_home_apps),
+                text = context.getString(R.string.show_on_home),
                 style = FtwTheme.typography.textSmall,
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
             )
             FtwText(
-                text = hideHomeAppsText,
+                text = homeContentText,
                 style = FtwTheme.typography.textSmallBold,
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            )
+        }
+        if (showHomeContentSelector) {
+            OptionSelector(
+                options = listOf(
+                    context.getString(R.string.home_apps),
+                    context.getString(R.string.home_habits),
+                    context.getString(R.string.off),
+                ),
+                onSelect = { idx ->
+                    val selected = when (idx) {
+                        0 -> Constants.HomeContent.APPS
+                        1 -> Constants.HomeContent.HABITS
+                        else -> Constants.HomeContent.OFF
+                    }
+                    prefs.homeContent = selected
+                    homeContentText = context.getString(homeContentLabel(selected))
+                    viewModel.refreshHome(true)
+                    showHomeContentSelector = false
+                },
             )
         }
 
@@ -231,4 +248,10 @@ fun HomeSection(
             }
         }
     }
+}
+
+private fun homeContentLabel(mode: Int): Int = when (mode) {
+    Constants.HomeContent.HABITS -> R.string.home_habits
+    Constants.HomeContent.OFF -> R.string.off
+    else -> R.string.home_apps
 }

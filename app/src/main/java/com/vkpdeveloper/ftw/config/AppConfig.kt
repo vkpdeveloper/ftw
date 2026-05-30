@@ -59,6 +59,8 @@ data class AppConfig(
             "Home",
             "Subscriptions",
             "Cash",
+            "Investment",
+            "Self",
             "Other",
         )
 
@@ -66,6 +68,7 @@ data class AppConfig(
             val cats = json.optJSONArray("categories")?.let { array ->
                 List(array.length()) { array.optString(it) }
                     .filter { it.isNotBlank() }
+                    .distinctBy { it.trim().lowercase() }
             } ?: DEFAULT_CATEGORIES
             val merchantCats = json.optJSONObject("merchantCategories")?.let { obj ->
                 obj.keys().asSequence().associateWith { obj.optString(it) }.filterValues { it.isNotBlank() }
@@ -129,7 +132,8 @@ data class HomeConfig(
     /** "on", "off", "date_only". */
     val dateTimeVisibility: String = "on",
     val showStatusBar: Boolean = false,
-    val hideHomeApps: Boolean = false,
+    /** "apps", "habits", "off". Replaces the legacy hideHomeApps boolean. */
+    val homeContent: String = "apps",
     val apps: List<HomeApp> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -138,7 +142,7 @@ data class HomeConfig(
         .put("bottomAlignment", bottomAlignment)
         .put("dateTimeVisibility", dateTimeVisibility)
         .put("showStatusBar", showStatusBar)
-        .put("hideHomeApps", hideHomeApps)
+        .put("homeContent", homeContent)
         .put("apps", JSONArray().apply { apps.forEach { put(it.toJson()) } })
 
     companion object {
@@ -149,13 +153,18 @@ data class HomeConfig(
                     array.optJSONObject(i)?.let { HomeApp.fromJson(it) }
                 }
             } ?: emptyList()
+            val legacyHide = json.optBoolean("hideHomeApps", false)
             return HomeConfig(
                 appsNum = json.optInt("appsNum", 4).coerceIn(0, 8),
                 alignment = json.optString("alignment", "end"),
                 bottomAlignment = json.optBoolean("bottomAlignment", true),
                 dateTimeVisibility = json.optString("dateTimeVisibility", "on"),
                 showStatusBar = json.optBoolean("showStatusBar", false),
-                hideHomeApps = json.optBoolean("hideHomeApps", false),
+                // Prefer the new key; fall back to legacy hideHomeApps when absent.
+                homeContent = json.optString(
+                    "homeContent",
+                    if (legacyHide) "off" else "apps",
+                ),
                 apps = apps,
             )
         }
@@ -182,6 +191,18 @@ data class HomeConfig(
             "off" -> Constants.DateTime.OFF
             "date_only" -> Constants.DateTime.DATE_ONLY
             else -> Constants.DateTime.ON
+        }
+
+        fun homeContentToString(value: Int): String = when (value) {
+            Constants.HomeContent.HABITS -> "habits"
+            Constants.HomeContent.OFF -> "off"
+            else -> "apps"
+        }
+
+        fun stringToHomeContent(value: String): Int = when (value.lowercase()) {
+            "habits" -> Constants.HomeContent.HABITS
+            "off" -> Constants.HomeContent.OFF
+            else -> Constants.HomeContent.APPS
         }
     }
 }

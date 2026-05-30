@@ -66,12 +66,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitOnHome
+import com.vkpdeveloper.ftw.habits.HabitDayMark
+import com.vkpdeveloper.ftw.habits.HabitHomeHistory
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.DeepModeManager
@@ -123,6 +126,7 @@ fun HomeScreen(
     var todaySpend by remember { mutableStateOf(0.0) }
     var todaySteps by remember { mutableStateOf<Long?>(null) }
     var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
+    var recentHabits by remember { mutableStateOf<List<HabitHomeHistory>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
     var glanceParts by remember { mutableStateOf<List<GlancePart>>(emptyList()) }
 
@@ -142,6 +146,7 @@ fun HomeScreen(
     // Reading refreshTrigger here subscribes the composable to it, so any
     // prefs read (homeAppsNum, app names, etc.) re-runs when settings change.
     val homeAppsNum = remember(refreshTrigger) { prefs.homeAppsNum }
+    val homeContent = remember(refreshTrigger) { prefs.homeContent }
     val bottomAlignment = remember(refreshTrigger) { prefs.homeBottomAlignment }
     val verticalGravity = if (bottomAlignment) Alignment.Bottom else Alignment.CenterVertically
     val horizontalAlignment = when (homeAlignment) {
@@ -230,8 +235,10 @@ fun HomeScreen(
     LaunchedEffect(habitsRegistryTick) {
         val repo = HabitsRepository(context.applicationContext)
         habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
+        recentHabits = runCatching { repo.recentForHome() }.getOrDefault(emptyList())
         repo.observeChangeTicks().collect {
             habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
+            recentHabits = runCatching { repo.recentForHome() }.getOrDefault(emptyList())
         }
     }
 
@@ -258,6 +265,23 @@ fun HomeScreen(
                         markTipShownToday(prefs)
                         tipCursor = prefs.tipIndex.coerceIn(0, tips.size - 1)
                         tipShown = true
+                    }
+                }
+                // Auto-pull: detect external changes to config.json / habit.json
+                coroutineScope.launch {
+                    var pulled = false
+                    if (AppConfigStore.refreshIfChanged(context) != null) {
+                        pulled = true
+                    }
+                    val repo = HabitsRepository(context.applicationContext)
+                    if (repo.hasExternalChanges()) {
+                        repo.importFromDisk()
+                        pulled = true
+                    }
+                    if (pulled) {
+                        context.showToast("Pulled from disk")
+                        habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
+                        recentHabits = runCatching { repo.recentForHome() }.getOrDefault(emptyList())
                     }
                 }
             }
@@ -332,7 +356,7 @@ fun HomeScreen(
                             ),
                     )
                 }
-                if (habits.isNotEmpty() && !prefs.deepModeActive) {
+                if (habits.isNotEmpty() && !prefs.deepModeActive && homeContent != Constants.HomeContent.HABITS) {
                     Row(
                         modifier = Modifier.padding(top = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -467,7 +491,7 @@ fun HomeScreen(
             )
         }
 
-        if (!deepModeActive && !prefs.hideHomeApps) {
+        if (!deepModeActive && homeContent == Constants.HomeContent.APPS) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -519,6 +543,45 @@ fun HomeScreen(
                 )
             }
         }
+        }
+
+        if (!deepModeActive && homeContent == Constants.HomeContent.HABITS && recentHabits.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 112.dp, bottom = 48.dp)
+                    .alpha(appsAlpha),
+                verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
+                horizontalAlignment = horizontalAlignment,
+            ) {
+                recentHabits.forEach { item ->
+                    HabitHistoryRow(
+                        item = item,
+                        horizontalAlignment = horizontalAlignment,
+                        onTap = {
+                            if (item.display.canTapToday) {
+                                coroutineScope.launch {
+                                    runCatching {
+                                        HabitsRepository(context.applicationContext)
+                                            .markToday(item.definition.id)
+                                    }
+                                }
+                            }
+                        },
+                        onLongPress = {
+                            if (item.display.isDoneToday) {
+                                coroutineScope.launch {
+                                    runCatching {
+                                        HabitsRepository(context.applicationContext)
+                                            .unmarkToday(item.definition.id)
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
         }
 
         // Glance bar — native Compose icons + draggable
@@ -672,6 +735,56 @@ private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> U
 private const val HABIT_ALPHA_DONE = 0.9f
 private const val HABIT_ALPHA_PENDING = 0.4f
 private const val HABIT_ALPHA_SEPARATOR = 0.35f
+
+// Dot history glyphs + alphas for the home "habits" mode.
+private const val DOT_FILLED = "●"
+private const val DOT_HOLLOW = "○"
+private const val DOT_ALPHA_DONE = 0.9f
+private const val DOT_ALPHA_GRACE = 0.45f
+private const val DOT_ALPHA_MISSED = 0.3f
+private const val DOT_ALPHA_PENDING = 0.5f
+
+/**
+ * One habit row in the home "habits history" mode: the name + streak, then a
+ * row of dots for recent scheduled days. Filled dot = tapped (full alpha),
+ * filled-dim = graced, hollow = missed, hollow-faint = today not yet tapped.
+ * Tap marks today done; long-press un-marks.
+ */
+@Composable
+private fun HabitHistoryRow(
+    item: HabitHomeHistory,
+    horizontalAlignment: Alignment.Horizontal,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .ftwGestures(FtwGestures(onClick = onTap, onLongClick = onLongPress)),
+        horizontalAlignment = horizontalAlignment,
+    ) {
+        FtwText(
+            text = "${item.definition.name} ${item.display.streakInCycle}",
+            style = FtwTheme.typography.textMedium,
+            alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING,
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            item.recent.forEachIndexed { index, mark ->
+                if (index > 0) Spacer(modifier = Modifier.width(6.dp))
+                val (glyph, dotAlpha) = when (mark) {
+                    HabitDayMark.DONE -> DOT_FILLED to DOT_ALPHA_DONE
+                    HabitDayMark.GRACE -> DOT_FILLED to DOT_ALPHA_GRACE
+                    HabitDayMark.MISSED -> DOT_HOLLOW to DOT_ALPHA_MISSED
+                    HabitDayMark.TODAY_PENDING -> DOT_HOLLOW to DOT_ALPHA_PENDING
+                }
+                FtwText(text = glyph, style = FtwTheme.typography.textSmall, alpha = dotAlpha)
+            }
+        }
+    }
+}
 
 private fun isDarkColors(ctx: Context): Boolean {
     val mode = ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK

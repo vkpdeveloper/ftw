@@ -124,6 +124,24 @@
             android:defaultValue="@null"
             app:argType="string"
             app:nullable="true" />
+        <action
+            android:id="@+id/action_habitEditorFragment_to_habitHistoryFragment"
+            app:destination="@id/habitHistoryFragment"
+            app:enterAnim="@anim/fade_enter"
+            app:exitAnim="@anim/fade_exit"
+            app:popEnterAnim="@anim/fade_enter"
+            app:popExitAnim="@anim/fade_exit" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/habitHistoryFragment"
+        android:name="com.vkpdeveloper.ftw.ui.HabitHistoryFragment"
+        android:label="HabitHistoryFragment">
+        <argument
+            android:name="habitId"
+            android:defaultValue="@null"
+            app:argType="string"
+            app:nullable="true" />
     </fragment>
 
 </navigation>

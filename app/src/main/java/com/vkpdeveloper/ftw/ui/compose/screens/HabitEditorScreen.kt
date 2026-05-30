@@ -52,6 +52,7 @@ import java.util.UUID
 fun HabitEditorScreen(
     habitId: String?,
     onDone: () -> Unit,
+    onViewHistory: (habitId: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -89,6 +90,19 @@ fun HabitEditorScreen(
                 style = FtwTheme.typography.textSmallBold,
                 modifier = Modifier.weight(1f),
             )
+            if (existing != null) {
+                Box(
+                    modifier = Modifier
+                        .clickable { onViewHistory(existing.id) }
+                        .padding(8.dp),
+                ) {
+                    FtwText(
+                        text = "HISTORY",
+                        style = FtwTheme.typography.textSmallBold,
+                        color = FtwTheme.colors.primaryTrans80,
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .clickable {

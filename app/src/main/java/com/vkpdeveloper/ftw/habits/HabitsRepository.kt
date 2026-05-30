@@ -112,6 +112,20 @@ class HabitsRepository(private val context: Context) {
     }
 
     /**
+     * Returns true if `habit.json` on disk has been modified externally since
+     * we last wrote or imported it. Used by the auto-pull on resume.
+     */
+    suspend fun hasExternalChanges(): Boolean {
+        val prefs = Prefs(context)
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return false
+        if (prefs.habitFileRootUri.isBlank()) return false
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return false
+        val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return false
+        val mtime = file.lastModified().coerceAtLeast(0L)
+        return prefs.habitFileRootUri != rootUri || prefs.habitFileLastModified != mtime
+    }
+
+    /**
      * Reverse of [scheduleMirror]: read `<root>/habit.json` and load its
      * check-ins + runtime into Room verbatim, so a hand-edited (or synced)
      * file becomes the source of truth. Existing Room rows are wiped first.
@@ -204,6 +218,58 @@ class HabitsRepository(private val context: Context) {
     }
 
     /**
+     * Read-through for the history screen. Runs [evaluate] first so any
+     * graced days up to [today] are materialised, then returns every stored
+     * check-in for [habitId] ordered by date ascending. The habit definition
+     * is returned alongside so the caller can reconstruct the scheduled-day
+     * timeline (including missed days, which aren't stored as rows).
+     */
+    suspend fun history(
+        habitId: String,
+        today: String = HabitDay.today(),
+    ): Pair<HabitDefinition, List<HabitCheckInEntity>>? {
+        val habit = HabitsRegistry.byId(habitId) ?: return null
+        evaluate(habitId, today)
+        return habit to dao.checkIns(habitId)
+    }
+
+    /**
+     * Snapshot for the home "habits history" mode. For every enabled habit
+     * that has started, returns its display state plus the marks for the last
+     * [window] scheduled days up to and including [today] (oldest first), so
+     * home can paint a row of dots per habit.
+     */
+    suspend fun recentForHome(
+        window: Int = HABIT_HOME_WINDOW,
+        today: String = HabitDay.today(),
+    ): List<HabitHomeHistory> {
+        return evaluateAll(today)
+            .filter { (def, _) -> today >= def.startDate }
+            .map { (def, state) ->
+                val checkIns = dao.checkIns(def.id).associateBy { it.date }
+                // Walk back from today collecting the last [window] scheduled days.
+                val marks = ArrayList<HabitDayMark>(window)
+                var cursor = today
+                while (marks.size < window) {
+                    if (HabitDay.isScheduled(cursor, def.daysOfWeek)) {
+                        val ci = checkIns[cursor]
+                        marks += when {
+                            ci?.type == HabitCheckInEntity.TYPE_TAPPED -> HabitDayMark.DONE
+                            ci?.type == HabitCheckInEntity.TYPE_GRACED -> HabitDayMark.GRACE
+                            cursor == today -> HabitDayMark.TODAY_PENDING
+                            else -> HabitDayMark.MISSED
+                        }
+                    }
+                    cursor = HabitDay.addDays(cursor, -1)
+                    // Guard: never walk back more than window*7 days even if the
+                    // schedule is sparse (e.g. one day a week and habit is new).
+                    if (HabitDay.daysBetween(cursor, today) > window * 7) break
+                }
+                HabitHomeHistory(def, state, marks.asReversed())
+            }
+    }
+
+    /**
      * Emits whenever any check-in changes. The home screen recomputes its
      * day-sentence on every emission. Distinct-only to avoid redundant
      * repaints.
@@ -226,4 +292,21 @@ class HabitsRepository(private val context: Context) {
 data class HabitOnHome(
     val definition: HabitDefinition,
     val display: HabitDisplayState,
+)
+
+/** Default number of recent scheduled days painted per habit on home. */
+const val HABIT_HOME_WINDOW = 7
+
+/** State of one scheduled day in the home dot history. */
+enum class HabitDayMark { DONE, GRACE, MISSED, TODAY_PENDING }
+
+/**
+ * One habit's row in the home "habits history" mode: its definition, current
+ * display state (for the streak number + tap affordance), and the marks for
+ * the last [HABIT_HOME_WINDOW] scheduled days, oldest first.
+ */
+data class HabitHomeHistory(
+    val definition: HabitDefinition,
+    val display: HabitDisplayState,
+    val recent: List<HabitDayMark>,
 )

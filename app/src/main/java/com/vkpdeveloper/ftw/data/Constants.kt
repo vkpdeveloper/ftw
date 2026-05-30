@@ -46,6 +46,12 @@ object Constants {
         const val NOTIFICATIONS = 2
     }
 
+    object HomeContent {
+        const val APPS = 0
+        const val HABITS = 1
+        const val OFF = 2
+    }
+
     object TextSize {
         const val ONE = 0.6f
         const val TWO = 0.75f
