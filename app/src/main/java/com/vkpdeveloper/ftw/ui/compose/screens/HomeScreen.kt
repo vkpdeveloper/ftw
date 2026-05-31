@@ -144,6 +144,7 @@ fun HomeScreen(
     var recentHabits by remember { mutableStateOf<List<HabitHomeHistory>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
     var timeText by remember { mutableStateOf(buildTimeText(context)) }
+    var dockSubtitle by remember { mutableStateOf(buildDockSubtitle(context)) }
     var glanceParts by remember { mutableStateOf<List<GlancePart>>(emptyList()) }
 
     // Dock mode: aesthetic full-screen clock shown only while charging AND
@@ -188,6 +189,7 @@ fun HomeScreen(
     LaunchedEffect(toggleDateTimeTick, prefs.dateTimeVisibility, prefs.showStatusBar) {
         dateText = buildDateText(context, prefs)
         timeText = buildTimeText(context)
+        dockSubtitle = buildDockSubtitle(context)
     }
 
     // Glance bar receiver: time tick, battery changed, alarm changed
@@ -196,6 +198,7 @@ fun HomeScreen(
             override fun onReceive(c: Context?, i: Intent?) {
                 dateText = buildDateText(context, prefs)
                 timeText = buildTimeText(context)
+                dockSubtitle = buildDockSubtitle(context)
                 if (i?.action == Intent.ACTION_BATTERY_CHANGED) {
                     dockCharging = isChargingFromIntent(i)
                 }
@@ -229,13 +232,16 @@ fun HomeScreen(
                 override fun onSensorChanged(event: SensorEvent) {
                     val ax = event.values[0]
                     val ay = event.values[1]
-                    if (abs(ax) > abs(ay) && abs(ax) > DOCK_LANDSCAPE_THRESHOLD) {
+                    // Require one axis to beat the other by DOCK_AXIS_MARGIN
+                    // before flipping; inside that band the current orientation
+                    // sticks, so resting near the diagonal can't flicker.
+                    if (abs(ax) > abs(ay) + DOCK_AXIS_MARGIN && abs(ax) > DOCK_LANDSCAPE_THRESHOLD) {
                         dockLandscape = true
                         // ax > 0 → the device's right edge points up (rotated
                         // counter-clockwise), so the clock rotates +90°
                         // clockwise to read upright; ax < 0 → the mirror case.
                         dockClockwise = ax > 0f
-                    } else if (abs(ay) > abs(ax) && abs(ay) > DOCK_LANDSCAPE_THRESHOLD) {
+                    } else if (abs(ay) > abs(ax) + DOCK_AXIS_MARGIN && abs(ay) > DOCK_LANDSCAPE_THRESHOLD) {
                         dockLandscape = false
                     }
                 }
@@ -374,6 +380,15 @@ fun HomeScreen(
         // so the clock needs no rotation; otherwise the activity stayed
         // portrait and we rotate the clock ±90° to sit upright for the viewer.
         val dockActive = dockModeEnabled && dockCharging && dockLandscape
+        // dockActive flips instantly; dockAlpha animates so the dock face and
+        // the home content crossfade instead of hard-cutting. Home blocks fade
+        // by homeContentAlpha, the dock face fades in by dockAlpha.
+        val dockAlpha by animateFloatAsState(
+            targetValue = if (dockActive) 1f else 0f,
+            animationSpec = tween(durationMillis = DOCK_FADE_MS),
+            label = "dockAlpha",
+        )
+        val homeContentAlpha = 1f - dockAlpha
         val uiAlreadyLandscape =
             LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val dockClockRotation = when {
@@ -383,12 +398,13 @@ fun HomeScreen(
         }
 
         // Date / time header
-        if (!dockActive && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
+        if (homeContentAlpha > 0f && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
                     .padding(top = 56.dp)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .alpha(homeContentAlpha),
                 horizontalAlignment = horizontalAlignment,
             ) {
                 if (Constants.DateTime.isTimeVisible(prefs.dateTimeVisibility)) {
@@ -470,7 +486,7 @@ fun HomeScreen(
         }
 
         // Screen time (top right or top left depending on alignment)
-        if (!dockActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
+        if (homeContentAlpha > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
             screenTime?.let { st ->
                 FtwText(
                     text = st,
@@ -480,6 +496,7 @@ fun HomeScreen(
                         .padding(horizontal = 10.dp)
                         .padding(top = if (prefs.dateTimeVisibility == Constants.DateTime.DATE_ONLY) 45.dp else 72.dp)
                         .padding(10.dp)
+                        .alpha(homeContentAlpha)
                         .ftwGestures(
                             FtwGestures(onClick = { openScreenTimeDigitalWellbeing(context) })
                         ),
@@ -509,7 +526,7 @@ fun HomeScreen(
             label = "appsAlpha",
         )
 
-        if (!dockActive && (deepModeActive || deepModeAlpha > 0f)) {
+        if (homeContentAlpha > 0f && (deepModeActive || deepModeAlpha > 0f)) {
             val startedAt = remember { prefs.deepModeStartedAt }
             var elapsedText by remember { mutableStateOf(formatElapsed(startedAt)) }
 
@@ -524,7 +541,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp)
-                    .alpha(deepModeAlpha),
+                    .alpha(deepModeAlpha * homeContentAlpha),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -561,13 +578,13 @@ fun HomeScreen(
             )
         }
 
-        if (!dockActive && !deepModeActive && homeContent == Constants.HomeContent.APPS) {
+        if (homeContentAlpha > 0f && !deepModeActive && homeContent == Constants.HomeContent.APPS) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
                 .padding(top = 112.dp, bottom = 48.dp)
-                .alpha(appsAlpha),
+                .alpha(appsAlpha * homeContentAlpha),
             verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
             horizontalAlignment = horizontalAlignment,
         ) {
@@ -615,13 +632,13 @@ fun HomeScreen(
         }
         }
 
-        if (!dockActive && !deepModeActive && homeContent == Constants.HomeContent.HABITS && recentHabits.isNotEmpty()) {
+        if (homeContentAlpha > 0f && !deepModeActive && homeContent == Constants.HomeContent.HABITS && recentHabits.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp)
                     .padding(top = 112.dp, bottom = 78.dp)
-                    .alpha(appsAlpha),
+                    .alpha(appsAlpha * homeContentAlpha),
                 verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
                 horizontalAlignment = horizontalAlignment,
             ) {
@@ -655,11 +672,12 @@ fun HomeScreen(
         }
 
         // Glance bar — native Compose icons + draggable
-        if (!dockActive && glanceParts.isNotEmpty()) {
+        if (homeContentAlpha > 0f && glanceParts.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 24.dp)
+                    .alpha(homeContentAlpha)
                     .offset { IntOffset(glanceOffsetX.roundToInt(), glanceOffsetY.roundToInt()) }
                     .pointerInput(Unit) {
                         // Low-level handler: consume DOWN immediately so the outer
@@ -761,20 +779,37 @@ fun HomeScreen(
         }
 
         // Dock mode overlay — transparent so the wallpaper shows through; the
-        // home content underneath is hidden separately. Consumes pointer
-        // events so the home gestures stay inert while docked.
-        if (dockActive) {
+        // home content underneath fades out via homeContentAlpha. Dimmed and
+        // stacked (time + date/battery) so it reads as an ambient nightstand
+        // clock. Stays composed through the fade (dockAlpha > 0f); only blocks
+        // gestures once fully docked so a fading-out dock can't eat home taps.
+        if (dockAlpha > 0f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent().changes.forEach { it.consume() } } } },
+                    .then(
+                        if (dockActive) Modifier.pointerInput(Unit) {
+                            awaitPointerEventScope { while (true) { awaitPointerEvent().changes.forEach { it.consume() } } }
+                        } else Modifier
+                    )
+                    .alpha(dockAlpha * DOCK_FACE_ALPHA),
                 contentAlignment = Alignment.Center,
             ) {
-                CountUpClock(
-                    time = timeText,
+                Column(
                     modifier = Modifier.rotate(dockClockRotation),
-                    style = FtwTheme.typography.timeText.copy(fontSize = DOCK_CLOCK_FONT_SIZE),
-                )
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CountUpClock(
+                        time = timeText,
+                        style = FtwTheme.typography.timeText.copy(fontSize = DOCK_CLOCK_FONT_SIZE),
+                    )
+                    FtwText(
+                        text = dockSubtitle,
+                        style = FtwTheme.typography.dateText,
+                        alpha = DOCK_SUBTITLE_ALPHA,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             }
         }
 
@@ -912,7 +947,17 @@ private fun buildTimeText(context: Context): String {
 
 /** Minimum gravity (m/s²) on an axis before we treat it as that orientation. */
 private const val DOCK_LANDSCAPE_THRESHOLD = 4.0f
+/**
+ * One axis must beat the other by this margin (m/s²) before the orientation
+ * flips. Inside the band the previous orientation holds, so the dock no longer
+ * flickers when the phone rests near the diagonal.
+ */
+private const val DOCK_AXIS_MARGIN = 2.0f
 private val DOCK_CLOCK_FONT_SIZE = 120.sp
+/** The docked face sits dimmed so it reads as an ambient nightstand clock. */
+private const val DOCK_FACE_ALPHA = 0.7f
+private const val DOCK_SUBTITLE_ALPHA = 0.55f
+private const val DOCK_FADE_MS = 600
 
 private fun isChargingFromIntent(intent: Intent): Boolean {
     val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
@@ -971,6 +1016,23 @@ private fun buildDateText(context: Context, prefs: Prefs): String {
         }
     }
     return dateText.replace(".,", ",")
+}
+
+/**
+ * Builds the dock face subtitle: date + battery %. Always appends battery
+ * (the dock only shows while charging, so charge level is the useful glance),
+ * independent of the status-bar pref that gates [buildDateText].
+ */
+private fun buildDockSubtitle(context: Context): String {
+    val date = SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date())
+    val battery = (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+        .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    val subtitle = if (battery in 1..100) {
+        context.getString(R.string.day_battery, date, battery)
+    } else {
+        date
+    }
+    return subtitle.replace(".,", ",")
 }
 
 private fun openClock(ctx: Context, prefs: Prefs, viewModel: MainViewModel) {
