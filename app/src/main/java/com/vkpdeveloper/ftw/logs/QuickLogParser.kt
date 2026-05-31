@@ -33,6 +33,7 @@ object QuickLogParser {
     private val numberRegex = Regex("""^([\d,]+(?:\.\d+)?)(?:\s+(.+))?$""")
     private val workoutRegex = Regex("""^(\d+)\s+(.+)$""")
     private val workoutPrefixRegex = Regex("""^(\d+)(?:\s+(.*))?$""")
+    private val weightRegex = Regex("""\s+(\d+(?:\.\d+)?\s*(?:kgs?|lbs?|kg|lb))\s*$""", RegexOption.IGNORE_CASE)
 
     /** Top exercises across barbell, dumbbell, machine and bodyweight. */
     val EXERCISES = listOf(
@@ -103,9 +104,16 @@ object QuickLogParser {
         val match = workoutRegex.find(rest) ?: return null
         val reps = match.groupValues[1].toIntOrNull() ?: return null
         val tail = match.groupValues[2].trim()
-        val (exercise, detail) = tail.split(",", limit = 2)
+        val (rawExercise, commaDetail) = tail.split(",", limit = 2)
             .map { it.trim() }
             .let { it[0] to it.getOrNull(1)?.takeIf { d -> d.isNotBlank() } }
+
+        // Pull a trailing weight token ("12kg", "12 kgs", "60 lbs") out of the
+        // exercise name into the detail.
+        val weightMatch = weightRegex.find(rawExercise)
+        val exercise = (weightMatch?.let { rawExercise.removeRange(it.range) } ?: rawExercise).trim()
+        val weight = weightMatch?.groupValues?.get(1)?.replace(" ", "")
+        val detail = listOfNotNull(weight, commaDetail).joinToString(" · ").ifBlank { null }
         if (exercise.isBlank()) return null
         val preview = buildString {
             append("$reps $exercise")
