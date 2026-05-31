@@ -201,15 +201,24 @@ class AppDrawerState(
             DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
             DayOfWeekHelper.evaluate(query)?.let { smartResults.add(it) }
             if (flag == Constants.FLAG_LAUNCH_APP) {
-                QuickLogParser.parse(query)?.let { entry ->
-                    smartResults.add(
-                        SearchResult.QuickLog(
-                            kind = entry.kind,
-                            value = entry.value,
-                            note = entry.note,
-                            preview = entry.preview,
+                val workoutSuggestions = QuickLogParser.workoutSuggestions(query)
+                if (workoutSuggestions != null) {
+                    val (reps, exercises) = workoutSuggestions
+                    exercises.forEach { ex ->
+                        smartResults.add(SearchResult.WorkoutSuggestion(ex, "did $reps $ex "))
+                    }
+                } else {
+                    QuickLogParser.parse(query)?.let { entry ->
+                        smartResults.add(
+                            SearchResult.QuickLog(
+                                kind = entry.kind,
+                                value = entry.value,
+                                note = entry.note,
+                                preview = entry.preview,
+                                exercise = entry.exercise,
+                            )
                         )
-                    )
+                    }
                 }
             }
 

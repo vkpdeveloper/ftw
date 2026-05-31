@@ -185,8 +185,21 @@ sealed class SearchResult {
         val value: Double?,
         val note: String?,
         val preview: String,
+        val exercise: String? = null,
     ) : SearchResult() {
         override val label: String = preview
+    }
+
+    /**
+     * Tappable exercise suggestion shown while typing a workout. Clicking it
+     * replaces the query with [newQuery] (which ends in a space) so the user
+     * can keep typing weight/details.
+     */
+    data class WorkoutSuggestion(
+        val exercise: String,
+        val newQuery: String,
+    ) : SearchResult() {
+        override val label: String = exercise
     }
 
     /** Shown when no results match — offers web search fallback. */

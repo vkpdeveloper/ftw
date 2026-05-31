@@ -193,6 +193,7 @@ class AppDrawerFragment : Fragment() {
                         onSubscriptionsBackClick = { exitSubscriptionsMode() },
                         onWebSearchClick = { requireContext().openSearch(it.query) },
                         onQuickLogClick = ::onQuickLogClick,
+                        onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
                         onOverScrollExit = ::checkMessageAndExit,
                         onKeyboardHidden = {},
                     )
@@ -228,6 +229,7 @@ class AppDrawerFragment : Fragment() {
                 !newText.startsWith(" ") &&
                 SmsTransactionParser.parseManualSpend(newText, System.currentTimeMillis()) == null &&
                 com.vkpdeveloper.ftw.logs.QuickLogParser.parse(newText) == null &&
+                com.vkpdeveloper.ftw.logs.QuickLogParser.workoutSuggestions(newText) == null &&
                 query == newText
             ) {
                 if (drawerState.launchSingleAppIfAvailable(::onAppClick)) {
@@ -247,7 +249,7 @@ class AppDrawerFragment : Fragment() {
                 return
             }
             com.vkpdeveloper.ftw.logs.QuickLogParser.parse(q)?.let { entry ->
-                onQuickLogClick(SearchResult.QuickLog(entry.kind, entry.value, entry.note, entry.preview))
+                onQuickLogClick(SearchResult.QuickLog(entry.kind, entry.value, entry.note, entry.preview, entry.exercise))
                 return
             }
             if (drawerState.launchSingleAppIfAvailable(::onAppClick)) return
@@ -542,10 +544,13 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onQuickLogClick(item: SearchResult.QuickLog) {
-        val entry = com.vkpdeveloper.ftw.logs.QuickLogEntry(item.kind, item.value, item.note, item.preview)
+        val entry = com.vkpdeveloper.ftw.logs.QuickLogEntry(item.kind, item.value, item.note, item.preview, item.exercise)
         val repo = com.vkpdeveloper.ftw.logs.QuickLogRepository(requireContext())
         repo.append(entry)
-            .onSuccess { requireContext().showToast("Logged ${item.kind}") }
+            .onSuccess { setNumber ->
+                val msg = if (setNumber != null) "Logged ${item.exercise} · set $setNumber" else "Logged ${item.kind}"
+                requireContext().showToast(msg)
+            }
             .onFailure { requireContext().showToast(it.message ?: "Could not log") }
         findNavController().popBackStack(R.id.mainFragment, false)
     }
@@ -876,6 +881,7 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.SubscriptionsBack,
                 is SearchResult.SubscriptionItem,
                 is SearchResult.QuickLog,
+                is SearchResult.WorkoutSuggestion,
                 is SearchResult.WebSearch -> null
             }
         }
@@ -937,6 +943,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.SubscriptionItem -> "subs:item:$name"
         is SearchResult.WebSearch -> "websearch:$query"
         is SearchResult.QuickLog -> "quicklog:$kind"
+        is SearchResult.WorkoutSuggestion -> "workoutsug:$exercise"
     }
 
     private fun buildMruJson(list: List<String>): String = JSONArray(list).toString()

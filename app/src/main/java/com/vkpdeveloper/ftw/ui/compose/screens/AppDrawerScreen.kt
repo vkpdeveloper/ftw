@@ -115,6 +115,7 @@ fun AppDrawerScreen(
     onSubscriptionsBackClick: () -> Unit,
     onWebSearchClick: (SearchResult.WebSearch) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
+    onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
 ) {
@@ -416,6 +417,7 @@ fun AppDrawerScreen(
                                 onSubscriptionsBackClick = onSubscriptionsBackClick,
                                 onWebSearchClick = onWebSearchClick,
                                 onQuickLogClick = onQuickLogClick,
+                                onWorkoutSuggestionClick = onWorkoutSuggestionClick,
                             )
                         }
                     }
@@ -454,6 +456,7 @@ private fun ResultRow(
     onSubscriptionsBackClick: () -> Unit,
     onWebSearchClick: (SearchResult.WebSearch) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
+    onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
 ) {
     when (item) {
         is SearchResult.App -> {
@@ -600,6 +603,12 @@ private fun ResultRow(
             onClick = { onQuickLogClick(item) },
             iconRes = R.drawable.ic_check,
         )
+        is SearchResult.WorkoutSuggestion -> TwoLineRow(
+            title = item.exercise,
+            subtitle = "Tap to fill",
+            appLabelGravity = appLabelGravity,
+            onClick = { onWorkoutSuggestionClick(item) },
+        )
     }
 }
 
@@ -637,6 +646,7 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
     is SearchResult.WebSearch -> "websearch:${item.query}"
     is SearchResult.QuickLog -> "quicklog:${item.kind}"
+    is SearchResult.WorkoutSuggestion -> "workoutsug:${item.exercise}"
 }
 
 private fun Modifier.fadingEdge(bgColor: Color): Modifier = this.drawWithContent {

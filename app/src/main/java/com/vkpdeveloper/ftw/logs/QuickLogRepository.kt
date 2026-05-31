@@ -27,6 +27,9 @@ class QuickLogRepository(private val context: Context) {
         calendar.firstDayOfWeek = Calendar.MONDAY
         calendar.minimalDaysInFirstWeek = 4
     }
+    private val dayKeyFormat = SimpleDateFormat("EEEE yyyy-MM-dd", Locale.US).apply {
+        timeZone = TimeZone.getDefault()
+    }
 
     fun hasRoot(): Boolean = prefs.moneyLogDirectoryUri.isNotBlank()
 
@@ -34,7 +37,7 @@ class QuickLogRepository(private val context: Context) {
     fun logKinds(): List<String> {
         val logs = logsDir() ?: return emptyList()
         return logs.listFiles()
-            .filter { it.isDirectory && it.listFiles().any { f -> f.isFile && f.name?.contains(".jsonl") == true } }
+            .filter { it.isDirectory && it.listFiles().any { f -> f.isFile && isLogFile(f.name) } }
             .mapNotNull { it.name }
             .sorted()
     }
@@ -46,14 +49,17 @@ class QuickLogRepository(private val context: Context) {
     fun weekFiles(kind: String): List<Pair<String, List<String>>> {
         val dir = logsDir()?.findFile(kind)?.takeIf { it.isDirectory } ?: return emptyList()
         return dir.listFiles()
-            .filter { it.isFile && (it.name?.contains(".jsonl") == true) }
+            .filter { it.isFile && isLogFile(it.name) }
             .mapNotNull { file ->
                 val name = file.name ?: return@mapNotNull null
-                val week = name.substringBefore(".jsonl")
+                val week = name.substringBefore(".js")
                 (weekRangeLabel(week) ?: week) to listOf("logs", kind, name)
             }
             .sortedByDescending { it.second.last() }
     }
+
+    private fun isLogFile(name: String?): Boolean =
+        name != null && (name.contains(".jsonl") || name.endsWith(".json"))
 
     private fun logsDir(): DocumentFile? {
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
@@ -79,9 +85,11 @@ class QuickLogRepository(private val context: Context) {
         return "$start – $end"
     }
 
-    fun append(entry: QuickLogEntry, now: Long = System.currentTimeMillis()): Result<Unit> = runCatching {
+    /** Returns the set number for workouts (1, 2, …), null for other kinds. */
+    fun append(entry: QuickLogEntry, now: Long = System.currentTimeMillis()): Result<Int?> = runCatching {
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
             ?: error("Select a log folder in Settings first")
+        if (entry.kind == "workout") return@runCatching appendWorkout(Uri.parse(rootUri), entry, now)
         val kindDir = kindDirectory(Uri.parse(rootUri), entry.kind)
 
         val fileName = "${weekFormat.format(Date(now))}.jsonl"
@@ -104,6 +112,49 @@ class QuickLogRepository(private val context: Context) {
         context.contentResolver.openOutputStream(file.uri, "wt")?.use {
             it.write(payload.toByteArray())
         } ?: error("Could not write $fileName")
+        null
+    }
+
+    /**
+     * Workout sets are grouped by day inside the weekly file
+     * `logs/workout/YYYY-Www.json`. The set number auto-increments per
+     * exercise per day.
+     */
+    private fun appendWorkout(rootUri: Uri, entry: QuickLogEntry, now: Long): Int {
+        val exercise = entry.exercise ?: error("Missing exercise")
+        val kindDir = kindDirectory(rootUri, "workout")
+        val fileName = "${weekFormat.format(Date(now))}.json"
+        val file = kindDir.findFile(fileName) ?: kindDir.createFile("application/octet-stream", fileName)
+            ?: error("Could not create $fileName")
+
+        val existingText = context.contentResolver.openInputStream(file.uri)
+            ?.bufferedReader()?.use { it.readText() }?.takeIf { it.isNotBlank() }
+        val json = existingText?.let { JSONObject(it) }
+            ?: JSONObject().put("week", weekFormat.format(Date(now))).put("days", JSONObject())
+        val days = json.optJSONObject("days") ?: JSONObject().also { json.put("days", it) }
+
+        val dayKey = dayKeyFormat.format(Date(now))
+        val entries = days.optJSONArray(dayKey) ?: org.json.JSONArray().also { days.put(dayKey, it) }
+
+        var setNumber = 0
+        for (i in 0 until entries.length()) {
+            if (entries.optJSONObject(i)?.optString("exercise")?.equals(exercise, ignoreCase = true) == true) setNumber++
+        }
+        setNumber++
+
+        entries.put(
+            JSONObject()
+                .put("at", isoDateTime.format(Date(now)))
+                .put("exercise", exercise)
+                .put("reps", entry.value?.toInt() ?: 0)
+                .put("set", setNumber)
+                .apply { entry.note?.let { put("detail", it) } }
+        )
+
+        context.contentResolver.openOutputStream(file.uri, "wt")?.use {
+            it.write(json.toString(2).toByteArray())
+        } ?: error("Could not write $fileName")
+        return setNumber
     }
 
     private fun kindDirectory(rootUri: Uri, kind: String): DocumentFile {
