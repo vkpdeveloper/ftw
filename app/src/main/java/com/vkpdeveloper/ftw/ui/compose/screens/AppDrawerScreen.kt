@@ -225,14 +225,25 @@ fun AppDrawerScreen(
             // a spurious close on release.  The nested-scroll connection
             // on the LazyColumn still handles the over-scroll-up case
             // for in-list pulls.
-            // Only enable swipe-down when the list is at the top to avoid
-            // blocking scroll-up in long lists.
-            .then(
-                if (!listState.canScrollBackward) {
-                    Modifier.ftwGestures(FtwGestures(onSwipeDown = onOverScrollExit))
-                } else {
-                    Modifier
-                }
+            //
+            // This modifier is applied unconditionally — it must NOT be
+            // gated on `listState.canScrollBackward` at the modifier level.
+            // Toggling a pointerInput modifier on/off as the list scrolls
+            // past the top edge tears down and rebuilds the gesture
+            // detector mid-drag, which cancels the in-progress scroll.
+            // That was the cause of the "first scroll is tiny, second
+            // scroll works" / "two scrollbars" feel.  Instead we keep the
+            // detector always on and gate the close action inside the
+            // callback: the swipe-down only closes when the list is at the
+            // top (cannot scroll up further), so a normal scroll-up never
+            // closes the drawer.  ftwGestures also only counts unconsumed
+            // motion, so active list scrolls don't reach this callback.
+            .ftwGestures(
+                FtwGestures(
+                    onSwipeDown = {
+                        if (!listState.canScrollBackward) onOverScrollExit()
+                    }
+                )
             )
     ) {
         // Search bar
