@@ -40,6 +40,7 @@ private data class DerivedAppsKey(
 object AppIndex {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rawApps = AtomicReference<List<IndexedApp>>(emptyList())
+    private val rawAppsByKey = AtomicReference<Map<String, IndexedApp>>(emptyMap())
     private val derivedCache = AtomicReference<Map<DerivedAppsKey, List<AppModel>>>(emptyMap())
     private val rawVersion = AtomicReference(0L)
     private val renameVersion = AtomicReference(0L)
@@ -128,6 +129,7 @@ object AppIndex {
 
     private fun invalidateRaw(context: Context) {
         rawApps.set(emptyList())
+        rawAppsByKey.set(emptyMap())
         rawVersion.updateAndGet { it + 1L }
         invalidateDerived()
         PerfLog.log("apps.invalidate.raw", rawVersion.get())
@@ -201,10 +203,19 @@ object AppIndex {
                 }
         }
         rawApps.set(built)
+        rawAppsByKey.set(
+            built.associateBy { indexKey(it.model.appPackage, it.model.user.toString(), it.model.activityClassName) }
+        )
         rawVersion.updateAndGet { it + 1L }
         derivedCache.set(emptyMap())
         listeners.forEach { runCatching { it.invoke() } }
     }
+
+    private fun indexKey(appPackage: String, user: String, activityClassName: String?): String =
+        "$appPackage|$user|${activityClassName.orEmpty()}"
+
+    fun indexedAppFor(model: AppModel): IndexedApp? =
+        rawAppsByKey.get()[indexKey(model.appPackage, model.user.toString(), model.activityClassName)]
 
     fun matchScore(indexedApp: IndexedApp, query: String): Int {
         val normalizedQuery = SearchMatcher.normalize(query)

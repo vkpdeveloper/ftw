@@ -388,11 +388,7 @@ class AppDrawerState(
     private fun appMatchScore(appLabel: String, query: String): Int =
         SearchMatcher.matchScore(query, appLabel)
 
-    private fun indexedAppFor(app: AppModel) = AppIndex.snapshot().firstOrNull {
-        it.model.appPackage == app.appPackage &&
-            it.model.user == app.user &&
-            it.model.activityClassName == app.activityClassName
-    }
+    private fun indexedAppFor(app: AppModel) = AppIndex.indexedAppFor(app)
 
     private fun shouldHideAppFromLauncherSearch(app: AppModel): Boolean {
         if (flag != Constants.FLAG_LAUNCH_APP) return false
