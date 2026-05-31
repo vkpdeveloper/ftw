@@ -196,6 +196,14 @@ After installing, open the app once, then go to **Settings → Apps → Default 
 adb shell cmd role add-role-holder android.app.role.HOME com.vkpdeveloper.ftw
 ```
 
+### Developer checks
+
+Use lint as the default verification step before opening a PR:
+
+```bash
+./gradlew :app:lintDebug
+```
+
 ---
 
 ## Configuration
