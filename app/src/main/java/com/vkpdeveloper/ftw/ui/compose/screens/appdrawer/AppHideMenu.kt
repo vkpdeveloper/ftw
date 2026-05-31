@@ -1,15 +1,20 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
@@ -33,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vkpdeveloper.ftw.R
@@ -53,6 +59,7 @@ fun AppHideMenu(
     onInfo: (AppModel) -> Unit,
     onClose: () -> Unit,
     position: Int,
+    menuHeight: Dp? = null,
 ) {
     val context = LocalContext.current
     val appModel = remember(app) {
@@ -80,42 +87,50 @@ fun AppHideMenu(
     val focusRequester = remember { FocusRequester() }
 
     if (!showRename) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(FtwTheme.colors.primaryShadeDark)
-                .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
+        val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
+        AnimatedVisibility(
+            visibleState = visibleState,
+            enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.96f),
+            exit = fadeOut(tween(100)),
         ) {
-            MenuButton(
-                text = "UNINSTALL",
-                iconRes = R.drawable.ic_delete,
-                alpha = if (isSystem) 0.5f else 1f,
-                onClick = { onDelete(appModel) },
-            )
-            if (flag != Constants.FLAG_HIDDEN_APPS) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (menuHeight != null) Modifier.height(menuHeight) else Modifier)
+                    .background(FtwTheme.colors.primaryShadeDark)
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 MenuButton(
-                    text = "RENAME",
-                    iconRes = R.drawable.ic_rename,
-                    onClick = { showRename = true },
+                    text = "UNINSTALL",
+                    iconRes = R.drawable.ic_delete,
+                    alpha = if (isSystem) 0.5f else 1f,
+                    onClick = { onDelete(appModel) },
+                )
+                if (flag != Constants.FLAG_HIDDEN_APPS) {
+                    MenuButton(
+                        text = "RENAME",
+                        iconRes = R.drawable.ic_rename,
+                        onClick = { showRename = true },
+                    )
+                }
+                MenuButton(
+                    text = hideText,
+                    iconRes = R.drawable.ic_hide,
+                    onClick = { onHide(appModel, position) },
+                )
+                MenuButton(
+                    text = "INFO",
+                    iconRes = R.drawable.ic_info,
+                    onClick = { onInfo(appModel) },
+                )
+                MenuButton(
+                    text = "CLOSE",
+                    iconRes = R.drawable.ic_close,
+                    onClick = onClose,
                 )
             }
-            MenuButton(
-                text = hideText,
-                iconRes = R.drawable.ic_hide,
-                onClick = { onHide(appModel, position) },
-            )
-            MenuButton(
-                text = "INFO",
-                iconRes = R.drawable.ic_info,
-                onClick = { onInfo(appModel) },
-            )
-            MenuButton(
-                text = "CLOSE",
-                iconRes = R.drawable.ic_close,
-                onClick = onClose,
-            )
         }
     } else {
         LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -147,6 +162,7 @@ fun AppHideMenu(
             MenuButton(
                 text = "RENAME",
                 iconRes = R.drawable.ic_check,
+                stretch = false,
                 onClick = {
                     val label = renameText.text.trim()
                     if (label.isNotBlank()) onRename(appModel, label)
@@ -156,6 +172,7 @@ fun AppHideMenu(
             MenuButton(
                 text = "CLOSE",
                 iconRes = R.drawable.ic_close,
+                stretch = false,
                 onClick = onClose,
             )
         }
@@ -163,17 +180,19 @@ fun AppHideMenu(
 }
 
 @Composable
-private fun MenuButton(
+private fun RowScope.MenuButton(
     text: String,
     @DrawableRes iconRes: Int,
     alpha: Float = 1f,
+    stretch: Boolean = true,
     onClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
+            .then(if (stretch) Modifier.weight(1f) else Modifier.padding(start = 12.dp))
             .clickable(onClick = onClick)
             .alpha(alpha)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -181,11 +200,12 @@ private fun MenuButton(
             painter = painterResource(iconRes),
             contentDescription = null,
             tint = FtwTheme.colors.primary,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
         )
         FtwText(
             text = text,
-            style = FtwTheme.typography.textSmall.copy(fontSize = 12.sp),
+            style = FtwTheme.typography.textSmall.copy(fontSize = 11.sp),
+            maxLines = 1,
             modifier = Modifier.padding(top = 2.dp),
         )
     }

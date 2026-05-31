@@ -45,7 +45,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
@@ -127,6 +130,7 @@ fun AppDrawerScreen(
     val horizontalPadding = if (isLandscape) 56.dp else 0.dp
 
     var expandedMenuIndex by remember { mutableIntStateOf(-1) }
+    var appRowHeight by remember { mutableStateOf<Dp?>(null) }
 
     // TextFieldValue local state — mirrors the external `query` but keeps
     // the cursor at the end. Without this, the cursor resets to position 0
@@ -355,6 +359,7 @@ fun AppDrawerScreen(
                         AppHideMenu(
                             app = item,
                             flag = flag,
+                            menuHeight = appRowHeight,
                             onDelete = onAppLongClickDelete,
                             onRename = onAppLongClickRename,
                             onHide = onAppLongClickHide,
@@ -378,6 +383,7 @@ fun AppDrawerScreen(
                                 flag = flag,
                                 onAppClick = onAppClick,
                                 onAppLongClick = { expandedMenuIndex = index },
+                                onAppRowMeasured = { if (appRowHeight != it) appRowHeight = it },
                                 onContactClick = onContactClick,
                                 onCalculatorClick = onCalculatorClick,
                                 onCurrencyClick = onCurrencyClick,
@@ -414,6 +420,7 @@ private fun ResultRow(
     flag: Int,
     onAppClick: (AppModel) -> Unit,
     onAppLongClick: () -> Unit,
+    onAppRowMeasured: (Dp) -> Unit = {},
     onContactClick: (SearchResult.Contact) -> Unit,
     onCalculatorClick: (SearchResult.Calculator) -> Unit,
     onCurrencyClick: (SearchResult.Currency) -> Unit,
@@ -444,12 +451,16 @@ private fun ResultRow(
                 isNew = false,
                 user = item.user
             )
+            val density = LocalDensity.current
             AppRow(
                 app = item,
                 appLabelGravity = appLabelGravity,
                 isOtherProfile = item.user != Process.myUserHandle(),
                 onClick = { onAppClick(appModel) },
                 onLongClick = onAppLongClick,
+                modifier = Modifier.onSizeChanged {
+                    onAppRowMeasured(with(density) { it.height.toDp() })
+                },
             )
         }
         is SearchResult.Contact -> ContactRow(
