@@ -141,8 +141,10 @@ sealed class SearchResult {
     }
 
     /** Back row pinned at the top while in AI mode. */
-    object AiBack : SearchResult() {
-        override val label: String = "← Apps"
+    data class AiBack(
+        val title: String = "← Apps",
+    ) : SearchResult() {
+        override val label: String = title
     }
 
     /** One AI-shareable file entry. */

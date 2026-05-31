@@ -422,11 +422,18 @@ class AppDrawerFragment : Fragment() {
     private fun enterAiMode() {
         query = ""
         drawerState.aiMode = true
+        drawerState.selectedLogKind = null
         ensureAiAppsLoaded()
         lifecycleScope.launch { drawerState.filter("") }
     }
 
     private fun exitAiMode() {
+        if (drawerState.selectedLogKind != null) {
+            drawerState.selectedLogKind = null
+            query = ""
+            lifecycleScope.launch { drawerState.filter("") }
+            return
+        }
         drawerState.aiMode = false
         query = ""
         lifecycleScope.launch { drawerState.filter("") }
@@ -446,6 +453,12 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onAiFileClick(item: SearchResult.AiFileItem) {
+        if (item.path.firstOrNull() == "log-kind") {
+            drawerState.selectedLogKind = item.path.getOrNull(1)
+            query = ""
+            lifecycleScope.launch { drawerState.filter("") }
+            return
+        }
         val context = requireContext()
         val prefs = Prefs(context)
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }

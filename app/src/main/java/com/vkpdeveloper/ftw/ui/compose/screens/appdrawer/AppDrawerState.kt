@@ -56,6 +56,7 @@ class AppDrawerState(
     var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
 
     var aiMode: Boolean = false
+    var selectedLogKind: String? = null
 
     var subscriptionsMode: Boolean = false
     var subscriptionItems: List<SearchResult.SubscriptionItem> = emptyList()
@@ -135,19 +136,23 @@ class AppDrawerState(
         }
 
         if (aiMode) {
-            val aiFiles = listOf(
-                SearchResult.AiFileItem("Habits", listOf("habit.json")),
-                SearchResult.AiFileItem("Budget", listOf("finance", "budget.json")),
-                SearchResult.AiFileItem("Deep Work", listOf("deep-work.json")),
-            ) + com.vkpdeveloper.ftw.logs.QuickLogRepository(context).currentWeekFiles().map { (kind, path) ->
-                SearchResult.AiFileItem("Log: ${kind.replaceFirstChar { it.uppercase() }}", path)
+            val repo = com.vkpdeveloper.ftw.logs.QuickLogRepository(context)
+            val results = mutableListOf<SearchResult>()
+            val kind = selectedLogKind
+            results += SearchResult.AiBack(if (kind != null) "← Logs" else "← Apps")
+            val items = if (kind != null) {
+                repo.weekFiles(kind).map { (label, path) -> SearchResult.AiFileItem(label, path) }
+            } else {
+                listOf(
+                    SearchResult.AiFileItem("Habits", listOf("habit.json")),
+                    SearchResult.AiFileItem("Budget", listOf("finance", "budget.json")),
+                    SearchResult.AiFileItem("Deep Work", listOf("deep-work.json")),
+                ) + repo.logKinds().map { k ->
+                    SearchResult.AiFileItem(k.replaceFirstChar { it.uppercase() }, listOf("log-kind", k))
+                }
             }
             val q = query.lowercase()
-            val filtered = if (q.isBlank()) aiFiles
-            else aiFiles.filter { it.fileLabel.lowercase().contains(q) }
-            val results = mutableListOf<SearchResult>()
-            results += SearchResult.AiBack
-            results += filtered
+            results += if (q.isBlank()) items else items.filter { it.fileLabel.lowercase().contains(q) }
             return results
         }
 

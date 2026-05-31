@@ -558,7 +558,7 @@ private fun ResultRow(
             onClick = { onAskAiClick(item) },
         )
         is SearchResult.AiBack -> TwoLineRow(
-            title = "← Apps",
+            title = item.title,
             subtitle = "",
             appLabelGravity = appLabelGravity,
             onClick = { onAiBackClick() },
