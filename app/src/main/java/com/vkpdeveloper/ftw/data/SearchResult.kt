@@ -174,6 +174,19 @@ sealed class SearchResult {
         override val label: String = name
     }
 
+    /**
+     * Universal "log anything" capture. Tap to confirm; writes a timestamped
+     * line to `<root>/logs/<kind>/YYYY-Www.jsonl`.
+     */
+    data class QuickLog(
+        val kind: String,
+        val value: Double?,
+        val note: String?,
+        val preview: String,
+    ) : SearchResult() {
+        override val label: String = preview
+    }
+
     /** Shown when no results match — offers web search fallback. */
     data class WebSearch(
         val query: String,

@@ -192,6 +192,7 @@ class AppDrawerFragment : Fragment() {
                         onSubscriptionsClick = { enterSubscriptionsMode() },
                         onSubscriptionsBackClick = { exitSubscriptionsMode() },
                         onWebSearchClick = { requireContext().openSearch(it.query) },
+                        onQuickLogClick = ::onQuickLogClick,
                         onOverScrollExit = ::checkMessageAndExit,
                         onKeyboardHidden = {},
                     )
@@ -226,6 +227,7 @@ class AppDrawerFragment : Fragment() {
                 newText.isNotBlank() &&
                 !newText.startsWith(" ") &&
                 SmsTransactionParser.parseManualSpend(newText, System.currentTimeMillis()) == null &&
+                com.vkpdeveloper.ftw.logs.QuickLogParser.parse(newText) == null &&
                 query == newText
             ) {
                 if (drawerState.launchSingleAppIfAvailable(::onAppClick)) {
@@ -242,6 +244,10 @@ class AppDrawerFragment : Fragment() {
         if (flag == Constants.FLAG_LAUNCH_APP && !q.startsWith(" ")) {
             if (enqueueManualMoneyLog(q)) {
                 findNavController().popBackStack(R.id.mainFragment, false)
+                return
+            }
+            com.vkpdeveloper.ftw.logs.QuickLogParser.parse(q)?.let { entry ->
+                onQuickLogClick(SearchResult.QuickLog(entry.kind, entry.value, entry.note, entry.preview))
                 return
             }
             if (drawerState.launchSingleAppIfAvailable(::onAppClick)) return
@@ -520,6 +526,15 @@ class AppDrawerFragment : Fragment() {
         MoneyLogRepository(requireContext()).addPending(transaction)
         requireContext().startService(Intent(requireContext(), MoneyLogOverlayService::class.java))
         return true
+    }
+
+    private fun onQuickLogClick(item: SearchResult.QuickLog) {
+        val entry = com.vkpdeveloper.ftw.logs.QuickLogEntry(item.kind, item.value, item.note, item.preview)
+        val repo = com.vkpdeveloper.ftw.logs.QuickLogRepository(requireContext())
+        repo.append(entry)
+            .onSuccess { requireContext().showToast("Logged ${item.kind}") }
+            .onFailure { requireContext().showToast(it.message ?: "Could not log") }
+        findNavController().popBackStack(R.id.mainFragment, false)
     }
 
     private fun checkMessageAndExit() {
@@ -847,6 +862,7 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.SubscriptionsList,
                 is SearchResult.SubscriptionsBack,
                 is SearchResult.SubscriptionItem,
+                is SearchResult.QuickLog,
                 is SearchResult.WebSearch -> null
             }
         }
@@ -907,6 +923,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.SubscriptionsBack -> "subs:back"
         is SearchResult.SubscriptionItem -> "subs:item:$name"
         is SearchResult.WebSearch -> "websearch:$query"
+        is SearchResult.QuickLog -> "quicklog:$kind"
     }
 
     private fun buildMruJson(list: List<String>): String = JSONArray(list).toString()

@@ -114,6 +114,7 @@ fun AppDrawerScreen(
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
     onWebSearchClick: (SearchResult.WebSearch) -> Unit,
+    onQuickLogClick: (SearchResult.QuickLog) -> Unit,
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
 ) {
@@ -414,6 +415,7 @@ fun AppDrawerScreen(
                                 onSubscriptionsClick = onSubscriptionsClick,
                                 onSubscriptionsBackClick = onSubscriptionsBackClick,
                                 onWebSearchClick = onWebSearchClick,
+                                onQuickLogClick = onQuickLogClick,
                             )
                         }
                     }
@@ -451,6 +453,7 @@ private fun ResultRow(
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
     onWebSearchClick: (SearchResult.WebSearch) -> Unit,
+    onQuickLogClick: (SearchResult.QuickLog) -> Unit,
 ) {
     when (item) {
         is SearchResult.App -> {
@@ -590,6 +593,13 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = { onWebSearchClick(item) },
         )
+        is SearchResult.QuickLog -> TwoLineRow(
+            title = item.preview,
+            subtitle = "Tap to log",
+            appLabelGravity = appLabelGravity,
+            onClick = { onQuickLogClick(item) },
+            iconRes = R.drawable.ic_check,
+        )
     }
 }
 
@@ -626,6 +636,7 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.SubscriptionsBack -> "subs:back"
     is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
     is SearchResult.WebSearch -> "websearch:${item.query}"
+    is SearchResult.QuickLog -> "quicklog:${item.kind}"
 }
 
 private fun Modifier.fadingEdge(bgColor: Color): Modifier = this.drawWithContent {

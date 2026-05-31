@@ -154,6 +154,9 @@ fun HomeScreen(
     var dockCharging by remember { mutableStateOf(isDeviceCharging(context)) }
     var dockLandscape by remember { mutableStateOf(false) }
     var dockClockwise by remember { mutableStateOf(true) }
+    // Session-only opt-out: tapping the dot disables dock mode until the
+    // charger is unplugged and replugged (charging flips false → true).
+    var dockSessionDisabled by remember { mutableStateOf(false) }
 
     // Glance bar drag offset (persisted across sessions)
     var glanceOffsetX by remember { mutableFloatStateOf(prefs.glanceBarOffsetX) }
@@ -200,7 +203,11 @@ fun HomeScreen(
                 timeText = buildTimeText(context)
                 dockSubtitle = buildDockSubtitle(context)
                 if (i?.action == Intent.ACTION_BATTERY_CHANGED) {
-                    dockCharging = isChargingFromIntent(i)
+                    val charging = isChargingFromIntent(i)
+                    // Charger replugged: clear the session opt-out so the next
+                    // docking session honours the dock mode setting again.
+                    if (charging && !dockCharging) dockSessionDisabled = false
+                    dockCharging = charging
                 }
                 glanceParts = GlanceBar.buildParts(
                     context = context,
@@ -379,7 +386,7 @@ fun HomeScreen(
         // landscape (e.g. a tablet with auto-rotate), the canvas is landscape
         // so the clock needs no rotation; otherwise the activity stayed
         // portrait and we rotate the clock ±90° to sit upright for the viewer.
-        val dockActive = dockModeEnabled && dockCharging && dockLandscape
+        val dockActive = dockModeEnabled && dockCharging && dockLandscape && !dockSessionDisabled
         // dockActive flips instantly; dockAlpha animates so the dock face and
         // the home content crossfade instead of hard-cutting. Home blocks fade
         // by homeContentAlpha, the dock face fades in by dockAlpha.
@@ -811,6 +818,22 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+
+        // Session-disable dot: a small circular tap target at the top of the
+        // dock face. Tapping it opts out of dock mode for this charging
+        // session only (until the charger is unplugged and replugged). Only
+        // tappable while fully docked.
+        if (dockActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 24.dp)
+                    .size(12.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(Color.White.copy(alpha = 0.35f))
+                    .clickable { dockSessionDisabled = true },
+            )
         }
 
         // Daily tip overlay. Sits last in the Box so it draws on top of

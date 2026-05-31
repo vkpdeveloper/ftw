@@ -17,6 +17,7 @@ import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.DateMathHelper
 import com.vkpdeveloper.ftw.helper.DayOfWeekHelper
+import com.vkpdeveloper.ftw.logs.QuickLogParser
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.PerfLog
 import com.vkpdeveloper.ftw.helper.SearchMatcher
@@ -138,7 +139,9 @@ class AppDrawerState(
                 SearchResult.AiFileItem("Habits", listOf("habit.json")),
                 SearchResult.AiFileItem("Budget", listOf("finance", "budget.json")),
                 SearchResult.AiFileItem("Deep Work", listOf("deep-work.json")),
-            )
+            ) + com.vkpdeveloper.ftw.logs.QuickLogRepository(context).currentWeekFiles().map { (kind, path) ->
+                SearchResult.AiFileItem("Log: ${kind.replaceFirstChar { it.uppercase() }}", path)
+            }
             val q = query.lowercase()
             val filtered = if (q.isBlank()) aiFiles
             else aiFiles.filter { it.fileLabel.lowercase().contains(q) }
@@ -192,6 +195,18 @@ class AppDrawerState(
             TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
             DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
             DayOfWeekHelper.evaluate(query)?.let { smartResults.add(it) }
+            if (flag == Constants.FLAG_LAUNCH_APP) {
+                QuickLogParser.parse(query)?.let { entry ->
+                    smartResults.add(
+                        SearchResult.QuickLog(
+                            kind = entry.kind,
+                            value = entry.value,
+                            note = entry.note,
+                            preview = entry.preview,
+                        )
+                    )
+                }
+            }
 
             if (flag == Constants.FLAG_LAUNCH_APP) {
                 systemCommandResults.addAll(SystemCommandHelper.search(context, query))
