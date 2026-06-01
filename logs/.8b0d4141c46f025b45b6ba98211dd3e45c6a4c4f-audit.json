@@ -1,0 +1,15 @@
+{
+    "keep": {
+        "days": true,
+        "amount": 14
+    },
+    "auditLog": "logs/.8b0d4141c46f025b45b6ba98211dd3e45c6a4c4f-audit.json",
+    "files": [
+        {
+            "date": 1780315889810,
+            "name": "logs/ftw-server-error-2026-06-01.log",
+            "hash": "d4b3a0c00b1b60f11f70c73fa5b0c39bd208c3f96785b48746a8549f7bd403dc"
+        }
+    ],
+    "hashType": "sha256"
+}
