@@ -30,7 +30,8 @@ bun run index.ts
 
 This now matches Vercel's Hono + Bun example structure more closely:
 
-- `src/app.ts` default-exports the Hono app
+- `index.ts` re-exports the Hono app for Vercel's zero-config entry detection
+- `src/dev.ts` owns the local `Bun.serve(...)` boot path
 - `vercel.json` only sets `bunVersion` and the Tailwind `buildCommand`
 - `public/styles.css` is served at `/styles.css` by Vercel's native static
   handler

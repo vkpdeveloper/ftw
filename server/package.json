@@ -3,7 +3,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "bun run --watch ./index.ts",
+    "dev": "bun run --watch ./src/dev.ts",
     "dev:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --watch=always",
     "build:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --minify"
   },
