@@ -49,9 +49,9 @@ gitignored.
 
 ## Landing page
 
-`src/views/landing.tsx` is rendered with [Hono JSX](https://hono.dev/docs/guides/jsx).
-The `Layout` shell in `src/views/layout.tsx` provides the document, meta, and
-shared section primitives. CSS is built from `src/styles.css` with
+The landing page is rendered directly from `src/app.ts` as plain HTML, which
+keeps the Vercel deployment path simple and avoids `.tsx` module-resolution
+issues in the server bundle. CSS is built from `src/styles.css` with
 [Tailwind v4](https://tailwindcss.com) (CSS-first config via `@theme`); the
 compiled output lives at `public/styles.css` and is served at `/styles.css`.
 
