@@ -353,7 +353,6 @@ fun HomeScreen(
                         pulled = true
                     }
                     if (pulled) {
-                        context.showToast("Pulled from disk")
                         habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
                         recentHabits = runCatching { repo.recentForHome() }.getOrDefault(emptyList())
                     }
