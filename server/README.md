@@ -1,7 +1,8 @@
 # server
 
 Bun + Hono. Serves the FTW landing page (`/`) and the existing JSON API
-(`/api/hello`, `/health`). Deploys to Vercel as a single Bun function.
+(`/api/hello`, `/health`). Deploys to Vercel using Hono's zero-config Bun
+support via the default export from `src/app.ts`.
 
 ## Run it locally
 
@@ -27,17 +28,13 @@ bun run index.ts
 
 ## Deploy to Vercel
 
-The `vercel.json` at the repo root of `server/` configures everything:
+This now matches Vercel's Hono + Bun example structure more closely:
 
-- `installCommand: bun install`
-- `buildCommand: bun run build:css` (Tailwind → `public/styles.css`)
-- `functions.api/index.ts.runtime: bun1.x`
-- `rewrites: /(.*) → /api` so every non-static path lands in the Hono app
+- `src/app.ts` default-exports the Hono app
+- `vercel.json` only sets `bunVersion` and the Tailwind `buildCommand`
 - `public/styles.css` is served at `/styles.css` by Vercel's native static
-  handler, ahead of the function
-
-`api/index.ts` is a one-liner that exports the Hono app as the function's
-default fetch handler.
+  handler
+- no custom `api/` wrapper or rewrite layer is needed
 
 ```bash
 # from this directory

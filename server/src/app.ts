@@ -124,4 +124,6 @@ if (isProd) {
   });
 }
 
+export default app;
+
 export type AppType = typeof app;

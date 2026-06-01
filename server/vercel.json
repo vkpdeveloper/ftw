@@ -1,9 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "bun install",
-  "buildCommand": "bun run build:css",
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/api" }
-  ]
+  "bunVersion": "1.x",
+  "buildCommand": "bun run build:css"
 }
