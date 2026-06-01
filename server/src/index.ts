@@ -173,7 +173,6 @@ const renderLandingPage = () => `<!doctype html>
         </div>
       </div>
     </header>
-
     <main>
       <section class="pt-32 pb-24 sm:pt-40 sm:pb-32">
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
@@ -186,9 +185,7 @@ const renderLandingPage = () => `<!doctype html>
           </div>
         </div>
       </section>
-
       <hr class="my-24 border-0 h-px bg-fg-10" />
-
       <section id="drawer" class="scroll-mt-24">
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
           <div class="mb-10 text-xs uppercase tracking-[0.2em] text-fg-40">the drawer</div>
@@ -197,22 +194,16 @@ const renderLandingPage = () => `<!doctype html>
           <div class="border-t border-fg-10">${drawerMarkup}</div>
         </div>
       </section>
-
       <hr class="my-24 border-0 h-px bg-fg-10" />
-
       <section id="home">
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
           <div class="mb-10 text-xs uppercase tracking-[0.2em] text-fg-40">home</div>
           <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">Zero to eight apps. Plain text. No icons.</h2>
           <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Pick the apps that matter. Long-press a slot to set, tap to launch. Hide everything else. The home screen is for using, not for looking.</p>
-          <div class="border-t border-fg-10 py-12">
-            <div class="flex flex-col gap-4 text-3xl font-light tracking-tight sm:text-4xl">${homeAppsMarkup}</div>
-          </div>
+          <div class="border-t border-fg-10 py-12"><div class="flex flex-col gap-4 text-3xl font-light tracking-tight sm:text-4xl">${homeAppsMarkup}</div></div>
         </div>
       </section>
-
       <hr class="my-24 border-0 h-px bg-fg-10" />
-
       <section id="habits">
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
           <div class="mb-10 text-xs uppercase tracking-[0.2em] text-fg-40">habits</div>
@@ -221,29 +212,16 @@ const renderLandingPage = () => `<!doctype html>
           <div class="border-t border-fg-10">${habitsMarkup}</div>
         </div>
       </section>
-
       <hr class="my-24 border-0 h-px bg-fg-10" />
-
       <section id="finance">
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
           <div class="mb-10 text-xs uppercase tracking-[0.2em] text-fg-40">finance</div>
           <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">Every spend is a JSON file you own.</h2>
           <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Bank SMS in, line item out. Categorise in one tap. Daily and weekly breakdowns live in plain JSON inside your own folder - sync via Syncthing, grep on your laptop, or back it up however you want.</p>
-          <div class="grid gap-12 sm:grid-cols-[1fr_1fr]">
-            <div>
-              <div class="text-xs uppercase tracking-[0.2em] text-fg-40 mb-4">on disk</div>
-              <pre class="font-mono text-sm leading-relaxed text-fg-50 whitespace-pre">${escapeHtml(FINANCE_TREE)}</pre>
-            </div>
-            <div>
-              <div class="text-xs uppercase tracking-[0.2em] text-fg-40 mb-4">private</div>
-              <p class="text-fg-50 leading-relaxed">Toggle <span class="text-fg">Privacy mode</span> to blur every visible amount and percent. Your numbers, your eyes only.</p>
-            </div>
-          </div>
+          <div class="grid gap-12 sm:grid-cols-[1fr_1fr]"><div><div class="text-xs uppercase tracking-[0.2em] text-fg-40 mb-4">on disk</div><pre class="font-mono text-sm leading-relaxed text-fg-50 whitespace-pre">${escapeHtml(FINANCE_TREE)}</pre></div><div><div class="text-xs uppercase tracking-[0.2em] text-fg-40 mb-4">private</div><p class="text-fg-50 leading-relaxed">Toggle <span class="text-fg">Privacy mode</span> to blur every visible amount and percent. Your numbers, your eyes only.</p></div></div>
         </div>
       </section>
-
       <hr class="my-24 border-0 h-px bg-fg-10" />
-
       <section id="config">
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
           <div class="mb-10 text-xs uppercase tracking-[0.2em] text-fg-40">configuration</div>
@@ -252,9 +230,7 @@ const renderLandingPage = () => `<!doctype html>
           <pre class="overflow-x-auto border-t border-b border-fg-10 py-8 font-mono text-sm leading-relaxed text-fg-50"><code>${escapeHtml(CONFIG_SNIPPET)}</code></pre>
         </div>
       </section>
-
       <hr class="my-24 border-0 h-px bg-fg-10" />
-
       <section id="privacy">
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
           <div class="mb-10 text-xs uppercase tracking-[0.2em] text-fg-40">privacy</div>
@@ -262,37 +238,13 @@ const renderLandingPage = () => `<!doctype html>
           <ul class="border-t border-fg-10">${privacyMarkup}</ul>
         </div>
       </section>
-
       <hr class="my-24 border-0 h-px bg-fg-10" />
-
       <section>
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          <div class="max-w-xl">
-            <p class="text-2xl font-light leading-snug sm:text-3xl">Use your phone.<br /><span class="text-fg-40">Not the other way round.</span></p>
-            <div class="mt-10 flex flex-wrap items-center gap-3">
-              <a href="${SITE.repo}" class="inline-flex items-center gap-2 border border-fg px-5 py-2.5 text-sm font-light hover:bg-fg hover:text-bg transition-colors">view on github <span aria-hidden="true">&nearr;</span></a>
-              <a href="${SITE.repo}/releases" class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 hover:text-fg transition-colors">releases</a>
-            </div>
-          </div>
-        </div>
+        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8"><div class="max-w-xl"><p class="text-2xl font-light leading-snug sm:text-3xl">Use your phone.<br /><span class="text-fg-40">Not the other way round.</span></p><div class="mt-10 flex flex-wrap items-center gap-3"><a href="${SITE.repo}" class="inline-flex items-center gap-2 border border-fg px-5 py-2.5 text-sm font-light hover:bg-fg hover:text-bg transition-colors">view on github <span aria-hidden="true">&nearr;</span></a><a href="${SITE.repo}/releases" class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 hover:text-fg transition-colors">releases</a></div></div></div>
       </section>
     </main>
-
     <footer class="mt-32 border-t border-fg-10 py-12">
-      <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-        <div class="flex flex-col gap-4 text-sm text-fg-50 sm:flex-row sm:items-center sm:justify-between">
-          <div class="flex items-center gap-3">
-            <span class="font-light tracking-tight">ftw</span>
-            <span class="text-fg-25">&middot;</span>
-            <span>${SITE.license}</span>
-          </div>
-          <div class="flex items-center gap-6">
-            <a class="text-fg hover:text-fg" href="${SITE.repo}">github</a>
-            <a class="text-fg hover:text-fg" href="${SITE.repo}#readme">readme</a>
-            <a class="text-fg hover:text-fg" href="${SITE.repo}/releases">releases</a>
-          </div>
-        </div>
-      </div>
+      <div class="mx-auto w-full max-w-2xl px-6 sm:px-8"><div class="flex flex-col gap-4 text-sm text-fg-50 sm:flex-row sm:items-center sm:justify-between"><div class="flex items-center gap-3"><span class="font-light tracking-tight">ftw</span><span class="text-fg-25">&middot;</span><span>${SITE.license}</span></div><div class="flex items-center gap-6"><a class="text-fg hover:text-fg" href="${SITE.repo}">github</a><a class="text-fg hover:text-fg" href="${SITE.repo}#readme">readme</a><a class="text-fg hover:text-fg" href="${SITE.repo}/releases">releases</a></div></div></div>
     </footer>
   </body>
 </html>`;
@@ -313,11 +265,9 @@ app.use("*", async (c, next) => {
   const duration = Date.now() - start;
   const status = c.res.status;
   const level = status >= 500 ? "error" : status >= 400 ? "warn" : "info";
-
   const levelColor = getLevelColor(level);
   const methodColor = getMethodColor(method);
   const statusColor = getStatusColor(status);
-
   const message = `${methodColor}${method}${colors.reset} ${path} -> ${statusColor}${status}${colors.reset} (${colors.gray}${duration}ms${colors.reset}) [${colors.gray}req-id: ${requestId}${colors.reset}]`;
 
   if (isProd) {
@@ -347,7 +297,6 @@ app.onError((err, c) => {
 
 if (isProd) {
   const signals: ("SIGTERM" | "SIGINT")[] = ["SIGTERM", "SIGINT"];
-
   signals.forEach((signal) => {
     process.on(signal, () => {
       logger.info(`Received ${signal}, shutting down gracefully...`);

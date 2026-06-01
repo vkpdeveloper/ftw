@@ -2,7 +2,7 @@
 
 Bun + Hono. Serves the FTW landing page (`/`) and the existing JSON API
 (`/api/hello`, `/health`). Deploys to Vercel using Hono's zero-config Bun
-support via the default export from `src/app.ts`.
+support via the default export from `src/index.ts`.
 
 ## Run it locally
 
@@ -30,7 +30,7 @@ bun run index.ts
 
 This now matches Vercel's Hono + Bun example structure more closely:
 
-- `index.ts` re-exports the Hono app for Vercel's zero-config entry detection
+- `src/index.ts` is the Hono app entry Vercel detects directly
 - `src/dev.ts` owns the local `Bun.serve(...)` boot path
 - `vercel.json` only sets `bunVersion` and the Tailwind `buildCommand`
 - `public/styles.css` is served at `/styles.css` by Vercel's native static

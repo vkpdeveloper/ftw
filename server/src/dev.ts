@@ -1,5 +1,5 @@
 import { env, isDev, logger } from "./lib/index.js";
-import { app } from "./app.js";
+import { app } from "./index.js";
 
 const cyan = "\x1b[36m";
 const green = "\x1b[32m";
