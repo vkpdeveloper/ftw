@@ -24,7 +24,7 @@ export function Layout({ children }: { children: Child }) {
         <meta property="og:description" content={SITE.description} />
         <meta property="og:type" content="website" />
         <meta property="og:url" content={SITE.url} />
-        <link rel="stylesheet" href="/static/styles.css" />
+        <link rel="stylesheet" href="/styles.css" />
         <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23000'/%3E%3Ctext x='50' y='66' font-family='system-ui,sans-serif' font-size='56' font-weight='300' text-anchor='middle' fill='white'%3Ef%3C/text%3E%3C/svg%3E" />
       </head>
       <body class="bg-bg text-fg font-sans antialiased">{children}</body>

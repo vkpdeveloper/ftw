@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { requestId } from "hono/request-id";
 import { serveStatic } from "hono/bun";
-import { logger, isProd, env } from "@/lib";
+import { logger, isProd, env } from "./lib/index.js";
 import { cors } from "hono/cors";
-import { routes } from "@/routes/index.js";
+import { routes } from "./routes/index.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -89,10 +89,9 @@ app.use("*", async (c, next) => {
 app.get("/health", (c) => c.json({ status: "ok" }));
 
 app.use(
-  "/static/*",
+  "/*",
   serveStatic({
     root: "./public",
-    rewriteRequestPath: (path) => path.replace(/^\/static/, ""),
   }),
 );
 

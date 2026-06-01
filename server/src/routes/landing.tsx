@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { Landing } from "@/views/landing.js";
+import { Landing } from "../views/landing.js";
 
 const landing = new Hono();
 
