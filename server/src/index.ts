@@ -249,7 +249,7 @@ const renderLandingPage = () => `<!doctype html>
   </body>
 </html>`;
 
-export const app = new Hono();
+const app = new Hono();
 
 app.use(requestId());
 app.use("*", cors());
@@ -306,5 +306,3 @@ if (isProd) {
 }
 
 export default app;
-
-export type AppType = typeof app;
