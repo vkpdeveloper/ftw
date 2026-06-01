@@ -3,11 +3,6 @@
   "framework": null,
   "installCommand": "bun install",
   "buildCommand": "bun run build:css",
-  "functions": {
-    "api/index.ts": {
-      "runtime": "bun1.x"
-    }
-  },
   "rewrites": [
     { "source": "/(.*)", "destination": "/api" }
   ]

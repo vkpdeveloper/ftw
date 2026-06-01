@@ -1,6 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { Hono } from "hono";
 import { requestId } from "hono/request-id";
-import { serveStatic } from "hono/bun";
+import { serveStatic } from "hono/serve-static";
 import { logger, isProd, env } from "./lib/index.js";
 import { cors } from "hono/cors";
 import { routes } from "./routes/index.js";
@@ -92,6 +93,13 @@ app.use(
   "/*",
   serveStatic({
     root: "./public",
+    getContent: async (path) => {
+      try {
+        return await readFile(path);
+      } catch {
+        return null;
+      }
+    },
   }),
 );
 
