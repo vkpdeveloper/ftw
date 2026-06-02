@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { requestId } from "hono/request-id";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { env, isProd, logger } from "./lib/index.js";
 
 const colors = {
@@ -63,7 +64,7 @@ const FINANCE_TREE = `finance/
   2026-W21.json
   2026-W20.json`;
 
-const PUBLIC_DIR = join(process.cwd(), "public");
+const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../public");
 
 const getStatusColor = (status: number) => {
   if (status >= 500) return colors.red;
