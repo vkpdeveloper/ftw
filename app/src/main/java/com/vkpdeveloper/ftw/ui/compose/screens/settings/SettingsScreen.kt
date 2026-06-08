@@ -4,7 +4,13 @@ import android.view.Gravity
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -85,7 +91,19 @@ fun SettingsScreen(
     }
 
     CompositionLocalProvider(LocalPrivacyMode provides privacyMode) {
-        Crossfade(targetState = currentScreen, label = "settings_nav") { screen ->
+        AnimatedContent(
+            targetState = currentScreen,
+            label = "settings_nav",
+            transitionSpec = {
+                // Forward = entering a sub-screen; back = returning to Main.
+                val forward = targetState != SettingsSubScreen.Main
+                val dir = if (forward) 1 else -1
+                val spec = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 200)
+                val fade = tween<Float>(durationMillis = 200)
+                (slideInHorizontally(spec) { w -> dir * w / 6 } + fadeIn(fade)) togetherWith
+                    (slideOutHorizontally(spec) { w -> -dir * w / 6 } + fadeOut(fade))
+            },
+        ) { screen ->
             when (screen) {
                 SettingsSubScreen.Main -> SettingsMainMenu(
                     prefs = prefs,
