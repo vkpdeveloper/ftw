@@ -60,6 +60,7 @@ data class AppConfig(
             "Subscriptions",
             "Cash",
             "Investment",
+            "Savings",
             "Self",
             "Other",
         )

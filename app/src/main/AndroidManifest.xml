@@ -135,6 +135,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".finance.MonthlySpendReportReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".finance.BudgetReminderReceiver"
             android:exported="false" />
 

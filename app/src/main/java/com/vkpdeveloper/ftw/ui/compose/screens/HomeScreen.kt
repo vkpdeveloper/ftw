@@ -914,7 +914,7 @@ private fun HabitHistoryRow(
         horizontalAlignment = horizontalAlignment,
     ) {
         FtwText(
-            text = "${item.definition.name} ${item.display.streakInCycle}",
+            text = "${item.definition.name} ${item.display.tappedInCycle}/${item.display.cycleDay}",
             style = FtwTheme.typography.textMedium,
             alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING,
             maxLines = 1,

@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +28,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.MonthlySpendReportGenerator
+import com.vkpdeveloper.ftw.finance.MonthlySpendReportReceiver
 import com.vkpdeveloper.ftw.finance.spents.CategorySum
 import com.vkpdeveloper.ftw.finance.spents.MerchantSum
 import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
@@ -37,7 +40,9 @@ import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -61,6 +66,7 @@ fun SpentsSection(
     onNavigateToSetup: () -> Unit,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val spentsDao = remember { SpentsDatabase.getInstance(context).spentsDao() }
     var todayValue by remember { mutableStateOf(0.0) }
     var weekValue by remember { mutableStateOf(0.0) }
@@ -197,6 +203,41 @@ fun SpentsSection(
         }
 
         SectionDivider()
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (prefs.moneyLogDirectoryUri.isBlank()) {
+                        context.showToast("Set root first")
+                    } else {
+                        coroutineScope.launch {
+                            context.showToast("Generating report…")
+                            val result = withContext(Dispatchers.IO) {
+                                MonthlySpendReportGenerator(context).generatePreviousMonth()
+                            }
+                            if (result == null) {
+                                context.showToast("Report generation failed")
+                            } else {
+                                MonthlySpendReportReceiver.showReportNotification(context, result)
+                                context.showToast("Generated ${result.fileName}")
+                            }
+                        }
+                    }
+                }
+                .padding(vertical = 8.dp)
+        ) {
+            FtwText(
+                text = "Generate last month report",
+                style = FtwTheme.typography.textSmall,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+            )
+            FtwText(
+                text = "Run",
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            )
+        }
 
         // Ask AI — sends current week's spend file
         Box(

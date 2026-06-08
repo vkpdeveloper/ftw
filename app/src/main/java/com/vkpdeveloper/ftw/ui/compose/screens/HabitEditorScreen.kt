@@ -129,12 +129,10 @@ fun HabitEditorScreen(
                                 val next = HabitsRegistry.snapshot().filterNot { it.id == existing.id }
                                 withContext(Dispatchers.IO) {
                                     HabitsRegistry.replaceAll(context, next)
-                                    // Tear down any leftover Room state so a future
-                                    // habit reusing the same id (very unlikely) doesn't
-                                    // inherit stale check-ins.
+                                    // Clear derived state while retaining check-in history.
                                     runCatching {
                                         HabitsRepository(context.applicationContext)
-                                            .resetCycle(existing.id)
+                                            .clearHabitRuntime(existing.id)
                                     }
                                 }
                                 onDone()
@@ -373,16 +371,15 @@ private fun saveHabit(
     } else {
         current + next
     }
-    // A schedule change mid-cycle would otherwise leave Rule-Z math in a
-    // confusing state (cycleStart pinned to a now-off day, partial cycle
-    // counted under the old schedule). Restart the cycle in that case.
+    // Recompute derived cycle state under the new schedule while preserving
+    // the user's existing check-in history.
     val scheduleChanged = existing != null && existing.daysOfWeek != daysOfWeek
     kotlinx.coroutines.MainScope().launch {
         val ok = withContext(Dispatchers.IO) {
             val saved = HabitsRegistry.replaceAll(context, nextList)
             if (saved && scheduleChanged) {
                 runCatching {
-                    HabitsRepository(context.applicationContext).resetCycle(id)
+                    HabitsRepository(context.applicationContext).resetRuntime(id)
                 }
             }
             saved

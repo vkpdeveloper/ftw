@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,8 @@ import com.vkpdeveloper.ftw.data.FixedPayment
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.BudgetReminderScheduler
 import com.vkpdeveloper.ftw.finance.SubscriptionStore
+import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
+import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
@@ -62,6 +65,9 @@ fun BudgetSection(
     var refreshKey by remember { mutableStateOf(0) }
     var showAiPicker by remember { mutableStateOf(false) }
     var pendingAiUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val spentsDao = remember { SpentsDatabase.getInstance(context).spentsDao() }
+    var monthlyInvested by remember { mutableStateOf(0.0) }
+    var monthlySavedFromTransactions by remember { mutableStateOf(0.0) }
 
     // Read budget state
     val income = prefs.budgetIncome
@@ -74,8 +80,23 @@ fun BudgetSection(
     val subscriptionsTotal = remember(refreshKey) {
         SubscriptionStore.read(context).filter { !it.deleted }.sumOf { it.amount }
     }
-    val left = income - investment - rent - fixedTotal - subscriptionsTotal
+    val totalFixedPayments = fixedTotal + subscriptionsTotal
+    val left = income - investment - rent - totalFixedPayments
     val safeIncome = if (income > 0.0) income else 0.0
+
+    LaunchedEffect(Unit) {
+        spentsDao.observeMonthlyInvestment(
+            SpentsCalendar.thisMonthStart(),
+            SpentsCalendar.thisMonthEnd(),
+        ).collect { monthlyInvested = it }
+    }
+
+    LaunchedEffect(Unit) {
+        spentsDao.observeMonthlySavings(
+            SpentsCalendar.thisMonthStart(),
+            SpentsCalendar.thisMonthEnd(),
+        ).collect { monthlySavedFromTransactions = it }
+    }
 
     fun pctText(value: Double): String {
         if (safeIncome <= 0.0) return ""
@@ -268,22 +289,40 @@ fun BudgetSection(
         }
 
         // Investment
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable {
-                    showAmountDialog(context.getString(R.string.budget_investment), investment) {
-                        prefs.budgetInvestment = it; refreshKey++
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable {
+                        showAmountDialog(context.getString(R.string.budget_investment), investment) {
+                            prefs.budgetInvestment = it; refreshKey++
+                        }
                     }
+                    .padding(top = 8.dp, bottom = 2.dp, start = 8.dp, end = 8.dp)
+            ) {
+                val privacyOn by LocalPrivacyMode.current
+                Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                    FtwText(text = context.getString(R.string.budget_investment), style = FtwTheme.typography.textSmall)
+                    Spacer(Modifier.width(6.dp))
+                    FtwText(text = pctText(investment), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
                 }
-                .padding(vertical = 8.dp, horizontal = 8.dp)
-        ) {
-            val privacyOn by LocalPrivacyMode.current
-            Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-                FtwText(text = context.getString(R.string.budget_investment), style = FtwTheme.typography.textSmall)
-                Spacer(Modifier.width(6.dp))
-                FtwText(text = pctText(investment), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
+                FtwText(text = formatAmount(investment), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn))
             }
-            FtwText(text = formatAmount(investment), style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).privacyBlur(privacyOn))
+            val privacyOn by LocalPrivacyMode.current
+            val investmentDelta = investment - monthlyInvested
+            val investmentProgressText = when {
+                investment <= 0.0 -> "${formatAmount(monthlyInvested)} invested this month"
+                investmentDelta > 0.0 -> "${formatAmount(monthlyInvested)} invested this month · ${formatAmount(investmentDelta)} left"
+                investmentDelta < 0.0 -> "${formatAmount(monthlyInvested)} invested this month · ${formatAmount(-investmentDelta)} over"
+                else -> "${formatAmount(monthlyInvested)} invested this month · target met"
+            }
+            FtwText(
+                text = investmentProgressText,
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier
+                    .padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
+                    .privacyBlur(privacyOn),
+            )
         }
 
         // Rent
@@ -350,6 +389,27 @@ fun BudgetSection(
             }
         }
 
+        val fixedPrivacyOn by LocalPrivacyMode.current
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(text = "Total fixed payments", style = FtwTheme.typography.textSmallBold)
+            Spacer(Modifier.width(6.dp))
+            FtwText(
+                text = pctText(totalFixedPayments),
+                style = FtwTheme.typography.textSmallBold,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.privacyBlur(fixedPrivacyOn),
+            )
+            Spacer(Modifier.weight(1f))
+            FtwText(
+                text = formatAmount(totalFixedPayments),
+                style = FtwTheme.typography.textSmallBold,
+                modifier = Modifier.privacyBlur(fixedPrivacyOn),
+            )
+        }
+
         // Add fixed payment
         FtwText(
             text = context.getString(R.string.budget_add_fixed_payment),
@@ -379,7 +439,8 @@ fun BudgetSection(
         // Savings goal
         val savingsGoal = remember(refreshKey) { prefs.savingsGoal }
         val savingsEntries = remember(refreshKey) { parseSavingsEntries(prefs.savingsEntriesJson) }
-        val totalSaved = savingsEntries.sumOf { it.optDouble("amount", 0.0) }
+        val manualSaved = savingsEntries.sumOf { it.optDouble("amount", 0.0) }
+        val totalSaved = manualSaved + monthlySavedFromTransactions
 
         Box(
             modifier = Modifier.fillMaxWidth()

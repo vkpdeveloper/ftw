@@ -117,8 +117,10 @@ object HabitDay {
  * What the home screen renders for one habit on one day.
  */
 data class HabitDisplayState(
-    /** 0..21. The number printed after the habit name. */
+    /** 0..21. Tapped + graced days in the cycle; printed by the home day-sentence chip. */
     val streakInCycle: Int,
+    /** 0..21. Only actually-tapped days in the cycle — graced days excluded, since a grace is forgiven, not earned. */
+    val tappedInCycle: Int,
     /** 1..21, or 0 if the cycle hasn't started yet (future startDate / no first tap). */
     val cycleDay: Int,
     val isDoneToday: Boolean,
@@ -190,6 +192,7 @@ object StreakCalculator {
                 newCheckIns = emptyList(),
                 display = HabitDisplayState(
                     streakInCycle = 0,
+                    tappedInCycle = 0,
                     cycleDay = 0,
                     isDoneToday = false,
                     canTapToday = false,
@@ -217,6 +220,7 @@ object StreakCalculator {
                 newCheckIns = emptyList(),
                 display = HabitDisplayState(
                     streakInCycle = 0,
+                    tappedInCycle = 0,
                     cycleDay = 0,
                     isDoneToday = false,
                     canTapToday = todayScheduled,
@@ -317,12 +321,13 @@ object StreakCalculator {
         }
 
         var streak = 0
+        var tapped = 0
         var d = cycleStart
         while (d <= today) {
             if (HabitDay.isScheduled(d, sched)) {
                 val ci = mergedByDate[d]
                 when {
-                    ci?.type == HabitCheckInEntity.TYPE_TAPPED -> streak++
+                    ci?.type == HabitCheckInEntity.TYPE_TAPPED -> { streak++; tapped++ }
                     d < today && ci?.type == HabitCheckInEntity.TYPE_GRACED -> streak++
                     // today not counted unless tapped
                 }
@@ -330,6 +335,7 @@ object StreakCalculator {
             d = HabitDay.addDays(d, 1)
         }
         if (streak > cycleLen) streak = cycleLen
+        if (tapped > cycleLen) tapped = cycleLen
 
         val isDoneToday = byDate[today]?.type == HabitCheckInEntity.TYPE_TAPPED
         val canTapToday = !isDoneToday && today >= habit.startDate && todayScheduled
@@ -339,6 +345,7 @@ object StreakCalculator {
             newCheckIns = newCheckIns,
             display = HabitDisplayState(
                 streakInCycle = streak,
+                tappedInCycle = tapped,
                 cycleDay = cycleDay,
                 isDoneToday = isDoneToday,
                 canTapToday = canTapToday,

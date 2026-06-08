@@ -29,6 +29,9 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.ActivityMainBinding
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.MoneyLogScheduler
+import com.vkpdeveloper.ftw.finance.MonthlySpendReportGenerator
+import com.vkpdeveloper.ftw.finance.MonthlySpendReportReceiver
+import com.vkpdeveloper.ftw.finance.MonthlySpendReportScheduler
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
@@ -48,9 +51,11 @@ import com.vkpdeveloper.ftw.helper.rateApp
 import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.os.SystemClock
 import java.util.Calendar
 
@@ -254,6 +259,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.setExchangeRatesWorker()
         viewModel.setSpentsSyncWorker()
         MoneyLogScheduler.scheduleNightlyReconciliation(this)
+        MonthlySpendReportScheduler.schedule(this)
         com.vkpdeveloper.ftw.habits.HabitsRolloverWorker.schedule(this)
         lifecycleScope.launch {
             val configChanged = if (AppConfigStore.configFileExists(this@MainActivity)) {
@@ -271,6 +277,11 @@ class MainActivity : AppCompatActivity() {
             moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
             val budgetChanged = com.vkpdeveloper.ftw.config.BudgetStore.refreshIfChanged(this@MainActivity)
             if (!budgetChanged) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
+            withContext(Dispatchers.IO) {
+                MonthlySpendReportGenerator(this@MainActivity).generateIfDue()
+            }?.let {
+                MonthlySpendReportReceiver.showReportNotification(this@MainActivity, it)
+            }
             PerfLog.log("startup.deferred_init", SystemClock.elapsedRealtime() - deferredInitStart)
         }
     }

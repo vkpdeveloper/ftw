@@ -82,6 +82,21 @@ data class MerchantSum(
     @ColumnInfo(name = "total") val total: Double,
 )
 
+data class AccountSum(
+    @ColumnInfo(name = "bankName") val bankName: String,
+    @ColumnInfo(name = "accountId") val accountId: String,
+    @ColumnInfo(name = "accountLast4") val accountLast4: String,
+    @ColumnInfo(name = "total") val total: Double,
+)
+
+data class CategoryAccountSum(
+    @ColumnInfo(name = "category") val category: String,
+    @ColumnInfo(name = "bankName") val bankName: String,
+    @ColumnInfo(name = "accountId") val accountId: String,
+    @ColumnInfo(name = "accountLast4") val accountLast4: String,
+    @ColumnInfo(name = "total") val total: Double,
+)
+
 // ── DAOs ──────────────────────────────────────────────────────────────────────
 
 @Dao
@@ -100,7 +115,7 @@ interface SpentsDao {
         """
         SELECT COALESCE(SUM(amount), 0)
         FROM spents_transactions
-        WHERE day = :day AND type = 'debit' AND LOWER(category) NOT IN ('investment', 'self')
+        WHERE day = :day AND type = 'debit' AND LOWER(category) NOT IN ('investment', 'savings', 'self')
         """
     )
     fun observeDailySpend(day: String): Flow<Double>
@@ -109,7 +124,7 @@ interface SpentsDao {
         """
         SELECT COALESCE(SUM(amount), 0)
         FROM spents_transactions
-        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) NOT IN ('investment', 'self')
+        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) NOT IN ('investment', 'savings', 'self')
         """
     )
     fun observeWeeklySpend(weekStart: String): Flow<Double>
@@ -118,7 +133,7 @@ interface SpentsDao {
         """
         SELECT merchant AS merchant, SUM(amount) AS total
         FROM spents_transactions
-        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) NOT IN ('investment', 'self')
+        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) NOT IN ('investment', 'savings', 'self')
         GROUP BY merchant
         ORDER BY total DESC
         """
@@ -129,12 +144,96 @@ interface SpentsDao {
         """
         SELECT category AS category, SUM(amount) AS total
         FROM spents_transactions
-        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) NOT IN ('investment', 'self')
+        WHERE weekStart = :weekStart AND type = 'debit' AND LOWER(category) NOT IN ('investment', 'savings', 'self')
         GROUP BY category
         ORDER BY total DESC
         """
     )
     fun observeWeeklyByCategory(weekStart: String): Flow<List<CategorySum>>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(amount), 0)
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+            AND type = 'debit'
+            AND LOWER(category) = 'investment'
+        """
+    )
+    fun observeMonthlyInvestment(startDay: String, endDay: String): Flow<Double>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(amount), 0)
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+            AND type = 'debit'
+            AND LOWER(category) = 'savings'
+        """
+    )
+    fun observeMonthlySavings(startDay: String, endDay: String): Flow<Double>
+
+    @Query(
+        """
+        SELECT *
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+        ORDER BY day ASC, smsReceivedAt ASC
+        """
+    )
+    suspend fun monthlyTransactions(startDay: String, endDay: String): List<SpentTransactionEntity>
+
+    @Query(
+        """
+        SELECT category AS category, SUM(amount) AS total
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+            AND type = 'debit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        GROUP BY category
+        ORDER BY total DESC
+        """
+    )
+    suspend fun monthlySpendByCategory(startDay: String, endDay: String): List<CategorySum>
+
+    @Query(
+        """
+        SELECT merchant AS merchant, SUM(amount) AS total
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+            AND type = 'debit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        GROUP BY merchant
+        ORDER BY total DESC
+        """
+    )
+    suspend fun monthlySpendByMerchant(startDay: String, endDay: String): List<MerchantSum>
+
+    @Query(
+        """
+        SELECT bankName AS bankName, accountId AS accountId, accountLast4 AS accountLast4, SUM(amount) AS total
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+            AND type = 'debit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        GROUP BY bankName, accountId, accountLast4
+        ORDER BY total DESC
+        """
+    )
+    suspend fun monthlySpendByAccount(startDay: String, endDay: String): List<AccountSum>
+
+    @Query(
+        """
+        SELECT category AS category, bankName AS bankName, accountId AS accountId, accountLast4 AS accountLast4, SUM(amount) AS total
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+            AND type = 'debit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        GROUP BY category, bankName, accountId, accountLast4
+        ORDER BY total DESC
+        """
+    )
+    suspend fun monthlySpendByCategoryAndAccount(startDay: String, endDay: String): List<CategoryAccountSum>
 }
 
 @Dao

@@ -60,6 +60,7 @@ class Prefs(context: Context) {
     private val PENDING_MONEY_TRANSACTIONS_JSON = "PENDING_MONEY_TRANSACTIONS_JSON"
     private val PROCESSED_MONEY_TRANSACTIONS_JSON = "PROCESSED_MONEY_TRANSACTIONS_JSON"
     private val LAST_MONEY_RECONCILIATION_DATE = "LAST_MONEY_RECONCILIATION_DATE"
+    private val LAST_MONTHLY_SPEND_REPORT_MONTH = "LAST_MONTHLY_SPEND_REPORT_MONTH"
     private val APP_NAME_1 = "APP_NAME_1"
     private val APP_NAME_2 = "APP_NAME_2"
     private val APP_NAME_3 = "APP_NAME_3"
@@ -591,6 +592,10 @@ class Prefs(context: Context) {
     var lastMoneyReconciliationDate: String
         get() = prefs.getString(LAST_MONEY_RECONCILIATION_DATE, "").toString()
         set(value) = prefs.edit { putString(LAST_MONEY_RECONCILIATION_DATE, value).apply() }
+
+    var lastMonthlySpendReportMonth: String
+        get() = prefs.getString(LAST_MONTHLY_SPEND_REPORT_MONTH, "").toString()
+        set(value) = prefs.edit { putString(LAST_MONTHLY_SPEND_REPORT_MONTH, value).apply() }
 
     fun getAppOpenCount(packageName: String): Int =
         prefs.getInt("open_count_$packageName", 0)

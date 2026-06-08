@@ -147,7 +147,6 @@ class HabitsRepository(private val context: Context) {
         val habits = runCatching { JSONObject(text).optJSONArray("habits") }.getOrNull() ?: return false
 
         val knownIds = HabitsRegistry.snapshot().map { it.id }.toSet()
-        dao.deleteAllCheckIns()
         dao.deleteAllRuntime()
         for (i in 0 until habits.length()) {
             val h = habits.optJSONObject(i) ?: continue
@@ -173,16 +172,12 @@ class HabitsRepository(private val context: Context) {
         return true
     }
 
-    /**
-     * Wipe Room rows for habits that no longer exist in the registry (deleted
-     * by the user). Disabled habits keep their data.
-     */
+    /** Clear derived runtime for habits that no longer exist in the registry. */
     suspend fun pruneOrphans() {
         val knownIds = HabitsRegistry.snapshot().map { it.id }.toSet()
         val orphanRuntime = dao.allRuntime().map { it.habitId } - knownIds
         for (id in orphanRuntime) {
             dao.deleteRuntime(id)
-            dao.deleteCheckIns(id)
         }
         if (orphanRuntime.isNotEmpty()) scheduleMirror()
     }
@@ -206,13 +201,15 @@ class HabitsRepository(private val context: Context) {
     }
 
     /**
-     * Wipe runtime + every check-in for [habitId] so the next evaluation
-     * starts a fresh cycle. Used by the editor when the user changes
-     * [HabitDefinition.daysOfWeek] mid-cycle — translating partial cycles
-     * across schedules produces confusing streak counts, so we restart.
+     * Clear derived runtime state so the next evaluation recomputes the cycle
+     * using the current habit definition without discarding check-in history.
      */
-    suspend fun resetCycle(habitId: String) {
-        dao.deleteCheckIns(habitId)
+    suspend fun resetRuntime(habitId: String) {
+        dao.deleteRuntime(habitId)
+        scheduleMirror()
+    }
+
+    suspend fun clearHabitRuntime(habitId: String) {
         dao.deleteRuntime(habitId)
         scheduleMirror()
     }

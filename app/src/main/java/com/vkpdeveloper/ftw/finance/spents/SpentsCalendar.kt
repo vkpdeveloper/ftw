@@ -27,6 +27,30 @@ object SpentsCalendar {
     /** "yyyy-MM-dd" for today in the device time zone. */
     fun today(): String = isoFormatter().format(Date())
 
+    /** First day of this month in "yyyy-MM-dd". */
+    fun thisMonthStart(): String {
+        val calendar = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return isoFormatter().format(calendar.time)
+    }
+
+    /** Last day of this month in "yyyy-MM-dd". */
+    fun thisMonthEnd(): String {
+        val calendar = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return isoFormatter().format(calendar.time)
+    }
+
     /** Monday-of-this-week in "yyyy-MM-dd". */
     fun thisWeekStart(): String = weekStartOf(System.currentTimeMillis())
 
