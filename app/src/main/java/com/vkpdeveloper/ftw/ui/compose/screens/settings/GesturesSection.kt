@@ -51,8 +51,7 @@ fun GesturesScreen(
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
     ) {
-        FtwText(text = "Gestures", style = FtwTheme.typography.textLarge)
-        Spacer(Modifier.height(20.dp))
+        HiddenSubScreenTitleSpace("Gestures")
 
         GesturesSection(
             expanded = gesturesExpanded,

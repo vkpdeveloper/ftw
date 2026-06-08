@@ -16,8 +16,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
@@ -47,6 +49,18 @@ fun MenuRow(
             color = FtwTheme.colors.primaryTrans50,
         )
     }
+}
+
+@Composable
+fun HiddenSubScreenTitleSpace(title: String) {
+    FtwText(
+        text = title,
+        style = FtwTheme.typography.textLarge,
+        modifier = Modifier
+            .alpha(0f)
+            .clearAndSetSemantics {},
+    )
+    Spacer(Modifier.height(20.dp))
 }
 
 @Composable
