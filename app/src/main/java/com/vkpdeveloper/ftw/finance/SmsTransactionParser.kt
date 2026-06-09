@@ -4,10 +4,11 @@ import java.security.MessageDigest
 import java.util.Locale
 
 object SmsTransactionParser {
-    private val axisAmountRegex = Regex("""INR\s*([\d,]+(?:\.\d{1,2})?)\s+debited""", RegexOption.IGNORE_CASE)
-    private val axisAccountRegex = Regex("""A/c\s+no\.\s+X+(\d{4})""", RegexOption.IGNORE_CASE)
-    private val axisDateRegex = Regex("""(\d{2})-(\d{2})-(\d{2}),\s*(\d{2}:\d{2}:\d{2})""")
+    private val axisAmountRegex = Regex("""(?:INR\s*([\d,]+(?:\.\d{1,2})?)\s+debited|Debit(?:ed)?\s+INR\s*([\d,]+(?:\.\d{1,2})?))""", RegexOption.IGNORE_CASE)
+    private val axisAccountRegex = Regex("""A/c\s+(?:no\.\s+)?X+(\d{4})""", RegexOption.IGNORE_CASE)
+    private val axisDateRegex = Regex("""(\d{2})-(\d{2})-(\d{2})[,\s]+(\d{2}:\d{2}:\d{2})""")
     private val axisUpiRegex = Regex("""UPI/(P2A|P2M)/(\d+)/(.+)""", RegexOption.IGNORE_CASE)
+    private val axisRemittanceRegex = Regex("""OUTWARD\s+REM\s+NO\.?\s+(\S+)""", RegexOption.IGNORE_CASE)
     private val axisEmailAmountRegex = Regex("""Amount\s+Debited:\s*INR\s*([\d,]+(?:\.\d{1,2})?)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val axisEmailAccountRegex = Regex("""Account\s+Number:\s*X+(\d{4})""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val axisEmailDateRegex = Regex("""Date\s+&\s+Time:\s*(\d{2}-\d{2}-\d{2},\s*\d{2}:\d{2}:\d{2})(?:\s*IST)?""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -76,19 +77,28 @@ object SmsTransactionParser {
 
     private fun parseAxis(message: String, receivedAt: Long, source: String): PendingMoneyTransaction? {
         if (!message.contains("Axis Bank", ignoreCase = true)) return null
-        val amount = axisAmountRegex.find(message)?.groupValues?.getOrNull(1)?.toAmount() ?: return null
+        val amountMatch = axisAmountRegex.find(message) ?: return null
+        val amount = (amountMatch.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+            ?: amountMatch.groupValues.getOrNull(2))?.toAmount() ?: return null
         val accountLast4 = axisAccountRegex.find(message)?.groupValues?.getOrNull(1).orEmpty()
         val upiMatch = axisUpiRegex.find(message)
+        val remittanceMatch = if (upiMatch == null) axisRemittanceRegex.find(message) else null
         val upiMode = upiMatch?.groupValues?.getOrNull(1).orEmpty().uppercase(Locale.US)
         val reference = upiMatch?.groupValues?.getOrNull(2).orEmpty()
+            .ifBlank { remittanceMatch?.groupValues?.getOrNull(1).orEmpty() }
         val merchant = upiMatch?.groupValues?.getOrNull(3)?.trim().orEmpty()
+        val paymentRail = when {
+            upiMatch != null -> "UPI"
+            remittanceMatch != null -> "REMITTANCE"
+            else -> ""
+        }
 
         return transaction(
             amount = amount,
             bankName = "AXIS",
             accountLast4 = accountLast4,
             merchant = merchant,
-            paymentRail = if (upiMatch == null) "" else "UPI",
+            paymentRail = paymentRail,
             upiMode = upiMode,
             reference = reference,
             bankReportedAt = axisDateRegex.find(message)?.value.orEmpty(),
