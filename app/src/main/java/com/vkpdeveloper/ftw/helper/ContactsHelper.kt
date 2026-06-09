@@ -1,8 +1,11 @@
 package com.vkpdeveloper.ftw.helper
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.PackageManager
 import android.provider.ContactsContract
+import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.data.SearchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,7 +27,16 @@ object ContactsHelper {
     }
 
     suspend fun getAllContacts(context: Context): List<SearchResult.Contact> {
-        cachedContacts?.let { return it }
+        cachedContacts?.takeIf { it.isNotEmpty() }?.let { return it }
+
+        // Don't read (or cache) anything until permission is actually granted —
+        // otherwise an early call caches an empty list that never refreshes.
+        if (ContextCompat.checkSelfPermission(
+                context, Manifest.permission.READ_CONTACTS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return emptyList()
+        }
 
         return withContext(Dispatchers.IO) {
             val contacts = mutableListOf<SearchResult.Contact>()
@@ -72,7 +84,7 @@ object ContactsHelper {
                 }
             }
 
-            cachedContacts = contacts
+            if (contacts.isNotEmpty()) cachedContacts = contacts
             contacts
         }
     }

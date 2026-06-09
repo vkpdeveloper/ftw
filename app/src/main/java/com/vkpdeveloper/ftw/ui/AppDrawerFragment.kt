@@ -106,7 +106,10 @@ class AppDrawerFragment : Fragment() {
     private val contactsPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (isGranted) loadContacts()
+        if (isGranted) {
+            ContactsHelper.clearCache()
+            loadContacts()
+        }
     }
 
     private val callPermissionLauncher = registerForActivityResult(

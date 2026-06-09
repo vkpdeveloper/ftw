@@ -310,10 +310,10 @@ fun BudgetSection(
             val privacyOn by LocalPrivacyMode.current
             val investmentDelta = investment - monthlyInvested
             val investmentProgressText = when {
-                investment <= 0.0 -> "${formatAmount(monthlyInvested)} invested this month"
-                investmentDelta > 0.0 -> "${formatAmount(monthlyInvested)} invested this month · ${formatAmount(investmentDelta)} left"
-                investmentDelta < 0.0 -> "${formatAmount(monthlyInvested)} invested this month · ${formatAmount(-investmentDelta)} over"
-                else -> "${formatAmount(monthlyInvested)} invested this month · target met"
+                investment <= 0.0 -> "${formatAmount(monthlyInvested)} in"
+                investmentDelta > 0.0 -> "${formatAmount(monthlyInvested)} in · ${formatAmount(investmentDelta)} left"
+                investmentDelta < 0.0 -> "${formatAmount(monthlyInvested)} in · ${formatAmount(-investmentDelta)} over"
+                else -> "${formatAmount(monthlyInvested)} in · done"
             }
             FtwText(
                 text = investmentProgressText,
