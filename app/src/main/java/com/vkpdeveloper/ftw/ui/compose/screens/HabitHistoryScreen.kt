@@ -1,18 +1,21 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -22,25 +25,41 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.habits.HabitCheckInEntity
 import com.vkpdeveloper.ftw.habits.HabitDay
+import com.vkpdeveloper.ftw.habits.HabitDefinition
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 
-private enum class Status { DONE, GRACE, MISSED }
+/**
+ * State of one calendar day in the history grid.
+ *
+ *  - [DONE]    tapped check-in → filled, full strength
+ *  - [GRACE]   forgiven miss → filled, dim (never rendered as a failure)
+ *  - [MISSED]  scheduled day with no check-in, after tracking began → hollow
+ *  - [HOLIDAY] day the habit isn't scheduled → filled, highlighted vs. empty
+ *  - [PENDING] today, not acted on yet → hollow, faint
+ *  - [EMPTY]   no check-in possible (future / before start) → grayish, faintest
+ */
+private enum class DayStatus { DONE, GRACE, MISSED, HOLIDAY, PENDING, EMPTY }
 
-private data class HistoryDay(val date: String, val status: Status)
+private data class MonthGrid(
+    val title: String,        // "june 2026"
+    val leadingBlanks: Int,   // empty cells before day 1, Monday-first
+    val days: List<DayStatus> // one per day of the month, always full length
+)
 
 private data class HistoryData(
     val name: String,
-    val days: List<HistoryDay>,   // reverse-chronological
+    val months: List<MonthGrid>, // reverse-chronological
     val doneCount: Int,
     val graceCount: Int,
     val missedCount: Int,
-    val since: String?,           // earliest check-in date, or null
+    val since: String?,          // earliest check-in date, or null
 )
 
 @Composable
@@ -51,7 +70,7 @@ fun HabitHistoryScreen(habitId: String?) {
             val id = habitId ?: return@withContext null
             val (habit, checkIns) = HabitsRepository(context.applicationContext)
                 .history(id) ?: return@withContext null
-            buildHistory(habit.name, habit.daysOfWeek, checkIns)
+            buildHistory(habit, checkIns)
         } ?: HistoryData("", emptyList(), 0, 0, 0, null)
     }
 
@@ -72,7 +91,7 @@ fun HabitHistoryScreen(habitId: String?) {
             style = FtwTheme.typography.textLarge,
         )
 
-        if (d != null && d.days.isNotEmpty()) {
+        if (d != null && d.months.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
             FtwText(
                 text = summaryLine(d),
@@ -80,13 +99,15 @@ fun HabitHistoryScreen(habitId: String?) {
                 alpha = 0.7f,
                 color = FtwTheme.colors.primaryTrans80,
             )
+            Spacer(modifier = Modifier.height(14.dp))
+            Legend()
         }
 
         Spacer(modifier = Modifier.height(20.dp))
 
         when {
             d == null -> Unit // loading: render nothing extra
-            d.days.isEmpty() -> Box(
+            d.months.isEmpty() -> Box(
                 modifier = Modifier.fillMaxSize().padding(32.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -100,20 +121,10 @@ fun HabitHistoryScreen(habitId: String?) {
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 32.dp),
             ) {
-                // Group preserving the reverse-chronological order.
-                val groups = d.days.groupBy { monthKey(it.date) }
-                groups.forEach { (month, days) ->
-                    item(key = "h_$month") {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        FtwText(
-                            text = month,
-                            style = FtwTheme.typography.textSmallBold,
-                            alpha = 0.5f,
-                            color = FtwTheme.colors.primaryTrans80,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
+                d.months.forEach { month ->
+                    item(key = month.title) {
+                        MonthSection(month)
                     }
-                    items(days, key = { it.date }) { day -> HistoryRow(day) }
                 }
             }
         }
@@ -121,29 +132,106 @@ fun HabitHistoryScreen(habitId: String?) {
 }
 
 @Composable
-private fun HistoryRow(day: HistoryDay) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun MonthSection(month: MonthGrid) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
         FtwText(
-            text = dayLabel(day.date),
-            style = FtwTheme.typography.textSmall,
-            modifier = Modifier.weight(1f),
+            text = month.title,
+            style = FtwTheme.typography.textSmallBold,
+            alpha = 0.5f,
+            color = FtwTheme.colors.primaryTrans80,
         )
-        val (label, dim) = when (day.status) {
-            Status.DONE -> "done" to false
-            Status.GRACE -> "grace" to true
-            Status.MISSED -> "missed" to true
+        Spacer(modifier = Modifier.height(10.dp))
+        WeekdayHeader()
+        Spacer(modifier = Modifier.height(6.dp))
+        val cells: List<DayStatus?> =
+            List(month.leadingBlanks) { null } + month.days
+        cells.chunked(7).forEach { week ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                week.forEach { status -> DayCell(status) }
+                repeat(7 - week.size) { DayCell(status = null) }
+            }
         }
+    }
+}
+
+@Composable
+private fun WeekdayHeader() {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        listOf("m", "t", "w", "t", "f", "s", "s").forEach { label ->
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                FtwText(
+                    text = label,
+                    style = FtwTheme.typography.textSmall,
+                    alpha = 0.3f,
+                    color = FtwTheme.colors.primaryTrans80,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.DayCell(status: DayStatus?) {
+    Box(
+        modifier = Modifier.weight(1f).height(CELL_HEIGHT),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (status != null) Dot(status)
+    }
+}
+
+@Composable
+private fun Dot(status: DayStatus) {
+    val color = FtwTheme.colors.primary
+    val modifier = Modifier.size(DOT_SIZE)
+    when (status) {
+        DayStatus.DONE -> Box(
+            modifier.background(color.copy(alpha = DOT_ALPHA_DONE), CircleShape),
+        )
+        DayStatus.GRACE -> Box(
+            modifier.background(color.copy(alpha = DOT_ALPHA_GRACE), CircleShape),
+        )
+        DayStatus.HOLIDAY -> Box(
+            modifier.background(color.copy(alpha = DOT_ALPHA_HOLIDAY), CircleShape),
+        )
+        DayStatus.EMPTY -> Box(
+            modifier.background(color.copy(alpha = DOT_ALPHA_EMPTY), CircleShape),
+        )
+        DayStatus.MISSED -> Box(
+            modifier.border(DOT_STROKE, color.copy(alpha = DOT_ALPHA_MISSED), CircleShape),
+        )
+        DayStatus.PENDING -> Box(
+            modifier.border(DOT_STROKE, color.copy(alpha = DOT_ALPHA_PENDING), CircleShape),
+        )
+    }
+}
+
+@Composable
+private fun Legend() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        LegendEntry(DayStatus.DONE, "done")
+        Spacer(modifier = Modifier.width(14.dp))
+        LegendEntry(DayStatus.MISSED, "missed")
+        Spacer(modifier = Modifier.width(14.dp))
+        LegendEntry(DayStatus.HOLIDAY, "off-day")
+        Spacer(modifier = Modifier.width(14.dp))
+        LegendEntry(DayStatus.EMPTY, "rest")
+    }
+}
+
+@Composable
+private fun LegendEntry(status: DayStatus, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Dot(status)
+        Spacer(modifier = Modifier.width(6.dp))
         FtwText(
             text = label,
-            style = if (day.status == Status.DONE) FtwTheme.typography.textSmallBold
-            else FtwTheme.typography.textSmall,
-            alpha = if (dim) 0.5f else 1f,
-            color = if (dim) FtwTheme.colors.primaryTrans80 else FtwTheme.colors.primary,
+            style = FtwTheme.typography.textSmall,
+            alpha = 0.5f,
+            color = FtwTheme.colors.primaryTrans80,
         )
     }
 }
@@ -157,54 +245,96 @@ private fun summaryLine(d: HistoryData): String {
 }
 
 /**
- * Reconstruct the full scheduled-day timeline from the first stored check-in
- * up to today, classifying each scheduled day as done / grace / missed.
- * Missed days aren't stored as rows — they're the scheduled days with no
- * check-in strictly before today.
+ * Build one full-month dot grid per month, from the month of the first
+ * check-in up to the current month, newest first. Every month renders all
+ * of its days regardless of activity — nothing is ever cleared. Missed days
+ * aren't stored as rows; they're the scheduled days with no check-in
+ * strictly before today, after tracking began. Graced days are forgiven
+ * misses and are never rendered as failures.
  */
 private fun buildHistory(
-    name: String,
-    daysOfWeek: Set<Int>,
+    habit: HabitDefinition,
     checkIns: List<HabitCheckInEntity>,
 ): HistoryData {
-    if (checkIns.isEmpty()) return HistoryData(name, emptyList(), 0, 0, 0, null)
-    val byDate = checkIns.associateBy { it.date }
-    val today = HabitDay.today()
-    val start = checkIns.first().date // ordered ascending
-
-    val out = ArrayList<HistoryDay>()
-    var cursor = start
-    while (cursor <= today) {
-        if (HabitDay.isScheduled(cursor, daysOfWeek)) {
-            val ci = byDate[cursor]
-            val status = when {
-                ci?.type == HabitCheckInEntity.TYPE_TAPPED -> Status.DONE
-                ci?.type == HabitCheckInEntity.TYPE_GRACED -> Status.GRACE
-                cursor < today -> Status.MISSED
-                else -> null // today, not acted on yet → don't list
-            }
-            if (status != null) out += HistoryDay(cursor, status)
-        }
-        cursor = HabitDay.addDays(cursor, 1)
+    if (checkIns.isEmpty()) {
+        return HistoryData(habit.name, emptyList(), 0, 0, 0, null)
     }
+    val today = HabitDay.today()
+    val byDate = checkIns.associateBy { it.date }
+    val firstCheckIn = checkIns.first().date // ordered ascending
+    val trackedFrom = maxOf(habit.startDate, firstCheckIn.coerceAtMost(today))
+    val firstMonth = minOf(firstCheckIn, today).take(7)
+
+    fun statusOf(date: String): DayStatus {
+        val ci = byDate[date]
+        return when {
+            ci?.type == HabitCheckInEntity.TYPE_TAPPED -> DayStatus.DONE
+            ci?.type == HabitCheckInEntity.TYPE_GRACED -> DayStatus.GRACE
+            date > today || date < habit.startDate -> DayStatus.EMPTY
+            !HabitDay.isScheduled(date, habit.daysOfWeek) -> DayStatus.HOLIDAY
+            date == today -> DayStatus.PENDING
+            date < trackedFrom -> DayStatus.EMPTY
+            else -> DayStatus.MISSED
+        }
+    }
+
+    val months = ArrayList<MonthGrid>()
+    var done = 0
+    var grace = 0
+    var missed = 0
+    val cal = HabitDay.parseAtNoon(today.take(7) + "-01")
+    var guard = 0
+    while (guard++ < MAX_MONTHS) {
+        val monthFirst = isoFmt.format(cal.time)
+        val prefix = monthFirst.take(7)
+        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val days = (1..daysInMonth).map { dayNum ->
+            val status = statusOf("%s-%02d".format(Locale.US, prefix, dayNum))
+            when (status) {
+                DayStatus.DONE -> done++
+                DayStatus.GRACE -> grace++
+                DayStatus.MISSED -> missed++
+                else -> Unit
+            }
+            status
+        }
+        months += MonthGrid(
+            title = monthTitle(monthFirst),
+            leadingBlanks = HabitDay.isoWeekday(monthFirst) - 1,
+            days = days,
+        )
+        if (prefix <= firstMonth) break
+        cal.add(Calendar.MONTH, -1)
+    }
+
     return HistoryData(
-        name = name,
-        days = out.asReversed(),
-        doneCount = out.count { it.status == Status.DONE },
-        graceCount = out.count { it.status == Status.GRACE },
-        missedCount = out.count { it.status == Status.MISSED },
-        since = start,
+        name = habit.name,
+        months = months,
+        doneCount = done,
+        graceCount = grace,
+        missedCount = missed,
+        since = firstCheckIn,
     )
 }
 
-private val rowFmt = SimpleDateFormat("EEE d MMM", Locale.US)
+private val CELL_HEIGHT = 32.dp
+private val DOT_SIZE = 9.dp
+private val DOT_STROKE = 1.5.dp
+
+private const val DOT_ALPHA_DONE = 0.9f
+private const val DOT_ALPHA_GRACE = 0.45f
+private const val DOT_ALPHA_MISSED = 0.55f
+private const val DOT_ALPHA_PENDING = 0.3f
+private const val DOT_ALPHA_HOLIDAY = 0.3f
+private const val DOT_ALPHA_EMPTY = 0.12f
+
+private const val MAX_MONTHS = 60
+
+private val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 private val monthFmt = SimpleDateFormat("MMMM yyyy", Locale.US)
 private val sinceFmt = SimpleDateFormat("d MMM", Locale.US)
 
-private fun dayLabel(date: String): String =
-    rowFmt.format(HabitDay.parseAtNoon(date).time).lowercase(Locale.US)
-
-private fun monthKey(date: String): String =
+private fun monthTitle(date: String): String =
     monthFmt.format(HabitDay.parseAtNoon(date).time).lowercase(Locale.US)
 
 private fun sinceLabel(date: String): String =
