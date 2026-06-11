@@ -36,82 +36,19 @@ const DRAWER_ROWS = [
   { query: "12*40", result: "480", hint: "calculator" },
   { query: "100 usd inr", result: "8,320", hint: "live fx" },
   { query: "5pm tokyo to bengaluru", result: "1:30 PM", hint: "timezones" },
-  { query: "today + 3 weeks", result: "jul 2", hint: "date math" },
   { query: "mom", result: "call", hint: "contacts" },
-  { query: "torch", result: "on", hint: "system" },
   { query: "coffee 220", result: "logged", hint: "money log" },
-  { query: "clipboard", result: "history", hint: "clipboard" },
   { query: "wind down", result: "run", hint: "workflow" },
 ] as const;
 
-const HOME_APPS = ["messages", "camera", "maps", "music"] as const;
-
-const HABITS = [
-  { name: "read", streak: 12, done: true },
-  { name: "walk", streak: 8, done: true },
-  { name: "meditate", streak: 3, done: false },
+const FEATURE_LINES = [
+  { name: "deep mode", text: "one toggle blocks social apps and silences the phone" },
+  { name: "habits", text: "streaks as plain text on your home screen, no dopamine tricks" },
+  { name: "finance", text: "bank SMS parsed on-device, every spend a JSON file you own" },
+  { name: "workflows", text: "trigger-action automations - charger at 10pm, wind down" },
+  { name: "config.json", text: "one file is the source of truth, sync it however you like" },
+  { name: "privacy", text: "no ads, no tracking, no account - zero data leaves the device" },
 ] as const;
-
-const WORKFLOW_STEPS = ["dnd on", "set alarm app ready", "screen off"] as const;
-
-const COMPOUND_PAIRS = [
-  {
-    combo: "command bar x finance",
-    text: "Type coffee 220. The spend is logged, categorised, and counted against your budget. You never opened an app.",
-  },
-  {
-    combo: "command bar x workflows",
-    text: "Every workflow you build becomes a command. Type its name from anywhere, it runs.",
-  },
-  {
-    combo: "habits x home screen",
-    text: "Your streaks live exactly where you used to doomscroll. Tap a habit name to mark it done.",
-  },
-  {
-    combo: "finance x glance bar",
-    text: "Today's spend sits on your home screen next to the clock. It stares back before you spend more.",
-  },
-  {
-    combo: "deep mode x dnd",
-    text: "One toggle blocks twenty social apps and silences the phone. When you exit, you write down what you got done.",
-  },
-  {
-    combo: "config.json x everything",
-    text: "Every feature above is a line in one JSON file. Edit it on your laptop, sync it, version it with git.",
-  },
-] as const;
-
-const PRIVACY_LINES = [
-  "the neural ranker trains on-device - no query ever leaves the phone",
-  "bank SMS parsing happens locally - your transactions stay yours",
-  "no analytics, no tracking, no ads, no account, no cloud",
-  "all your data lives in plain JSON files in a folder you choose",
-] as const;
-
-const NUMBERS = [
-  { value: "0", label: "ads" },
-  { value: "0", label: "trackers" },
-  { value: "0", label: "accounts" },
-  { value: "1", label: "config file" },
-  { value: "19", label: "languages" },
-  { value: "100%", label: "open source" },
-] as const;
-
-const CONFIG_SNIPPET = `{
-  "theme": "dark",
-  "home_apps": 4,
-  "swipe_up": "app drawer",
-  "swipe_down": "search",
-  "habits": ["read", "walk", "meditate"],
-  "workflows": ["wind down", "deep work"]
-}`;
-
-const FINANCE_TREE = `<root>/
-  config.json
-  finance/
-    2026-W24.json
-    2026-W23.json
-    2026-W22.json`;
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../public");
 
@@ -189,48 +126,11 @@ const drawerMarkup = DRAWER_ROWS.map(
     </div>`,
 ).join("");
 
-const homeAppsMarkup = HOME_APPS.map((appName) => `<div>${escapeHtml(appName)}</div>`).join("");
-
-const habitsMarkup = HABITS.map(
-  (habit) => `
-    <div class="flex items-baseline justify-between gap-6 border-b border-fg-10 py-5">
-      <div class="flex items-baseline gap-4 text-lg sm:text-xl">
-        <span class="inline-block h-1.5 w-1.5 rounded-full ${habit.done ? "bg-fg" : "bg-fg-25"}" aria-hidden="true"></span>
-        <span class="font-light">${escapeHtml(habit.name)}</span>
-      </div>
-      <span class="font-mono text-sm text-fg-50">${habit.streak}</span>
-    </div>`,
-).join("");
-
-const workflowMarkup = WORKFLOW_STEPS.map(
-  (step, index) => `
-    <div class="flex items-baseline gap-4 border-b border-fg-10 py-4">
-      <span class="w-6 shrink-0 font-mono text-xs text-fg-25">0${index + 1}</span>
-      <span class="font-mono text-sm text-fg sm:text-base">${escapeHtml(step)}</span>
-    </div>`,
-).join("");
-
-const compoundMarkup = COMPOUND_PAIRS.map(
-  (pair) => `
-    <div class="border-t border-fg-10 py-8">
-      <div class="mb-3 font-mono text-xs uppercase tracking-[0.15em] text-fg-40">${escapeHtml(pair.combo)}</div>
-      <p class="max-w-xl text-fg-50 leading-relaxed">${escapeHtml(pair.text)}</p>
-    </div>`,
-).join("");
-
-const privacyMarkup = PRIVACY_LINES.map(
-  (line) => `
-    <li class="flex items-start gap-6 border-b border-fg-10 py-5">
-      <span class="mt-2 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-fg-50" aria-hidden="true"></span>
-      <span class="text-fg leading-relaxed">${escapeHtml(line)}</span>
-    </li>`,
-).join("");
-
-const numbersMarkup = NUMBERS.map(
-  (item) => `
-    <div class="border-t border-fg-10 py-6">
-      <div class="text-3xl font-light tracking-tight sm:text-4xl">${escapeHtml(item.value)}</div>
-      <div class="mt-2 text-sm text-fg-50">${escapeHtml(item.label)}</div>
+const featuresMarkup = FEATURE_LINES.map(
+  (feature) => `
+    <div class="grid grid-cols-[7rem_1fr] items-baseline gap-4 border-b border-fg-10 py-4 sm:grid-cols-[9rem_1fr] sm:py-5">
+      <span class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">${escapeHtml(feature.name)}</span>
+      <span class="text-sm text-fg-50 leading-relaxed sm:text-base">${escapeHtml(feature.text)}</span>
     </div>`,
 ).join("");
 
@@ -257,8 +157,7 @@ const renderLandingPage = () => `<!doctype html>
           <a href="/" class="font-light tracking-tight">${SITE.name}</a>
           <nav class="flex items-center gap-4 text-fg-50 sm:gap-6">
             <a href="#command-bar" class="hover:text-fg">command bar</a>
-            <a href="#focus" class="hover:text-fg">focus</a>
-            <a href="#finance" class="hover:text-fg">finance</a>
+            <a href="${SITE.repo}/releases" class="hover:text-fg">releases</a>
             <a href="${SITE.repo}" class="hover:text-fg">github</a>
           </nav>
         </div>
@@ -283,93 +182,17 @@ const renderLandingPage = () => `<!doctype html>
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
           ${sectionLabel("the command bar")}
           <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">If you&#39;ve used Raycast, you already know how this works.</h2>
-          <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Swipe up, type, done. Apps, contacts, math, currency, timezones, date math, clipboard history, system toggles, money logging, workflows. A neural ranker learns what you pick for each query and bumps it up next time - trained entirely on-device.</p>
+          <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Swipe up, type, done. Apps, contacts, math, currency, timezones, system toggles, money logging, workflows - one field for all of it, ranked by an on-device neural net that learns what you pick.</p>
           <div class="border-t border-fg-10">${drawerMarkup}</div>
           <p class="mt-6 text-sm text-fg-40 leading-relaxed">Anything that matches nothing falls through to web search. One field, zero dead ends.</p>
         </div>
       </section>
       <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="home">
+      <section id="features">
         <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("home")}
-          <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">Zero to eight apps. Plain text. No icons.</h2>
-          <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Pick the apps that matter and hide everything else. Around them: the time, today&#39;s screen time, your habit streaks, and a glance bar with battery, today&#39;s spend, next alarm, and steps. Everything you check compulsively, answered in one look.</p>
-          <div class="border-t border-fg-10 py-12">
-            <div class="font-mono text-sm text-fg-50">9:41 &middot; wed, jun 11</div>
-            <div class="mt-8 flex flex-col gap-4 text-3xl font-light tracking-tight sm:text-4xl">${homeAppsMarkup}</div>
-            <div class="mt-10 font-mono text-xs text-fg-40 sm:text-sm">1h 12m today &middot; 86% &middot; &#8377;220 spent &middot; alarm 6:30 &middot; 4,213 steps</div>
-          </div>
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="focus" class="scroll-mt-24">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("deep mode")}
-          <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">One toggle. Twenty social apps gone.</h2>
-          <p class="mb-16 max-w-xl text-fg-50 leading-relaxed">Deep mode blocks Instagram, YouTube, Twitter, Reddit and the rest of the usual suspects, flips on Do Not Disturb, and starts a session. When you come back out, it asks one question: what did you get done? The answer is logged to a file you own.</p>
-          ${sectionLabel("habits")}
-          <h3 class="mb-3 text-xl font-light leading-tight sm:text-2xl">Streaks as text. Not streaks as dopamine.</h3>
-          <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Up to five habits, 21-day cycles, one grace day per cycle. Tap a habit on the home screen to mark today done. No flames, no notifications, no guilt.</p>
-          <div class="border-t border-fg-10">${habitsMarkup}</div>
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="finance" class="scroll-mt-24">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("finance")}
-          <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">Every spend is a JSON file you own.</h2>
-          <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">A bank SMS arrives, ftw parses it on-device and floats a one-tap overlay to categorise it. Daily and weekly breakdowns, top merchants, a budget with a live &quot;money left&quot; number, and a nightly check for spends you forgot to log. Privacy mode blurs every amount on screen.</p>
-          <div class="grid gap-12 sm:grid-cols-2">
-            <div>
-              <div class="mb-4 text-xs uppercase tracking-[0.2em] text-fg-40">on disk</div>
-              <pre class="font-mono text-sm leading-relaxed text-fg-50 whitespace-pre">${escapeHtml(FINANCE_TREE)}</pre>
-            </div>
-            <div>
-              <div class="mb-4 text-xs uppercase tracking-[0.2em] text-fg-40">yours</div>
-              <p class="text-fg-50 leading-relaxed">Weekly files in a folder you pick. Sync with Syncthing, grep on your laptop, version with git. No bank logins, no aggregator, no one else&#39;s server.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="workflows">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("workflows")}
-          <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">If charger connects at 10pm, wind down.</h2>
-          <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Trigger-action automations, no extra app. Triggers: time of day, charger, headset, Bluetooth, app launched or closed, screen on or off, unlock, boot. Actions: launch apps, open URLs, run system commands, send SMS, chain other workflows - or run any of it manually by typing its name in the command bar.</p>
-          <div class="border-t border-fg-10">
-            <div class="flex items-baseline gap-4 border-b border-fg-10 py-4">
-              <span class="w-6 shrink-0 font-mono text-xs text-fg-25">if</span>
-              <span class="font-mono text-sm text-fg-50">charger connected &middot; after 10pm</span>
-            </div>
-            ${workflowMarkup}
-          </div>
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="compound">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("it compounds")}
-          <h2 class="mb-10 text-2xl font-light leading-tight sm:text-3xl">None of these are separate apps. That&#39;s the point.</h2>
-          ${compoundMarkup}
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="config">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("configuration")}
-          <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">config.json is the source of truth.</h2>
-          <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Every setting persists to a single JSON file in your chosen folder. Edit it on a laptop, sync it with your file-sync tool of choice, and ftw picks up the change on next refresh. Tablets, landscape, e-ink screens, and 19 languages supported.</p>
-          <pre class="overflow-x-auto border-t border-b border-fg-10 py-8 font-mono text-sm leading-relaxed text-fg-50"><code>${escapeHtml(CONFIG_SNIPPET)}</code></pre>
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="privacy">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("privacy")}
-          <h2 class="mb-10 text-2xl font-light leading-tight sm:text-3xl">The default is zero data leaves the device.</h2>
-          <ul class="border-t border-fg-10">${privacyMarkup}</ul>
-          <div class="mt-16 grid grid-cols-2 gap-x-8 sm:grid-cols-3">${numbersMarkup}</div>
+          ${sectionLabel("also in the box")}
+          <h2 class="mb-10 text-2xl font-light leading-tight sm:text-3xl">Not separate apps. That&#39;s the point.</h2>
+          <div class="border-t border-fg-10">${featuresMarkup}</div>
         </div>
       </section>
       <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
