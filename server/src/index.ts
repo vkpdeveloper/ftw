@@ -19,13 +19,117 @@ const colors = {
 
 const SITE = {
   name: "ftw",
+  title: "ftw — open-source Android launcher with a Raycast-style command bar",
   tagline: "A launcher for using your phone, not the other way round.",
   description:
-    "ftw is a Raycast-style launcher for Android. One command bar replaces your icon grid, calculator, expense tracker, and most reasons you unlock your phone. Open source, on-device, ad-free.",
+    "ftw is a free, open-source Android launcher. One Raycast-style command bar replaces your icon grid, calculator, and expense tracker. On-device, ad-free, private.",
   url: "https://ftw.ordinity.com",
+  ogImage: "https://ftw.ordinity.com/og-image.png",
+  ogImageAlt:
+    "ftw — your phone takes 8 hours a day, take them back. Raycast-style command bar for Android.",
   repo: "https://github.com/vkpdeveloper/ftw",
+  author: "vkpdeveloper",
+  authorUrl: "https://github.com/vkpdeveloper",
   license: "GPL-3.0",
+  lastmod: "2026-06-12",
 } as const;
+
+const FAQ = [
+  {
+    q: "What is ftw?",
+    a: "ftw is a free, open-source launcher for Android. Instead of an icon grid, it gives you a Raycast-style command bar: swipe up, type, and launch apps, call contacts, do math, convert currency and timezones, log expenses, or run workflows from one field.",
+  },
+  {
+    q: "Is ftw free and open source?",
+    a: "Yes. ftw is licensed under GPL-3.0 with the full source code on GitHub. There are no ads, no accounts, and no paid tiers. You can install it from GitHub releases or build it yourself.",
+  },
+  {
+    q: "Does ftw collect my data?",
+    a: "No. Zero data leaves the device. The neural ranker trains on-device, bank SMS parsing for expense tracking happens locally, and there are no analytics, no tracking, and no cloud. All your data lives in plain JSON files in a folder you choose.",
+  },
+  {
+    q: "What can the ftw command bar do?",
+    a: "Search and launch apps, call or message contacts, calculate, convert currency with live rates, convert timezones, do date math, view clipboard history, toggle system settings like the torch, log expenses, and run trigger-action workflows. Anything that matches nothing falls through to web search.",
+  },
+  {
+    q: "Which Android versions does ftw support?",
+    a: "ftw supports Android 7.0 (API 24) and newer, including tablets, landscape, and e-ink screens, with 19 languages.",
+  },
+] as const;
+
+const FEATURE_LIST = [
+  "Raycast-style command bar for apps, contacts, and smart results",
+  "Calculator, live currency conversion, timezone and date math",
+  "On-device expense tracking with bank SMS parsing",
+  "Habit streaks on the home screen",
+  "Deep mode: block social apps and silence the phone with one toggle",
+  "Trigger-action workflow automations",
+  "Single config.json as the source of truth, syncable with any file-sync tool",
+  "No ads, no tracking, no accounts — zero data leaves the device",
+] as const;
+
+const STRUCTURED_DATA = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Person",
+      "@id": `${SITE.url}/#person`,
+      name: SITE.author,
+      url: SITE.authorUrl,
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE.url}/#website`,
+      url: `${SITE.url}/`,
+      name: SITE.name,
+      description: SITE.description,
+      inLanguage: "en",
+      publisher: { "@id": `${SITE.url}/#person` },
+    },
+    {
+      "@type": "WebPage",
+      "@id": `${SITE.url}/#webpage`,
+      url: `${SITE.url}/`,
+      name: SITE.title,
+      description: SITE.description,
+      isPartOf: { "@id": `${SITE.url}/#website` },
+      about: { "@id": `${SITE.url}/#app` },
+      primaryImageOfPage: SITE.ogImage,
+      dateModified: SITE.lastmod,
+      inLanguage: "en",
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": `${SITE.url}/#app`,
+      name: SITE.name,
+      url: `${SITE.url}/`,
+      description: SITE.description,
+      applicationCategory: "UtilitiesApplication",
+      operatingSystem: "Android 7.0+",
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+      isAccessibleForFree: true,
+      license: "https://www.gnu.org/licenses/gpl-3.0.html",
+      downloadUrl: `${SITE.repo}/releases`,
+      installUrl: `${SITE.repo}/releases`,
+      softwareHelp: `${SITE.repo}#readme`,
+      sameAs: [SITE.repo],
+      author: { "@id": `${SITE.url}/#person` },
+      image: SITE.ogImage,
+      featureList: [...FEATURE_LIST],
+    },
+    {
+      "@type": "FAQPage",
+      "@id": `${SITE.url}/#faq`,
+      mainEntity: FAQ.map((item) => ({
+        "@type": "Question",
+        name: item.q,
+        acceptedAnswer: { "@type": "Answer", text: item.a },
+      })),
+    },
+  ],
+} as const;
+
+const structuredDataJson = JSON.stringify(STRUCTURED_DATA).replaceAll("<", "\\u003c");
 
 const SCREEN_TIME_BARS = [
   { label: "average smartphone user", value: "8h 04m", width: "100%", strong: false },
@@ -141,14 +245,31 @@ const renderLandingPage = () => `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#000000" />
-    <title>ftw - Raycast for your Android home screen</title>
+    <title>${escapeHtml(SITE.title)}</title>
     <meta name="description" content="${escapeHtml(SITE.description)}" />
-    <meta property="og:title" content="ftw - Raycast for your Android home screen" />
+    <meta name="author" content="${escapeHtml(SITE.author)}" />
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
+    <link rel="canonical" href="${SITE.url}/" />
+    <meta property="og:site_name" content="${escapeHtml(SITE.name)}" />
+    <meta property="og:title" content="${escapeHtml(SITE.title)}" />
     <meta property="og:description" content="${escapeHtml(SITE.description)}" />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="${escapeHtml(SITE.url)}" />
+    <meta property="og:url" content="${SITE.url}/" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:image" content="${SITE.ogImage}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:alt" content="${escapeHtml(SITE.ogImageAlt)}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${escapeHtml(SITE.title)}" />
+    <meta name="twitter:description" content="${escapeHtml(SITE.description)}" />
+    <meta name="twitter:image" content="${SITE.ogImage}" />
+    <meta name="twitter:image:alt" content="${escapeHtml(SITE.ogImageAlt)}" />
     <link rel="stylesheet" href="/styles.css" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23000'/%3E%3Ctext x='50' y='66' font-family='system-ui,sans-serif' font-size='56' font-weight='300' text-anchor='middle' fill='white'%3Ef%3C/text%3E%3C/svg%3E" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script type="application/ld+json">${structuredDataJson}</script>
   </head>
   <body class="bg-bg text-fg font-sans antialiased">
     <header class="pt-8 sm:pt-10">
@@ -246,7 +367,87 @@ app.use("*", async (c, next) => {
 
 app.use("/*", serveStatic({ root: PUBLIC_DIR }));
 
+const ROBOTS_TXT = `# ftw — ${SITE.url}
+User-agent: *
+Allow: /
+
+# AI / answer-engine crawlers are welcome
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
+Sitemap: ${SITE.url}/sitemap.xml
+`;
+
+const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${SITE.url}/</loc>
+    <lastmod>${SITE.lastmod}</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
+`;
+
+const LLMS_TXT = `# ftw
+
+> ${SITE.description}
+
+ftw replaces the Android home screen with a Raycast-style command bar. Swipe up, type, and: launch apps, call contacts, calculate, convert currency with live rates, convert timezones, do date math, view clipboard history, toggle system settings, log expenses, and run workflows. Queries that match nothing fall through to web search.
+
+## Key facts
+
+- Free and open source (${SITE.license}): ${SITE.repo}
+- Android 7.0+ (API 24), tablets, landscape and e-ink supported, 19 languages
+- Privacy: zero data leaves the device — no ads, no tracking, no analytics, no accounts, no cloud
+- The search ranker is a neural net trained entirely on-device
+- Expense tracking parses bank SMS locally; every spend is a JSON file the user owns
+- Deep mode blocks social apps and silences the phone with one toggle
+- Habit streaks (up to five habits, 21-day cycles) live on the home screen as plain text
+- Workflows: trigger-action automations (time, charger, headset, Bluetooth, screen, boot)
+- All configuration lives in one config.json, syncable with any file-sync tool
+
+## Links
+
+- [Website](${SITE.url}/): landing page
+- [GitHub](${SITE.repo}): source code and README
+- [Releases](${SITE.repo}/releases): downloadable APKs
+
+## FAQ
+
+${FAQ.map((item) => `### ${item.q}\n\n${item.a}`).join("\n\n")}
+`;
+
 app.get("/", (c) => c.html(renderLandingPage()));
+app.get("/robots.txt", (c) => c.text(ROBOTS_TXT));
+app.get("/sitemap.xml", (c) =>
+  c.body(SITEMAP_XML, 200, { "Content-Type": "application/xml; charset=utf-8" }),
+);
+app.get("/llms.txt", (c) => c.text(LLMS_TXT));
 app.get("/health", (c) => c.json({ status: "ok" }));
 app.get("/api/hello", (c) => c.json({ message: "Hello from FTW Server!" }));
 app.get("/favicon.ico", (c) => c.body(null, 204));
