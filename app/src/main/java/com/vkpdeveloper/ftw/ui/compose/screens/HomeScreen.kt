@@ -25,6 +25,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
@@ -883,9 +884,13 @@ private const val HABIT_ALPHA_DONE = 0.9f
 private const val HABIT_ALPHA_PENDING = 0.4f
 private const val HABIT_ALPHA_SEPARATOR = 0.35f
 
-// Dot history glyphs + alphas for the home "habits" mode.
-private const val DOT_FILLED = "●"
-private const val DOT_HOLLOW = "○"
+// Dot history sizing + alphas for the home "habits" mode. Dots are drawn as
+// real circles (not font glyphs ●/○, whose filled vs hollow forms render at
+// different optical sizes) so every dot is exactly the same diameter.
+private val DOT_SIZE = 12.dp
+private val DOT_BORDER = 1.5.dp
+private const val DOT_FILLED = true
+private const val DOT_HOLLOW = false
 private const val DOT_ALPHA_DONE = 0.9f
 private const val DOT_ALPHA_GRACE = 0.45f
 private const val DOT_ALPHA_MISSED = 0.3f
@@ -923,17 +928,39 @@ private fun HabitHistoryRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             item.recent.forEachIndexed { index, mark ->
                 if (index > 0) Spacer(modifier = Modifier.width(6.dp))
-                val (glyph, dotAlpha) = when (mark) {
+                val (filled, dotAlpha) = when (mark) {
                     HabitDayMark.DONE -> DOT_FILLED to DOT_ALPHA_DONE
                     HabitDayMark.GRACE -> DOT_FILLED to DOT_ALPHA_GRACE
                     HabitDayMark.MISSED -> DOT_HOLLOW to DOT_ALPHA_MISSED
                     HabitDayMark.TODAY_PENDING -> DOT_HOLLOW to DOT_ALPHA_PENDING
                     HabitDayMark.OFF -> DOT_FILLED to DOT_ALPHA_OFF
                 }
-                FtwText(text = glyph, style = FtwTheme.typography.textSmall, alpha = dotAlpha)
+                HabitDot(filled = filled, alpha = dotAlpha)
             }
         }
     }
+}
+
+/**
+ * A single habit-history dot, drawn as a real circle so filled and hollow dots
+ * are always the same diameter. Filled = solid disc; hollow = ring outline.
+ */
+@Composable
+private fun HabitDot(filled: Boolean, alpha: Float) {
+    val color = FtwTheme.colors.primary.copy(alpha = alpha)
+    val shape = androidx.compose.foundation.shape.CircleShape
+    Box(
+        modifier = Modifier
+            .size(DOT_SIZE)
+            .clip(shape)
+            .then(
+                if (filled) {
+                    Modifier.background(color)
+                } else {
+                    Modifier.border(DOT_BORDER, color, shape)
+                }
+            )
+    )
 }
 
 /** Hours [start, end) considered "day time" in the device's local timezone. */
