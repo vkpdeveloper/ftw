@@ -155,6 +155,40 @@ interface SpentsDao {
         """
         SELECT COALESCE(SUM(amount), 0)
         FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay AND type = 'debit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        """
+    )
+    fun observeRangeSpend(startDay: String, endDay: String): Flow<Double>
+
+    @Query(
+        """
+        SELECT merchant AS merchant, SUM(amount) AS total
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay AND type = 'debit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        GROUP BY merchant
+        ORDER BY total DESC
+        """
+    )
+    fun observeRangeByMerchant(startDay: String, endDay: String): Flow<List<MerchantSum>>
+
+    @Query(
+        """
+        SELECT category AS category, SUM(amount) AS total
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay AND type = 'debit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        GROUP BY category
+        ORDER BY total DESC
+        """
+    )
+    fun observeRangeByCategory(startDay: String, endDay: String): Flow<List<CategorySum>>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(amount), 0)
+        FROM spents_transactions
         WHERE day BETWEEN :startDay AND :endDay
             AND type = 'debit'
             AND LOWER(category) = 'investment'
