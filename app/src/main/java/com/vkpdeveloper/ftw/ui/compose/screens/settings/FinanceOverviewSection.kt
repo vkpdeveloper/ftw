@@ -176,7 +176,11 @@ fun FinanceOverview(
     }
 }
 
-/** Label · optional %-of-income · amount, with an optional dim note under the label. */
+/**
+ * `label  share    …    amount` on one line, with an optional dim delta note on
+ * a second line under the label. Keeping the note off the amount line stops big
+ * numbers from wrapping.
+ */
 @Composable
 private fun OverviewRow(
     label: String,
@@ -187,34 +191,34 @@ private fun OverviewRow(
 ) {
     val privacyOn by LocalPrivacyMode.current
     val labelStyle = if (bold) FtwTheme.typography.textSmallBold else FtwTheme.typography.textSmall
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FtwText(text = label, style = labelStyle)
-        if (share != null) {
-            Spacer(Modifier.width(6.dp))
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FtwText(text = label, style = labelStyle)
+            if (share != null) {
+                Spacer(Modifier.width(6.dp))
+                FtwText(
+                    text = formatPercent(share),
+                    style = FtwTheme.typography.textSmallBold,
+                    color = FtwTheme.colors.primaryTrans80,
+                    modifier = Modifier.privacyBlur(privacyOn),
+                )
+            }
+            Spacer(Modifier.weight(1f))
             FtwText(
-                text = formatPercent(share),
+                text = formatAmount(amount),
                 style = FtwTheme.typography.textSmallBold,
-                color = FtwTheme.colors.primaryTrans80,
+                maxLines = 1,
                 modifier = Modifier.privacyBlur(privacyOn),
             )
         }
         if (note != null) {
-            Spacer(Modifier.width(8.dp))
             FtwText(
                 text = note,
                 style = FtwTheme.typography.textSmall,
                 color = FtwTheme.colors.primaryTrans50,
-                modifier = Modifier.privacyBlur(privacyOn),
+                maxLines = 1,
+                modifier = Modifier.padding(top = 2.dp).privacyBlur(privacyOn),
             )
         }
-        Spacer(Modifier.weight(1f))
-        FtwText(
-            text = formatAmount(amount),
-            style = FtwTheme.typography.textSmallBold,
-            modifier = Modifier.privacyBlur(privacyOn),
-        )
     }
 }
