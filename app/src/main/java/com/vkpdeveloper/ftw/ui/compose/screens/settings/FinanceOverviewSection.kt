@@ -173,9 +173,11 @@ fun FinanceOverview(
 }
 
 /**
- * One income bar with two stacked segments: invested (dimmer) then spent
- * (brightest). The unfilled tail is what's Remaining. Segments are clamped so
- * they never overflow the bar even when the month runs past income.
+ * One income bar with two stacked segments: invested (dim) then spent (bright),
+ * split by a small gap, on a dark track. The unfilled tail is what's Remaining.
+ * A legend underneath names the shades since the palette is monochrome.
+ * Segments are clamped so they never overflow even when the month runs past
+ * income.
  */
 @Composable
 private fun IncomeUsageBar(
@@ -186,19 +188,58 @@ private fun IncomeUsageBar(
     val invested = investedFraction.coerceIn(0f, 1f)
     val spent = spentFraction.coerceIn(0f, 1f - invested)
     val rest = (1f - invested - spent).coerceAtLeast(0f)
-    Row(
-        modifier = modifier
-            .height(6.dp)
-            .clip(RoundedCornerShape(3.dp))
-            .background(FtwTheme.colors.primaryTrans50),
-    ) {
-        if (invested > 0f) {
-            Box(Modifier.fillMaxHeight().weight(invested).background(FtwTheme.colors.primaryTrans80))
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(FtwTheme.colors.primaryShadeDark),
+        ) {
+            if (invested > 0f) {
+                Box(
+                    Modifier.fillMaxHeight().weight(invested)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(FtwTheme.colors.primaryTrans50),
+                )
+            }
+            if (invested > 0f && spent > 0f) Spacer(Modifier.width(2.dp))
+            if (spent > 0f) {
+                Box(
+                    Modifier.fillMaxHeight().weight(spent)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(FtwTheme.colors.primary),
+                )
+            }
+            if (rest > 0f) Spacer(Modifier.weight(rest))
         }
-        if (spent > 0f) {
-            Box(Modifier.fillMaxHeight().weight(spent).background(FtwTheme.colors.primary))
+        Row(
+            modifier = Modifier.padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LegendItem(color = FtwTheme.colors.primaryTrans50, label = "Invested")
+            Spacer(Modifier.width(16.dp))
+            LegendItem(color = FtwTheme.colors.primary, label = "Spent")
         }
-        if (rest > 0f) Spacer(Modifier.weight(rest))
+    }
+}
+
+@Composable
+private fun LegendItem(color: androidx.compose.ui.graphics.Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .height(8.dp)
+                .width(8.dp)
+                .clip(RoundedCornerShape(50))
+                .background(color),
+        )
+        Spacer(Modifier.width(6.dp))
+        FtwText(
+            text = label,
+            style = FtwTheme.typography.textSmall,
+            color = FtwTheme.colors.primaryTrans80,
+        )
     }
 }
 
