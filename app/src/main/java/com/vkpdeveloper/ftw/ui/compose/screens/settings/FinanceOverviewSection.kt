@@ -137,17 +137,18 @@ fun FinanceOverview(
             label = "Spent",
             amount = spent,
             share = if (incomeBase > 0.0) spent / incomeBase else null,
+            // Spendable is the guilt-free pool; note tracks against it, while the
+            // bar and over-check below run against raw income.
             note = when {
                 spendable <= 0.0 -> null
-                spent > spendable -> "${formatAmount(spent - spendable)} over"
-                else -> "${formatAmount(spendable - spent)} left"
+                spent <= spendable -> "${formatAmount(spendable - spent)} guilt-free left"
+                else -> "${formatAmount(spent - spendable)} past guilt-free"
             },
         )
 
-        // Pace bar: spent against the planned spendable budget.
-        if (spendable > 0.0) {
-            val privacyOn by LocalPrivacyMode.current
-            val fraction = (spent / spendable).coerceIn(0.0, 1.0).toFloat()
+        // Pace bar: spent against raw income — the real ceiling.
+        if (incomeBase > 0.0) {
+            val fraction = (spent / incomeBase).coerceIn(0.0, 1.0).toFloat()
             Spacer(Modifier.height(6.dp))
             LinearProgressIndicator(
                 progress = { fraction },
@@ -155,22 +156,17 @@ fun FinanceOverview(
                 color = FtwTheme.colors.primary,
                 trackColor = FtwTheme.colors.primaryTrans50,
             )
-            if (!privacyOn && spent > spendable) {
-                FtwText(
-                    text = "Over budget by ${formatAmount(spent - spendable)}",
-                    style = FtwTheme.typography.textSmall,
-                    color = FtwTheme.colors.primaryTrans80,
-                    modifier = Modifier.padding(start = 8.dp, top = 4.dp),
-                )
-            }
         }
 
         SectionDivider()
 
+        // The bottom line — what's left after everything came out. Negative
+        // means investments + spending dipped past income this month.
         OverviewRow(
             label = "Remaining",
             amount = remaining,
             share = if (incomeBase > 0.0) remaining / incomeBase else null,
+            note = if (remaining < 0.0) "past income" else null,
             bold = true,
         )
     }
