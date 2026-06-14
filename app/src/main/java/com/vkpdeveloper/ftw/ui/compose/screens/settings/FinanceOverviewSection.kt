@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -146,15 +146,15 @@ fun FinanceOverview(
             },
         )
 
-        // Pace bar: spent against raw income — the real ceiling.
+        // Pace bar: invested + spent stacked against raw income — both are
+        // claims on the same income, so they share one bar. The unfilled tail
+        // is what's Remaining.
         if (incomeBase > 0.0) {
-            val fraction = (spent / incomeBase).coerceIn(0.0, 1.0).toFloat()
             Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(6.dp),
-                color = FtwTheme.colors.primary,
-                trackColor = FtwTheme.colors.primaryTrans50,
+            IncomeUsageBar(
+                investedFraction = (invested / incomeBase).toFloat(),
+                spentFraction = (spent / incomeBase).toFloat(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             )
         }
 
@@ -169,6 +169,36 @@ fun FinanceOverview(
             note = if (remaining < 0.0) "past income" else null,
             bold = true,
         )
+    }
+}
+
+/**
+ * One income bar with two stacked segments: invested (dimmer) then spent
+ * (brightest). The unfilled tail is what's Remaining. Segments are clamped so
+ * they never overflow the bar even when the month runs past income.
+ */
+@Composable
+private fun IncomeUsageBar(
+    investedFraction: Float,
+    spentFraction: Float,
+    modifier: Modifier = Modifier,
+) {
+    val invested = investedFraction.coerceIn(0f, 1f)
+    val spent = spentFraction.coerceIn(0f, 1f - invested)
+    val rest = (1f - invested - spent).coerceAtLeast(0f)
+    Row(
+        modifier = modifier
+            .height(6.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(FtwTheme.colors.primaryTrans50),
+    ) {
+        if (invested > 0f) {
+            Box(Modifier.fillMaxHeight().weight(invested).background(FtwTheme.colors.primaryTrans80))
+        }
+        if (spent > 0f) {
+            Box(Modifier.fillMaxHeight().weight(spent).background(FtwTheme.colors.primary))
+        }
+        if (rest > 0f) Spacer(Modifier.weight(rest))
     }
 }
 
