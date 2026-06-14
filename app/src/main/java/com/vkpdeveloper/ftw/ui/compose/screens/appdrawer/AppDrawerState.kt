@@ -167,7 +167,7 @@ class AppDrawerState(
         appsList.forEach { app ->
             if (shouldHideAppFromLauncherSearch(app)) return@forEach
             val indexedApp = indexedAppFor(app)
-            if (query.isBlank() || indexedApp != null && AppIndex.matchScore(indexedApp, query) > 0) {
+            if (query.isBlank() || AppIndex.matchScore(indexedApp, query) > 0) {
                 appResults.add(
                     SearchResult.App(
                         appLabel = app.appLabel,

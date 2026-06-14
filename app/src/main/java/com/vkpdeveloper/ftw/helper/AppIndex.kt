@@ -214,8 +214,18 @@ object AppIndex {
     private fun indexKey(appPackage: String, user: String, activityClassName: String?): String =
         "$appPackage|$user|${activityClassName.orEmpty()}"
 
-    fun indexedAppFor(model: AppModel): IndexedApp? =
+    // Never returns null: if the raw index map is momentarily empty (e.g. a package
+    // broadcast triggered invalidateRaw() and the async rebuild hasn't finished, or the
+    // two AtomicReferences are mid-update), derive the IndexedApp from the model's own
+    // label so apps in a held appsList snapshot are never silently dropped from search.
+    fun indexedAppFor(model: AppModel): IndexedApp =
         rawAppsByKey.get()[indexKey(model.appPackage, model.user.toString(), model.activityClassName)]
+            ?: IndexedApp(
+                model = model,
+                normalizedLabel = SearchMatcher.normalize(model.appLabel),
+                compactLabel = SearchMatcher.compact(model.appLabel),
+                acronym = SearchMatcher.acronym(model.appLabel),
+            )
 
     fun matchScore(indexedApp: IndexedApp, query: String): Int {
         val normalizedQuery = SearchMatcher.normalize(query)
