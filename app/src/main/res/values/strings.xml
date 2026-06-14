@@ -181,7 +181,7 @@
     <string name="budget_rent">Rent</string>
     <string name="budget_fixed_payments">Fixed payments</string>
     <string name="budget_add_fixed_payment">+ Add fixed payment</string>
-    <string name="budget_money_left">Money left</string>
+    <string name="budget_money_left">Spendable</string>
     <string name="budget_investment_reminder">Investment reminder</string>
     <string name="budget_reminder_day">Investment day</string>
     <string name="budget_amount_hint">Amount</string>

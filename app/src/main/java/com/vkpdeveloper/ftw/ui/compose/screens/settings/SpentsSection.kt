@@ -77,9 +77,10 @@ fun SpentsSection(
     var prevSpend by remember { mutableStateOf(0.0) }
     var merchantRows by remember { mutableStateOf<List<MerchantSum>>(emptyList()) }
     var categoryRows by remember { mutableStateOf<List<CategorySum>>(emptyList()) }
-    var breakdownByMerchant by remember { mutableStateOf(true) }
+    var breakdownByMerchant by remember { mutableStateOf(false) }
     var breakdownExpanded by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
+    var earliestDay by remember { mutableStateOf<String?>(null) }
     var showAiPicker by remember { mutableStateOf(false) }
     var pendingAiUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
@@ -91,6 +92,11 @@ fun SpentsSection(
                 "SPENTS_SYNC_KICKOFF", ExistingWorkPolicy.KEEP, request
             )
         }
+    }
+
+    // Earliest data point on record — bounds how far back the user can page.
+    LaunchedEffect(Unit) {
+        spentsDao.observeEarliestDay().collect { earliestDay = it }
     }
 
     // Observe the selected range (and the previous one, for the delta).
@@ -147,6 +153,9 @@ fun SpentsSection(
         )
 
         // Hero: navigable range + total + delta vs the previous period.
+        // Don't page into the future, nor before the earliest recorded data.
+        val canGoForward = range.start < SpentsCalendar.currentRange(period).start
+        val canGoBack = earliestDay?.let { it < range.start } ?: false
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -154,8 +163,10 @@ fun SpentsSection(
             FtwText(
                 text = "←",
                 style = FtwTheme.typography.textSmallBold,
+                color = if (canGoBack) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
+                alpha = if (canGoBack) 1f else 0.4f,
                 modifier = Modifier
-                    .clickable { range = SpentsCalendar.shiftRange(period, range, -1) }
+                    .then(if (canGoBack) Modifier.clickable { range = SpentsCalendar.shiftRange(period, range, -1) } else Modifier)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             )
             FtwText(
@@ -168,8 +179,10 @@ fun SpentsSection(
             FtwText(
                 text = "→",
                 style = FtwTheme.typography.textSmallBold,
+                color = if (canGoForward) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
+                alpha = if (canGoForward) 1f else 0.4f,
                 modifier = Modifier
-                    .clickable { range = SpentsCalendar.shiftRange(period, range, 1) }
+                    .then(if (canGoForward) Modifier.clickable { range = SpentsCalendar.shiftRange(period, range, 1) } else Modifier)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
@@ -353,19 +366,19 @@ private fun BreakdownToggle(
 ) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         FtwText(
-            text = "Merchant",
-            style = if (byMerchant) FtwTheme.typography.textSmallBold else FtwTheme.typography.textSmall,
-            color = if (byMerchant) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
-            modifier = Modifier
-                .clickable { onSelect(true) }
-                .padding(start = 8.dp, top = 8.dp, bottom = 4.dp, end = 16.dp),
-        )
-        FtwText(
             text = "Category",
             style = if (!byMerchant) FtwTheme.typography.textSmallBold else FtwTheme.typography.textSmall,
             color = if (!byMerchant) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
             modifier = Modifier
                 .clickable { onSelect(false) }
+                .padding(start = 8.dp, top = 8.dp, bottom = 4.dp, end = 16.dp),
+        )
+        FtwText(
+            text = "Merchant",
+            style = if (byMerchant) FtwTheme.typography.textSmallBold else FtwTheme.typography.textSmall,
+            color = if (byMerchant) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
+            modifier = Modifier
+                .clickable { onSelect(true) }
                 .padding(top = 8.dp, bottom = 4.dp, end = 16.dp),
         )
     }

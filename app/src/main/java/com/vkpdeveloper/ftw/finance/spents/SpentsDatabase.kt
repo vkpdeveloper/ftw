@@ -151,6 +151,10 @@ interface SpentsDao {
     )
     fun observeWeeklyByCategory(weekStart: String): Flow<List<CategorySum>>
 
+    /** Earliest transaction day on record (lexicographic min of yyyy-MM-dd), or null if empty. */
+    @Query("SELECT MIN(day) FROM spents_transactions")
+    fun observeEarliestDay(): Flow<String?>
+
     @Query(
         """
         SELECT COALESCE(SUM(amount), 0)
@@ -184,6 +188,17 @@ interface SpentsDao {
         """
     )
     fun observeRangeByCategory(startDay: String, endDay: String): Flow<List<CategorySum>>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(amount), 0)
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+            AND type = 'credit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        """
+    )
+    fun observeMonthlyIncome(startDay: String, endDay: String): Flow<Double>
 
     @Query(
         """

@@ -41,6 +41,13 @@ fun LifeOsScreen(
     ) {
         HiddenSubScreenTitleSpace("Life OS")
 
+        FinanceOverview(
+            prefs = prefs,
+            onOpenBudget = { budgetExpanded = true },
+        )
+
+        Spacer(Modifier.height(12.dp))
+
         SpentsSection(
             expanded = spentsExpanded,
             onToggle = { spentsExpanded = !spentsExpanded },
@@ -56,6 +63,7 @@ fun LifeOsScreen(
             onToggle = { budgetExpanded = !budgetExpanded },
             prefs = prefs,
             notificationPermissionLauncher = notificationPermissionLauncher,
+            onOpenSubscriptions = { subscriptionsExpanded = true },
         )
 
         Spacer(Modifier.height(12.dp))

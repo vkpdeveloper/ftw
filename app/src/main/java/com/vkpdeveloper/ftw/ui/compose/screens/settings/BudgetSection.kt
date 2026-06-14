@@ -60,9 +60,11 @@ fun BudgetSection(
     onToggle: () -> Unit,
     prefs: Prefs,
     notificationPermissionLauncher: ActivityResultLauncher<String>,
+    onOpenSubscriptions: () -> Unit,
 ) {
     val context = LocalContext.current
     var refreshKey by remember { mutableStateOf(0) }
+    var advancedExpanded by remember { mutableStateOf(false) }
     var showAiPicker by remember { mutableStateOf(false) }
     var pendingAiUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val spentsDao = remember { SpentsDatabase.getInstance(context).spentsDao() }
@@ -176,46 +178,6 @@ fun BudgetSection(
             }
         }
         builder.show()
-    }
-
-    fun showAddSubscriptionDialog() {
-        val dp = context.resources.displayMetrics.density
-        val nameInput = EditText(context).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
-            hint = "Name (e.g. Netflix)"
-        }
-        val amountInput = EditText(context).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint = context.getString(R.string.budget_amount_hint)
-        }
-        val dayPicker = NumberPicker(context).apply {
-            minValue = 1; maxValue = 28; value = 1; wrapSelectorWheel = true
-        }
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            val px = (20 * dp).toInt()
-            setPadding(px, (12 * dp).toInt(), px, 0)
-            addView(nameInput)
-            addView(amountInput, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (8 * dp).toInt() })
-            addView(dayPicker, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (8 * dp).toInt() })
-        }
-        AlertDialog.Builder(context)
-            .setTitle("Add subscription")
-            .setView(container)
-            .setPositiveButton(R.string.budget_save) { _, _ ->
-                val name = nameInput.text.toString().trim()
-                val amount = amountInput.text.toString().trim().toDoubleOrNull() ?: 0.0
-                if (name.isBlank() || amount <= 0.0) return@setPositiveButton
-                SubscriptionStore.addSubscription(context, name, amount, dayPicker.value)
-                com.vkpdeveloper.ftw.finance.SubscriptionReminderScheduler.schedule(context)
-                refreshKey++
-            }
-            .setNegativeButton(R.string.budget_cancel, null)
-            .show()
     }
 
     fun toggleBudgetReminder() {
@@ -374,11 +336,15 @@ fun BudgetSection(
             }
         }
 
-        // Subscriptions as single fixed row
+        // Subscriptions roll-up — read-only here; managed in the Subscriptions
+        // section, which this row deep-links into.
         if (subscriptionsTotal > 0.0) {
             val privacyOn by LocalPrivacyMode.current
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenSubscriptions() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FtwText(text = "Subscriptions", style = FtwTheme.typography.textSmall)
@@ -386,6 +352,8 @@ fun BudgetSection(
                 FtwText(text = pctText(subscriptionsTotal), style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans80, modifier = Modifier.privacyBlur(privacyOn))
                 Spacer(Modifier.weight(1f))
                 FtwText(text = formatAmount(subscriptionsTotal), style = FtwTheme.typography.textSmallBold, modifier = Modifier.privacyBlur(privacyOn))
+                Spacer(Modifier.width(8.dp))
+                FtwText(text = "→", style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryTrans50)
             }
         }
 
@@ -511,32 +479,48 @@ fun BudgetSection(
 
         SectionDivider()
 
-        // Reminder toggle
+        // Advanced — reminder settings, collapsed by default.
         Box(
             modifier = Modifier.fillMaxWidth()
-                .clickable { toggleBudgetReminder() }
+                .clickable { advancedExpanded = !advancedExpanded }
                 .padding(vertical = 8.dp, horizontal = 8.dp)
         ) {
-            FtwText(text = context.getString(R.string.budget_investment_reminder), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
+            FtwText(text = "Advanced", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
             FtwText(
-                text = context.getString(if (prefs.budgetReminderEnabled) R.string.on else R.string.off),
+                text = if (advancedExpanded) "−" else "+",
                 style = FtwTheme.typography.textSmallBold,
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
 
-        // Reminder day
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable { showReminderDayDialog() }
-                .padding(vertical = 8.dp, horizontal = 8.dp)
-        ) {
-            FtwText(text = context.getString(R.string.budget_reminder_day), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
-            FtwText(
-                text = prefs.budgetReminderDay.toString(),
-                style = FtwTheme.typography.textSmallBold,
-                modifier = Modifier.align(Alignment.CenterEnd),
-            )
+        if (advancedExpanded) {
+            // Reminder toggle
+            Box(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable { toggleBudgetReminder() }
+                    .padding(vertical = 8.dp, horizontal = 8.dp)
+            ) {
+                FtwText(text = context.getString(R.string.budget_investment_reminder), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
+                FtwText(
+                    text = context.getString(if (prefs.budgetReminderEnabled) R.string.on else R.string.off),
+                    style = FtwTheme.typography.textSmallBold,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
+            }
+
+            // Reminder day
+            Box(
+                modifier = Modifier.fillMaxWidth()
+                    .clickable { showReminderDayDialog() }
+                    .padding(vertical = 8.dp, horizontal = 8.dp)
+            ) {
+                FtwText(text = context.getString(R.string.budget_reminder_day), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart))
+                FtwText(
+                    text = prefs.budgetReminderDay.toString(),
+                    style = FtwTheme.typography.textSmallBold,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
+            }
         }
 
         SectionDivider()
