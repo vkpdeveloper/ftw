@@ -155,6 +155,11 @@ const FEATURE_LINES = [
 ] as const;
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../public");
+const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+const v2Html = Bun.file(join(SERVER_DIR, "v2.html"));
+const v2Css = Bun.file(join(SERVER_DIR, "v2.css"));
+const v2Js = Bun.file(join(SERVER_DIR, "v2.js"));
 
 const getStatusColor = (status: number) => {
   if (status >= 500) return colors.red;
@@ -364,6 +369,19 @@ app.use("*", async (c, next) => {
     console.log(`${levelColor}[${level.toUpperCase()}]${colors.reset} ${message}`);
   }
 });
+
+app.get("/v2", (c) =>
+  c.body(v2Html, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }),
+);
+app.get("/v2.css", (c) =>
+  c.body(v2Css, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }),
+);
+app.get("/v2.js", (c) =>
+  c.body(v2Js, 200, {
+    "Content-Type": "application/javascript; charset=utf-8",
+    "Cache-Control": "public, max-age=3600",
+  }),
+);
 
 app.use("/*", serveStatic({ root: PUBLIC_DIR }));
 

@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <title>ftw — open-source Android launcher with a Raycast-style command bar</title>
+    <meta
+      name="description"
+      content="ftw is a free, open-source Android launcher. Text home screen, Raycast-style command bar, on-device finance, habits, workflows, and quick logs. No ads, no accounts."
+    />
+    <meta name="author" content="vkpdeveloper" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://ftw.ordinity.com/v2" />
+    <meta property="og:site_name" content="ftw" />
+    <meta property="og:title" content="ftw — open-source Android launcher with a Raycast-style command bar" />
+    <meta
+      property="og:description"
+      content="A launcher for using your phone, not the other way round. Swipe up, type, done."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://ftw.ordinity.com/v2" />
+    <meta property="og:image" content="https://ftw.ordinity.com/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist+Mono:wght@400;500&family=Geist:wght@300;400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/v2.css" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+    <div class="cursor-glow" aria-hidden="true"></div>
+
+    <header class="nav" data-nav>
+      <div class="nav__inner">
+        <a href="/v2" class="nav__logo">ftw</a>
+        <nav class="nav__links" aria-label="Primary">
+          <a href="#home-screen">home</a>
+          <a href="#command-bar">command bar</a>
+          <a href="#life-os">life os</a>
+          <a href="#privacy">privacy</a>
+          <a href="https://github.com/vkpdeveloper/ftw/releases">releases</a>
+        </nav>
+        <a href="https://github.com/vkpdeveloper/ftw" class="nav__cta">github ↗</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" id="top">
+        <div class="hero__grid">
+          <div class="hero__copy">
+            <p class="eyebrow reveal" data-reveal>open-source android launcher</p>
+            <h1 class="hero__title reveal" data-reveal>
+              Your phone takes<br />
+              <span class="hero__hours" data-counter="8">0</span> hours a day.<br />
+              <em>Take them back.</em>
+            </h1>
+            <p class="hero__lede reveal" data-reveal>
+              ftw is Raycast for your home screen — a text-only launcher with one command bar for apps,
+              contacts, math, finance, habits, workflows, and quick logs. Optional Life OS modules, all
+              mirrored to JSON files you own.
+            </p>
+            <div class="hero__actions reveal" data-reveal>
+              <a href="https://github.com/vkpdeveloper/ftw" class="btn btn--primary">view on github ↗</a>
+              <a href="https://github.com/vkpdeveloper/ftw#build-it-yourself" class="btn btn--ghost">build it yourself</a>
+            </div>
+            <div class="hero__stats reveal" data-reveal>
+              <div class="stat">
+                <span class="stat__value">no ads</span>
+                <span class="stat__label">no accounts · no analytics</span>
+              </div>
+              <div class="stat">
+                <span class="stat__value">GPL-3.0</span>
+                <span class="stat__label">fully open source</span>
+              </div>
+              <div class="stat">
+                <span class="stat__value">API 24+</span>
+                <span class="stat__label">android 7.0 and up</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hero__device reveal" data-reveal>
+            <div class="phone">
+              <div class="phone__bezel">
+                <div class="phone__screen">
+                  <div class="phone__status">
+                    <span>9:41</span>
+                    <span class="phone__status-dots">●●●</span>
+                  </div>
+                  <div class="phone__home">
+                    <p class="phone__greeting">tuesday</p>
+                    <p class="phone__apps">maps · notes · camera</p>
+                    <p class="phone__habit">read · <strong>12 day streak</strong> · meditate · 4 day streak</p>
+                    <p class="phone__screentime">screen time today · 2h 14m</p>
+                    <p class="phone__glance">87% · ₹420 today · 7:00 · 8,432 steps</p>
+                  </div>
+                  <div class="phone__bar" aria-label="Command bar preview">
+                    <span class="phone__prompt">&gt;</span>
+                    <span class="phone__input" data-hero-type></span>
+                    <span class="phone__caret" aria-hidden="true"></span>
+                  </div>
+                  <ul class="phone__results" data-hero-results></ul>
+                </div>
+              </div>
+              <div class="phone__glow" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero__scroll reveal" data-reveal>
+          <span>scroll</span>
+          <span class="hero__scroll-line"></span>
+        </div>
+      </section>
+
+      <section class="philosophy" aria-labelledby="philosophy-title">
+        <div class="section-wrap">
+          <p class="eyebrow reveal" data-reveal>the idea</p>
+          <h2 id="philosophy-title" class="section-title reveal" data-reveal>
+            Built for intention,<br />not engagement.
+          </h2>
+          <div class="philosophy__grid">
+            <article class="philosophy__card reveal" data-reveal>
+              <span class="philosophy__from">icon grid</span>
+              <span class="philosophy__arrow">→</span>
+              <span class="philosophy__to">text apps + command bar</span>
+            </article>
+            <article class="philosophy__card reveal" data-reveal>
+              <span class="philosophy__from">five separate apps</span>
+              <span class="philosophy__arrow">→</span>
+              <span class="philosophy__to">one search field</span>
+            </article>
+            <article class="philosophy__card reveal" data-reveal>
+              <span class="philosophy__from">cloud account</span>
+              <span class="philosophy__arrow">→</span>
+              <span class="philosophy__to">JSON files you sync</span>
+            </article>
+          </div>
+          <p class="philosophy__note reveal" data-reveal>
+            The average person spends over 8 hours a day on their phone. ftw won't promise you a number —
+            it removes the icon grid, the feed traps, and the app-hopping so you unlock, do the thing, and
+            put the phone down.
+          </p>
+        </div>
+      </section>
+
+      <section class="home" id="home-screen" aria-labelledby="home-title">
+        <div class="section-wrap home__layout">
+          <div class="home__copy">
+            <p class="eyebrow reveal" data-reveal>the home screen</p>
+            <h2 id="home-title" class="section-title reveal" data-reveal>
+              Minimal by design.<br />Not empty.
+            </h2>
+            <p class="section-lede reveal" data-reveal>
+              Up to eight text apps — no icons. Clock, date, habits, screen time, and a draggable glance bar
+              with battery, today's spend, next alarm, and steps from Health Connect.
+            </p>
+          </div>
+          <ul class="home__list reveal" data-reveal>
+            <li><span>01</span> text home apps — tap to launch, long-press to set a slot</li>
+            <li><span>02</span> habits as plain text streaks — tap the name to mark today done</li>
+            <li><span>03</span> glance bar — battery, spend, alarm, steps in one draggable strip</li>
+            <li><span>04</span> dock mode — nightstand clock when charging in landscape</li>
+            <li><span>05</span> deep mode timer replaces home apps while you're focusing</li>
+            <li><span>06</span> dark, light, system themes · e-ink auto-light · 18 languages</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="command" id="command-bar" aria-labelledby="command-title">
+        <div class="section-wrap command__layout">
+          <div class="command__copy">
+            <p class="eyebrow reveal" data-reveal>the command bar</p>
+            <h2 id="command-title" class="section-title reveal" data-reveal>
+              If you've used Raycast,<br />you already know this.
+            </h2>
+            <p class="section-lede reveal" data-reveal>
+              Swipe up, type, done. Apps, contacts, calculator, live FX, timezones, date math, system toggles,
+              money logging, quick logs, workflows, clipboard, subscriptions, and app deeplinks — ranked by an
+              on-device neural net that learns what you pick. Enter launches the top result.
+            </p>
+            <ul class="command__bullets reveal" data-reveal>
+              <li>deterministic answers pin to the top — math and FX don't get buried</li>
+              <li>auto-launch when exactly one app matches</li>
+              <li>unmatched queries fall through to web search</li>
+            </ul>
+          </div>
+
+          <div class="terminal reveal" data-reveal>
+            <div class="terminal__chrome">
+              <span>ftw command bar</span>
+              <span class="terminal__hint">try typing</span>
+            </div>
+            <label class="terminal__input-row" for="demo-input">
+              <span class="terminal__prompt">&gt;</span>
+              <input
+                id="demo-input"
+                class="terminal__input"
+                type="text"
+                placeholder="coffee 220, weight 72.4, wa mom..."
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
+            <ul class="terminal__results" id="demo-results" aria-live="polite"></ul>
+            <p class="terminal__footer">type anything — calculator, contacts, logs, deeplinks, or web search</p>
+          </div>
+        </div>
+
+        <div class="marquee" aria-hidden="true">
+          <div class="marquee__track">
+            <span>calculator</span><span>live fx</span><span>date math</span><span>contacts</span
+            ><span>money log</span><span>quick logs</span><span>workflows</span><span>clipboard</span
+            ><span>torch</span><span>deep mode</span><span>ask ai</span><span>subscriptions</span
+            ><span>wa mom</span><span>spotify</span><span>maps</span><span>yt search</span
+            ><span>calculator</span><span>live fx</span><span>date math</span><span>contacts</span
+            ><span>money log</span><span>quick logs</span><span>workflows</span><span>clipboard</span
+            ><span>torch</span><span>deep mode</span><span>ask ai</span><span>subscriptions</span
+            ><span>wa mom</span><span>spotify</span><span>maps</span><span>yt search</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="features" id="life-os" aria-labelledby="features-title">
+        <div class="section-wrap">
+          <p class="eyebrow reveal" data-reveal>life os</p>
+          <h2 id="features-title" class="section-title reveal" data-reveal>Not separate apps. That's the point.</h2>
+          <p class="section-lede reveal" data-reveal>
+            Finance, habits, focus, logging, and automations ship inside the launcher. All optional. All
+            on-device. All mirrored to JSON in the folder you pick.
+          </p>
+          <div class="features__grid">
+            <article class="feature-card reveal" data-reveal>
+              <h3>finance</h3>
+              <p>
+                Axis & HDFC SMS plus Gmail debit alerts parsed locally. One-tap categorize overlay. Weekly
+                spend JSON, budgets, savings goals, subscriptions, and monthly reports.
+              </p>
+            </article>
+            <article class="feature-card reveal" data-reveal>
+              <h3>habits</h3>
+              <p>
+                Up to five habits with 21-day cycles and one grace day. Tap the name on home — streaks as
+                plain text, no gamified UI.
+              </p>
+            </article>
+            <article class="feature-card reveal" data-reveal>
+              <h3>deep mode</h3>
+              <p>
+                Type <code>deep mode</code> to enable DND and block launching Instagram, WhatsApp, YouTube,
+                Reddit, and ~17 other social apps. Sessions log to deep-work.json.
+              </p>
+            </article>
+            <article class="feature-card reveal" data-reveal>
+              <h3>quick logs</h3>
+              <p>
+                <code>weight 72.4</code> · <code>mood 4 tired</code> · <code>water 250</code> ·
+                <code>read 30</code> · <code>j journal entry</code> · <code>did 12 bench press</code> — all
+                from the same field.
+              </p>
+            </article>
+            <article class="feature-card reveal" data-reveal>
+              <h3>workflows</h3>
+              <p>
+                Trigger on charger, headset, Bluetooth, screen, boot, or time — launch apps, run system
+                commands, chain delays, dial, SMS, toast.
+              </p>
+            </article>
+            <article class="feature-card reveal" data-reveal>
+              <h3>ask ai</h3>
+              <p>
+                Type <code>ask ai</code> to share your habits, budget, and log files with ChatGPT, Claude,
+                Gemini, or whatever you already have installed. Nothing leaves until you choose.
+              </p>
+            </article>
+            <article class="feature-card reveal" data-reveal>
+              <h3>subscriptions</h3>
+              <p>
+                Track recurring charges with debit-day reminders. Type <code>subscriptions</code> in the drawer
+                to browse and manage them.
+              </p>
+            </article>
+            <article class="feature-card reveal" data-reveal>
+              <h3>deeplinks</h3>
+              <p>
+                <code>wa mom</code> opens WhatsApp. <code>spotify song</code>, <code>maps place</code>,
+                <code>yt query</code> — plus Android app shortcuts when enabled.
+              </p>
+            </article>
+            <article class="feature-card reveal" data-reveal>
+              <h3>your folder</h3>
+              <p>
+                Pick a root folder once. Settings mirror to <code>finance/config.json</code>. Spends, habits,
+                logs, and deep-work sessions sync however you like.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="files" aria-labelledby="files-title">
+        <div class="section-wrap files__layout">
+          <div class="files__copy reveal" data-reveal>
+            <p class="eyebrow">your folder, your truth</p>
+            <h2 id="files-title" class="section-title">Plain JSON.<br />Edit anywhere.</h2>
+            <p class="section-lede">
+              Pick a root folder during setup. Everything user-facing mirrors there — grep it on a laptop, sync
+              with Syncthing, version it in git, or just keep it on the phone.
+            </p>
+          </div>
+          <pre class="files__tree reveal" data-reveal><code>&lt;your-root&gt;/
+  finance/
+    config.json        ← launcher settings
+    budget.json
+    subscriptions.json
+    2026-W24.json      ← weekly spends
+  habit.json
+  deep-work.json
+  logs/
+    weight/…
+    mood/…
+    journal/…</code></pre>
+        </div>
+      </section>
+
+      <section class="privacy" id="privacy" aria-labelledby="privacy-title">
+        <div class="section-wrap privacy__layout">
+          <div class="privacy__copy reveal" data-reveal>
+            <p class="eyebrow">privacy, honestly</p>
+            <h2 id="privacy-title" class="section-title">Your data stays yours.</h2>
+            <p class="section-lede">
+              No analytics, no accounts, no ads. The neural ranker trains on-device. Bank parsing is local
+              regex. FX rates and daily wallpapers are the only things that hit the network — and only when
+              you use those features.
+            </p>
+          </div>
+          <ul class="privacy__list reveal" data-reveal>
+            <li><span>01</span> hand-rolled neural ranker — ~450 params, trains after each selection</li>
+            <li><span>02</span> Axis & HDFC SMS + Gmail debit alerts parsed on-device</li>
+            <li><span>03</span> privacy blur mode hides money amounts on screen</li>
+            <li><span>04</span> tablets, landscape, e-ink, 18 localized languages + English</li>
+            <li><span>05</span> GPL-3.0 — fork it, audit it, ship your own build</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="faq" aria-labelledby="faq-title">
+        <div class="section-wrap">
+          <p class="eyebrow reveal" data-reveal>faq</p>
+          <h2 id="faq-title" class="section-title reveal" data-reveal">Straight answers.</h2>
+          <div class="faq__list" data-faq-list>
+            <div class="faq__item reveal" data-reveal data-faq-item>
+              <button class="faq__trigger" type="button" aria-expanded="false">
+                <span class="faq__question">What is ftw?</span>
+                <span class="faq__icon" aria-hidden="true"></span>
+              </button>
+              <div class="faq__panel" aria-hidden="true">
+                <div class="faq__panel-inner">
+                  <p>
+                    A free, open-source launcher for Android. Text home screen, Raycast-style command bar, and
+                    optional Life OS modules for finance, habits, focus, logging, and workflows — all from one field.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="faq__item reveal" data-reveal data-faq-item>
+              <button class="faq__trigger" type="button" aria-expanded="false">
+                <span class="faq__question">Is it really free?</span>
+                <span class="faq__icon" aria-hidden="true"></span>
+              </button>
+              <div class="faq__panel" aria-hidden="true">
+                <div class="faq__panel-inner">
+                  <p>
+                    Yes. GPL-3.0 licensed with full source on GitHub. No ads, no accounts, no paid tiers. Install
+                    from releases or build it yourself.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="faq__item reveal" data-reveal data-faq-item>
+              <button class="faq__trigger" type="button" aria-expanded="false">
+                <span class="faq__question">Does ftw collect my data?</span>
+                <span class="faq__icon" aria-hidden="true"></span>
+              </button>
+              <div class="faq__panel" aria-hidden="true">
+                <div class="faq__panel-inner">
+                  <p>
+                    No analytics, no tracking, no cloud accounts. Your habits, spends, and logs live in JSON files
+                    in a folder you choose. Ask AI only shares files when you explicitly trigger it.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="faq__item reveal" data-reveal data-faq-item>
+              <button class="faq__trigger" type="button" aria-expanded="false">
+                <span class="faq__question">Which banks work for expense tracking?</span>
+                <span class="faq__icon" aria-hidden="true"></span>
+              </button>
+              <div class="faq__panel" aria-hidden="true">
+                <div class="faq__panel-inner">
+                  <p>
+                    Axis Bank and HDFC via SMS parsing, plus Axis debit alerts from Gmail notifications. Other
+                    banks can still be logged manually from the command bar.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="faq__item reveal" data-reveal data-faq-item>
+              <button class="faq__trigger" type="button" aria-expanded="false">
+                <span class="faq__question">Where is config.json stored?</span>
+                <span class="faq__icon" aria-hidden="true"></span>
+              </button>
+              <div class="faq__panel" aria-hidden="true">
+                <div class="faq__panel-inner">
+                  <p>
+                    In the root folder you pick during setup, at <code>finance/config.json</code>. Tap Refresh
+                    config in settings after editing on another device.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="faq__item reveal" data-reveal data-faq-item>
+              <button class="faq__trigger" type="button" aria-expanded="false">
+                <span class="faq__question">Does deep mode block calls?</span>
+                <span class="faq__icon" aria-hidden="true"></span>
+              </button>
+              <div class="faq__panel" aria-hidden="true">
+                <div class="faq__panel-inner">
+                  <p>
+                    No. Deep mode enables Do Not Disturb and blocks launching social apps like Instagram,
+                    WhatsApp, and YouTube. Calls are not intercepted.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="faq__item reveal" data-reveal data-faq-item>
+              <button class="faq__trigger" type="button" aria-expanded="false">
+                <span class="faq__question">Can I use it without finance or habits?</span>
+                <span class="faq__icon" aria-hidden="true"></span>
+              </button>
+              <div class="faq__panel" aria-hidden="true">
+                <div class="faq__panel-inner">
+                  <p>
+                    Yes. ftw is a launcher first. Life OS features are optional — turn them on when you want them,
+                    ignore them when you don't.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="faq__item reveal" data-reveal data-faq-item>
+              <button class="faq__trigger" type="button" aria-expanded="false">
+                <span class="faq__question">Which Android versions are supported?</span>
+                <span class="faq__icon" aria-hidden="true"></span>
+              </button>
+              <div class="faq__panel" aria-hidden="true">
+                <div class="faq__panel-inner">
+                  <p>Android 7.0 (API 24) and newer, including tablets, landscape orientation, and e-ink displays.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="cta" aria-labelledby="cta-title">
+        <div class="section-wrap cta__inner reveal" data-reveal>
+          <h2 id="cta-title" class="cta__title">Use your phone.<br /><em>Not the other way round.</em></h2>
+          <div class="cta__actions">
+            <a href="https://github.com/vkpdeveloper/ftw" class="btn btn--primary">view on github ↗</a>
+            <a href="https://github.com/vkpdeveloper/ftw/releases" class="btn btn--ghost">get releases</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer__inner">
+        <div class="footer__brand">
+          <span>ftw</span>
+          <span class="footer__dot">·</span>
+          <span>GPL-3.0</span>
+        </div>
+        <nav class="footer__links" aria-label="Footer">
+          <a href="https://github.com/vkpdeveloper/ftw">github</a>
+          <a href="https://github.com/vkpdeveloper/ftw#readme">readme</a>
+          <a href="/">v1</a>
+        </nav>
+      </div>
+    </footer>
+
+    <script src="/v2.js" defer></script>
+  </body>
+</html>
