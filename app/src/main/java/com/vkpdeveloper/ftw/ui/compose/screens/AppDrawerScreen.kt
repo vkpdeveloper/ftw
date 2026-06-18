@@ -243,7 +243,13 @@ fun AppDrawerScreen(
             .ftwGestures(
                 FtwGestures(
                     onSwipeDown = {
-                        if (!listState.canScrollBackward) onOverScrollExit()
+                        // This callback only receives swipes whose motion was
+                        // NOT consumed by the LazyColumn (search bar / empty
+                        // header region). Active list scrolls are consumed and
+                        // never reach here, so close unconditionally — gating
+                        // on listState.canScrollBackward used to wrongly block
+                        // dismissal whenever the list was scrolled off the top.
+                        onOverScrollExit()
                     }
                 )
             )

@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050507" />
+    <title>ftw — a simpler android home screen</title>
+    <meta
+      name="description"
+      content="ftw is a free, open-source android launcher. No app grid. One search bar does everything — apps, math, money, calls. Take back your screen time."
+    />
+    <meta name="author" content="vkpdeveloper" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://ftw.ordinity.com/v3" />
+    <meta property="og:site_name" content="ftw" />
+    <meta property="og:title" content="ftw — a simpler android home screen" />
+    <meta
+      property="og:description"
+      content="A free, open-source launcher. One bar replaces your app grid, calculator, and expense tracker."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://ftw.ordinity.com/v3" />
+    <meta property="og:image" content="https://ftw.ordinity.com/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Inter:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/v3.css" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  </head>
+  <body>
+    <div class="mesh" aria-hidden="true">
+      <span class="mesh__blob mesh__blob--1"></span>
+      <span class="mesh__blob mesh__blob--2"></span>
+      <span class="mesh__blob mesh__blob--3"></span>
+      <span class="mesh__grid"></span>
+    </div>
+    <div class="grain" aria-hidden="true"></div>
+    <div class="cursor" aria-hidden="true">
+      <span class="cursor__ring"></span>
+      <span class="cursor__dot"></span>
+    </div>
+
+    <header class="nav" data-nav>
+      <div class="nav__inner">
+        <a href="/v3" class="nav__logo" data-magnetic>
+          <span class="nav__logo-mark">ftw</span>
+        </a>
+        <nav class="nav__links" aria-label="Primary">
+          <a href="#command" data-magnetic>command</a>
+          <a href="#features" data-magnetic>features</a>
+          <a href="#privacy" data-magnetic>privacy</a>
+          <a href="https://github.com/vkpdeveloper/ftw/releases" data-magnetic>releases</a>
+        </nav>
+        <a href="https://github.com/vkpdeveloper/ftw" class="nav__cta" data-magnetic>
+          <span>github</span><span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" id="top">
+        <div class="hero__inner">
+          <div class="hero__copy">
+            <p class="eyebrow" data-reveal>
+              <span class="eyebrow__pulse"></span>
+              open-source · android launcher
+            </p>
+            <h1 class="hero__title" data-split-words>
+              <span class="line">
+                <span class="word">your</span> <span class="word">phone</span>
+              </span>
+              <span class="line">
+                <span class="word">in</span> <span class="word">one</span> <span class="word word--em">line.</span>
+              </span>
+            </h1>
+            <p class="hero__lede" data-reveal>
+              ftw replaces your app grid with a single search bar.
+              type to launch apps, do math, log money, call people — then put the phone down.
+            </p>
+            <div class="hero__actions" data-reveal>
+              <a href="https://github.com/vkpdeveloper/ftw" class="btn btn--primary" data-magnetic>
+                <span>view on github</span><span aria-hidden="true">↗</span>
+              </a>
+              <a href="https://github.com/vkpdeveloper/ftw/releases" class="btn btn--ghost" data-magnetic>
+                <span>download apk</span>
+              </a>
+            </div>
+            <div class="hero__meta" data-reveal>
+              <span><i class="dot"></i> no ads</span>
+              <span><i class="dot"></i> no accounts</span>
+              <span><i class="dot"></i> gpl-3.0</span>
+              <span><i class="dot"></i> android 7.0+</span>
+            </div>
+          </div>
+
+          <div class="hero__device" data-reveal>
+            <div class="phone" data-phone-tilt>
+              <div class="phone__bezel">
+                <div class="phone__screen">
+                  <div class="phone__notch"></div>
+                  <div class="phone__status">
+                    <span data-clock>9:41</span>
+                    <span class="phone__status-dots">●●●</span>
+                  </div>
+                  <div class="phone__home">
+                    <p class="phone__greeting">tuesday</p>
+                    <p class="phone__date">june 17</p>
+                    <p class="phone__apps">maps · notes · camera</p>
+                    <p class="phone__habit">read · <strong>12 day streak</strong></p>
+                    <p class="phone__screentime">screen time · 2h 14m</p>
+                  </div>
+                  <div class="phone__bar" aria-label="Command bar preview">
+                    <span class="phone__prompt">&gt;</span>
+                    <span class="phone__input" data-hero-type></span>
+                    <span class="phone__caret" aria-hidden="true"></span>
+                  </div>
+                  <ul class="phone__results" data-hero-results></ul>
+                </div>
+              </div>
+              <div class="phone__glow" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero__scroll" data-reveal>
+          <span>scroll</span>
+          <span class="hero__scroll-line"></span>
+        </div>
+      </section>
+
+      <section class="marquee-section" aria-hidden="true">
+        <div class="marquee">
+          <div class="marquee__track">
+            <span>calculator</span><span>live fx</span><span>date math</span><span>contacts</span>
+            <span>money log</span><span>quick logs</span><span>workflows</span><span>clipboard</span>
+            <span>torch</span><span>deep mode</span><span>ask ai</span><span>subscriptions</span>
+            <span>wa mom</span><span>spotify</span><span>maps</span><span>yt search</span>
+            <span>calculator</span><span>live fx</span><span>date math</span><span>contacts</span>
+            <span>money log</span><span>quick logs</span><span>workflows</span><span>clipboard</span>
+            <span>torch</span><span>deep mode</span><span>ask ai</span><span>subscriptions</span>
+            <span>wa mom</span><span>spotify</span><span>maps</span><span>yt search</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="command" id="command" aria-labelledby="command-title">
+        <div class="section-wrap">
+          <p class="eyebrow" data-reveal>the command bar</p>
+          <h2 id="command-title" class="section-title" data-split-words>
+            <span class="line"><span class="word">one</span> <span class="word">bar.</span></span>
+            <span class="line"><span class="word word--em">everything.</span></span>
+          </h2>
+          <p class="section-lede" data-reveal>
+            swipe up. type. done. apps, contacts, math, money, calls — ranked by an on-device neural net.
+            anything unmatched falls through to web search.
+          </p>
+
+          <div class="terminal" data-reveal>
+            <div class="terminal__chrome">
+              <span class="terminal__dots">
+                <i></i><i></i><i></i>
+              </span>
+              <span class="terminal__title">ftw command bar</span>
+              <span class="terminal__hint">try typing</span>
+            </div>
+            <label class="terminal__input-row" for="demo-input">
+              <span class="terminal__prompt">&gt;</span>
+              <input
+                id="demo-input"
+                class="terminal__input"
+                type="text"
+                placeholder="coffee 220 · 12*40 · wa mom · deep mode"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <span class="terminal__kbd">enter</span>
+            </label>
+            <ul class="terminal__results" id="demo-results" aria-live="polite"></ul>
+            <p class="terminal__footer">anything unmatched falls through to web search</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="features" id="features" aria-labelledby="features-title">
+        <div class="section-wrap">
+          <p class="eyebrow" data-reveal>life os</p>
+          <h2 id="features-title" class="section-title" data-split-words>
+            <span class="line"><span class="word">not</span> <span class="word">separate</span> <span class="word">apps.</span></span>
+            <span class="line"><span class="word word--em">that's the point.</span></span>
+          </h2>
+          <div class="features__grid">
+            <article class="feature-card" data-reveal data-card>
+              <span class="feature-card__index">01</span>
+              <h3>finance</h3>
+              <p>bank SMS parsed on-device. every spend a JSON file you own.</p>
+            </article>
+            <article class="feature-card" data-reveal data-card>
+              <span class="feature-card__index">02</span>
+              <h3>habits</h3>
+              <p>up to five streaks on your home screen as plain text. no dopamine tricks.</p>
+            </article>
+            <article class="feature-card" data-reveal data-card>
+              <span class="feature-card__index">03</span>
+              <h3>deep mode</h3>
+              <p>one toggle. blocks social apps and silences the phone. logs to JSON.</p>
+            </article>
+            <article class="feature-card" data-reveal data-card>
+              <span class="feature-card__index">04</span>
+              <h3>quick logs</h3>
+              <p><code>weight 72.4</code> · <code>mood 4</code> · <code>water 250</code> — one field.</p>
+            </article>
+            <article class="feature-card" data-reveal data-card>
+              <span class="feature-card__index">05</span>
+              <h3>workflows</h3>
+              <p>trigger on charger, headset, bluetooth, time. chain actions. dial, sms, toast.</p>
+            </article>
+            <article class="feature-card" data-reveal data-card>
+              <span class="feature-card__index">06</span>
+              <h3>your folder</h3>
+              <p>pick a root. settings mirror to <code>config.json</code>. sync however you like.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="privacy" id="privacy" aria-labelledby="privacy-title">
+        <div class="section-wrap privacy__layout">
+          <div class="privacy__copy" data-reveal>
+            <p class="eyebrow">privacy, honestly</p>
+            <h2 id="privacy-title" class="section-title" data-split-words>
+              <span class="line"><span class="word">your</span> <span class="word">data</span></span>
+              <span class="line"><span class="word word--em">stays yours.</span></span>
+            </h2>
+          </div>
+          <ul class="privacy__list" data-reveal>
+            <li><span>01</span> no analytics. no accounts. no ads.</li>
+            <li><span>02</span> neural ranker trains on-device — ~450 params.</li>
+            <li><span>03</span> bank SMS parsed locally with regex.</li>
+            <li><span>04</span> only FX + wallpapers ever hit the network.</li>
+            <li><span>05</span> GPL-3.0 — fork it, audit it, ship your own.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="cta" aria-labelledby="cta-title">
+        <div class="section-wrap cta__inner" data-reveal>
+          <h2 id="cta-title" class="cta__title" data-split-words>
+            <span class="line"><span class="word">use</span> <span class="word">your</span> <span class="word">phone.</span></span>
+            <span class="line"><span class="word word--em">not the other way round.</span></span>
+          </h2>
+          <div class="cta__actions">
+            <a href="https://github.com/vkpdeveloper/ftw" class="btn btn--primary" data-magnetic>
+              <span>view on github</span><span aria-hidden="true">↗</span>
+            </a>
+            <a href="https://github.com/vkpdeveloper/ftw/releases" class="btn btn--ghost" data-magnetic>
+              <span>get releases</span>
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer__inner">
+        <div class="footer__brand">
+          <span>ftw</span>
+          <span class="footer__dot">·</span>
+          <span>GPL-3.0</span>
+        </div>
+        <nav class="footer__links" aria-label="Footer">
+          <a href="https://github.com/vkpdeveloper/ftw">github</a>
+          <a href="https://github.com/vkpdeveloper/ftw#readme">readme</a>
+          <a href="/v2">v2</a>
+          <a href="/">v1</a>
+        </nav>
+      </div>
+    </footer>
+
+    <script src="/v3.js" defer></script>
+  </body>
+</html>

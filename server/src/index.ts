@@ -160,6 +160,9 @@ const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const v2Html = Bun.file(join(SERVER_DIR, "v2.html"));
 const v2Css = Bun.file(join(SERVER_DIR, "v2.css"));
 const v2Js = Bun.file(join(SERVER_DIR, "v2.js"));
+const v3Html = Bun.file(join(SERVER_DIR, "v3.html"));
+const v3Css = Bun.file(join(SERVER_DIR, "v3.css"));
+const v3Js = Bun.file(join(SERVER_DIR, "v3.js"));
 
 const getStatusColor = (status: number) => {
   if (status >= 500) return colors.red;
@@ -378,6 +381,19 @@ app.get("/v2.css", (c) =>
 );
 app.get("/v2.js", (c) =>
   c.body(v2Js, 200, {
+    "Content-Type": "application/javascript; charset=utf-8",
+    "Cache-Control": "public, max-age=3600",
+  }),
+);
+
+app.get("/v3", (c) =>
+  c.body(v3Html, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }),
+);
+app.get("/v3.css", (c) =>
+  c.body(v3Css, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }),
+);
+app.get("/v3.js", (c) =>
+  c.body(v3Js, 200, {
     "Content-Type": "application/javascript; charset=utf-8",
     "Cache-Control": "public, max-age=3600",
   }),
