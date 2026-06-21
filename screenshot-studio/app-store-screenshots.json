@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 2,
+  "appName": "FTW",
+  "themeId": "ftw-noir",
+  "connectedCanvas": false,
+  "locales": [
+    "en"
+  ],
+  "locale": "en",
+  "device": "android",
+  "orientation": "portrait",
+  "appIcon": "/app-icon.png",
+  "slidesByDevice": {
+    "iphone": [],
+    "android": [
+      {
+        "id": "ftw_01",
+        "layout": "hero",
+        "label": {
+          "en": "FTW - A Minimal launcher"
+        },
+        "headline": {
+          "en": "Your phone,\nfinally quiet."
+        },
+        "screenshot": "/screenshots/android/phone/en/01.png",
+        "transforms": {
+          "caption": {
+            "x": 103.32695214105797,
+            "y": 371.0871536523921,
+            "width": 907.1999999999999,
+            "height": 537.6,
+            "rotation": 0,
+            "zIndex": 4
+          },
+          "device": {
+            "x": 200.70778097982713,
+            "y": 670.2736599423635,
+            "width": 678.5844380403457,
+            "height": 1470.266282420749,
+            "rotation": 0,
+            "zIndex": 3
+          }
+        }
+      },
+      {
+        "id": "ftw_02",
+        "layout": "device-bottom",
+        "label": {
+          "en": "Home"
+        },
+        "headline": {
+          "en": "Just the apps\nyou actually open."
+        },
+        "screenshot": "/screenshots/android/phone/en/02.png",
+        "transforms": {
+          "caption": {
+            "x": 93.65440806045342,
+            "y": 117.32795969773292,
+            "width": 907.1999999999999,
+            "height": 537.6,
+            "rotation": 0,
+            "zIndex": 4
+          }
+        }
+      },
+      {
+        "id": "ftw_03",
+        "layout": "device-top",
+        "label": {
+          "en": "Neural Search"
+        },
+        "headline": {
+          "en": "Type a letter.\nIt's already there."
+        },
+        "screenshot": "/screenshots/android/phone/en/03.png",
+        "transforms": {
+          "caption": {
+            "x": 91.23627204030228,
+            "y": 1303.6171284634784,
+            "width": 907.1999999999999,
+            "height": 537.6,
+            "rotation": 0,
+            "zIndex": 4
+          }
+        }
+      },
+      {
+        "id": "ftw_04",
+        "layout": "device-bottom",
+        "label": {
+          "en": "Finance"
+        },
+        "headline": {
+          "en": "Track your money\nwithout an app."
+        },
+        "screenshot": "/screenshots/android/phone/en/04.png",
+        "transforms": {
+          "caption": {
+            "x": 86.4,
+            "y": 117.32795969773292,
+            "width": 907.1999999999999,
+            "height": 537.6,
+            "rotation": 0,
+            "zIndex": 4
+          }
+        }
+      },
+      {
+        "id": "ftw_05",
+        "layout": "device-top",
+        "label": {
+          "en": "Ask AI"
+        },
+        "headline": {
+          "en": "Ask AI where\nit all went."
+        },
+        "screenshot": "/screenshots/android/phone/en/05.png",
+        "transforms": {
+          "caption": {
+            "x": 81.56384375153421,
+            "y": 1301.1989370588417,
+            "width": 907,
+            "height": 316,
+            "rotation": 0,
+            "zIndex": 4
+          }
+        }
+      },
+      {
+        "id": "ftw_06",
+        "layout": "device-bottom",
+        "label": {
+          "en": "Built Deep"
+        },
+        "headline": {
+          "en": "Calm on top.\nPowerful underneath."
+        },
+        "screenshot": "/screenshots/android/phone/en/06.png",
+        "transforms": {
+          "caption": {
+            "x": 86.39996328735353,
+            "y": 107.60000152206422,
+            "width": 907,
+            "height": 287,
+            "rotation": 0,
+            "zIndex": 4
+          },
+          "device": {
+            "x": 200.70778097982713,
+            "y": 411.33371757925113,
+            "width": 678.5844380403457,
+            "height": 1470.266282420749,
+            "rotation": 0,
+            "zIndex": 3
+          }
+        }
+      }
+    ],
+    "ipad": [],
+    "android-7": [],
+    "android-10": [],
+    "feature-graphic": [
+      {
+        "id": "ftw_fg",
+        "layout": "feature-graphic",
+        "label": {},
+        "headline": {
+          "en": "The launcher that gets out of your way."
+        },
+        "screenshot": "/screenshots/android/phone/en/01.png"
+      }
+    ]
+  }
+}
