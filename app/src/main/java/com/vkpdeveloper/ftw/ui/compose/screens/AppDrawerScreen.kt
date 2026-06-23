@@ -606,8 +606,8 @@ private fun ResultRow(
             onClick = { onWebSearchClick(item) },
         )
         is SearchResult.PlayStoreSearch -> TwoLineRow(
-            title = "Find '${item.query}' on Play Store",
-            subtitle = "Search the Play Store",
+            title = "Search on Play Store",
+            subtitle = "",
             appLabelGravity = appLabelGravity,
             onClick = { onPlayStoreSearchClick(item) },
         )

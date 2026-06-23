@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
@@ -43,6 +46,7 @@ import kotlinx.coroutines.withContext
 fun HabitsListScreen(
     onAddHabit: () -> Unit,
     onEditHabit: (habitId: String) -> Unit,
+    onViewHistory: (habitId: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var habits by remember { mutableStateOf(HabitsRegistry.snapshot()) }
@@ -94,7 +98,7 @@ fun HabitsListScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
         FtwText(
-            text = "3 habits is the sweet spot. Max 5 enabled at once. 21-day cycle with one grace day per cycle.",
+            text = "max 5 active · 21-day cycle · 1 grace day",
             style = FtwTheme.typography.textSmall,
             alpha = 0.6f,
             color = FtwTheme.colors.primaryTrans80,
@@ -109,7 +113,7 @@ fun HabitsListScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         if (habits.isEmpty()) {
             Box(
@@ -133,6 +137,7 @@ fun HabitsListScreen(
                     HabitRow(
                         habit = habit,
                         onClick = { onEditHabit(habit.id) },
+                        onHistory = { onViewHistory(habit.id) },
                         onToggle = { enabled ->
                             if (habit.enabled == enabled) return@HabitRow
                             if (enabled) {
@@ -162,32 +167,39 @@ fun HabitsListScreen(
 private fun HabitRow(
     habit: HabitDefinition,
     onClick: () -> Unit,
+    onHistory: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 12.dp),
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FtwText(
-            text = "≡",
-            style = FtwTheme.typography.textSmall,
-            alpha = 0.35f,
-            color = FtwTheme.colors.primaryTrans80,
-            modifier = Modifier.padding(end = 12.dp),
-        )
         Column(modifier = Modifier.weight(1f)) {
-            FtwText(text = habit.name, style = FtwTheme.typography.textSmall)
+            FtwText(
+                text = habit.name,
+                style = FtwTheme.typography.textSmall,
+                alpha = if (habit.enabled) 1f else 0.5f,
+            )
             Spacer(modifier = Modifier.height(2.dp))
             FtwText(
-                text = describeHabit(habit),
+                text = describeSchedule(habit.daysOfWeek),
                 style = FtwTheme.typography.textSmall,
                 color = FtwTheme.colors.primaryTrans80,
-                alpha = 0.7f,
+                alpha = 0.6f,
             )
         }
+        Box(
+            modifier = Modifier
+                .clickable(onClick = onHistory)
+                .padding(8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            HistoryGlyph()
+        }
+        Spacer(modifier = Modifier.width(4.dp))
         Switch(
             checked = habit.enabled,
             onCheckedChange = onToggle,
@@ -196,10 +208,23 @@ private fun HabitRow(
     }
 }
 
-private fun describeHabit(habit: HabitDefinition): String {
-    val enabledLabel = if (habit.enabled) "active" else "off"
-    val scheduleLabel = describeSchedule(habit.daysOfWeek)
-    return "$enabledLabel · $scheduleLabel · starts ${habit.startDate}"
+/** Tiny dot grid echoing the history calendar — the per-row "see history" affordance. */
+@Composable
+private fun HistoryGlyph() {
+    val color = FtwTheme.colors.primaryTrans80
+    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+        repeat(2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .size(3.dp)
+                            .background(color.copy(alpha = 0.55f), CircleShape),
+                    )
+                }
+            }
+        }
+    }
 }
 
 private fun describeSchedule(days: Set<Int>): String {

@@ -216,6 +216,6 @@ sealed class SearchResult {
     data class PlayStoreSearch(
         val query: String,
     ) : SearchResult() {
-        override val label: String = "Find '$query' on Play Store"
+        override val label: String = "Search on Play Store"
     }
 }

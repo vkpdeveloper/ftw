@@ -8,7 +8,6 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
 import androidx.navigation.fragment.findNavController
-import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.ui.compose.screens.HabitEditorScreen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 
@@ -26,13 +25,6 @@ class HabitEditorFragment : Fragment() {
                 HabitEditorScreen(
                     habitId = habitId,
                     onDone = { findNavController().popBackStack() },
-                    onViewHistory = { id ->
-                        val args = Bundle().apply { putString("habitId", id) }
-                        findNavController().navigate(
-                            R.id.action_habitEditorFragment_to_habitHistoryFragment,
-                            args,
-                        )
-                    },
                 )
             }
         }

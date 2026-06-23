@@ -25,6 +25,7 @@ class HabitsListFragment : Fragment() {
                 HabitsListScreen(
                     onAddHabit = { openEditor(null) },
                     onEditHabit = { id -> openEditor(id) },
+                    onViewHistory = { id -> openHistory(id) },
                 )
             }
         }
@@ -33,5 +34,10 @@ class HabitsListFragment : Fragment() {
     private fun openEditor(habitId: String?) {
         val args = Bundle().apply { habitId?.let { putString("habitId", it) } }
         findNavController().navigate(R.id.action_habitsListFragment_to_habitEditorFragment, args)
+    }
+
+    private fun openHistory(habitId: String) {
+        val args = Bundle().apply { putString("habitId", habitId) }
+        findNavController().navigate(R.id.action_habitsListFragment_to_habitHistoryFragment, args)
     }
 }
