@@ -208,4 +208,14 @@ sealed class SearchResult {
     ) : SearchResult() {
         override val label: String = "Search web for '$query'"
     }
+
+    /**
+     * Shown when no installed app matches a name-like query — offers to look
+     * the query up in the Play Store (opens the store's app search).
+     */
+    data class PlayStoreSearch(
+        val query: String,
+    ) : SearchResult() {
+        override val label: String = "Find '$query' on Play Store"
+    }
 }

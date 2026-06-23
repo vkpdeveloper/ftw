@@ -298,10 +298,29 @@ class AppDrawerState(
         }
 
         if (query.isNotBlank() && results.isEmpty()) {
-            results.add(SearchResult.WebSearch(query.trim()))
+            val trimmed = query.trim()
+            // No installed app matched. If the query reads like an app name,
+            // offer to look it up in the Play Store before the generic web search.
+            if (flag == Constants.FLAG_LAUNCH_APP && looksLikeAppName(trimmed)) {
+                results.add(SearchResult.PlayStoreSearch(trimmed))
+            }
+            results.add(SearchResult.WebSearch(trimmed))
         }
 
         return results
+    }
+
+    /**
+     * Heuristic for "this query could be an app the user wants to install":
+     * short-ish, contains letters, and isn't a leftover math/symbol expression.
+     */
+    private fun looksLikeAppName(query: String): Boolean {
+        if (query.length < 2 || query.length > 30) return false
+        if (query.none { it.isLetter() }) return false
+        // Reject expression-like queries (operators / lots of digits).
+        if (query.any { it in "+-*/=%^" }) return false
+        val digits = query.count { it.isDigit() }
+        return digits <= query.length / 2
     }
 
     private fun rankResults(

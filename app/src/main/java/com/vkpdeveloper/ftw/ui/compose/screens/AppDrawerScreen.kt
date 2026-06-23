@@ -114,6 +114,7 @@ fun AppDrawerScreen(
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
     onWebSearchClick: (SearchResult.WebSearch) -> Unit,
+    onPlayStoreSearchClick: (SearchResult.PlayStoreSearch) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
     onOverScrollExit: () -> Unit,
@@ -422,6 +423,7 @@ fun AppDrawerScreen(
                                 onSubscriptionsClick = onSubscriptionsClick,
                                 onSubscriptionsBackClick = onSubscriptionsBackClick,
                                 onWebSearchClick = onWebSearchClick,
+                                onPlayStoreSearchClick = onPlayStoreSearchClick,
                                 onQuickLogClick = onQuickLogClick,
                                 onWorkoutSuggestionClick = onWorkoutSuggestionClick,
                             )
@@ -461,6 +463,7 @@ private fun ResultRow(
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
     onWebSearchClick: (SearchResult.WebSearch) -> Unit,
+    onPlayStoreSearchClick: (SearchResult.PlayStoreSearch) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
 ) {
@@ -602,6 +605,12 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = { onWebSearchClick(item) },
         )
+        is SearchResult.PlayStoreSearch -> TwoLineRow(
+            title = "Find '${item.query}' on Play Store",
+            subtitle = "Search the Play Store",
+            appLabelGravity = appLabelGravity,
+            onClick = { onPlayStoreSearchClick(item) },
+        )
         is SearchResult.QuickLog -> TwoLineRow(
             title = item.preview,
             subtitle = "Tap to log",
@@ -651,6 +660,7 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.SubscriptionsBack -> "subs:back"
     is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
     is SearchResult.WebSearch -> "websearch:${item.query}"
+    is SearchResult.PlayStoreSearch -> "playstore:${item.query}"
     is SearchResult.QuickLog -> "quicklog:${item.kind}"
     is SearchResult.WorkoutSuggestion -> "workoutsug:${item.exercise}"
 }

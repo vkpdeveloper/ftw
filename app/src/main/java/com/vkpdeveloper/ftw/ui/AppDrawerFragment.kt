@@ -43,6 +43,7 @@ import com.vkpdeveloper.ftw.helper.ContactsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openSearch
+import com.vkpdeveloper.ftw.helper.searchOnPlayStore
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.uninstall
@@ -195,6 +196,7 @@ class AppDrawerFragment : Fragment() {
                         onSubscriptionsClick = { enterSubscriptionsMode() },
                         onSubscriptionsBackClick = { exitSubscriptionsMode() },
                         onWebSearchClick = { requireContext().openSearch(it.query) },
+                        onPlayStoreSearchClick = { requireContext().searchOnPlayStore(it.query) },
                         onQuickLogClick = ::onQuickLogClick,
                         onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
                         onOverScrollExit = ::checkMessageAndExit,
@@ -906,6 +908,7 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.SubscriptionItem,
                 is SearchResult.QuickLog,
                 is SearchResult.WorkoutSuggestion,
+                is SearchResult.PlayStoreSearch,
                 is SearchResult.WebSearch -> null
             }
         }
@@ -966,6 +969,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.SubscriptionsBack -> "subs:back"
         is SearchResult.SubscriptionItem -> "subs:item:$name"
         is SearchResult.WebSearch -> "websearch:$query"
+        is SearchResult.PlayStoreSearch -> "playstore:$query"
         is SearchResult.QuickLog -> "quicklog:$kind"
         is SearchResult.WorkoutSuggestion -> "workoutsug:$exercise"
     }

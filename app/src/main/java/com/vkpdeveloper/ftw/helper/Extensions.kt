@@ -78,21 +78,34 @@ fun Context.isEinkDisplay(): Boolean {
 }
 
 fun Context.searchOnPlayStore(query: String? = null): Boolean {
+    val encoded = Uri.encode(query ?: "")
+    val flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_NO_HISTORY or
+            Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+            Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+    // Prefer opening the Play Store app directly; fall back to the web URL
+    // (browser or Play Store handling the https link) if the app is absent.
     return try {
         startActivity(
             Intent(
                 Intent.ACTION_VIEW,
-                Uri.parse("https://play.google.com/store/search?q=$query&c=apps")
-            ).addFlags(
-                Intent.FLAG_ACTIVITY_NO_HISTORY or
-                        Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
-                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-            )
+                Uri.parse("market://search?q=$encoded&c=apps")
+            ).addFlags(flags)
         )
         true
-    } catch (e: Exception) {
-        e.printStackTrace()
-        false
+    } catch (_: Exception) {
+        try {
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/search?q=$encoded&c=apps")
+                ).addFlags(flags)
+            )
+            true
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
     }
 }
 
