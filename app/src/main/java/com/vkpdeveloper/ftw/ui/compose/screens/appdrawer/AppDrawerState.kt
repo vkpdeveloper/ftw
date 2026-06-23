@@ -297,14 +297,23 @@ class AppDrawerState(
             results.addAll(ranked)
         }
 
-        if (query.isNotBlank() && results.isEmpty()) {
+        if (query.isNotBlank()) {
             val trimmed = query.trim()
-            // No installed app matched. If the query reads like an app name,
-            // offer to look it up in the Play Store before the generic web search.
-            if (flag == Constants.FLAG_LAUNCH_APP && looksLikeAppName(trimmed)) {
+            // No installed app matched the query. If it reads like an app name
+            // (and isn't a deterministic smart answer), offer to look it up in
+            // the Play Store — even when contacts/settings/etc. did match.
+            val offerPlayStore = flag == Constants.FLAG_LAUNCH_APP &&
+                appResults.isEmpty() &&
+                smartResults.isEmpty() &&
+                looksLikeAppName(trimmed)
+            if (offerPlayStore) {
                 results.add(SearchResult.PlayStoreSearch(trimmed))
             }
-            results.add(SearchResult.WebSearch(trimmed))
+            if (results.isEmpty() || (results.size == 1 && offerPlayStore)) {
+                // Nothing actionable beyond the Play Store hint — add the
+                // generic web-search fallback too.
+                results.add(SearchResult.WebSearch(trimmed))
+            }
         }
 
         return results
