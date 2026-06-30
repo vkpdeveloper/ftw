@@ -307,7 +307,7 @@ class MoneyLogOverlayService : Service() {
     }
 
     private fun detectedText(pending: PendingMoneyTransaction): String = listOfNotNull(
-        if (pending.source == "reconciliation") "Enter a missing spend, or save 0 if nothing is missing." else "INR ${pending.detectedAmount}",
+        if (pending.source == "reconciliation") "Enter a missing spend, or save 0 if nothing is missing." else "${CurrencyController.symbolFor(Prefs(this))}${pending.detectedAmount}",
         pending.bankName.takeIf { it.isNotBlank() },
         pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
         pending.merchant.takeIf { it.isNotBlank() }

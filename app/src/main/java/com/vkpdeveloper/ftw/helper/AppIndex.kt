@@ -27,6 +27,8 @@ data class IndexedApp(
     val normalizedLabel: String,
     val compactLabel: String,
     val acronym: String,
+    /** User-defined search aliases, stored compacted (lowercased, no separators). */
+    val aliasesCompact: List<String> = emptyList(),
 )
 
 private data class DerivedAppsKey(
@@ -199,6 +201,7 @@ object AppIndex {
                         normalizedLabel = SearchMatcher.normalize(model.appLabel),
                         compactLabel = SearchMatcher.compact(model.appLabel),
                         acronym = SearchMatcher.acronym(model.appLabel),
+                        aliasesCompact = compactAliasesFor(model.appPackage),
                     )
                 }
         }
@@ -225,6 +228,7 @@ object AppIndex {
                 normalizedLabel = SearchMatcher.normalize(model.appLabel),
                 compactLabel = SearchMatcher.compact(model.appLabel),
                 acronym = SearchMatcher.acronym(model.appLabel),
+                aliasesCompact = compactAliasesFor(model.appPackage),
             )
 
     fun matchScore(indexedApp: IndexedApp, query: String): Int {
@@ -233,12 +237,30 @@ object AppIndex {
         val compactQuery = SearchMatcher.compact(query)
         return when {
             indexedApp.normalizedLabel == normalizedQuery || indexedApp.compactLabel == compactQuery -> 100
+            // Exact alias match ranks with an exact label match so an alias can
+            // promote one app over same-named clones (e.g. Telegram variants).
+            indexedApp.aliasesCompact.any { it == compactQuery } -> 100
             indexedApp.normalizedLabel.startsWith(normalizedQuery) || indexedApp.compactLabel.startsWith(compactQuery) -> 95
+            // Contains-based alias match: the query is a substring of an alias
+            // (e.g. "bus" matches the alias "business"). Outranks label
+            // acronym/contains so aliases reliably surface the intended app.
+            indexedApp.aliasesCompact.any { it.contains(compactQuery) } -> 90
             indexedApp.acronym == compactQuery -> 88
             indexedApp.acronym.startsWith(compactQuery) && compactQuery.length >= 2 -> 84
             indexedApp.normalizedLabel.contains(normalizedQuery) || indexedApp.compactLabel.contains(compactQuery) -> 72
             else -> 0
         }
+    }
+
+    private fun compactAliasesFor(packageName: String): List<String> =
+        AppAliasController.aliasesFor(packageName)
+            .map { SearchMatcher.compact(it) }
+            .filter { it.isNotBlank() }
+
+    /** Rebuild the raw index after the alias map changes. */
+    fun onAliasesChanged(context: Context) {
+        invalidateRaw(context.applicationContext)
+        warmUp(context.applicationContext)
     }
 
     private fun currentRenameMap(context: Context): Map<String, String> {

@@ -24,6 +24,7 @@ data class AppConfig(
     val categories: List<String> = DEFAULT_CATEGORIES,
     val merchantCategories: Map<String, String> = emptyMap(),
     val renamedApps: Map<String, String> = emptyMap(),
+    val appAliases: Map<String, List<String>> = emptyMap(),
     val home: HomeConfig = HomeConfig(),
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
@@ -38,6 +39,7 @@ data class AppConfig(
         .put("categories", JSONArray().apply { categories.forEach { put(it) } })
         .put("merchantCategories", JSONObject().apply { merchantCategories.forEach { (k, v) -> put(k, v) } })
         .put("renamedApps", JSONObject().apply { renamedApps.forEach { (k, v) -> put(k, v) } })
+        .put("appAliases", JSONObject().apply { appAliases.forEach { (k, v) -> put(k, JSONArray(v)) } })
         .put("home", home.toJson())
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
@@ -77,11 +79,19 @@ data class AppConfig(
             val renames = json.optJSONObject("renamedApps")?.let { obj ->
                 obj.keys().asSequence().associateWith { obj.optString(it) }.filterValues { it.isNotBlank() }
             } ?: emptyMap()
+            val aliases = json.optJSONObject("appAliases")?.let { obj ->
+                obj.keys().asSequence().associateWith { key ->
+                    obj.optJSONArray(key)?.let { arr ->
+                        List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+                    } ?: emptyList()
+                }.filterValues { it.isNotEmpty() }
+            } ?: emptyMap()
             return AppConfig(
                 version = json.optInt("version", CURRENT_VERSION),
                 categories = cats.ifEmpty { DEFAULT_CATEGORIES },
                 merchantCategories = merchantCats,
                 renamedApps = renames,
+                appAliases = aliases,
                 home = HomeConfig.fromJson(json.optJSONObject("home")),
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
@@ -220,6 +230,8 @@ data class AppearanceConfig(
     val dailyWallpaper: Boolean = false,
     /** Launcher-wide typeface id, e.g. "system", "inter", "jetbrains_mono". */
     val font: String = "system",
+    /** Display currency (code + symbol + name). Blank code = detect from locale. */
+    val currency: CurrencyConfig = CurrencyConfig(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("theme", theme)
@@ -227,6 +239,7 @@ data class AppearanceConfig(
         .put("autoShowKeyboard", autoShowKeyboard)
         .put("dailyWallpaper", dailyWallpaper)
         .put("font", font)
+        .put("currency", currency.toJson())
 
     companion object {
         fun fromJson(json: JSONObject?): AppearanceConfig {
@@ -237,6 +250,7 @@ data class AppearanceConfig(
                 autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
                 dailyWallpaper = json.optBoolean("dailyWallpaper", false),
                 font = json.optString("font", "system").ifBlank { "system" },
+                currency = CurrencyConfig.fromJson(json.opt("currency")),
             )
         }
 
@@ -250,6 +264,36 @@ data class AppearanceConfig(
             "light" -> AppCompatDelegate.MODE_NIGHT_NO
             "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
             else -> AppCompatDelegate.MODE_NIGHT_YES
+        }
+    }
+}
+
+/**
+ * Display currency persisted in config.json. The [code] drives behaviour; [symbol]
+ * and [name] are stored alongside so the config is self-describing and survives
+ * even if the app's built-in currency table changes. Blank [code] = detect from
+ * device locale on first run.
+ */
+data class CurrencyConfig(
+    val code: String = "",
+    val symbol: String = "",
+    val name: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("code", code)
+        .put("symbol", symbol)
+        .put("name", name)
+
+    companion object {
+        fun fromJson(value: Any?): CurrencyConfig = when (value) {
+            is JSONObject -> CurrencyConfig(
+                code = value.optString("code", ""),
+                symbol = value.optString("symbol", ""),
+                name = value.optString("name", ""),
+            )
+            // Backward-compat: older configs stored the bare ISO code as a string.
+            is String -> CurrencyConfig(code = value)
+            else -> CurrencyConfig()
         }
     }
 }

@@ -44,7 +44,7 @@ object GlanceBar {
     private fun spendPart(amount: Double): GlancePart? {
         if (amount <= 0.0) return null
         val grouped = NumberFormat.getNumberInstance(Locale.getDefault()).format(amount.toLong())
-        return GlancePart(iconRes = null, text = "₹$grouped")
+        return GlancePart(iconRes = null, text = "${com.vkpdeveloper.ftw.finance.CurrencyController.selected.symbol}$grouped")
     }
 
     private fun stepsPart(steps: Long?): GlancePart? {

@@ -45,6 +45,7 @@ import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -57,6 +58,7 @@ fun AppHideMenu(
     onRename: (AppModel, String) -> Unit,
     onHide: (AppModel, Int) -> Unit,
     onInfo: (AppModel) -> Unit,
+    onSetAlias: (AppModel, List<String>) -> Unit,
     onClose: () -> Unit,
     position: Int,
     menuHeight: Dp? = null,
@@ -76,6 +78,7 @@ fun AppHideMenu(
     val hideText = if (flag == Constants.FLAG_HIDDEN_APPS) "SHOW" else "HIDE"
 
     var showRename by remember { mutableStateOf(false) }
+    var showAlias by remember { mutableStateOf(false) }
     var renameText by remember {
         mutableStateOf(
             TextFieldValue(
@@ -84,9 +87,74 @@ fun AppHideMenu(
             )
         )
     }
+    val initialAliases = remember(app.appPackage) {
+        AppAliasController.aliasesFor(app.appPackage).joinToString(", ")
+    }
+    var aliasText by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = initialAliases,
+                selection = androidx.compose.ui.text.TextRange(initialAliases.length),
+            )
+        )
+    }
     val focusRequester = remember { FocusRequester() }
 
-    if (!showRename) {
+    fun commitAliases() {
+        val aliases = aliasText.text.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        onSetAlias(appModel, aliases)
+        onClose()
+    }
+
+    if (showAlias) {
+        LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = aliasText,
+                onValueChange = { aliasText = it },
+                singleLine = true,
+                textStyle = FtwTheme.typography.textLarge.copy(color = FtwTheme.colors.primary),
+                cursorBrush = SolidColor(FtwTheme.colors.primary),
+                decorationBox = { inner ->
+                    if (aliasText.text.isEmpty()) {
+                        FtwText(
+                            text = "aliases, comma-separated",
+                            style = FtwTheme.typography.textLarge.copy(
+                                color = FtwTheme.colors.primary.copy(alpha = 0.4f),
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                    inner()
+                },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { commitAliases() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester),
+            )
+            MenuButton(
+                text = "SAVE",
+                iconRes = R.drawable.ic_check,
+                stretch = false,
+                onClick = { commitAliases() },
+            )
+            MenuButton(
+                text = "CLOSE",
+                iconRes = R.drawable.ic_close,
+                stretch = false,
+                onClick = onClose,
+            )
+        }
+    } else if (!showRename) {
         val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
         AnimatedVisibility(
             visibleState = visibleState,
@@ -113,6 +181,11 @@ fun AppHideMenu(
                         text = "RENAME",
                         iconRes = R.drawable.ic_rename,
                         onClick = { showRename = true },
+                    )
+                    MenuButton(
+                        text = "ALIAS",
+                        iconRes = R.drawable.ic_search,
+                        onClick = { showAlias = true },
                     )
                 }
                 MenuButton(

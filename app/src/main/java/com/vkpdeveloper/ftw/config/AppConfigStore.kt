@@ -55,6 +55,8 @@ object AppConfigStore {
         "APP_THEME",
         "TEXT_SIZE_SCALE",
         "APP_FONT",
+        "APP_CURRENCY",
+        "APP_ALIASES",
         "AUTO_SHOW_KEYBOARD",
         "DAILY_WALLPAPER",
         // gestures
@@ -400,6 +402,7 @@ object AppConfigStore {
         // categories, they edit config.json directly and tap "Refresh config".
         categories = AppConfig.DEFAULT_CATEGORIES,
         renamedApps = collectRenamedApps(context, installedPackages(context)),
+        appAliases = com.vkpdeveloper.ftw.helper.AppAliasController.parse(prefs.appAliasesJson),
         home = HomeConfig(
             appsNum = prefs.homeAppsNum,
             alignment = HomeConfig.gravityToString(prefs.homeAlignment),
@@ -416,6 +419,9 @@ object AppConfigStore {
             autoShowKeyboard = prefs.autoShowKeyboard,
             dailyWallpaper = prefs.dailyWallpaper,
             font = prefs.appFont,
+            currency = com.vkpdeveloper.ftw.finance.CurrencyController.resolve(prefs).let {
+                CurrencyConfig(code = it.code, symbol = it.symbol, name = it.displayName)
+            },
         ),
         gestures = GesturesConfig(
             swipeDownAction = GesturesConfig.swipeDownActionToString(prefs.swipeDownAction),
@@ -521,6 +527,7 @@ object AppConfigStore {
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
         prefs.dailyWallpaper = config.appearance.dailyWallpaper
         prefs.appFont = config.appearance.font
+        if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
         // Search
@@ -544,6 +551,9 @@ object AppConfigStore {
             if (installed.isNotEmpty() && pkg !in installed) continue
             prefs.setAppRenameLabel(pkg, label)
         }
+        // Aliases: write through to Prefs + Room + memory, then re-index.
+        com.vkpdeveloper.ftw.helper.AppAliasController.applyFromConfig(context, prefs, config.appAliases)
+        com.vkpdeveloper.ftw.helper.AppIndex.onAliasesChanged(context)
     }
 
     private fun writeConfigFile(
@@ -632,6 +642,11 @@ object AppConfigStore {
             putAll(existingConfig.renamedApps)
             putAll(next.renamedApps)
         }
+        // Union aliases the same way: keep disk entries, let live Prefs win per package.
+        val mergedAliases = LinkedHashMap<String, List<String>>().apply {
+            putAll(existingConfig.appAliases)
+            putAll(next.appAliases)
+        }
         // Merge home apps slot-by-slot: prefs wins where present, existing
         // fills slots that prefs hasn't populated yet.
         val mergedHomeApps = run {
@@ -645,6 +660,7 @@ object AppConfigStore {
             categories = existingConfig.categories.ifEmpty { next.categories },
             merchantCategories = existingConfig.merchantCategories,
             renamedApps = mergedRenames,
+            appAliases = mergedAliases,
             home = home,
             // Workflows are not derived from Prefs; preserve disk state.
             workflows = existingConfig.workflows,

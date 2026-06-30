@@ -95,6 +95,7 @@ fun AppDrawerScreen(
     onAppLongClickDelete: (AppModel) -> Unit,
     onAppLongClickHide: (AppModel, Int) -> Unit,
     onAppLongClickRename: (AppModel, String) -> Unit,
+    onAppLongClickSetAlias: (AppModel, List<String>) -> Unit,
     onContactClick: (SearchResult.Contact) -> Unit,
     onCalculatorClick: (SearchResult.Calculator) -> Unit,
     onCurrencyClick: (SearchResult.Currency) -> Unit,
@@ -386,6 +387,7 @@ fun AppDrawerScreen(
                             onRename = onAppLongClickRename,
                             onHide = onAppLongClickHide,
                             onInfo = onAppLongClickInfo,
+                            onSetAlias = onAppLongClickSetAlias,
                             onClose = { expandedMenuIndex = -1 },
                             position = index,
                         )
@@ -601,7 +603,7 @@ private fun ResultRow(
         )
         is SearchResult.SubscriptionItem -> TwoLineRow(
             title = item.name,
-            subtitle = "₹${item.amount.toLong()} · ${item.nextDue}",
+            subtitle = "${com.vkpdeveloper.ftw.finance.CurrencyController.selected.symbol}${item.amount.toLong()} · ${item.nextDue}",
             appLabelGravity = appLabelGravity,
             onClick = {},
         )

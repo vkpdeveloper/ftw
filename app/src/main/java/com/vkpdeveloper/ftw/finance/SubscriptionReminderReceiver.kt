@@ -35,6 +35,8 @@ class SubscriptionReminderReceiver : BroadcastReceiver() {
         val due = subs.filter { !it.deleted && it.debitDay == today }
         if (due.isEmpty()) return
 
+        val sym = CurrencyController.symbolFor(com.vkpdeveloper.ftw.data.Prefs(context))
+
         due.forEach { sub ->
             SubscriptionStore.recordDebit(context, sub.id)
         }
@@ -60,8 +62,8 @@ class SubscriptionReminderReceiver : BroadcastReceiver() {
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("${sub.name} due today")
-                .setContentText("₹${sub.amount.toLong()} will be debited. If cancelled, decrease manually.")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("₹${sub.amount.toLong()} will be debited for ${sub.name}. If you've cancelled this subscription, remove it manually from Finances → Your Subscriptions."))
+                .setContentText("$sym${sub.amount.toLong()} will be debited. If cancelled, decrease manually.")
+                .setStyle(NotificationCompat.BigTextStyle().bigText("$sym${sub.amount.toLong()} will be debited for ${sub.name}. If you've cancelled this subscription, remove it manually from Finances → Your Subscriptions."))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(tapIntent)

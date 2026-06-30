@@ -177,6 +177,7 @@ class AppDrawerFragment : Fragment() {
                         onAppLongClickDelete = ::onAppDelete,
                         onAppLongClickHide = ::onAppHide,
                         onAppLongClickRename = ::onAppRename,
+                        onAppLongClickSetAlias = ::onAppSetAlias,
                         onContactClick = ::onContactClick,
                         onCalculatorClick = { copyToClipboard(it.result) },
                         onCurrencyClick = { copyToClipboard(it.result) },
@@ -430,6 +431,16 @@ class AppDrawerFragment : Fragment() {
         prefs.setAppRenameLabel(appModel.appPackage, renameLabel)
         AppIndex.invalidateDerived()
         viewModel.getAppList()
+    }
+
+    private fun onAppSetAlias(appModel: AppModel, aliases: List<String>) {
+        // Controller writes Prefs + Room + memory and re-indexes; refresh the
+        // current query so an alias takes effect without leaving the drawer.
+        com.vkpdeveloper.ftw.helper.AppAliasController.setAliases(
+            requireContext(), prefs, appModel.appPackage, aliases,
+        )
+        viewModel.getAppList()
+        lifecycleScope.launch { drawerState.filter(query) }
     }
 
     // ── Clipboard mode ──

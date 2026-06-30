@@ -31,6 +31,7 @@ fun LifeOsScreen(
     var spentsExpanded by remember { mutableStateOf(false) }
     var budgetExpanded by remember { mutableStateOf(false) }
     var subscriptionsExpanded by remember { mutableStateOf(false) }
+    var currencyExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -71,6 +72,14 @@ fun LifeOsScreen(
         SubscriptionsSection(
             expanded = subscriptionsExpanded,
             onToggle = { subscriptionsExpanded = !subscriptionsExpanded },
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        CurrencySection(
+            expanded = currencyExpanded,
+            onToggle = { currencyExpanded = !currencyExpanded },
+            prefs = prefs,
         )
 
         Spacer(Modifier.height(64.dp))

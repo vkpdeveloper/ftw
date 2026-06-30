@@ -102,6 +102,8 @@ class MainActivity : AppCompatActivity() {
         if (isEinkDisplay()) prefs.appTheme = AppCompatDelegate.MODE_NIGHT_NO
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
+        com.vkpdeveloper.ftw.finance.CurrencyController.init(this, prefs)
+        com.vkpdeveloper.ftw.helper.AppAliasController.init(this, prefs)
 
         // Backup-restore detection. Android's auto-backup restores our
         // SharedPreferences on a fresh install if the user signs in with
@@ -507,7 +509,7 @@ class MainActivity : AppCompatActivity() {
         val isReconciliation = pending.source == "reconciliation"
         binding.moneyLogTitle.text = if (isReconciliation) "Day-end check" else "Log spend"
         binding.moneyLogDetected.text = listOfNotNull(
-            if (isReconciliation) "Enter a missing spend, or save 0 if nothing is missing." else "INR ${pending.detectedAmount}",
+            if (isReconciliation) "Enter a missing spend, or save 0 if nothing is missing." else "${com.vkpdeveloper.ftw.finance.CurrencyController.resolve(prefs).symbol}${pending.detectedAmount}",
             pending.bankName.takeIf { it.isNotBlank() },
             pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
             pending.merchant.takeIf { it.isNotBlank() }

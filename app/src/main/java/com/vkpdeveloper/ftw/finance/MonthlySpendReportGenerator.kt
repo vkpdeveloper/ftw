@@ -10,7 +10,6 @@ import com.vkpdeveloper.ftw.finance.spents.CategorySum
 import com.vkpdeveloper.ftw.finance.spents.MerchantSum
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.finance.spents.SpentsRepository
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -217,7 +216,7 @@ class MonthlySpendReportGenerator(private val context: Context) {
     private fun reportFileName(month: ReportMonth): String = "${month.idName}.md"
 
     private fun money(amount: Double): String =
-        NumberFormat.getCurrencyInstance(Locale("en", "IN")).format(amount)
+        CurrencyController.format(prefs, amount, decimals = 2)
 
     private fun percent(value: Double, total: Double): String {
         if (total <= 0.0) return "0%"

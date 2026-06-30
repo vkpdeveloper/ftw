@@ -31,6 +31,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportGenerator
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportReceiver
 import com.vkpdeveloper.ftw.finance.spents.CategorySum
@@ -426,9 +427,9 @@ fun BreakdownRow(label: String, amount: Double) {
 }
 
 fun formatAmount(value: Double): String {
-    if (value == 0.0) return "0"
     val rounded = value.roundToLong()
-    return NumberFormat.getNumberInstance(Locale.getDefault()).format(rounded)
+    val grouped = NumberFormat.getNumberInstance(Locale.getDefault()).format(rounded)
+    return "${CurrencyController.symbol}$grouped"
 }
 
 fun formatPercent(fraction: Double): String {

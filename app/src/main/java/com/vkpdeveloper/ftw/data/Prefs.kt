@@ -43,6 +43,8 @@ class Prefs(context: Context) {
     private val SWIPE_DOWN_ACTION = "SWIPE_DOWN_ACTION"
     private val TEXT_SIZE_SCALE = "TEXT_SIZE_SCALE"
     private val APP_FONT = "APP_FONT"
+    private val APP_CURRENCY = "APP_CURRENCY"
+    private val APP_ALIASES = "APP_ALIASES"
     private val PRO_MESSAGE_SHOWN = "PRO_MESSAGE_SHOWN"
     private val HIDE_SET_DEFAULT_LAUNCHER = "HIDE_SET_DEFAULT_LAUNCHER"
     private val SCREEN_TIME_LAST_UPDATED = "SCREEN_TIME_LAST_UPDATED"
@@ -281,6 +283,21 @@ class Prefs(context: Context) {
     var appFont: String
         get() = prefs.getString(APP_FONT, "system").orEmpty().ifBlank { "system" }
         set(value) = prefs.edit { putString(APP_FONT, value).apply() }
+
+    /** Display currency ISO code (e.g. "INR", "USD"). Blank until first detected. */
+    var appCurrency: String
+        get() = prefs.getString(APP_CURRENCY, "").orEmpty()
+        set(value) = prefs.edit { putString(APP_CURRENCY, value).apply() }
+
+    /**
+     * Per-app search aliases as a JSON object: `{ "<package>": ["alias1", ...] }`.
+     * This is the live store the drawer index reads; it is mirrored to the
+     * Room `app_aliases` table (durable) and `config.json` (backup/share) via
+     * [com.vkpdeveloper.ftw.helper.AppAliasController].
+     */
+    var appAliasesJson: String
+        get() = prefs.getString(APP_ALIASES, "").orEmpty()
+        set(value) = prefs.edit { putString(APP_ALIASES, value).apply() }
 
     var proMessageShown: Boolean
         get() = prefs.getBoolean(PRO_MESSAGE_SHOWN, false)

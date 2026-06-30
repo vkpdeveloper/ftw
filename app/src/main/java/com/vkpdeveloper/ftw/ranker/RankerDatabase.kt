@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 // ── Entities ──────────────────────────────────────────────────────────────────
 
@@ -29,6 +31,17 @@ data class TransitionRecord(
     val previousItem: String,
     val nextItem: String,
     val count: Int = 0
+)
+
+/**
+ * A user-defined search alias for an app. One row per (package, alias) pair so
+ * an app can have multiple aliases. Durable mirror of the live alias store in
+ * Prefs — survives a cleared Prefs and can be reloaded later.
+ */
+@Entity(tableName = "app_aliases", primaryKeys = ["packageName", "alias"])
+data class AppAliasEntity(
+    val packageName: String,
+    val alias: String,
 )
 
 // ── DAOs ──────────────────────────────────────────────────────────────────────
@@ -60,15 +73,42 @@ interface TransitionDao {
     suspend fun upsert(prev: String, next: String)
 }
 
+@Dao
+interface AppAliasDao {
+    @Query("SELECT * FROM app_aliases")
+    suspend fun getAll(): List<AppAliasEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(aliases: List<AppAliasEntity>)
+
+    @Query("DELETE FROM app_aliases WHERE packageName = :packageName")
+    suspend fun deleteForPackage(packageName: String)
+}
+
 // ── Database ──────────────────────────────────────────────────────────────────
 
-@Database(entities = [SelectionEvent::class, TransitionRecord::class], version = 1, exportSchema = false)
+@Database(
+    entities = [SelectionEvent::class, TransitionRecord::class, AppAliasEntity::class],
+    version = 2,
+    exportSchema = false,
+)
 abstract class RankerDatabase : RoomDatabase() {
     abstract fun selectionEventDao(): SelectionEventDao
     abstract fun transitionDao(): TransitionDao
+    abstract fun appAliasDao(): AppAliasDao
 
     companion object {
         @Volatile private var INSTANCE: RankerDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `app_aliases` " +
+                        "(`packageName` TEXT NOT NULL, `alias` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`packageName`, `alias`))"
+                )
+            }
+        }
 
         fun getInstance(context: Context): RankerDatabase =
             INSTANCE ?: synchronized(this) {
@@ -76,7 +116,7 @@ abstract class RankerDatabase : RoomDatabase() {
                     context.applicationContext,
                     RankerDatabase::class.java,
                     "ranker.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
     }
 }
