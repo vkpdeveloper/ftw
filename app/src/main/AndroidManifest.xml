@@ -42,6 +42,21 @@
         <intent>
             <action android:name="androidx.health.ACTION_REQUEST_PERMISSIONS" />
         </intent>
+        <!-- Resolve the dialer and WhatsApp / WhatsApp Business for the
+             app-drawer Call / WhatsApp actions on Android 11+ where package
+             visibility is restricted. -->
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="whatsapp" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" android:host="wa.me" />
+        </intent>
     </queries>
     <uses-feature
         android:name="android.hardware.camera.flash"

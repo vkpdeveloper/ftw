@@ -115,6 +115,8 @@ fun AppDrawerScreen(
     onSubscriptionsBackClick: () -> Unit,
     onWebSearchClick: (SearchResult.WebSearch) -> Unit,
     onPlayStoreSearchClick: (SearchResult.PlayStoreSearch) -> Unit,
+    onPhoneCallClick: (SearchResult.PhoneCall) -> Unit,
+    onWhatsAppClick: (SearchResult.WhatsApp) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
     onOverScrollExit: () -> Unit,
@@ -424,6 +426,8 @@ fun AppDrawerScreen(
                                 onSubscriptionsBackClick = onSubscriptionsBackClick,
                                 onWebSearchClick = onWebSearchClick,
                                 onPlayStoreSearchClick = onPlayStoreSearchClick,
+                                onPhoneCallClick = onPhoneCallClick,
+                                onWhatsAppClick = onWhatsAppClick,
                                 onQuickLogClick = onQuickLogClick,
                                 onWorkoutSuggestionClick = onWorkoutSuggestionClick,
                             )
@@ -464,6 +468,8 @@ private fun ResultRow(
     onSubscriptionsBackClick: () -> Unit,
     onWebSearchClick: (SearchResult.WebSearch) -> Unit,
     onPlayStoreSearchClick: (SearchResult.PlayStoreSearch) -> Unit,
+    onPhoneCallClick: (SearchResult.PhoneCall) -> Unit,
+    onWhatsAppClick: (SearchResult.WhatsApp) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
 ) {
@@ -611,6 +617,20 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = { onPlayStoreSearchClick(item) },
         )
+        is SearchResult.PhoneCall -> TwoLineRow(
+            title = "Call",
+            subtitle = item.display,
+            appLabelGravity = appLabelGravity,
+            onClick = { onPhoneCallClick(item) },
+            iconRes = R.drawable.ic_phone,
+        )
+        is SearchResult.WhatsApp -> TwoLineRow(
+            title = "WhatsApp",
+            subtitle = item.display,
+            appLabelGravity = appLabelGravity,
+            onClick = { onWhatsAppClick(item) },
+            iconRes = R.drawable.ic_whatsapp,
+        )
         is SearchResult.QuickLog -> TwoLineRow(
             title = item.preview,
             subtitle = "Tap to log",
@@ -661,6 +681,8 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
     is SearchResult.WebSearch -> "websearch:${item.query}"
     is SearchResult.PlayStoreSearch -> "playstore:${item.query}"
+    is SearchResult.PhoneCall -> "phonecall:${item.e164}"
+    is SearchResult.WhatsApp -> "whatsapp:${item.e164}"
     is SearchResult.QuickLog -> "quicklog:${item.kind}"
     is SearchResult.WorkoutSuggestion -> "workoutsug:${item.exercise}"
 }

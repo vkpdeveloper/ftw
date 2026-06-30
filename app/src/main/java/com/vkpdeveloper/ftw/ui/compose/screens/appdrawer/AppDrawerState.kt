@@ -20,6 +20,7 @@ import com.vkpdeveloper.ftw.helper.DayOfWeekHelper
 import com.vkpdeveloper.ftw.logs.QuickLogParser
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.PerfLog
+import com.vkpdeveloper.ftw.helper.PhoneNumberHelper
 import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
@@ -281,7 +282,20 @@ class AppDrawerState(
             subscriptionItems.isNotEmpty() &&
             matchesSubscriptionsTrigger(query)
 
+        // Phone-number detection: when the query is a dialable number (with or
+        // without a country code), surface Call + WhatsApp actions at the very
+        // top. Gated to the launcher drawer and skipped when a deterministic
+        // smart answer (calc/currency/etc.) already matched so "100-50" style
+        // expressions never masquerade as numbers.
+        val detectedPhone = if (flag == Constants.FLAG_LAUNCH_APP && query.isNotBlank() && smartResults.isEmpty()) {
+            PhoneNumberHelper.detect(query, context)
+        } else null
+
         val results = mutableListOf<SearchResult>()
+        if (detectedPhone != null) {
+            results += SearchResult.PhoneCall(detectedPhone.e164, detectedPhone.display)
+            results += SearchResult.WhatsApp(detectedPhone.e164, detectedPhone.display)
+        }
         if (askAiHit) {
             results += SearchResult.AskAi(appCount = AiAppDetector.installedAiApps.size)
         }

@@ -202,6 +202,29 @@ sealed class SearchResult {
         override val label: String = exercise
     }
 
+    /**
+     * The query parsed to a dialable phone number — offer to place a call.
+     * [e164] is the canonical dial string; [display] is the pretty, country
+     * formatted number shown in the row subtitle.
+     */
+    data class PhoneCall(
+        val e164: String,
+        val display: String,
+    ) : SearchResult() {
+        override val label: String = "Call"
+    }
+
+    /**
+     * The query parsed to a dialable phone number — offer to open it in
+     * WhatsApp (via an app chooser so WhatsApp / WhatsApp Business both show).
+     */
+    data class WhatsApp(
+        val e164: String,
+        val display: String,
+    ) : SearchResult() {
+        override val label: String = "WhatsApp"
+    }
+
     /** Shown when no results match — offers web search fallback. */
     data class WebSearch(
         val query: String,

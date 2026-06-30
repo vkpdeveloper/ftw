@@ -197,6 +197,8 @@ class AppDrawerFragment : Fragment() {
                         onSubscriptionsBackClick = { exitSubscriptionsMode() },
                         onWebSearchClick = { requireContext().openSearch(it.query) },
                         onPlayStoreSearchClick = { requireContext().searchOnPlayStore(it.query) },
+                        onPhoneCallClick = { closeDrawerThenLaunch { makeCall(it.e164) } },
+                        onWhatsAppClick = { openWhatsApp(it.e164) },
                         onQuickLogClick = ::onQuickLogClick,
                         onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
                         onOverScrollExit = ::checkMessageAndExit,
@@ -539,6 +541,27 @@ class AppDrawerFragment : Fragment() {
             else -> {
                 pendingPhoneNumber = phoneNumber
                 callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+            }
+        }
+    }
+
+    /**
+     * Opens the given E.164 number in WhatsApp. We use the `whatsapp://send`
+     * deep link (handled only by WhatsApp / WhatsApp Business, never a browser)
+     * and wrap it in a chooser so the user picks which one when both are
+     * installed — deliberately *not* targeting a specific package. Falls back to
+     * the wa.me web link if the scheme can't be resolved.
+     */
+    private fun openWhatsApp(e164: String) {
+        val digits = e164.removePrefix("+").filter { it.isDigit() }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send?phone=$digits"))
+        try {
+            startActivity(Intent.createChooser(intent, "Open in WhatsApp"))
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits")))
+            } catch (_: Exception) {
+                requireContext().showToast("WhatsApp not installed")
             }
         }
     }
@@ -909,6 +932,8 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.QuickLog,
                 is SearchResult.WorkoutSuggestion,
                 is SearchResult.PlayStoreSearch,
+                is SearchResult.PhoneCall,
+                is SearchResult.WhatsApp,
                 is SearchResult.WebSearch -> null
             }
         }
@@ -970,6 +995,8 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.SubscriptionItem -> "subs:item:$name"
         is SearchResult.WebSearch -> "websearch:$query"
         is SearchResult.PlayStoreSearch -> "playstore:$query"
+        is SearchResult.PhoneCall -> "phonecall:$e164"
+        is SearchResult.WhatsApp -> "whatsapp:$e164"
         is SearchResult.QuickLog -> "quicklog:$kind"
         is SearchResult.WorkoutSuggestion -> "workoutsug:$exercise"
     }
