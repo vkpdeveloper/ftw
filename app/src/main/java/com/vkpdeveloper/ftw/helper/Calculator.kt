@@ -7,8 +7,15 @@ object Calculator {
 
     fun evaluate(input: String): SearchResult.Calculator? {
         val trimmed = input.trim()
-        
+
         if (!mathPattern.matches(trimmed)) {
+            return null
+        }
+
+        // A lone number (e.g. a phone number) is not a calculation; echoing it
+        // back is useless and shadows phone-number detection. Require at least
+        // one operator that isn't just a leading sign.
+        if (!hasRealOperator(trimmed)) {
             return null
         }
 
@@ -41,7 +48,17 @@ object Calculator {
 
     fun isMathExpression(input: String): Boolean {
         val trimmed = input.trim()
-        return mathPattern.matches(trimmed) && trimmed.isNotEmpty()
+        return mathPattern.matches(trimmed) && trimmed.isNotEmpty() && hasRealOperator(trimmed)
+    }
+
+    /**
+     * True when [expr] contains a binary operator (not just a leading +/- sign).
+     * Filters out bare numbers like "8318056454" or "+91..." which are values,
+     * not calculations.
+     */
+    private fun hasRealOperator(expr: String): Boolean {
+        val body = expr.trimStart().dropWhile { it == '+' || it == '-' || it.isWhitespace() }
+        return body.any { it == '+' || it == '-' || it == '*' || it == '/' || it == '^' || it == '%' }
     }
 
     private class ExpressionParser(private val expr: String) {
