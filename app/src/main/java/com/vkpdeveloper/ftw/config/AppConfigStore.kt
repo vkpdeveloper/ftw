@@ -54,6 +54,7 @@ object AppConfigStore {
         // appearance
         "APP_THEME",
         "TEXT_SIZE_SCALE",
+        "APP_FONT",
         "AUTO_SHOW_KEYBOARD",
         "DAILY_WALLPAPER",
         // gestures
@@ -414,6 +415,7 @@ object AppConfigStore {
             textSizeScale = prefs.textSizeScale,
             autoShowKeyboard = prefs.autoShowKeyboard,
             dailyWallpaper = prefs.dailyWallpaper,
+            font = prefs.appFont,
         ),
         gestures = GesturesConfig(
             swipeDownAction = GesturesConfig.swipeDownActionToString(prefs.swipeDownAction),
@@ -518,6 +520,7 @@ object AppConfigStore {
         prefs.textSizeScale = config.appearance.textSizeScale
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
         prefs.dailyWallpaper = config.appearance.dailyWallpaper
+        prefs.appFont = config.appearance.font
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
         // Search

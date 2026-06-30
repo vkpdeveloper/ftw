@@ -218,12 +218,15 @@ data class AppearanceConfig(
     val textSizeScale: Float = Constants.TextSize.FOUR,
     val autoShowKeyboard: Boolean = true,
     val dailyWallpaper: Boolean = false,
+    /** Launcher-wide typeface id, e.g. "system", "inter", "jetbrains_mono". */
+    val font: String = "system",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("theme", theme)
         .put("textSizeScale", textSizeScale.toDouble())
         .put("autoShowKeyboard", autoShowKeyboard)
         .put("dailyWallpaper", dailyWallpaper)
+        .put("font", font)
 
     companion object {
         fun fromJson(json: JSONObject?): AppearanceConfig {
@@ -233,6 +236,7 @@ data class AppearanceConfig(
                 textSizeScale = json.optDouble("textSizeScale", Constants.TextSize.FOUR.toDouble()).toFloat(),
                 autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
                 dailyWallpaper = json.optBoolean("dailyWallpaper", false),
+                font = json.optString("font", "system").ifBlank { "system" },
             )
         }
 

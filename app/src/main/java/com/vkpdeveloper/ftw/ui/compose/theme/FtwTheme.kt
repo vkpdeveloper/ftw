@@ -115,48 +115,59 @@ data class FtwTypography(
 
 val LocalFtwColors = staticCompositionLocalOf { LightColors }
 val LocalFtwTypography = staticCompositionLocalOf {
-    ftwTypography(LightColors, DefaultDimens)
+    ftwTypography(LightColors, DefaultDimens, FtwFont.SYSTEM)
 }
 val LocalFtwDimens = staticCompositionLocalOf { DefaultDimens }
 
-private fun ftwTypography(colors: FtwColors, dimens: FtwDimens) = FtwTypography(
-    textLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Light,
-        fontSize = dimens.textLarge.sp,
-        color = colors.primary,
-    ),
-    textMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = dimens.textMedium.sp,
-        color = colors.primary,
-    ),
-    textSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = dimens.textSmall.sp,
-        color = colors.primary,
-    ),
-    textSmallBold = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = dimens.textSmall.sp,
-        color = colors.primary,
-    ),
-    timeText = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Light,
-        fontSize = dimens.timeSize.sp,
-        color = colors.primary,
-    ),
-    dateText = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = dimens.dateSize.sp,
-        color = colors.primary,
-    ),
-)
+private fun ftwTypography(colors: FtwColors, dimens: FtwDimens, font: FtwFont): FtwTypography {
+    val family = font.family
+    val t = font.tuning
+    fun size(base: Int) = (base * t.sizeScale).sp
+    return FtwTypography(
+        textLarge = TextStyle(
+            fontFamily = family,
+            fontWeight = t.displayWeight,
+            fontSize = size(dimens.textLarge),
+            letterSpacing = t.displayTracking,
+            color = colors.primary,
+        ),
+        textMedium = TextStyle(
+            fontFamily = family,
+            fontWeight = t.bodyWeight,
+            fontSize = size(dimens.textMedium),
+            letterSpacing = t.bodyTracking,
+            color = colors.primary,
+        ),
+        textSmall = TextStyle(
+            fontFamily = family,
+            fontWeight = t.bodyWeight,
+            fontSize = size(dimens.textSmall),
+            letterSpacing = t.bodyTracking,
+            color = colors.primary,
+        ),
+        textSmallBold = TextStyle(
+            fontFamily = family,
+            fontWeight = t.boldWeight,
+            fontSize = size(dimens.textSmall),
+            letterSpacing = t.bodyTracking,
+            color = colors.primary,
+        ),
+        timeText = TextStyle(
+            fontFamily = family,
+            fontWeight = t.displayWeight,
+            fontSize = size(dimens.timeSize),
+            letterSpacing = t.displayTracking,
+            color = colors.primary,
+        ),
+        dateText = TextStyle(
+            fontFamily = family,
+            fontWeight = t.bodyWeight,
+            fontSize = size(dimens.dateSize),
+            letterSpacing = t.bodyTracking,
+            color = colors.primary,
+        ),
+    )
+}
 
 object FtwTheme {
     val colors: FtwColors
@@ -174,7 +185,7 @@ fun FtwTheme(
 ) {
     val colors = if (darkTheme) DarkColors else LightColors
     val dimens = DefaultDimens
-    val typography = ftwTypography(colors, dimens)
+    val typography = ftwTypography(colors, dimens, FtwFontController.selected)
 
     CompositionLocalProvider(
         LocalFtwColors provides colors,

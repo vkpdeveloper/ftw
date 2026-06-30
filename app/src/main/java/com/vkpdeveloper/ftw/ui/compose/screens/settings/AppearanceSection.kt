@@ -5,8 +5,10 @@ import android.os.Build
 import android.view.WindowInsets
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -27,6 +29,8 @@ import com.vkpdeveloper.ftw.helper.isDarkThemeOn
 import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
@@ -43,6 +47,8 @@ fun AppearanceSection(
     var statusBarText by remember { mutableStateOf(context.getString(if (prefs.showStatusBar) R.string.on else R.string.off)) }
     var showThemeSelector by remember { mutableStateOf(false) }
     var showTextSizeSelector by remember { mutableStateOf(false) }
+    var showFontSelector by remember { mutableStateOf(false) }
+    var fontText by remember { mutableStateOf(FtwFontController.selected.displayName) }
     var themeText by remember {
         mutableStateOf(
             when (prefs.appTheme) {
@@ -146,6 +152,13 @@ fun AppearanceSection(
         (context as? Activity)?.recreate()
     }
 
+    fun updateFont(font: FtwFont) {
+        // Applies in real time across the whole launcher — no recreate needed.
+        if (FtwFontController.selected == font) return
+        FtwFontController.select(prefs, font)
+        fontText = font.displayName
+    }
+
     AccordionSection(
         title = context.getString(R.string.appearance),
         expanded = expanded,
@@ -236,6 +249,45 @@ fun AppearanceSection(
                 }
                 updateTextSize(scale)
             })
+        }
+
+        // Font
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { showFontSelector = !showFontSelector; showThemeSelector = false; showTextSizeSelector = false }
+                .padding(top = 12.dp, bottom = 8.dp)
+        ) {
+            FtwText(text = context.getString(R.string.font), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = fontText, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+        if (showFontSelector) {
+            androidx.compose.foundation.layout.Column(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                    .background(FtwTheme.colors.primaryShadeDark)
+                    .padding(vertical = 4.dp),
+            ) {
+                FtwFont.entries.forEach { font ->
+                    val selected = FtwFontController.selected == font
+                    Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { updateFont(font); showFontSelector = false }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        // Render each option in its own typeface so the user
+                        // previews the look before committing.
+                        FtwText(
+                            text = font.displayName,
+                            style = (if (selected) FtwTheme.typography.textSmallBold else FtwTheme.typography.textSmall)
+                                .copy(fontFamily = font.family),
+                            modifier = Modifier.align(Alignment.CenterStart),
+                        )
+                        if (selected) {
+                            FtwText(text = "✓", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
+                        }
+                    }
+                }
+            }
         }
     }
 }

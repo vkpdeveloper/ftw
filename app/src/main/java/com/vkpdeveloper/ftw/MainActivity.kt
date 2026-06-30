@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
         prefs = Prefs(this)
         if (isEinkDisplay()) prefs.appTheme = AppCompatDelegate.MODE_NIGHT_NO
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
+        com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
 
         // Backup-restore detection. Android's auto-backup restores our
         // SharedPreferences on a fresh install if the user signs in with
