@@ -22,7 +22,6 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.SingleLiveEvent
 import com.vkpdeveloper.ftw.helper.DeepModeManager
-import com.vkpdeveloper.ftw.helper.WallpaperWorker
 import com.vkpdeveloper.ftw.helper.ExchangeRatesWorker
 import com.vkpdeveloper.ftw.helper.formattedTimeSpent
 import com.vkpdeveloper.ftw.helper.getAppsList
@@ -217,23 +216,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isFtwDefault.value = isFtwDefault(appContext)
     }
 
-    fun setWallpaperWorker() {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val uploadWorkRequest = PeriodicWorkRequestBuilder<WallpaperWorker>(8, TimeUnit.HOURS)
-            .setBackoffCriteria(BackoffPolicy.LINEAR, 1, TimeUnit.HOURS)
-            .setConstraints(constraints)
-            .build()
-        WorkManager
-            .getInstance(appContext)
-            .enqueueUniquePeriodicWork(
-                Constants.WALLPAPER_WORKER_NAME,
-                ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,
-                uploadWorkRequest
-            )
-    }
-
+    /**
+     * Daily-wallpaper feature was removed. This survives one release as a
+     * migration shim: it cancels the old periodic worker for users who had
+     * the feature enabled and clears the related prefs.
+     */
     fun cancelWallpaperWorker() {
         WorkManager.getInstance(appContext).cancelUniqueWork(Constants.WALLPAPER_WORKER_NAME)
         prefs.dailyWallpaperUrl = ""

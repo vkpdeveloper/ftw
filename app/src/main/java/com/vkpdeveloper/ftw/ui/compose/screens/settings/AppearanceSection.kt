@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import android.app.Activity
 import android.os.Build
 import android.view.WindowInsets
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,13 +23,11 @@ import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isDarkThemeOn
-import com.vkpdeveloper.ftw.helper.openUrl
-import com.vkpdeveloper.ftw.helper.setPlainWallpaper
-import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
@@ -43,12 +40,13 @@ fun AppearanceSection(
 ) {
     val context = LocalContext.current
     var keyboardText by remember { mutableStateOf(context.getString(if (prefs.autoShowKeyboard) R.string.on else R.string.off)) }
-    var wallpaperText by remember { mutableStateOf(context.getString(if (prefs.dailyWallpaper) R.string.on else R.string.off)) }
     var statusBarText by remember { mutableStateOf(context.getString(if (prefs.showStatusBar) R.string.on else R.string.off)) }
     var showThemeSelector by remember { mutableStateOf(false) }
     var showTextSizeSelector by remember { mutableStateOf(false) }
     var showFontSelector by remember { mutableStateOf(false) }
     var fontText by remember { mutableStateOf(FtwFontController.selected.displayName) }
+    var showInkSelector by remember { mutableStateOf(false) }
+    var inkText by remember { mutableStateOf(FtwInkController.selected.displayName) }
     var themeText by remember {
         mutableStateOf(
             when (prefs.appTheme) {
@@ -102,28 +100,6 @@ fun AppearanceSection(
         }
     }
 
-    fun toggleWallpaper() {
-        if (!prefs.dailyWallpaper && viewModel.isFtwDefault.value == false) {
-            context.showToast(R.string.set_as_default_launcher_first)
-            return
-        }
-        prefs.dailyWallpaper = !prefs.dailyWallpaper
-        wallpaperText = context.getString(if (prefs.dailyWallpaper) R.string.on else R.string.off)
-        if (prefs.dailyWallpaper) {
-            viewModel.setWallpaperWorker()
-            if (isFtwDefault(context)) context.showToast(context.getString(R.string.your_wallpaper_will_update_shortly))
-            else context.showToast(context.getString(R.string.olauncher_is_not_default_launcher), Toast.LENGTH_LONG)
-        } else viewModel.cancelWallpaperWorker()
-    }
-
-    fun removeWallpaper() {
-        setPlainWallpaper(context, android.R.color.black)
-        if (!prefs.dailyWallpaper) return
-        prefs.dailyWallpaper = false
-        wallpaperText = context.getString(R.string.off)
-        viewModel.cancelWallpaperWorker()
-    }
-
     fun updateTheme(appTheme: Int) {
         if (AppCompatDelegate.getDefaultNightMode() == appTheme) return
         prefs.appTheme = appTheme
@@ -131,17 +107,6 @@ fun AppearanceSection(
             AppCompatDelegate.MODE_NIGHT_YES -> context.getString(R.string.dark)
             AppCompatDelegate.MODE_NIGHT_NO -> context.getString(R.string.light)
             else -> context.getString(R.string.system_default)
-        }
-        if (prefs.dailyWallpaper) {
-            when (appTheme) {
-                AppCompatDelegate.MODE_NIGHT_YES -> setPlainWallpaper(context, android.R.color.black)
-                AppCompatDelegate.MODE_NIGHT_NO -> setPlainWallpaper(context, android.R.color.white)
-                else -> {
-                    if (context.isDarkThemeOn()) setPlainWallpaper(context, android.R.color.black)
-                    else setPlainWallpaper(context, android.R.color.white)
-                }
-            }
-            viewModel.setWallpaperWorker()
         }
         (context as? Activity)?.recreate()
     }
@@ -159,6 +124,13 @@ fun AppearanceSection(
         fontText = font.displayName
     }
 
+    fun updateInk(ink: FtwInk) {
+        // Applies in real time across the whole launcher — no recreate needed.
+        if (FtwInkController.selected == ink) return
+        FtwInkController.select(prefs, ink)
+        inkText = ink.displayName
+    }
+
     AccordionSection(
         title = context.getString(R.string.appearance),
         expanded = expanded,
@@ -174,21 +146,6 @@ fun AppearanceSection(
             FtwText(text = keyboardText, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
         }
 
-        // Daily wallpaper
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable { toggleWallpaper() }
-                .padding(top = 12.dp, bottom = 8.dp)
-        ) {
-            FtwText(
-                text = context.getString(R.string.daily_wallpaper_update),
-                style = FtwTheme.typography.textSmall,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)
-                    .clickable { context.openUrl(prefs.dailyWallpaperUrl) },
-            )
-            FtwText(text = wallpaperText, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
-        }
-
         // Notification bar (status bar)
         Box(
             modifier = Modifier.fillMaxWidth()
@@ -202,7 +159,7 @@ fun AppearanceSection(
         // Theme mode
         Box(
             modifier = Modifier.fillMaxWidth()
-                .clickable { showThemeSelector = !showThemeSelector; showTextSizeSelector = false }
+                .clickable { showThemeSelector = !showThemeSelector; showTextSizeSelector = false; showFontSelector = false; showInkSelector = false }
                 .padding(top = 12.dp, bottom = 8.dp)
         ) {
             FtwText(text = context.getString(R.string.theme_mode), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
@@ -229,7 +186,7 @@ fun AppearanceSection(
         // Text size
         Box(
             modifier = Modifier.fillMaxWidth()
-                .clickable { showTextSizeSelector = !showTextSizeSelector; showThemeSelector = false }
+                .clickable { showTextSizeSelector = !showTextSizeSelector; showThemeSelector = false; showFontSelector = false; showInkSelector = false }
                 .padding(top = 12.dp, bottom = 8.dp)
         ) {
             FtwText(text = context.getString(R.string.text_size), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
@@ -254,7 +211,7 @@ fun AppearanceSection(
         // Font
         Box(
             modifier = Modifier.fillMaxWidth()
-                .clickable { showFontSelector = !showFontSelector; showThemeSelector = false; showTextSizeSelector = false }
+                .clickable { showFontSelector = !showFontSelector; showThemeSelector = false; showTextSizeSelector = false; showInkSelector = false }
                 .padding(top = 12.dp, bottom = 8.dp)
         ) {
             FtwText(text = context.getString(R.string.font), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
@@ -285,6 +242,48 @@ fun AppearanceSection(
                         if (selected) {
                             FtwText(text = "✓", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd))
                         }
+                    }
+                }
+            }
+        }
+
+        // Ink (text color)
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .clickable { showInkSelector = !showInkSelector; showThemeSelector = false; showTextSizeSelector = false; showFontSelector = false }
+                .padding(top = 12.dp, bottom = 8.dp)
+        ) {
+            FtwText(text = context.getString(R.string.ink), style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
+            FtwText(text = inkText, style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+        }
+        if (showInkSelector) {
+            val darkTheme = context.isDarkThemeOn()
+            androidx.compose.foundation.layout.Column(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                    .background(FtwTheme.colors.primaryShadeDark)
+                    .padding(vertical = 4.dp),
+            ) {
+                FtwInk.entries.chunked(3).forEach { row ->
+                    androidx.compose.foundation.layout.Row(modifier = Modifier.fillMaxWidth()) {
+                        row.forEach { ink ->
+                            val selected = FtwInkController.selected == ink
+                            Box(
+                                modifier = Modifier.weight(1f)
+                                    .clickable { updateInk(ink); showInkSelector = false }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                // Render each option in its own ink so the user
+                                // previews the color before committing.
+                                FtwText(
+                                    text = (if (selected) "✓ " else "") + ink.displayName,
+                                    style = if (selected) FtwTheme.typography.textSmallBold else FtwTheme.typography.textSmall,
+                                    color = if (darkTheme) ink.bright else ink.deep,
+                                    modifier = Modifier.align(Alignment.CenterStart),
+                                )
+                            }
+                        }
+                        repeat(3 - row.size) { Box(modifier = Modifier.weight(1f)) }
                     }
                 }
             }

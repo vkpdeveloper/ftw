@@ -38,11 +38,11 @@ class Prefs(context: Context) {
     private val APP_THEME = "APP_THEME"
     private val ABOUT_CLICKED = "ABOUT_CLICKED"
     private val RATE_CLICKED = "RATE_CLICKED"
-    private val WALLPAPER_MSG_SHOWN = "WALLPAPER_MSG_SHOWN"
     private val SHARE_SHOWN_TIME = "SHARE_SHOWN_TIME"
     private val SWIPE_DOWN_ACTION = "SWIPE_DOWN_ACTION"
     private val TEXT_SIZE_SCALE = "TEXT_SIZE_SCALE"
     private val APP_FONT = "APP_FONT"
+    private val APP_INK = "APP_INK"
     private val APP_CURRENCY = "APP_CURRENCY"
     private val APP_ALIASES = "APP_ALIASES"
     private val PRO_MESSAGE_SHOWN = "PRO_MESSAGE_SHOWN"
@@ -284,6 +284,11 @@ class Prefs(context: Context) {
         get() = prefs.getString(APP_FONT, "system").orEmpty().ifBlank { "system" }
         set(value) = prefs.edit { putString(APP_FONT, value).apply() }
 
+    /** Launcher-wide text color ("ink") id, e.g. "paper", "rose", "matrix". */
+    var appInk: String
+        get() = prefs.getString(APP_INK, "paper").orEmpty().ifBlank { "paper" }
+        set(value) = prefs.edit { putString(APP_INK, value).apply() }
+
     /** Display currency ISO code (e.g. "INR", "USD"). Blank until first detected. */
     var appCurrency: String
         get() = prefs.getString(APP_CURRENCY, "").orEmpty()
@@ -338,10 +343,6 @@ class Prefs(context: Context) {
     var rateClicked: Boolean
         get() = prefs.getBoolean(RATE_CLICKED, false)
         set(value) = prefs.edit { putBoolean(RATE_CLICKED, value).apply() }
-
-    var wallpaperMsgShown: Boolean
-        get() = prefs.getBoolean(WALLPAPER_MSG_SHOWN, false)
-        set(value) = prefs.edit { putBoolean(WALLPAPER_MSG_SHOWN, value).apply() }
 
     var shareShownTime: Long
         get() = prefs.getLong(SHARE_SHOWN_TIME, 0L)

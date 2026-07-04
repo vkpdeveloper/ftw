@@ -181,8 +181,8 @@ object LauncherTips {
         LauncherTip(
             id = "themes",
             title = "Make it yours",
-            body = "Pick light, dark, or follow-system in Settings → Appearance, and turn on " +
-                    "a fresh wallpaper each day.",
+            body = "Pick light, dark, or follow-system in Settings → Appearance, plus your " +
+                    "own font and ink color.",
         ),
     )
 }

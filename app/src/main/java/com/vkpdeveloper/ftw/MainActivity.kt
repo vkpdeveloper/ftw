@@ -48,7 +48,6 @@ import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.PerfLog
 import com.vkpdeveloper.ftw.helper.rateApp
-import com.vkpdeveloper.ftw.helper.setPlainWallpaper
 import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +101,7 @@ class MainActivity : AppCompatActivity() {
         if (isEinkDisplay()) prefs.appTheme = AppCompatDelegate.MODE_NIGHT_NO
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
+        com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController.init(prefs)
         com.vkpdeveloper.ftw.finance.CurrencyController.init(this, prefs)
         com.vkpdeveloper.ftw.helper.AppAliasController.init(this, prefs)
 
@@ -158,6 +158,10 @@ class MainActivity : AppCompatActivity() {
 
         navController = this.findNavController(R.id.nav_host_fragment)
         viewModel = ViewModelProvider(this)[MainViewModel::class.java]
+
+        // Daily-wallpaper feature removed: turn it off for anyone who had it on
+        // so the worker doesn't keep repainting wallpapers with no UI to stop it.
+        if (prefs.dailyWallpaper) viewModel.cancelWallpaperWorker()
 
         val onBackPressedCallback = object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -237,11 +241,6 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
-        if (prefs.dailyWallpaper && AppCompatDelegate.getDefaultNightMode() == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM) {
-            setPlainWallpaper()
-            viewModel.setWallpaperWorker()
-            recreate()
-        }
     }
 
     private fun initClickListeners() {
@@ -306,16 +305,6 @@ class MainActivity : AppCompatActivity() {
                 // Constants.Dialog.ABOUT -> {
                 //     showMessageDialog(R.string.app_name, R.string.welcome_to_olauncher_settings, R.string.okay) {
                 //         binding.messageLayout.visibility = View.GONE
-                //     }
-                // }
-
-                // Constants.Dialog.WALLPAPER -> {
-                //     prefs.wallpaperMsgShown = true
-                //     prefs.userState = Constants.UserState.REVIEW
-                //     showMessageDialog(R.string.did_you_know, R.string.wallpaper_message, R.string.enable) {
-                //         prefs.dailyWallpaper = true
-                //         viewModel.setWallpaperWorker()
-                //         showToast(getString(R.string.your_wallpaper_will_update_shortly))
                 //     }
                 // }
 
@@ -400,15 +389,11 @@ class MainActivity : AppCompatActivity() {
         when (prefs.userState) {
             Constants.UserState.START -> {
                 if (prefs.firstOpenTime.hasBeenMinutes(10))
-                    prefs.userState = Constants.UserState.WALLPAPER
+                    prefs.userState = Constants.UserState.REVIEW
             }
 
-            Constants.UserState.WALLPAPER -> {
-                if (prefs.wallpaperMsgShown || prefs.dailyWallpaper)
-                    prefs.userState = Constants.UserState.REVIEW
-                else if (isFtwDefault(this))
-                    viewModel.showDialog.postValue(Constants.Dialog.WALLPAPER)
-            }
+            // Daily-wallpaper feature removed; users parked in this state move on.
+            Constants.UserState.WALLPAPER -> prefs.userState = Constants.UserState.REVIEW
 
             Constants.UserState.REVIEW -> {
                 if (prefs.rateClicked)
@@ -447,12 +432,6 @@ class MainActivity : AppCompatActivity() {
         binding.messageLayout.visibility = View.GONE
         if (binding.moneyLogLayout.visibility != View.VISIBLE && navController.currentDestination?.id != R.id.mainFragment)
             navController.popBackStack(R.id.mainFragment, false)
-    }
-
-    private fun setPlainWallpaper() {
-        if (this.isDarkThemeOn())
-            setPlainWallpaper(this, android.R.color.black)
-        else setPlainWallpaper(this, android.R.color.white)
     }
 
     private fun openLauncherChooser(resetFailed: Boolean) {

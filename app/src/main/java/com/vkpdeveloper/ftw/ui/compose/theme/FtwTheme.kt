@@ -178,12 +178,24 @@ object FtwTheme {
         @Composable get() = LocalFtwDimens.current
 }
 
+/**
+ * Retints the black/white baseline with the chosen ink. Only the primary
+ * (text) side changes — inverse/shade fields stay neutral so backgrounds
+ * remain pure black/white regardless of ink.
+ */
+private fun FtwColors.withInk(ink: Color): FtwColors = copy(
+    primary = ink,
+    primaryTrans50 = ink.copy(alpha = 0.5f),
+    primaryTrans80 = ink.copy(alpha = 0.8f),
+)
+
 @Composable
 fun FtwTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val colors = if (darkTheme) DarkColors else LightColors
+    val ink = FtwInkController.selected
+    val colors = if (darkTheme) DarkColors.withInk(ink.bright) else LightColors.withInk(ink.deep)
     val dimens = DefaultDimens
     val typography = ftwTypography(colors, dimens, FtwFontController.selected)
 

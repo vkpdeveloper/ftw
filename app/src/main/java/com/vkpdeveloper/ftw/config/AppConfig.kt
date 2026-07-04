@@ -227,9 +227,10 @@ data class AppearanceConfig(
     val theme: String = "dark",
     val textSizeScale: Float = Constants.TextSize.FOUR,
     val autoShowKeyboard: Boolean = true,
-    val dailyWallpaper: Boolean = false,
     /** Launcher-wide typeface id, e.g. "system", "inter", "jetbrains_mono". */
     val font: String = "system",
+    /** Launcher-wide text color ("ink") id, e.g. "paper", "rose", "matrix". */
+    val ink: String = "paper",
     /** Display currency (code + symbol + name). Blank code = detect from locale. */
     val currency: CurrencyConfig = CurrencyConfig(),
 ) {
@@ -237,8 +238,8 @@ data class AppearanceConfig(
         .put("theme", theme)
         .put("textSizeScale", textSizeScale.toDouble())
         .put("autoShowKeyboard", autoShowKeyboard)
-        .put("dailyWallpaper", dailyWallpaper)
         .put("font", font)
+        .put("ink", ink)
         .put("currency", currency.toJson())
 
     companion object {
@@ -248,8 +249,8 @@ data class AppearanceConfig(
                 theme = json.optString("theme", "dark"),
                 textSizeScale = json.optDouble("textSizeScale", Constants.TextSize.FOUR.toDouble()).toFloat(),
                 autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
-                dailyWallpaper = json.optBoolean("dailyWallpaper", false),
                 font = json.optString("font", "system").ifBlank { "system" },
+                ink = json.optString("ink", "paper").ifBlank { "paper" },
                 currency = CurrencyConfig.fromJson(json.opt("currency")),
             )
         }

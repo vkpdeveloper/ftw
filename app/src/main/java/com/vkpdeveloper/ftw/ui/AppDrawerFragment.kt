@@ -300,13 +300,9 @@ class AppDrawerFragment : Fragment() {
             recordSelection(itemId, "app", query, rank, visibleIds)
         }
         if (flag == Constants.FLAG_LAUNCH_APP || flag == Constants.FLAG_HIDDEN_APPS) {
-            // Close the drawer FIRST, then launch the app one looper tick
-            // later. Launching in the same frame as popBackStack() backgrounds
-            // us before the FragmentManager commits the pop, so the drawer is
-            // dropped (state-loss) and is still showing — un-closable — when
-            // the user returns. Popping first and deferring the launch lets the
-            // pop fully commit while we're still resumed. The one-frame gap is
-            // imperceptible (same home you'd see during a normal cold start).
+            // Close and commit the drawer before launching the external app.
+            // Otherwise the launcher can be stopped while the pop is still
+            // pending, leaving a stale drawer destination when the user returns.
             closeDrawerThenLaunch { viewModel.selectedApp(appModel, flag) }
         } else {
             // Set-home-app flows don't launch anything; commit and pop inline.
@@ -316,15 +312,15 @@ class AppDrawerFragment : Fragment() {
     }
 
     /**
-     * Pop back to the home screen, then run [launch] once the pop has actually
-     * committed. See [onAppClick] for why the launch must be deferred. The
-     * runnable is queued on the main looper (not gated on view attachment), so
-     * it still runs after the drawer's view is destroyed by the pop.
+     * Pop back to the home screen and synchronously drain the FragmentManager
+     * transaction before [launch] backgrounds this activity.
      */
     private fun closeDrawerThenLaunch(launch: () -> Unit) {
-        findNavController().popBackStack(R.id.mainFragment, false)
-        val v = view
-        if (v != null) v.post { launch() } else launch()
+        val popped = findNavController().popBackStack(R.id.mainFragment, false)
+        if (popped) {
+            parentFragmentManager.executePendingTransactions()
+        }
+        launch()
     }
 
     private fun onContactClick(contact: SearchResult.Contact) {

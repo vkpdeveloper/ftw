@@ -24,7 +24,6 @@
     <string name="donate">Пожертвувати</string>
     <string name="swipe_up_for_apps">1. Проведіть вгору, щоб відкрити всі програми.\n2. Тривалим натисканням будь-де відкриваються налаштування</string>
     <string name="apps_on_home_screen">Кількість програм на головному екрані</string>
-    <string name="daily_wallpaper_update">Щодня нові шпалери</string>
     <string name="left">Ліворуч</string>
     <string name="right">Праворуч</string>
     <string name="center">По центру</string>
@@ -68,8 +67,6 @@
         \n\nПримітка: Не збираються дані про використання програми. Все обробляється на вашому пристрої.</string>
     <string name="pro_message">Olauncher також має професійну версію під назвою Pro Launcher. Вона має додаткові функції, такі як погода, віджети, шрифти, папки, фони AMOLED тощо.
         \n\nЦе також найкращий спосіб підтримати розробників Olauncher. Ознайомтеся!</string>
-    <string name="wallpaper_message">Olauncher пропонує красиві нові шпалери щодня. Дайте вашому головному екрану новий вигляд кожного дня, безкоштовно!
-        \n\nХочете спробувати?</string>
     <string name="accessibility_service_description">" Дозвіл на доступ потрібний, щоб увімкнути подвійне торкання для блокування. Будь-які дані, отримані Olauncher через цей сервіс, не залишать ваш пристрій."</string>
     <string name="support_olauncher_for_free">Підтримайте Olauncher безкоштовно, використовуючи наше партнерське посилання Amazon.</string>
     <string name="support_olauncher_message">Щоразу, коли ви купуєте щось за нашим посиланням, ми отримуємо невелику комісію. Будь ласка, збережіть посилання та використовуйте його для здійснення покупок в Інтернеті.\nСпасибі!</string>
@@ -120,7 +117,6 @@
     <string name="swipe_right_app_enabled">Додаток для правого свайпа включено</string>
     <string name="swipe_left_app_disabled">Додаток для лівого свайпа вимкнено</string>
     <string name="swipe_right_app_disabled">Додаток для правого свайпа вимкнено</string>
-    <string name="your_wallpaper_will_update_shortly">Ваші шпалери незабаром оновляться</string>
     <string name="olauncher_is_not_default_launcher">Olauncher не є стандартним лаунчером.\nЩоденне оновлення шпалер може завершитися помилкою.</string>
     <string name="long_press_to_enable">Натисніть та утримуйте, щоб увімкнути</string>
     <string name="no_hidden_apps">Немає прихованих додатків</string>

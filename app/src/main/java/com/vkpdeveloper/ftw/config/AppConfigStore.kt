@@ -55,10 +55,10 @@ object AppConfigStore {
         "APP_THEME",
         "TEXT_SIZE_SCALE",
         "APP_FONT",
+        "APP_INK",
         "APP_CURRENCY",
         "APP_ALIASES",
         "AUTO_SHOW_KEYBOARD",
-        "DAILY_WALLPAPER",
         // gestures
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
@@ -417,8 +417,8 @@ object AppConfigStore {
             theme = AppearanceConfig.themeToString(prefs.appTheme),
             textSizeScale = prefs.textSizeScale,
             autoShowKeyboard = prefs.autoShowKeyboard,
-            dailyWallpaper = prefs.dailyWallpaper,
             font = prefs.appFont,
+            ink = prefs.appInk,
             currency = com.vkpdeveloper.ftw.finance.CurrencyController.resolve(prefs).let {
                 CurrencyConfig(code = it.code, symbol = it.symbol, name = it.displayName)
             },
@@ -525,8 +525,8 @@ object AppConfigStore {
         prefs.appTheme = AppearanceConfig.stringToTheme(config.appearance.theme)
         prefs.textSizeScale = config.appearance.textSizeScale
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
-        prefs.dailyWallpaper = config.appearance.dailyWallpaper
         prefs.appFont = config.appearance.font
+        prefs.appInk = config.appearance.ink
         if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)

@@ -45,7 +45,6 @@
     <string name="show_on_home">Show on home</string>
     <string name="home_apps">Apps</string>
     <string name="home_habits">Habits</string>
-    <string name="daily_wallpaper_update">Daily new wallpaper</string>
     <string name="left">Left</string>
     <string name="right">Right</string>
     <string name="center">Center</string>
@@ -74,6 +73,7 @@
     <string name="gestures">Gestures</string>
     <string name="theme_mode">Theme mode</string>
     <string name="font">Font</string>
+    <string name="ink">Ink</string>
     <string name="system_default">System</string>
     <string name="dark">Dark</string>
     <string name="light">Light</string>
@@ -92,8 +92,6 @@
         \n\nNote: No app usage data is collected. Everything is processed on your device.</string>
     <string name="pro_message">ftw also has a pro version called Pro Launcher. It has extra features like weather, widgets, fonts, folders, AMOLED wallpapers, and so on.
         \n\nIt\'s also the best way to support the developers of ftw. Check it out!</string>
-    <string name="wallpaper_message">ftw offers beautiful new wallpapers daily. Give your homescreen a fresh new look every day, for free!
-        \n\nWant to try it?</string>
     <string name="accessibility_service_description">The accessibility permission is required to enable double tap to lock. Any data acquired by ftw via this service will not leave your device.</string>
     <string name="support_olauncher_for_free">Support ftw for free by using our Amazon affiliate link.</string>
     <string name="support_olauncher_message">Every time you buy something using our link, we get a small commission. Please save the link and use it whenever you shop online.\nThank you!</string>
@@ -143,7 +141,6 @@
     <string name="swipe_right_app_enabled">Swipe right app enabled</string>
     <string name="swipe_left_app_disabled">Swipe left app disabled</string>
     <string name="swipe_right_app_disabled">Swipe right app disabled</string>
-    <string name="your_wallpaper_will_update_shortly">Your wallpaper will update shortly</string>
     <string name="olauncher_is_not_default_launcher">ftw is not default. Wallpaper update will fail.</string>
     <string name="long_press_to_enable">Long press to enable</string>
     <string name="no_hidden_apps">No hidden apps</string>
