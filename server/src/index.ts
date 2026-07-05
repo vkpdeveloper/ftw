@@ -450,27 +450,27 @@ app.use("*", async (c, next) => {
   }
 });
 
-app.get("/v2", (c) =>
-  c.body(v2Html, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }),
+app.get("/v2", async (c) =>
+  c.body(await v2Html.text(), 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }),
 );
-app.get("/v2.css", (c) =>
-  c.body(v2Css, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }),
+app.get("/v2.css", async (c) =>
+  c.body(await v2Css.text(), 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }),
 );
-app.get("/v2.js", (c) =>
-  c.body(v2Js, 200, {
+app.get("/v2.js", async (c) =>
+  c.body(await v2Js.text(), 200, {
     "Content-Type": "application/javascript; charset=utf-8",
     "Cache-Control": "public, max-age=3600",
   }),
 );
 
-app.get("/v3", (c) =>
-  c.body(v3Html, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }),
+app.get("/v3", async (c) =>
+  c.body(await v3Html.text(), 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }),
 );
-app.get("/v3.css", (c) =>
-  c.body(v3Css, 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }),
+app.get("/v3.css", async (c) =>
+  c.body(await v3Css.text(), 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }),
 );
-app.get("/v3.js", (c) =>
-  c.body(v3Js, 200, {
+app.get("/v3.js", async (c) =>
+  c.body(await v3Js.text(), 200, {
     "Content-Type": "application/javascript; charset=utf-8",
     "Cache-Control": "public, max-age=3600",
   }),
