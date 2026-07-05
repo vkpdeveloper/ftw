@@ -131,6 +131,83 @@ const STRUCTURED_DATA = {
 
 const structuredDataJson = JSON.stringify(STRUCTURED_DATA).replaceAll("<", "\\u003c");
 
+const renderPrivacyPage = () => `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <title>Privacy policy — ftw</title>
+    <meta name="description" content="How the ftw Android launcher handles permissions and data." />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="${SITE.url}/privacy" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  </head>
+  <body class="bg-bg text-fg font-sans antialiased">
+    <header class="border-b border-fg-10 py-6">
+      <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-6 sm:px-8">
+        <a href="/" class="font-light tracking-tight">ftw</a>
+        <a href="/" class="text-sm text-fg-50 hover:text-fg">home</a>
+      </div>
+    </header>
+    <main class="mx-auto w-full max-w-2xl px-6 py-16 sm:px-8 sm:py-24">
+      <h1 class="text-4xl font-light tracking-tight sm:text-5xl">Privacy policy</h1>
+      <p class="mt-5 text-sm text-fg-40">Effective 5 July 2026</p>
+
+      <div class="mt-14 space-y-12 text-base leading-relaxed text-fg-50">
+        <section>
+          <h2 class="text-xl font-normal text-fg">Summary</h2>
+          <p class="mt-4">ftw is an Android launcher built to work without advertising, analytics, tracking, or an ftw account. Personal information used by launcher features is processed on your device. ftw does not sell personal information.</p>
+        </section>
+
+        <section>
+          <h2 class="text-xl font-normal text-fg">Information processed on your device</h2>
+          <p class="mt-4">Depending on the features you enable, ftw may process installed-app information, app usage statistics, contacts, SMS transaction messages, notification content, clipboard entries, Health Connect step counts, alarms, battery state, Bluetooth state, and finance or habit records you enter. This information supports app search, screen-time summaries, contact actions, transaction detection, clipboard history, glance information, workflows, habits, and budgeting.</p>
+          <p class="mt-4">These features are optional. Their data remains in local app storage or in the folder you select for ftw configuration and finance files. Android system settings can be used to revoke permissions at any time.</p>
+        </section>
+
+        <section>
+          <h2 class="text-xl font-normal text-fg">Network requests</h2>
+          <p class="mt-4">ftw can access the internet for features you request, including currency conversion rates, webpage titles, web searches, and links opened in external services. Those providers receive the technical information normally sent with an internet request, such as an IP address. Their own privacy policies govern that processing.</p>
+        </section>
+
+        <section>
+          <h2 class="text-xl font-normal text-fg">Permissions</h2>
+          <p class="mt-4">ftw requests permissions only when needed for a feature. Accessibility access is used for the optional double-tap-to-lock action. Notification access and SMS access support optional on-device transaction detection. Contacts access supports contact search and calling. Usage access supports screen-time information and local app ranking. Health Connect access reads step counts for the glance bar. Overlay, exact alarm, and battery-optimization permissions support reminders, workflows, and the transaction-entry overlay.</p>
+        </section>
+
+        <section>
+          <h2 class="text-xl font-normal text-fg">Storage, retention, and deletion</h2>
+          <p class="mt-4">ftw stores settings and feature data locally. You control retained files in the root folder you select. You can delete those files, clear the app's storage, or uninstall ftw to remove locally stored data. ftw does not maintain a remote user profile to delete.</p>
+        </section>
+
+        <section>
+          <h2 class="text-xl font-normal text-fg">Children</h2>
+          <p class="mt-4">ftw is a general-purpose utility and is not directed to children. The app does not knowingly collect children's personal information.</p>
+        </section>
+
+        <section>
+          <h2 class="text-xl font-normal text-fg">Security and changes</h2>
+          <p class="mt-4">Local processing reduces the amount of information transmitted, but no device or storage method is completely secure. This policy may be updated when ftw's features or legal requirements change. The effective date above identifies the current version.</p>
+        </section>
+
+        <section>
+          <h2 class="text-xl font-normal text-fg">Contact</h2>
+          <p class="mt-4">Questions about this policy can be submitted through the <a class="text-fg underline decoration-fg-25 underline-offset-4 hover:decoration-fg" href="${SITE.repo}/issues">ftw GitHub issue tracker</a>.</p>
+        </section>
+      </div>
+    </main>
+    <footer class="border-t border-fg-10 py-10">
+      <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-6 text-sm text-fg-50 sm:px-8">
+        <span>ftw · GPL-3.0</span>
+        <a class="text-fg" href="${SITE.repo}">source code</a>
+      </div>
+    </footer>
+  </body>
+</html>`;
+
 const SCREEN_TIME_BARS = [
   { label: "average smartphone user", value: "8h 04m", width: "100%", strong: false },
   { label: "what ftw is built to get you to", value: "1h 30m", width: "19%", strong: true },
@@ -338,7 +415,7 @@ const renderLandingPage = () => `<!doctype html>
       </section>
     </main>
     <footer class="mt-32 border-t border-fg-10 py-12">
-      <div class="mx-auto w-full max-w-2xl px-6 sm:px-8"><div class="flex flex-col gap-4 text-sm text-fg-50 sm:flex-row sm:items-center sm:justify-between"><div class="flex items-center gap-3"><span class="font-light tracking-tight">ftw</span><span class="text-fg-25">&middot;</span><span>${SITE.license}</span></div><div class="flex items-center gap-6"><a class="text-fg hover:text-fg" href="${SITE.repo}">github</a><a class="text-fg hover:text-fg" href="${SITE.repo}#readme">readme</a><a class="text-fg hover:text-fg" href="${SITE.repo}/releases">releases</a></div></div></div>
+      <div class="mx-auto w-full max-w-2xl px-6 sm:px-8"><div class="flex flex-col gap-4 text-sm text-fg-50 sm:flex-row sm:items-center sm:justify-between"><div class="flex items-center gap-3"><span class="font-light tracking-tight">ftw</span><span class="text-fg-25">&middot;</span><span>${SITE.license}</span></div><div class="flex items-center gap-6"><a class="text-fg hover:text-fg" href="/privacy">privacy</a><a class="text-fg hover:text-fg" href="${SITE.repo}">github</a><a class="text-fg hover:text-fg" href="${SITE.repo}#readme">readme</a><a class="text-fg hover:text-fg" href="${SITE.repo}/releases">releases</a></div></div></div>
     </footer>
   </body>
 </html>`;
@@ -444,6 +521,12 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <changefreq>monthly</changefreq>
     <priority>1.0</priority>
   </url>
+  <url>
+    <loc>${SITE.url}/privacy</loc>
+    <lastmod>2026-07-05</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.5</priority>
+  </url>
 </urlset>
 `;
 
@@ -477,6 +560,7 @@ ${FAQ.map((item) => `### ${item.q}\n\n${item.a}`).join("\n\n")}
 `;
 
 app.get("/", (c) => c.html(renderLandingPage()));
+app.get("/privacy", (c) => c.html(renderPrivacyPage()));
 app.get("/robots.txt", (c) => c.text(ROBOTS_TXT));
 app.get("/sitemap.xml", (c) =>
   c.body(SITEMAP_XML, 200, { "Content-Type": "application/xml; charset=utf-8" }),
