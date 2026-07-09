@@ -195,6 +195,94 @@
     letter-spacing: 0.01em;
   }
 
+  /*
+   * Mobile hero: phone on top, ~90vw wide and up to ~90svh tall so the
+   * demo feels like using the real app on the device in your hand.
+   */
+  @media (max-width: 1023px) {
+    .hero {
+      padding-top: 4.25rem; /* clear fixed nav */
+      padding-bottom: 2.5rem;
+    }
+
+    .hero__grid {
+      gap: 1.75rem;
+    }
+
+    .hero__phone {
+      width: 100%;
+      justify-content: center;
+    }
+
+    .phone-demo {
+      /* Prefer nearly full viewport width; cap by height so it still fits */
+      width: min(92vw, calc(90svh * 9 / 19.8));
+      max-width: min(92vw, calc(90svh * 9 / 19.8));
+      margin-inline: auto;
+    }
+
+    .device {
+      width: 100%;
+    }
+
+    .device__shell {
+      /* Slightly tighter chrome so more pixels go to the screen */
+      padding: 0.55rem;
+      border-radius: 2.35rem;
+    }
+
+    .device__bezel {
+      border-radius: 1.9rem;
+      padding: 0.3rem;
+    }
+
+    .device__screen {
+      /* Fill available width; height follows phone aspect */
+      width: 100%;
+      aspect-ratio: 9 / 19.4;
+      /* Ensure the whole device (shell + caption room) stays immersive */
+      max-height: calc(90svh - 2.75rem);
+      /* When max-height binds, keep proportions via width auto path:
+         use container query-ish min on parent already via width min() */
+      border-radius: 1.65rem;
+    }
+
+    .device__island {
+      top: 0.55rem;
+      width: 4.6rem;
+      height: 1.2rem;
+      margin-left: -2.3rem;
+    }
+
+    .phone-demo__caption {
+      margin-top: 0.75rem;
+      font-size: 0.875rem;
+    }
+
+    .hero__copy {
+      padding-inline: 0.25rem;
+      text-align: left;
+    }
+  }
+
+  /* Very short viewports: still keep the phone large */
+  @media (max-width: 1023px) and (max-height: 700px) {
+    .phone-demo {
+      width: min(88vw, calc(88svh * 9 / 19.8));
+      max-width: min(88vw, calc(88svh * 9 / 19.8));
+    }
+
+    .device__screen {
+      max-height: calc(88svh - 2.5rem);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .phone-demo {
+      max-width: 19.5rem;
+    }
+  }
+
   /* Physical phone shell — graphite frame, not black-on-black */
   .device {
     position: relative;

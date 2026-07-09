@@ -60,48 +60,11 @@
     </header>
 
     <main>
-      <!-- Hero -->
-      <section class="relative pt-28 pb-20 sm:pt-36 sm:pb-28" id="top">
-        <div class="mx-auto grid w-full max-w-5xl items-center gap-14 px-6 sm:px-8 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
-          <div>
-            <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>
-              open-source · android launcher
-            </p>
-            <h1 class="reveal mt-6 text-[clamp(2.5rem,7vw,4.25rem)] font-light leading-[1.05] tracking-tight" data-reveal>
-              Hello.<br />
-              <span class="text-fg-50">FTW is a quiet launcher.</span>
-            </h1>
-            <p class="reveal mt-7 max-w-md text-base font-light leading-relaxed text-fg-50 sm:text-lg" data-reveal>
-              Just text. No icons, no ads, no feed begging for your attention.
-              Your phone is about to say a lot less.
-            </p>
-            <div class="reveal mt-10 flex flex-wrap items-center gap-3" data-reveal>
-              <a
-                href="https://github.com/vkpdeveloper/ftw"
-                class="inline-flex items-center gap-2 border border-fg px-5 py-2.5 text-sm font-light transition-colors hover:bg-fg hover:text-bg"
-              >
-                view on github <span aria-hidden="true">↗</span>
-              </a>
-              <a
-                href="https://github.com/vkpdeveloper/ftw/releases"
-                class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 transition-colors hover:text-fg"
-              >
-                download apk
-              </a>
-            </div>
-            <div class="reveal mt-12 flex flex-wrap gap-x-6 gap-y-2 text-sm text-fg-40" data-reveal>
-              <span>no ads</span>
-              <span class="text-fg-15">·</span>
-              <span>no accounts</span>
-              <span class="text-fg-15">·</span>
-              <span>GPL-3.0</span>
-              <span class="text-fg-15">·</span>
-              <span>Android 7.0+</span>
-            </div>
-          </div>
-
-          <!-- Phone demo: device chrome + real FTW home/drawer -->
-          <div class="reveal flex justify-center lg:justify-end" data-reveal>
+      <!-- Hero: on mobile phone is first (top); copy sits below -->
+      <section class="hero relative pt-20 pb-16 sm:pt-28 sm:pb-24 lg:pt-36 lg:pb-28" id="top">
+        <div class="hero__grid mx-auto grid w-full max-w-5xl items-center gap-8 px-4 sm:gap-12 sm:px-8 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16 lg:px-8">
+          <!-- Phone demo first in DOM for mobile top placement; order swaps on lg -->
+          <div class="hero__phone reveal order-1 flex justify-center lg:order-2 lg:justify-end" data-reveal>
             <div class="phone-demo" data-phone-demo>
               <div class="device" aria-label="FTW home screen demo">
                 <div class="device__shell">
@@ -264,6 +227,44 @@
                 </div>
               </div>
               <p class="phone-demo__caption" data-phone-caption>home · swipe up to search</p>
+            </div>
+          </div>
+
+          <!-- Copy below phone on mobile; left column on desktop -->
+          <div class="hero__copy order-2 lg:order-1">
+            <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>
+              open-source · android launcher
+            </p>
+            <h1 class="reveal mt-5 text-[clamp(2.25rem,8vw,4.25rem)] font-light leading-[1.05] tracking-tight sm:mt-6" data-reveal>
+              Hello.<br />
+              <span class="text-fg-50">FTW is a quiet launcher.</span>
+            </h1>
+            <p class="reveal mt-6 max-w-md text-base font-light leading-relaxed text-fg-50 sm:mt-7 sm:text-lg" data-reveal>
+              Just text. No icons, no ads, no feed begging for your attention.
+              Your phone is about to say a lot less.
+            </p>
+            <div class="reveal mt-8 flex flex-wrap items-center gap-3 sm:mt-10" data-reveal>
+              <a
+                href="https://github.com/vkpdeveloper/ftw"
+                class="inline-flex items-center gap-2 border border-fg px-5 py-2.5 text-sm font-light transition-colors hover:bg-fg hover:text-bg"
+              >
+                view on github <span aria-hidden="true">↗</span>
+              </a>
+              <a
+                href="https://github.com/vkpdeveloper/ftw/releases"
+                class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 transition-colors hover:text-fg"
+              >
+                download apk
+              </a>
+            </div>
+            <div class="reveal mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-fg-40 sm:mt-12" data-reveal>
+              <span>no ads</span>
+              <span class="text-fg-15">·</span>
+              <span>no accounts</span>
+              <span class="text-fg-15">·</span>
+              <span>GPL-3.0</span>
+              <span class="text-fg-15">·</span>
+              <span>Android 7.0+</span>
             </div>
           </div>
         </div>
