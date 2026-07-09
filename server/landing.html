@@ -310,64 +310,45 @@
         </div>
       </section>
 
-      <!-- Outcomes: how it helps people (not a feature recap) -->
+      <!-- Outcomes -->
       <section class="border-t border-fg-10 py-20 sm:py-28" id="why" aria-labelledby="why-title">
         <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
           <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>after a week</p>
           <h2 id="why-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
             What changes<br />
-            <span class="text-fg-50">when the home screen is quiet.</span>
+            <span class="text-fg-50">when home is quiet.</span>
           </h2>
-          <div class="reveal mt-14 divide-y divide-fg-10 border-y border-fg-10" data-reveal>
-            <article class="grid gap-3 py-8 sm:grid-cols-[11rem_1fr] sm:gap-10 sm:py-10">
+          <div class="reveal mt-12 divide-y divide-fg-10 border-y border-fg-10" data-reveal>
+            <article class="grid gap-2 py-7 sm:grid-cols-[9rem_1fr] sm:items-baseline sm:gap-10">
               <p class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">unlock less</p>
-              <div>
-                <p class="text-lg font-light text-fg sm:text-xl">No grid to wander into.</p>
-                <p class="mt-3 max-w-xl text-sm leading-relaxed text-fg-50 sm:text-base">
-                  You open the phone for a reason. FTW puts the few apps you actually use
-                  as text, and hides the rest behind search — so you do the thing and put it down.
-                </p>
-              </div>
+              <p class="text-lg font-light text-fg sm:text-xl">No grid to wander into. Type what you need.</p>
             </article>
-            <article class="grid gap-3 py-8 sm:grid-cols-[11rem_1fr] sm:gap-10 sm:py-10">
+            <article class="grid gap-2 py-7 sm:grid-cols-[9rem_1fr] sm:items-baseline sm:gap-10">
               <p class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">one place</p>
-              <div>
-                <p class="text-lg font-light text-fg sm:text-xl">Life admin without five apps.</p>
-                <p class="mt-3 max-w-xl text-sm leading-relaxed text-fg-50 sm:text-base">
-                  Spends, habits, focus sessions, and quick logs live in the launcher when you want them —
-                  and stay optional when you don’t. No extra dashboard app begging for daily check-ins.
-                </p>
-              </div>
+              <p class="text-lg font-light text-fg sm:text-xl">Money, habits, focus — optional, inside the launcher.</p>
             </article>
-            <article class="grid gap-3 py-8 sm:grid-cols-[11rem_1fr] sm:gap-10 sm:py-10">
+            <article class="grid gap-2 py-7 sm:grid-cols-[9rem_1fr] sm:items-baseline sm:gap-10">
               <p class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">your files</p>
-              <div>
-                <p class="text-lg font-light text-fg sm:text-xl">Backup is a folder. Sync is yours.</p>
-                <p class="mt-3 max-w-xl text-sm leading-relaxed text-fg-50 sm:text-base">
-                  Settings and life data land as plain JSON in a directory you pick.
-                  Copy it, version it, sync it with Syncthing or Dropbox — or leave it on the phone.
-                </p>
-              </div>
+              <p class="text-lg font-light text-fg sm:text-xl">Backup is a folder. Sync however you like.</p>
             </article>
           </div>
         </div>
       </section>
 
-      <!-- Config / folder — the differentiator -->
+      <!-- Folder -->
       <section class="border-t border-fg-10 py-20 sm:py-28" id="folder" aria-labelledby="folder-title">
         <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
-          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>config &amp; data</p>
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>your data</p>
           <h2 id="folder-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
             One folder.<br />
             <span class="text-fg-50">Yours.</span>
           </h2>
-          <p class="reveal mt-6 max-w-2xl text-base font-light leading-relaxed text-fg-50" data-reveal>
-            Pick a root once during setup. User-facing settings mirror to
-            <code>config.json</code>. Spents, habits, and logs are files you can open in any editor.
-            We couldn’t read them from a server even if we wanted to — there isn’t one.
+          <p class="reveal mt-6 max-w-xl text-base font-light leading-relaxed text-fg-50" data-reveal>
+            Settings, spends, and habits live as plain files on your phone.
+            No cloud account. Sync or backup however you want.
           </p>
 
-          <div class="reveal mt-14 grid gap-10 lg:grid-cols-2 lg:gap-16" data-reveal>
+          <div class="reveal mt-12 grid gap-10 lg:grid-cols-2 lg:items-start lg:gap-14" data-reveal>
             <div class="file-tree" aria-label="Example ftw root folder">
               <div class="file-tree__chrome">
                 <span class="file-tree__dot"></span>
@@ -392,7 +373,7 @@
                           <div class="file-tree__row">
                             <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
                             <span class="file-tree__name">config.json</span>
-                            <span class="file-tree__meta">launcher settings</span>
+                            <span class="file-tree__meta">settings</span>
                           </div>
                         </li>
                         <li class="file-tree__item">
@@ -404,14 +385,8 @@
                         <li class="file-tree__item">
                           <div class="file-tree__row">
                             <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
-                            <span class="file-tree__name">subscriptions.json</span>
-                          </div>
-                        </li>
-                        <li class="file-tree__item">
-                          <div class="file-tree__row">
-                            <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
                             <span class="file-tree__name">2026-W28.json</span>
-                            <span class="file-tree__meta">weekly spends</span>
+                            <span class="file-tree__meta">spends</span>
                           </div>
                         </li>
                       </ul>
@@ -433,107 +408,60 @@
                         <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
                         <span class="file-tree__name">logs</span>
                       </div>
-                      <ul class="file-tree__list">
-                        <li class="file-tree__item">
-                          <div class="file-tree__row">
-                            <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
-                            <span class="file-tree__name">weight</span>
-                          </div>
-                        </li>
-                        <li class="file-tree__item">
-                          <div class="file-tree__row">
-                            <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
-                            <span class="file-tree__name">mood</span>
-                          </div>
-                        </li>
-                        <li class="file-tree__item">
-                          <div class="file-tree__row">
-                            <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
-                            <span class="file-tree__name">journal</span>
-                          </div>
-                        </li>
-                      </ul>
                     </li>
                   </ul>
                 </li>
               </ul>
             </div>
 
-            <div class="space-y-8">
-              <div>
-                <p class="text-sm font-medium text-fg">Why a folder beats an account</p>
-                <ul class="mt-4 space-y-3 text-sm leading-relaxed text-fg-50">
-                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Edit on a laptop, refresh on the phone</li>
-                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Sync with Syncthing, Dropbox, Drive — or nothing</li>
-                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Backup is copy-paste, not “export my data”</li>
-                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Grep your spends. Own the timeline</li>
-                </ul>
-              </div>
-              <div>
-                <p class="text-sm font-medium text-fg">What stays out of the folder</p>
-                <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                  Caches, onboarding flags, and temporary ranker state stay in app storage.
-                  The folder is the source of truth for things you configure and care about.
-                </p>
-              </div>
-              <div class="rounded-2xl border border-fg-10 bg-fg-04 p-5">
-                <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">in config.json</p>
-                <p class="mt-3 font-mono text-xs leading-relaxed text-fg-50 sm:text-sm">
-                  theme · home apps · alignment · font<br />
-                  habits · glance · privacy blur · deep mode<br />
-                  search aliases · workflows · budget prefs
-                </p>
-              </div>
-            </div>
+            <ul class="space-y-5 text-base font-light leading-relaxed text-fg-50 sm:text-lg">
+              <li>Edit on a laptop. Sync with Dropbox, Drive, or Syncthing.</li>
+              <li>Backup is copy-paste — not “export my data.”</li>
+              <li>No server of ours ever sees these files.</li>
+            </ul>
           </div>
         </div>
       </section>
 
-      <!-- Privacy — trust, not a feature dump -->
+      <!-- Privacy + intelligence, plain language -->
       <section class="border-t border-fg-10 py-20 sm:py-28" id="privacy" aria-labelledby="privacy-title">
         <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
-          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>privacy, honestly</p>
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>privacy</p>
           <h2 id="privacy-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
-            Your data<br />
-            <span class="text-fg-50">stays on your phone.</span>
+            Private by design.<br />
+            <span class="text-fg-50">Smart where it matters.</span>
           </h2>
-          <p class="reveal mt-6 max-w-2xl text-base font-light leading-relaxed text-fg-50" data-reveal>
-            No ads. No analytics. No ftw account. The things you saw in the demo —
-            search ranking, bank SMS parsing, habits, spends — run on-device.
+          <p class="reveal mt-6 max-w-xl text-base font-light leading-relaxed text-fg-50" data-reveal>
+            No ads. No tracking. No ftw account.
           </p>
 
-          <div class="reveal mt-14 grid gap-px bg-fg-10 sm:grid-cols-2" data-reveal>
-            <div class="bg-bg p-6 sm:p-8">
-              <p class="text-sm font-medium text-fg">On-device by default</p>
-              <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                The neural ranker trains after each pick (~450 params). Bank SMS is local regex.
-                Nothing is uploaded to “make the product better.”
+          <div class="reveal mt-12 divide-y divide-fg-10 border-y border-fg-10" data-reveal>
+            <div class="grid gap-2 py-7 sm:grid-cols-[11rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="text-sm font-medium text-fg">It learns you</p>
+              <p class="text-base font-light leading-relaxed text-fg-50 sm:text-lg">
+                An on-device neural engine ranks what you open — the more you use it,
+                the faster it finds the right app. Nothing is sent to train a model in the cloud.
               </p>
             </div>
-            <div class="bg-bg p-6 sm:p-8">
-              <p class="text-sm font-medium text-fg">Network only when you ask</p>
-              <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                Live FX rates, optional wallpapers, and web search when a query has no match.
-                Those providers see a normal network request — not a profile of you.
+            <div class="grid gap-2 py-7 sm:grid-cols-[11rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="text-sm font-medium text-fg">Stays on the phone</p>
+              <p class="text-base font-light leading-relaxed text-fg-50 sm:text-lg">
+                Search, spends, and habits run locally. The network only comes in when
+                you ask — rates, web search, or sharing a file with AI.
               </p>
             </div>
-            <div class="bg-bg p-6 sm:p-8">
-              <p class="text-sm font-medium text-fg">Ask AI is your AI</p>
-              <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                FTW doesn’t host a model. Type <code>ask ai</code> and share the files you choose
-                with ChatGPT, Claude, Gemini, Perplexity — whatever is already installed.
-                Nothing leaves until you tap.
-              </p>
-            </div>
-            <div class="bg-bg p-6 sm:p-8">
-              <p class="text-sm font-medium text-fg">Permissions, not a profile</p>
-              <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                Contacts, SMS, overlay, usage stats — only for features you turn on.
-                Full policy on
-                <a class="text-fg underline decoration-fg-25 underline-offset-4 hover:decoration-fg" href="/privacy">/privacy</a>.
+            <div class="grid gap-2 py-7 sm:grid-cols-[11rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="text-sm font-medium text-fg">Your AI, not ours</p>
+              <p class="text-base font-light leading-relaxed text-fg-50 sm:text-lg">
+                Type <code>ask ai</code> and hand files to ChatGPT, Claude, Gemini —
+                whatever you already use. We don’t host a model.
               </p>
             </div>
           </div>
+          <p class="reveal mt-8 text-sm text-fg-40" data-reveal>
+            Full policy on
+            <a class="text-fg underline decoration-fg-25 underline-offset-4 hover:decoration-fg" href="/privacy">/privacy</a>.
+          </p>
         </div>
       </section>
 
