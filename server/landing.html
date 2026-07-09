@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-country="">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -8,7 +8,7 @@
     <title>ftw — a quiet Android launcher</title>
     <meta
       name="description"
-      content="ftw is a quiet Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device. One-time purchase: ₹299 in India, $10 elsewhere."
+      content="ftw is a quiet Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device. One-time purchase."
     />
     <meta name="author" content="vkpdeveloper" />
     <meta name="robots" content="index, follow" />
@@ -254,7 +254,7 @@
                 href="#pricing"
                 class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 transition-colors hover:text-fg"
               >
-                ₹299 · $10 one-time
+                <span data-price-amount>$10</span>&nbsp;one-time
               </a>
             </div>
             <div class="reveal mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-fg-40 sm:mt-12" data-reveal>
@@ -552,7 +552,7 @@
         </div>
       </section>
 
-      <!-- Pricing -->
+      <!-- Pricing — single price from geo (IN → ₹299, else $10) -->
       <section class="border-t border-fg-10 py-20 sm:py-28" id="pricing" aria-labelledby="pricing-title">
         <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
           <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>pricing</p>
@@ -565,21 +565,11 @@
             Buy once — use the quiet home screen as long as you want.
           </p>
 
-          <div class="reveal mt-14 grid gap-px bg-fg-10 sm:grid-cols-2" data-reveal>
-            <div class="bg-bg p-8 sm:p-10">
-              <p class="text-xs uppercase tracking-[0.15em] text-fg-40">India</p>
-              <p class="mt-4 text-4xl font-light tracking-tight text-fg sm:text-5xl">₹299</p>
-              <p class="mt-2 text-sm text-fg-50">one-time · all features</p>
-            </div>
-            <div class="bg-bg p-8 sm:p-10">
-              <p class="text-xs uppercase tracking-[0.15em] text-fg-40">Outside India</p>
-              <p class="mt-4 text-4xl font-light tracking-tight text-fg sm:text-5xl">$10</p>
-              <p class="mt-2 text-sm text-fg-50">one-time · all features</p>
-            </div>
+          <div class="reveal mt-14 max-w-md border border-fg-10 bg-bg p-8 sm:p-10" data-reveal data-pricing-card>
+            <p class="text-xs uppercase tracking-[0.15em] text-fg-40" data-price-region>Your region</p>
+            <p class="mt-4 text-4xl font-light tracking-tight text-fg sm:text-5xl" data-price-amount>$10</p>
+            <p class="mt-2 text-sm text-fg-50">one-time · all features</p>
           </div>
-          <p class="reveal mt-8 text-sm text-fg-40" data-reveal>
-            Same app everywhere. Price depends on the storefront region.
-          </p>
         </div>
       </section>
 
@@ -599,8 +589,9 @@
                 </span>
               </summary>
               <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                One-time purchase: <strong class="font-normal text-fg">₹299</strong> in India,
-                <strong class="font-normal text-fg">$10</strong> outside India. No subscription, no ads, no paid tiers later.
+                One-time purchase:
+                <strong class="font-normal text-fg" data-price-amount>$10</strong>.
+                No subscription, no ads, no paid tiers later.
               </p>
             </details>
             <details class="group py-5">
@@ -676,7 +667,8 @@
             <span class="text-fg-50">Not the other way round.</span>
           </h2>
           <p class="reveal mt-6 text-base font-light text-fg-40" data-reveal>
-            That's it. Enjoy the quiet. One-time — ₹299 in India, $10 elsewhere.
+            That's it. Enjoy the quiet. One-time —
+            <span data-price-amount>$10</span>.
           </p>
           <div class="reveal mt-10 flex flex-wrap items-center gap-3" data-reveal>
             <a
@@ -702,7 +694,7 @@
         <div class="flex items-center gap-3">
           <span class="font-light tracking-tight text-fg">ftw</span>
           <span class="text-fg-25">·</span>
-          <span>₹299 · $10 one-time</span>
+          <span><span data-price-amount>$10</span> · one-time</span>
         </div>
         <nav class="flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Footer">
           <a class="transition-colors hover:text-fg" href="#pricing">pricing</a>

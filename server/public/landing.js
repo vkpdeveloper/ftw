@@ -453,6 +453,43 @@ function initPhoneDemo() {
 }
 
 
+// ── Pricing: IN → ₹299, everywhere else → $10 (never both) ──
+
+function detectIsIndia() {
+  const code = (document.documentElement.getAttribute("data-country") || "").toUpperCase();
+  if (code === "IN") return true;
+  // If the edge set a non-empty country, trust it (not India).
+  if (code && code.length === 2 && code !== "XX" && code !== "T1") return false;
+
+  // Local / missing-header fallbacks
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") return true;
+  } catch {
+    /* ignore */
+  }
+  const langs = [...(navigator.languages || []), navigator.language].filter(Boolean);
+  if (langs.some((l) => String(l).toLowerCase() === "hi" || String(l).toLowerCase().endsWith("-in"))) {
+    return true;
+  }
+  return false;
+}
+
+function applyPricing() {
+  const india = detectIsIndia();
+  const amount = india ? "₹299" : "$10";
+  const region = india ? "India" : "International";
+
+  $$("[data-price-amount]").forEach((el) => {
+    el.textContent = amount;
+  });
+  $$("[data-price-region]").forEach((el) => {
+    el.textContent = region;
+  });
+
+  document.documentElement.setAttribute("data-pricing", india ? "in" : "intl");
+}
+
 // ── Smooth anchors ──
 
 function initSmoothAnchors() {
@@ -470,6 +507,7 @@ function initSmoothAnchors() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  applyPricing();
   initNav();
   initReveal();
   initClock();

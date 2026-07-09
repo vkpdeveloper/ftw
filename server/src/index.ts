@@ -22,7 +22,7 @@ const SITE = {
   title: "ftw — a quiet Android launcher",
   tagline: "Use your phone. Not the other way round.",
   description:
-    "ftw is a quiet Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device. One-time purchase: ₹299 in India, $10 elsewhere.",
+    "ftw is a quiet Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device. One-time purchase.",
   url: "https://ftw.ordinity.com",
   ogImage: "https://ftw.ordinity.com/og-image.png",
   ogImageAlt: "ftw — a quiet Android launcher. Just text. No icons, no ads, no feed.",
@@ -39,7 +39,7 @@ const FAQ = [
   },
   {
     q: "How much does ftw cost?",
-    a: "One-time purchase: ₹299 in India and $10 outside India. No subscription, no ads, no freemium lock after a trial.",
+    a: "One-time purchase based on your storefront region — ₹299 in India, $10 elsewhere. No subscription, no ads, no freemium lock after a trial.",
   },
   {
     q: "Does ftw collect my data?",
@@ -211,7 +211,7 @@ const renderPrivacyPage = () => `<!doctype html>
     </main>
     <footer class="border-t border-fg-10 py-10">
       <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-6 text-sm text-fg-50 sm:px-8">
-        <span>ftw · ₹299 · $10 one-time</span>
+        <span>ftw · one-time purchase</span>
         <a class="text-fg" href="${SITE.url}/#pricing">pricing</a>
       </div>
     </footer>
@@ -295,7 +295,28 @@ app.use("*", async (c, next) => {
   }
 });
 
-const serveLanding = async (c: { body: (data: string, status: number, headers: Record<string, string>) => Response }) => {
+const isIndiaCountry = (code: string) => code.trim().toUpperCase() === "IN";
+
+const applyLandingPricing = (html: string, countryCode: string) => {
+  const india = isIndiaCountry(countryCode);
+  const amount = india ? "₹299" : "$10";
+  const region = india ? "India" : "International";
+  // Server-side paint so users never flash both prices.
+  return html
+    .replace(
+      /(<[^>]*\bdata-price-amount\b[^>]*>)([^<]*)(<\/)/g,
+      `$1${amount}$3`,
+    )
+    .replace(
+      /(<[^>]*\bdata-price-region\b[^>]*>)([^<]*)(<\/)/g,
+      `$1${region}$3`,
+    );
+};
+
+const serveLanding = async (c: {
+  req: { header: (name: string) => string | undefined };
+  body: (data: string, status: number, headers: Record<string, string>) => Response;
+}) => {
   let html = await landingHtml.text();
   // Inject structured data once, after the theme-color meta.
   if (!html.includes("application/ld+json")) {
@@ -303,6 +324,21 @@ const serveLanding = async (c: { body: (data: string, status: number, headers: R
       "</head>",
       `    <script type="application/ld+json">${structuredDataJson}</script>\n  </head>`,
     );
+  }
+  // Prefer edge geo headers (Vercel / Cloudflare). Empty → client fallback.
+  const country = (
+    c.req.header("x-vercel-ip-country") ||
+    c.req.header("cf-ipcountry") ||
+    c.req.header("x-country-code") ||
+    ""
+  ).toUpperCase();
+  if (!html.includes('data-country=')) {
+    html = html.replace("<html lang=\"en\">", `<html lang="en" data-country="${country}">`);
+  } else {
+    html = html.replace(/data-country="[^"]*"/, `data-country="${country}"`);
+  }
+  if (country) {
+    html = applyLandingPricing(html, country);
   }
   return c.body(html, 200, htmlHeaders);
 };
@@ -375,7 +411,7 @@ ftw replaces the Android home screen with a Raycast-style command bar. Swipe up,
 
 ## Key facts
 
-- One-time purchase: ₹299 in India, $10 outside India — no subscription
+- One-time purchase (region-based storefront pricing) — no subscription
 - Android 7.0+ (API 24), tablets, landscape and e-ink supported, 19 languages
 - Privacy: on-device processing — no ads, no tracking, no analytics, no ftw cloud account
 - The search ranker is a neural net trained entirely on-device
@@ -388,7 +424,7 @@ ftw replaces the Android home screen with a Raycast-style command bar. Swipe up,
 ## Links
 
 - [Website](${SITE.url}/): landing page
-- [Pricing](${SITE.url}/#pricing): ₹299 · $10 one-time
+- [Pricing](${SITE.url}/#pricing): one-time purchase
 - [Privacy](${SITE.url}/privacy): privacy policy
 
 ## FAQ
