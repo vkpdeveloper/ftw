@@ -44,10 +44,10 @@
         <div class="mx-auto flex h-14 w-full max-w-5xl items-center justify-between px-6 sm:h-16 sm:px-8">
           <a href="/" class="text-sm font-light tracking-tight">ftw</a>
           <nav class="hidden items-center gap-6 text-sm text-fg-50 sm:flex" aria-label="Primary">
-            <a href="#search" class="transition-colors hover:text-fg">search</a>
-            <a href="#home" class="transition-colors hover:text-fg">home</a>
-            <a href="#features" class="transition-colors hover:text-fg">features</a>
+            <a href="#why" class="transition-colors hover:text-fg">why</a>
+            <a href="#folder" class="transition-colors hover:text-fg">folder</a>
             <a href="#privacy" class="transition-colors hover:text-fg">privacy</a>
+            <a href="https://github.com/vkpdeveloper/ftw/releases" class="transition-colors hover:text-fg">releases</a>
           </nav>
           <a
             href="https://github.com/vkpdeveloper/ftw"
@@ -270,13 +270,13 @@
         </div>
       </section>
 
-      <!-- Divider line -->
+      <!-- Divider -->
       <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
         <hr class="border-0 h-px bg-fg-10" />
       </div>
 
-      <!-- Philosophy -->
-      <section class="py-20 sm:py-28" aria-labelledby="idea-title">
+      <!-- The idea (short — hero already demoed the product) -->
+      <section class="py-20 sm:py-28" id="idea" aria-labelledby="idea-title">
         <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
           <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>the idea</p>
           <h2 id="idea-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
@@ -306,338 +306,256 @@
         </div>
       </section>
 
-      <!-- Search demo (onboarding page 1) -->
-      <section class="border-t border-fg-10 py-20 sm:py-28" id="search" aria-labelledby="search-title">
-        <div class="mx-auto grid w-full max-w-5xl items-start gap-12 px-6 sm:px-8 lg:grid-cols-2 lg:gap-16">
-          <div>
-            <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>universal search</p>
-            <h2 id="search-title" class="reveal mt-5 text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
-              Type.<br />
-              <span class="text-fg-50">It figures it out.</span>
-            </h2>
-            <p class="reveal mt-6 max-w-md text-base font-light leading-relaxed text-fg-50" data-reveal>
-              The app drawer is also a calculator, a currency desk, a world clock,
-              and a command line. It learns which app you mean. All of it happens
-              on the phone — nothing leaves.
-            </p>
-            <ul class="reveal mt-10 space-y-3 text-sm text-fg-50" data-reveal>
-              <li class="flex gap-3"><span class="text-fg-25 font-mono text-xs mt-0.5">01</span> apps, contacts, math, FX, timezones</li>
-              <li class="flex gap-3"><span class="text-fg-25 font-mono text-xs mt-0.5">02</span> money log, quick logs, workflows, clipboard</li>
-              <li class="flex gap-3"><span class="text-fg-25 font-mono text-xs mt-0.5">03</span> system toggles — torch, DND, wifi, lock</li>
-              <li class="flex gap-3"><span class="text-fg-25 font-mono text-xs mt-0.5">04</span> unmatched queries fall through to web search</li>
-            </ul>
-          </div>
-
-          <!-- Interactive search demo (onboarding script) -->
-          <div class="reveal" data-reveal>
-            <div class="rounded-2xl border border-fg-10 bg-fg-04 p-5 sm:p-6" data-search-demo>
-              <div class="flex items-center justify-between text-[11px] uppercase tracking-[0.15em] text-fg-25">
-                <span>drawer</span>
-                <span data-search-label>live demo</span>
-              </div>
-              <div class="mt-5 flex min-h-[1.75rem] items-center font-mono text-base sm:text-lg">
-                <span class="text-fg-40 mr-2">&gt;</span>
-                <span data-search-typed class="text-fg"></span>
-                <span class="caret text-fg" aria-hidden="true"></span>
-              </div>
-              <div class="mt-4 min-h-[4.5rem] border-t border-fg-10 pt-4" data-search-result>
-                <p class="text-2xl font-light tracking-tight text-fg-25">Search anything…</p>
-              </div>
-              <div class="mt-6 flex flex-wrap gap-2" data-search-chips>
-                <button type="button" class="rounded-full border border-fg-10 px-3 py-1 text-xs text-fg-50 transition-colors hover:border-fg-25 hover:text-fg" data-chip="128*7">128*7</button>
-                <button type="button" class="rounded-full border border-fg-10 px-3 py-1 text-xs text-fg-50 transition-colors hover:border-fg-25 hover:text-fg" data-chip="50 usd">50 usd</button>
-                <button type="button" class="rounded-full border border-fg-10 px-3 py-1 text-xs text-fg-50 transition-colors hover:border-fg-25 hover:text-fg" data-chip="torch">torch</button>
-                <button type="button" class="rounded-full border border-fg-10 px-3 py-1 text-xs text-fg-50 transition-colors hover:border-fg-25 hover:text-fg" data-chip="time in tokyo">time in tokyo</button>
-                <button type="button" class="rounded-full border border-fg-10 px-3 py-1 text-xs text-fg-50 transition-colors hover:border-fg-25 hover:text-fg" data-chip="coffee 220">coffee 220</button>
-              </div>
-            </div>
-            <p class="mt-3 text-xs text-fg-25">tap a chip or watch it type — same demo as setup</p>
-          </div>
-        </div>
-      </section>
-
-      <!-- Try it yourself terminal -->
-      <section class="border-t border-fg-10 py-20 sm:py-28" id="command" aria-labelledby="command-title">
+      <!-- Outcomes: how it helps people (not a feature recap) -->
+      <section class="border-t border-fg-10 py-20 sm:py-28" id="why" aria-labelledby="why-title">
         <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
-          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>command bar</p>
-          <h2 id="command-title" class="reveal mt-5 text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
-            One bar.<br />
-            <span class="text-fg-50">Everything.</span>
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>after a week</p>
+          <h2 id="why-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+            What changes<br />
+            <span class="text-fg-50">when the home screen is quiet.</span>
           </h2>
-          <p class="reveal mt-6 max-w-xl text-base font-light leading-relaxed text-fg-50" data-reveal>
-            Swipe up. Type. Done. Ranked by an on-device neural net that learns
-            what you pick. Enter launches the top result.
-          </p>
-
-          <div class="reveal mt-12 overflow-hidden rounded-2xl border border-fg-10" data-reveal>
-            <div class="flex items-center justify-between border-b border-fg-10 px-5 py-3 text-xs text-fg-40">
-              <span class="font-mono">ftw command bar</span>
-              <span>try typing</span>
-            </div>
-            <label class="flex cursor-text items-center gap-3 border-b border-fg-10 px-5 py-4" for="demo-input">
-              <span class="font-mono text-fg-40">&gt;</span>
-              <input
-                id="demo-input"
-                type="text"
-                class="w-full bg-transparent font-mono text-base text-fg outline-none placeholder:text-fg-25"
-                placeholder="coffee 220 · 12*40 · wa mom · deep mode"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <kbd class="hidden rounded border border-fg-10 px-2 py-0.5 font-mono text-[10px] text-fg-25 sm:inline">enter</kbd>
-            </label>
-            <ul id="demo-results" class="divide-y divide-fg-06" aria-live="polite"></ul>
-            <p class="px-5 py-3 text-xs text-fg-25">anything unmatched falls through to web search</p>
-          </div>
-        </div>
-      </section>
-
-      <!-- Finance demo (onboarding page 4) -->
-      <section class="border-t border-fg-10 py-20 sm:py-28" id="finance" aria-labelledby="finance-title">
-        <div class="mx-auto grid w-full max-w-5xl items-start gap-12 px-6 sm:px-8 lg:grid-cols-2 lg:gap-16">
-          <div class="order-2 lg:order-1">
-            <div class="reveal rounded-2xl border border-fg-10 bg-fg-04 p-5 sm:p-6" data-reveal data-finance-demo>
-              <div class="flex items-center justify-between text-[11px] uppercase tracking-[0.15em] text-fg-25">
-                <span>on-device parse</span>
-                <span data-finance-label>demo</span>
-              </div>
-              <div class="mt-5 min-h-[4.5rem]">
-                <div
-                  class="rounded-lg border border-fg-10 bg-bg px-4 py-3 text-sm leading-relaxed text-fg-50 demo-fade"
-                  data-finance-sms
-                >
-                  AXISBK: INR 340.00 spent at SWIGGY on card x4291
-                </div>
-              </div>
-              <div class="mt-3 min-h-[1.75rem]">
-                <p class="text-sm font-medium tracking-tight demo-fade" data-finance-log>
-                  ₹340 · Swiggy → food ✓
+          <div class="reveal mt-14 divide-y divide-fg-10 border-y border-fg-10" data-reveal>
+            <article class="grid gap-3 py-8 sm:grid-cols-[11rem_1fr] sm:gap-10 sm:py-10">
+              <p class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">unlock less</p>
+              <div>
+                <p class="text-lg font-light text-fg sm:text-xl">No grid to wander into.</p>
+                <p class="mt-3 max-w-xl text-sm leading-relaxed text-fg-50 sm:text-base">
+                  You open the phone for a reason. FTW puts the few apps you actually use
+                  as text, and hides the rest behind search — so you do the thing and put it down.
                 </p>
               </div>
-              <div class="mt-6 flex gap-2">
-                <button type="button" class="rounded-full border border-fg-10 px-3 py-1 text-xs text-fg-50 transition-colors hover:border-fg-25 hover:text-fg" data-finance-chip="0">Swiggy</button>
-                <button type="button" class="rounded-full border border-fg-10 px-3 py-1 text-xs text-fg-50 transition-colors hover:border-fg-25 hover:text-fg" data-finance-chip="1">Blue Tokai</button>
-                <button type="button" class="rounded-full border border-fg-10 px-3 py-1 text-xs text-fg-50 transition-colors hover:border-fg-25 hover:text-fg" data-finance-chip="2">Metro</button>
+            </article>
+            <article class="grid gap-3 py-8 sm:grid-cols-[11rem_1fr] sm:gap-10 sm:py-10">
+              <p class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">one place</p>
+              <div>
+                <p class="text-lg font-light text-fg sm:text-xl">Life admin without five apps.</p>
+                <p class="mt-3 max-w-xl text-sm leading-relaxed text-fg-50 sm:text-base">
+                  Spends, habits, focus sessions, and quick logs live in the launcher when you want them —
+                  and stay optional when you don’t. No extra dashboard app begging for daily check-ins.
+                </p>
               </div>
-            </div>
-            <p class="mt-3 text-xs text-fg-25">bank SMS becomes a logged spend — amount, merchant, one tap</p>
-          </div>
-
-          <div class="order-1 lg:order-2">
-            <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>finance</p>
-            <h2 id="finance-title" class="reveal mt-5 text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
-              It counts<br />
-              <span class="text-fg-50">your money.</span>
-            </h2>
-            <p class="reveal mt-6 max-w-md text-base font-light leading-relaxed text-fg-50" data-reveal>
-              Bank SMS and notifications become logged spends — amount, merchant,
-              one tap to file it. Weekly files land in your folder. Budgets sulk
-              quietly when you overshoot.
-            </p>
-            <ul class="reveal mt-10 space-y-3 text-sm text-fg-50" data-reveal>
-              <li class="flex gap-3"><span class="text-fg-25 font-mono text-xs mt-0.5">·</span> Axis &amp; HDFC SMS + Gmail debit alerts, parsed locally</li>
-              <li class="flex gap-3"><span class="text-fg-25 font-mono text-xs mt-0.5">·</span> type <code>coffee 220</code> to log by hand from the bar</li>
-              <li class="flex gap-3"><span class="text-fg-25 font-mono text-xs mt-0.5">·</span> weekly JSON, budgets, subscriptions, privacy blur</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <!-- Home + gestures -->
-      <section class="border-t border-fg-10 py-20 sm:py-28" id="home" aria-labelledby="home-title">
-        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
-          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>home screen</p>
-          <h2 id="home-title" class="reveal mt-5 max-w-xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
-            Minimal by design.<br />
-            <span class="text-fg-50">Not empty.</span>
-          </h2>
-          <p class="reveal mt-6 max-w-xl text-base font-light leading-relaxed text-fg-50" data-reveal>
-            Up to eight text apps — no icons. Clock, date, habits, screen time,
-            and a glance bar with battery, spend, alarm, and steps.
-          </p>
-
-          <div class="reveal mt-14 grid gap-px bg-fg-10 sm:grid-cols-2" data-reveal>
-            <div class="bg-bg p-6 sm:p-8">
-              <p class="text-xs uppercase tracking-[0.15em] text-fg-40">on the glass</p>
-              <ul class="mt-6 space-y-4 text-sm text-fg-50">
-                <li class="flex gap-4"><span class="font-mono text-xs text-fg-25 w-6 shrink-0">01</span> text home apps — tap to launch, long-press to set a slot</li>
-                <li class="flex gap-4"><span class="font-mono text-xs text-fg-25 w-6 shrink-0">02</span> habits as plain text streaks — tap the name to mark today</li>
-                <li class="flex gap-4"><span class="font-mono text-xs text-fg-25 w-6 shrink-0">03</span> glance bar — battery, spend, alarm, steps</li>
-                <li class="flex gap-4"><span class="font-mono text-xs text-fg-25 w-6 shrink-0">04</span> dock mode, deep mode timer, e-ink, 18 languages</li>
-              </ul>
-            </div>
-            <div class="bg-bg p-6 sm:p-8">
-              <p class="text-xs uppercase tracking-[0.15em] text-fg-40">drive it</p>
-              <ul class="mt-6 space-y-4 text-sm">
-                <li>
-                  <p class="font-medium text-fg">Swipe up</p>
-                  <p class="mt-0.5 text-fg-50">App drawer + universal search</p>
-                </li>
-                <li>
-                  <p class="font-medium text-fg">Swipe down</p>
-                  <p class="mt-0.5 text-fg-50">Notifications</p>
-                </li>
-                <li>
-                  <p class="font-medium text-fg">Long-press home</p>
-                  <p class="mt-0.5 text-fg-50">Settings</p>
-                </li>
-                <li>
-                  <p class="font-medium text-fg">Long-press a slot</p>
-                  <p class="mt-0.5 text-fg-50">Put an app there</p>
-                </li>
-                <li>
-                  <p class="font-medium text-fg">Type anything</p>
-                  <p class="mt-0.5 text-fg-50">Apps, contacts, math, money, commands</p>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Features properly grouped -->
-      <section class="border-t border-fg-10 py-20 sm:py-28" id="features" aria-labelledby="features-title">
-        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
-          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>life os</p>
-          <h2 id="features-title" class="reveal mt-5 max-w-xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
-            Not separate apps.<br />
-            <span class="text-fg-50">That's the point.</span>
-          </h2>
-          <p class="reveal mt-6 max-w-xl text-base font-light leading-relaxed text-fg-50" data-reveal>
-            Finance, habits, focus, logging, and automations ship inside the
-            launcher. All optional. All on-device. All mirrored to JSON in the
-            folder you pick.
-          </p>
-
-          <div class="reveal mt-14 grid gap-px bg-fg-10 sm:grid-cols-2 lg:grid-cols-3" data-reveal>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">01 · finance</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                Bank SMS parsed on-device. Every spend a weekly JSON file you own.
-                Budgets, subscriptions, privacy blur mode.
-              </p>
             </article>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">02 · habits</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                Up to five streaks on your home screen as plain text. 21-day
-                cycles, one grace day. No dopamine tricks.
-              </p>
-            </article>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">03 · deep mode</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                Type <code>deep mode</code> — DND on, social apps blocked.
-                Sessions log to deep-work.json.
-              </p>
-            </article>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">04 · quick logs</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                <code>weight 72.4</code> · <code>mood 4</code> ·
-                <code>water 250</code> · <code>j journal</code> — one field.
-              </p>
-            </article>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">05 · workflows</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                Trigger on charger, headset, Bluetooth, time. Launch apps, dial,
-                SMS, chain delays, toast.
-              </p>
-            </article>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">06 · ask ai</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                Type <code>ask ai</code> to share habits, budget, and logs with
-                ChatGPT, Claude, or Gemini — only when you choose.
-              </p>
-            </article>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">07 · deeplinks</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                <code>wa mom</code>, <code>spotify song</code>,
-                <code>maps place</code>, <code>yt query</code> — plus Android app
-                shortcuts.
-              </p>
-            </article>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">08 · clipboard</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                Type <code>clipboard</code> for history. Neural ranker learns
-                what you pick — ~450 params, trains on-device.
-              </p>
-            </article>
-            <article class="bg-bg p-6 sm:p-7">
-              <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">09 · your folder</p>
-              <p class="mt-4 text-sm leading-relaxed text-fg-50">
-                Pick a root once. Settings mirror to <code>config.json</code>.
-                Sync with Syncthing, Dropbox, git — or nothing.
-              </p>
+            <article class="grid gap-3 py-8 sm:grid-cols-[11rem_1fr] sm:gap-10 sm:py-10">
+              <p class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">your files</p>
+              <div>
+                <p class="text-lg font-light text-fg sm:text-xl">Backup is a folder. Sync is yours.</p>
+                <p class="mt-3 max-w-xl text-sm leading-relaxed text-fg-50 sm:text-base">
+                  Settings and life data land as plain JSON in a directory you pick.
+                  Copy it, version it, sync it with Syncthing or Dropbox — or leave it on the phone.
+                </p>
+              </div>
             </article>
           </div>
         </div>
       </section>
 
-      <!-- Folder / files -->
+      <!-- Config / folder — the differentiator -->
       <section class="border-t border-fg-10 py-20 sm:py-28" id="folder" aria-labelledby="folder-title">
-        <div class="mx-auto grid w-full max-w-5xl items-start gap-12 px-6 sm:px-8 lg:grid-cols-2 lg:gap-16">
-          <div>
-            <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>your data</p>
-            <h2 id="folder-title" class="reveal mt-5 text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
-              One folder.<br />
-              <span class="text-fg-50">Yours.</span>
-            </h2>
-            <p class="reveal mt-6 max-w-md text-base font-light leading-relaxed text-fg-50" data-reveal>
-              Your settings live in a plain config.json inside a folder you pick.
-              Sync it with Syncthing, Dropbox, git — or nothing at all. We
-              couldn't read it from a server even if we wanted to. There isn't one.
-            </p>
-          </div>
-          <pre class="reveal overflow-x-auto rounded-2xl border border-fg-10 bg-fg-04 p-6 font-mono text-xs leading-relaxed text-fg-50 sm:text-sm" data-reveal><code>&lt;your-root&gt;/
+        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>config &amp; data</p>
+          <h2 id="folder-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+            One folder.<br />
+            <span class="text-fg-50">Yours.</span>
+          </h2>
+          <p class="reveal mt-6 max-w-2xl text-base font-light leading-relaxed text-fg-50" data-reveal>
+            Pick a root once during setup. User-facing settings mirror to
+            <code>config.json</code>. Spents, habits, and logs are files you can open in any editor.
+            We couldn’t read them from a server even if we wanted to — there isn’t one.
+          </p>
+
+          <div class="reveal mt-14 grid gap-10 lg:grid-cols-2 lg:gap-16" data-reveal>
+            <pre class="overflow-x-auto rounded-2xl border border-fg-10 bg-fg-04 p-5 font-mono text-xs leading-relaxed text-fg-50 sm:p-6 sm:text-sm"><code>&lt;your-root&gt;/
   finance/
-    config.json        ← launcher settings
+    config.json          ← launcher settings
     budget.json
     subscriptions.json
-    2026-W24.json      ← weekly spends
+    2026-W28.json        ← weekly spends
   habit.json
   deep-work.json
   logs/
     weight/…
     mood/…
     journal/…</code></pre>
+
+            <div class="space-y-8">
+              <div>
+                <p class="text-sm font-medium text-fg">Why a folder beats an account</p>
+                <ul class="mt-4 space-y-3 text-sm leading-relaxed text-fg-50">
+                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Edit on a laptop, refresh on the phone</li>
+                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Sync with Syncthing, Dropbox, git — or nothing</li>
+                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Backup is copy-paste, not “export my data”</li>
+                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Grep your spends. Diff your habits. Own the timeline</li>
+                </ul>
+              </div>
+              <div>
+                <p class="text-sm font-medium text-fg">What stays out of the folder</p>
+                <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                  Caches, onboarding flags, and temporary ranker state stay in app storage.
+                  The folder is the source of truth for things you configure and care about.
+                </p>
+              </div>
+              <div class="rounded-2xl border border-fg-10 bg-fg-04 p-5">
+                <p class="font-mono text-[11px] uppercase tracking-[0.15em] text-fg-40">in config.json</p>
+                <p class="mt-3 font-mono text-xs leading-relaxed text-fg-50 sm:text-sm">
+                  theme · home apps · alignment · font<br />
+                  habits · glance · privacy blur · deep mode<br />
+                  search aliases · workflows · budget prefs
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- Privacy -->
+      <!-- Privacy — trust, not a feature dump -->
       <section class="border-t border-fg-10 py-20 sm:py-28" id="privacy" aria-labelledby="privacy-title">
         <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
           <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>privacy, honestly</p>
-          <h2 id="privacy-title" class="reveal mt-5 text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+          <h2 id="privacy-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
             Your data<br />
-            <span class="text-fg-50">stays yours.</span>
+            <span class="text-fg-50">stays on your phone.</span>
           </h2>
-          <ul class="reveal mt-12 max-w-2xl divide-y divide-fg-10 border-y border-fg-10" data-reveal>
-            <li class="flex gap-4 py-4 text-sm text-fg-50 sm:text-base">
-              <span class="font-mono text-xs text-fg-25 w-6 shrink-0 pt-0.5">01</span>
-              No analytics. No accounts. No ads.
-            </li>
-            <li class="flex gap-4 py-4 text-sm text-fg-50 sm:text-base">
-              <span class="font-mono text-xs text-fg-25 w-6 shrink-0 pt-0.5">02</span>
-              Neural ranker trains on-device — ~450 params.
-            </li>
-            <li class="flex gap-4 py-4 text-sm text-fg-50 sm:text-base">
-              <span class="font-mono text-xs text-fg-25 w-6 shrink-0 pt-0.5">03</span>
-              Bank SMS parsed locally with regex.
-            </li>
-            <li class="flex gap-4 py-4 text-sm text-fg-50 sm:text-base">
-              <span class="font-mono text-xs text-fg-25 w-6 shrink-0 pt-0.5">04</span>
-              Only FX rates + optional wallpapers hit the network.
-            </li>
-            <li class="flex gap-4 py-4 text-sm text-fg-50 sm:text-base">
-              <span class="font-mono text-xs text-fg-25 w-6 shrink-0 pt-0.5">05</span>
-              GPL-3.0 — fork it, audit it, ship your own.
-            </li>
-          </ul>
+          <p class="reveal mt-6 max-w-2xl text-base font-light leading-relaxed text-fg-50" data-reveal>
+            No ads. No analytics. No ftw account. The things you saw in the demo —
+            search ranking, bank SMS parsing, habits, spends — run on-device.
+          </p>
+
+          <div class="reveal mt-14 grid gap-px bg-fg-10 sm:grid-cols-2" data-reveal>
+            <div class="bg-bg p-6 sm:p-8">
+              <p class="text-sm font-medium text-fg">On-device by default</p>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                The neural ranker trains after each pick (~450 params). Bank SMS is local regex.
+                Nothing is uploaded to “make the product better.”
+              </p>
+            </div>
+            <div class="bg-bg p-6 sm:p-8">
+              <p class="text-sm font-medium text-fg">Network only when you ask</p>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                Live FX rates, optional wallpapers, and web search when a query has no match.
+                Those providers see a normal network request — not a profile of you.
+              </p>
+            </div>
+            <div class="bg-bg p-6 sm:p-8">
+              <p class="text-sm font-medium text-fg">Ask AI is your AI</p>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                FTW doesn’t host a model. Type <code>ask ai</code> and share the files you choose
+                with ChatGPT, Claude, Gemini, Perplexity — whatever is already installed.
+                Nothing leaves until you tap.
+              </p>
+            </div>
+            <div class="bg-bg p-6 sm:p-8">
+              <p class="text-sm font-medium text-fg">Open to audit</p>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                GPL-3.0 source on GitHub. Permissions only for features you enable —
+                contacts, SMS, overlay, usage stats, and so on. Full policy on
+                <a class="text-fg underline decoration-fg-25 underline-offset-4 hover:decoration-fg" href="/privacy">/privacy</a>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Practical device support -->
+      <section class="border-t border-fg-10 py-20 sm:py-28" id="devices" aria-labelledby="devices-title">
+        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>devices</p>
+          <h2 id="devices-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+            Works where you<br />
+            <span class="text-fg-50">actually use a phone.</span>
+          </h2>
+          <div class="reveal mt-12 flex flex-wrap gap-3" data-reveal>
+            <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">Android 7.0+</span>
+            <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">phones &amp; tablets</span>
+            <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">landscape</span>
+            <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">e-ink friendly</span>
+            <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">18+ languages</span>
+            <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">GPL-3.0</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section class="border-t border-fg-10 py-20 sm:py-28" id="faq" aria-labelledby="faq-title">
+        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>faq</p>
+          <h2 id="faq-title" class="reveal mt-5 text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+            Straight answers.
+          </h2>
+          <div class="reveal mt-12 max-w-2xl divide-y divide-fg-10 border-y border-fg-10" data-reveal>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  Is it free?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                Yes. GPL-3.0, full source on GitHub. No ads, no accounts, no paid tiers.
+                Install from releases or build it yourself.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  Does ftw collect my data?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                No analytics and no cloud account. Habits, spends, and logs live in JSON
+                in the folder you choose. Ask AI only shares files when you explicitly trigger it.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  Do I have to use finance or habits?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                No. ftw is a launcher first. Life features are optional — turn them on when
+                you want them, ignore them when you don’t.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  Where is config.json?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                In the root folder you pick at setup. Edit on another device, then refresh
+                config in settings if needed.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  Which banks work for expense tracking?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                Axis and HDFC via SMS (plus some debit alerts from notifications).
+                Other banks can still be logged by hand from the command bar —
+                type something like <code>coffee 220</code>.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  Does deep mode block calls?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                No. It enables Do Not Disturb and blocks launching social apps.
+                Calls are not intercepted.
+              </p>
+            </details>
+          </div>
         </div>
       </section>
 
@@ -649,7 +567,7 @@
             <span class="text-fg-50">Not the other way round.</span>
           </h2>
           <p class="reveal mt-6 text-base font-light text-fg-40" data-reveal>
-            That's it. Enjoy the quiet.
+            That's it. Enjoy the quiet. GPL-3.0 — audit it, fork it, ship your own.
           </p>
           <div class="reveal mt-10 flex flex-wrap items-center gap-3" data-reveal>
             <a
@@ -667,6 +585,7 @@
           </div>
         </div>
       </section>
+
     </main>
 
     <footer class="border-t border-fg-10 py-12">
