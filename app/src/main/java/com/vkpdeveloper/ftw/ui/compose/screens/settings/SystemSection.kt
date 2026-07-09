@@ -37,7 +37,6 @@ import kotlinx.coroutines.launch
 fun SystemScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
-    onNavigateToSetup: () -> Unit,
 ) {
     var systemExpanded by remember { mutableStateOf(false) }
 
@@ -55,7 +54,6 @@ fun SystemScreen(
             onToggle = { systemExpanded = !systemExpanded },
             prefs = prefs,
             viewModel = viewModel,
-            onNavigateToSetup = onNavigateToSetup,
         )
 
         Spacer(Modifier.height(64.dp))
@@ -68,7 +66,6 @@ fun SystemSection(
     onToggle: () -> Unit,
     prefs: Prefs,
     viewModel: MainViewModel,
-    onNavigateToSetup: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -84,15 +81,7 @@ fun SystemSection(
     }
 
     AccordionSection(title = "System", expanded = expanded, onToggle = onToggle) {
-        // Setup hub — list of every optional capability and its status.
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable { onNavigateToSetup() }
-                .padding(top = 12.dp, bottom = 8.dp)
-        ) {
-            FtwText(text = "Setup", style = FtwTheme.typography.textSmall, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp))
-            FtwText(text = "Open", style = FtwTheme.typography.textSmallBold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
-        }
+        // Setup hub moved to a top-level row in the settings main menu.
 
         // Root (money log directory)
         Box(

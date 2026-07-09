@@ -1,5 +1,10 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -9,10 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -34,19 +39,115 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
 /**
- * Settings → System → Setup. Single page that lists every optional
- * capability FTW supports, shows whether it's currently enabled, and
- * gives the user a one-tap path to enable it.
+ * Settings → Setup. Every optional capability FTW supports, grouped by
+ * the feature it unlocks, with a one-tap path to enable each. Nothing
+ * here is required — features degrade silently without their grants.
  *
  * The screen is a thin renderer; the hosting [com.vkpdeveloper.ftw.ui.SetupFragment]
  * wires the lambdas to ActivityResultContracts and system-settings
- * intents.
+ * intents, and swaps in the guided spend wizard.
  */
+
+private data class SetupItem(
+    val capability: Capability,
+    val label: String,
+    val description: String,
+)
+
+private data class SetupGroup(
+    val title: String,
+    val items: List<SetupItem>,
+)
+
+private val SETUP_GROUPS = listOf(
+    SetupGroup(
+        title = "Essentials",
+        items = listOf(
+            SetupItem(
+                Capability.DEFAULT_LAUNCHER,
+                "Set FTW as home app",
+                "FTW only takes over the home button when it's your default home app.",
+            ),
+            SetupItem(
+                Capability.FINANCE_FOLDER,
+                "Pick a sync folder",
+                "Where config.json and money-log files live. Sync it via Syncthing, Dropbox, or anything that watches a folder.",
+            ),
+        ),
+    ),
+    SetupGroup(
+        title = "Search",
+        items = listOf(
+            SetupItem(
+                Capability.CONTACTS,
+                "Find contacts in the drawer",
+                "Type a name into the drawer to pull up matching contacts.",
+            ),
+            SetupItem(
+                Capability.CALL_PHONE,
+                "Tap a contact to call",
+                "Skip the dialer — tap a contact result and it places the call directly.",
+            ),
+        ),
+    ),
+    SetupGroup(
+        title = "Spending tracker",
+        items = listOf(
+            SetupItem(
+                Capability.SMS,
+                "Auto-detect spends from SMS",
+                "When a bank or wallet SMS arrives, FTW reads the amount and pops up a one-tap categoriser.",
+            ),
+            SetupItem(
+                Capability.NOTIFICATION_LISTENER,
+                "Auto-detect spends from notifications",
+                "Same idea, for banks that only push notifications instead of SMS.",
+            ),
+            SetupItem(
+                Capability.OVERLAY,
+                "Show the categoriser over other apps",
+                "Lets the money-log pop-up appear on top of whichever app you're using.",
+            ),
+            SetupItem(
+                Capability.BATTERY_OPTIMIZATION,
+                "Keep running in the background",
+                "Stops Android from putting FTW to sleep so SMS and notifications get caught reliably.",
+            ),
+        ),
+    ),
+    SetupGroup(
+        title = "Home screen",
+        items = listOf(
+            SetupItem(
+                Capability.USAGE_STATS,
+                "Show today's screen time",
+                "Shows the screen-time chip on the home screen, pulled from Digital Wellbeing.",
+            ),
+            SetupItem(
+                Capability.POST_NOTIFICATIONS,
+                "Send budget reminders",
+                "Lets FTW post the monthly investment nudge and budget reminder.",
+            ),
+        ),
+    ),
+    SetupGroup(
+        title = "Gestures",
+        items = listOf(
+            SetupItem(
+                Capability.ACCESSIBILITY,
+                "Double-tap to lock",
+                "Double-tap anywhere on the home screen to lock the phone.",
+            ),
+        ),
+    ),
+)
+
 @Composable
 fun SetupScreen(
     prefs: Prefs,
     onEnable: (Capability) -> Unit,
     onRerunOnboarding: () -> Unit,
+    onOpenSpendWizard: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -67,7 +168,8 @@ fun SetupScreen(
         return PermissionStatus.isGranted(context, prefs, c)
     }
 
-
+    val allItems = SETUP_GROUPS.flatMap { it.items }
+    val enabledCount = allItems.count { granted(it.capability) }
 
     Column(
         modifier = Modifier
@@ -77,126 +179,52 @@ fun SetupScreen(
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
     ) {
         FtwText(
-            text = "SETUP",
-            style = FtwTheme.typography.textSmallBold,
+            text = "Setup",
+            style = FtwTheme.typography.textLarge,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         FtwText(
-            text = "Turn things on as you need them. Nothing here is required to use FTW — every feature works on its own.",
+            text = "$enabledCount of ${allItems.size} enabled. Nothing here is required — every feature works on its own. Turn things on as you need them.",
             style = FtwTheme.typography.textSmall,
-            color = FtwTheme.colors.primaryTrans80,
-            alpha = 0.8f,
+            color = FtwTheme.colors.primaryTrans50,
         )
         Spacer(Modifier.height(24.dp))
 
-        // ─── Essentials ─────────────────────────────────────────────
-        SectionHeader("Essentials")
-        SetupRow(
-            label = "Set FTW as home app",
-            description = "FTW only takes over the home button when it's your default home app.",
-            granted = granted(Capability.DEFAULT_LAUNCHER),
-            onClick = { onEnable(Capability.DEFAULT_LAUNCHER) },
-        )
-        SetupRow(
-            label = "Pick a sync folder",
-            description = "Where config.json and money-log files live. Sync it via Syncthing, Dropbox, or anything that watches a folder.",
-            granted = granted(Capability.FINANCE_FOLDER),
-            onClick = { onEnable(Capability.FINANCE_FOLDER) },
-        )
+        SETUP_GROUPS.forEach { group ->
+            SetupSectionPanel(
+                group = group,
+                granted = ::granted,
+                onEnable = onEnable,
+                footer = if (group.title == "Spending tracker") {
+                    { SetupLinkRow(label = "Run guided setup", onClick = onOpenSpendWizard) }
+                } else {
+                    null
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+        }
 
-        Spacer(Modifier.height(20.dp))
-
-        // ─── Search ─────────────────────────────────────────────────
-        SectionHeader("Search")
-        SetupRow(
-            label = "Find contacts in the drawer",
-            description = "Type a name into the drawer to pull up matching contacts.",
-            granted = granted(Capability.CONTACTS),
-            onClick = { onEnable(Capability.CONTACTS) },
-        )
-        SetupRow(
-            label = "Tap a contact to call",
-            description = "Skip the dialer — tap a contact result and it places the call directly.",
-            granted = granted(Capability.CALL_PHONE),
-            onClick = { onEnable(Capability.CALL_PHONE) },
-        )
-
-        Spacer(Modifier.height(20.dp))
-
-        // ─── Spending tracker ───────────────────────────────────────
-        SectionHeader("Spending tracker")
-        SetupRow(
-            label = "Auto-detect spends from SMS",
-            description = "When a bank or wallet SMS arrives, FTW reads the amount and pops up a one-tap categoriser.",
-            granted = granted(Capability.SMS),
-            onClick = { onEnable(Capability.SMS) },
-        )
-        SetupRow(
-            label = "Auto-detect spends from notifications",
-            description = "Same idea, for banks that only push notifications instead of SMS.",
-            granted = granted(Capability.NOTIFICATION_LISTENER),
-            onClick = { onEnable(Capability.NOTIFICATION_LISTENER) },
-        )
-        SetupRow(
-            label = "Show the categoriser over other apps",
-            description = "Lets the money-log pop-up appear on top of whichever app you're using.",
-            granted = granted(Capability.OVERLAY),
-            onClick = { onEnable(Capability.OVERLAY) },
-        )
-        SetupRow(
-            label = "Keep running in the background",
-            description = "Stops Android from putting FTW to sleep so SMS and notifications get caught reliably.",
-            granted = granted(Capability.BATTERY_OPTIMIZATION),
-            onClick = { onEnable(Capability.BATTERY_OPTIMIZATION) },
-        )
-
-        Spacer(Modifier.height(20.dp))
-
-        // ─── Home screen ────────────────────────────────────────────
-        SectionHeader("Home screen")
-        SetupRow(
-            label = "Show today's screen time",
-            description = "Shows the screen-time chip on the home screen, pulled from Digital Wellbeing.",
-            granted = granted(Capability.USAGE_STATS),
-            onClick = { onEnable(Capability.USAGE_STATS) },
-        )
-        SetupRow(
-            label = "Send budget reminders",
-            description = "Lets FTW post the monthly investment nudge and budget reminder.",
-            granted = granted(Capability.POST_NOTIFICATIONS),
-            onClick = { onEnable(Capability.POST_NOTIFICATIONS) },
-        )
-
-        Spacer(Modifier.height(20.dp))
-
-        // ─── Gestures ───────────────────────────────────────────────
-        SectionHeader("Gestures")
-        SetupRow(
-            label = "Double-tap to lock",
-            description = "Double-tap anywhere on the home screen to lock the phone.",
-            granted = granted(Capability.ACCESSIBILITY),
-            onClick = { onEnable(Capability.ACCESSIBILITY) },
-        )
-
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(12.dp))
 
         // Re-run welcome flow
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(FtwTheme.colors.primaryShade)
                 .clickable { onRerunOnboarding() }
-                .padding(vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             FtwText(
                 text = "Re-run welcome flow",
-                style = FtwTheme.typography.textSmallBold,
+                style = FtwTheme.typography.textSmall,
                 modifier = Modifier.align(Alignment.CenterStart),
             )
             FtwText(
-                text = "Open",
+                text = "Open →",
                 style = FtwTheme.typography.textSmallBold,
-                modifier = Modifier.align(Alignment.CenterEnd),
                 color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
 
@@ -205,13 +233,61 @@ fun SetupScreen(
 }
 
 @Composable
-private fun SectionHeader(text: String) {
-    FtwText(
-        text = text.uppercase(),
-        style = FtwTheme.typography.textSmallBold,
-        color = FtwTheme.colors.primaryTrans80,
-        alpha = 0.7f,
-        modifier = Modifier.padding(vertical = 8.dp),
+private fun SetupSectionPanel(
+    group: SetupGroup,
+    granted: (Capability) -> Boolean,
+    onEnable: (Capability) -> Unit,
+    footer: (@Composable () -> Unit)? = null,
+) {
+    val enabled = group.items.count { granted(it.capability) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(FtwTheme.colors.primaryShade)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(
+                text = group.title.uppercase(),
+                style = FtwTheme.typography.textSmallBold,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.weight(1f),
+            )
+            FtwText(
+                text = "$enabled/${group.items.size}",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans50,
+            )
+        }
+        group.items.forEachIndexed { index, item ->
+            if (index > 0) RowDivider()
+            SetupRow(
+                label = item.label,
+                description = item.description,
+                granted = granted(item.capability),
+                onClick = { onEnable(item.capability) },
+            )
+        }
+        if (footer != null) {
+            RowDivider()
+            footer()
+        }
+    }
+}
+
+@Composable
+private fun RowDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(FtwTheme.colors.primaryShadeDark),
     )
 }
 
@@ -233,11 +309,49 @@ private fun SetupRow(
             FtwText(
                 text = label,
                 style = FtwTheme.typography.textSmall,
-                alpha = if (granted) 0.7f else 1f,
+                alpha = if (granted) 0.6f else 1f,
             )
             Spacer(Modifier.height(2.dp))
             FtwText(
                 text = description,
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                alpha = if (granted) 0.5f else 0.7f,
+            )
+        }
+        Spacer(Modifier.padding(horizontal = 8.dp))
+        // Fade the status swap so a fresh grant lands softly on return.
+        AnimatedContent(
+            targetState = granted,
+            label = "setup_row_status",
+            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(140)) },
+        ) { isGranted ->
+            FtwText(
+                text = if (isGranted) "✓" else "Enable",
+                style = FtwTheme.typography.textSmallBold,
+                alpha = if (isGranted) 0.6f else 1f,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupLinkRow(label: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            FtwText(
+                text = label,
+                style = FtwTheme.typography.textSmall,
+            )
+            Spacer(Modifier.height(2.dp))
+            FtwText(
+                text = "Walks the sync folder and these grants in order, one at a time.",
                 style = FtwTheme.typography.textSmall,
                 color = FtwTheme.colors.primaryTrans80,
                 alpha = 0.7f,
@@ -245,10 +359,8 @@ private fun SetupRow(
         }
         Spacer(Modifier.padding(horizontal = 8.dp))
         FtwText(
-            text = if (granted) "✓" else "Enable",
+            text = "→",
             style = FtwTheme.typography.textSmallBold,
-            color = if (granted) FtwTheme.colors.primary else FtwTheme.colors.primary,
-            alpha = if (granted) 0.6f else 1f,
         )
     }
 }

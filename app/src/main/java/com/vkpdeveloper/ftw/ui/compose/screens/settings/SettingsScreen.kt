@@ -110,6 +110,7 @@ fun SettingsScreen(
                     onNavigate = { currentScreen = it },
                     onNavigateToHabits = onNavigateToHabits,
                     onNavigateToWorkflows = onNavigateToWorkflows,
+                    onNavigateToSetup = onNavigateToSetup,
                 )
                 SettingsSubScreen.Personalization -> PersonalizationScreen(
                     prefs = prefs,
@@ -132,7 +133,6 @@ fun SettingsScreen(
                 SettingsSubScreen.System -> SystemScreen(
                     prefs = prefs,
                     viewModel = viewModel,
-                    onNavigateToSetup = onNavigateToSetup,
                 )
             }
         }
@@ -145,6 +145,7 @@ private fun SettingsMainMenu(
     onNavigate: (SettingsSubScreen) -> Unit,
     onNavigateToHabits: () -> Unit,
     onNavigateToWorkflows: () -> Unit,
+    onNavigateToSetup: () -> Unit,
 ) {
     // Dynamic subtitles
     val themeLabel = when (prefs.appTheme) {
@@ -175,6 +176,14 @@ private fun SettingsMainMenu(
     val financeSub = if (prefs.budgetIncome > 0) "Budget set · Spents active" else "Spents & Budget"
 
     val systemSub = if (prefs.moneyLogDirectoryUri.isNotBlank()) "Root set · Synced" else "Setup root"
+
+    // Live capability count for the Setup hub row.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val setupCaps = com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.entries
+    val setupOn = setupCaps.count {
+        com.vkpdeveloper.ftw.onboarding.PermissionStatus.isGranted(context, prefs, it)
+    }
+    val setupSub = "$setupOn of ${setupCaps.size} capabilities on"
 
     Column(
         modifier = Modifier
@@ -237,6 +246,14 @@ private fun SettingsMainMenu(
             title = "System",
             subtitle = systemSub,
             onClick = { onNavigate(SettingsSubScreen.System) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "Setup",
+            subtitle = setupSub,
+            onClick = { onNavigateToSetup() },
         )
 
         Spacer(Modifier.height(64.dp))
