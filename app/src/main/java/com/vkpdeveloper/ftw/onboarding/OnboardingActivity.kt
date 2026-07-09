@@ -20,6 +20,7 @@ import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.config.BudgetStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
+import com.vkpdeveloper.ftw.helper.hideStatusBar
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.helper.isEinkDisplay
 import com.vkpdeveloper.ftw.helper.isTablet
@@ -112,6 +113,10 @@ class OnboardingActivity : AppCompatActivity() {
             }
         }
 
+        // Stepper sits at the very top; keep the status bar out of the way
+        // for the whole flow.
+        hideStatusBar()
+
         setContent {
             FtwTheme {
                 // refreshTick is read so recomposition picks up post-grant state.
@@ -125,6 +130,9 @@ class OnboardingActivity : AppCompatActivity() {
                     onPickFolder = { runCatching { folderLauncher.launch(null) } },
                     isFolderSet = { prefs.moneyLogDirectoryUri.isNotBlank() },
                     onFinish = ::finishOnboarding,
+                    // E-ink panels ghost on looping animation; render demos
+                    // as static frames and swap pages with plain fades.
+                    reduceMotion = isEinkDisplay(),
                 )
             }
         }
@@ -132,6 +140,8 @@ class OnboardingActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Returning from role/SAF/system pages can re-show the status bar.
+        hideStatusBar()
         // User may return after granting via system Settings; force recompose.
         refreshTick++
     }
@@ -150,7 +160,7 @@ class OnboardingActivity : AppCompatActivity() {
         openHomeSettings()
     }
 
-    private fun finishOnboarding() {
+    private fun finishOnboarding(wantsSpendSetup: Boolean) {
         prefs.onboardingDone = true
         prefs.onboardingStep = 0
         if (prefs.firstOpenTime == 0L) {
@@ -159,6 +169,7 @@ class OnboardingActivity : AppCompatActivity() {
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                .putExtra(MainActivity.EXTRA_OPEN_SPEND_SETUP, wantsSpendSetup)
         )
         finish()
     }

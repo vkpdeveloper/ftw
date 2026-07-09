@@ -4,12 +4,8 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.UserHandle
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -40,6 +36,7 @@ import com.vkpdeveloper.ftw.finance.SmsTransactionParser
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openSearch
@@ -617,21 +614,8 @@ class AppDrawerFragment : Fragment() {
             viewModel.checkForMessages.call()
     }
 
-    @Suppress("DEPRECATION")
     private fun performHapticTick() {
-        try {
-            val ctx = context ?: return
-            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (ctx.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-            } else {
-                ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? Vibrator
-            } ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-            } else {
-                vibrator.vibrate(10L)
-            }
-        } catch (_: SecurityException) { }
+        context?.hapticTick()
     }
 
     // ── Observers ──

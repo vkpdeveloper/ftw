@@ -159,6 +159,24 @@ class MainActivity : AppCompatActivity() {
         navController = this.findNavController(R.id.nav_host_fragment)
         viewModel = ViewModelProvider(this)[MainViewModel::class.java]
 
+        // Onboarding handoff: the finance page offered "set it up right
+        // after". Navigate once the nav host has laid out, and consume the
+        // extra so config changes / HOME redelivery don't re-navigate.
+        if (intent.getBooleanExtra(EXTRA_OPEN_SPEND_SETUP, false)) {
+            intent.removeExtra(EXTRA_OPEN_SPEND_SETUP)
+            binding.root.post {
+                runCatching {
+                    navController.navigate(
+                        R.id.setupFragment,
+                        androidx.core.os.bundleOf(
+                            com.vkpdeveloper.ftw.ui.SetupFragment.ARG_MODE to
+                                com.vkpdeveloper.ftw.ui.SetupFragment.MODE_SPEND,
+                        ),
+                    )
+                }
+            }
+        }
+
         // Daily-wallpaper feature removed: turn it off for anyone who had it on
         // so the worker doesn't keep repainting wallpapers with no UI to stop it.
         if (prefs.dailyWallpaper) viewModel.cancelWallpaperWorker()
@@ -229,12 +247,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onUserLeaveHint() {
-        backToHomeScreen()
+        // Skip the home-stack pop while a permission grant round trip is
+        // in flight (SetupFragment) — otherwise every system-settings
+        // grant kicks the user back to the home screen.
+        if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
         super.onUserLeaveHint()
     }
 
     override fun onNewIntent(intent: Intent) {
-        backToHomeScreen()
+        // Setting FTW as default launcher redelivers a HOME intent here;
+        // same guard keeps SetupFragment on screen.
+        if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
         super.onNewIntent(intent)
     }
 
@@ -622,5 +645,10 @@ class MainActivity : AppCompatActivity() {
             )
                 restartLauncherOrCheckTheme(true)
         }
+    }
+
+    companion object {
+        /** Set by OnboardingActivity when the user opts into the spending-tracker setup. */
+        const val EXTRA_OPEN_SPEND_SETUP = "extra_open_spend_setup"
     }
 }
