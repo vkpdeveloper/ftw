@@ -189,8 +189,9 @@
   .phone-demo__caption {
     margin-top: 1rem;
     text-align: center;
-    font-size: 0.75rem;
-    color: rgba(255, 255, 255, 0.28);
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.72);
     letter-spacing: 0.01em;
   }
 
@@ -328,7 +329,7 @@
     font-size: 0.8125rem; /* ~13px, textSmall feel */
     font-weight: 400;
     line-height: 1.2;
-    color: rgba(255, 255, 255, 0.5);
+    color: rgba(255, 255, 255, 0.78);
     letter-spacing: 0;
   }
 
@@ -354,7 +355,7 @@
     font-size: 0.875rem;
     font-weight: 400;
     line-height: 1.25;
-    color: rgba(255, 255, 255, 0.72);
+    color: rgba(255, 255, 255, 0.88);
   }
 
   .ftw-home__habits {
@@ -362,20 +363,20 @@
     font-size: 0.8125rem;
     font-weight: 400;
     line-height: 1.35;
-    color: rgba(255, 255, 255, 0.4);
+    color: rgba(255, 255, 255, 0.7);
   }
 
   .ftw-habit {
-    color: rgba(255, 255, 255, 0.4);
+    color: rgba(255, 255, 255, 0.62);
   }
 
   .ftw-habit.is-done {
-    color: rgba(255, 255, 255, 0.92);
+    color: #fff;
   }
 
   .ftw-sep {
     margin: 0 0.32rem;
-    color: rgba(255, 255, 255, 0.28);
+    color: rgba(255, 255, 255, 0.45);
   }
 
   .ftw-home__apps {
@@ -405,7 +406,7 @@
     align-items: center;
     font-size: 0.75rem;
     font-weight: 400;
-    color: rgba(255, 255, 255, 0.42);
+    color: rgba(255, 255, 255, 0.72);
   }
 
   /* Drawer */
@@ -443,7 +444,7 @@
 
   .ftw-drawer__query:empty::before {
     content: "Search anything…";
-    color: rgba(255, 255, 255, 0.32);
+    color: rgba(255, 255, 255, 0.55);
   }
 
   .ftw-drawer__list {
@@ -476,7 +477,7 @@
   }
 
   .ftw-drawer__list li.is-muted {
-    color: rgba(255, 255, 255, 0.42);
+    color: rgba(255, 255, 255, 0.68);
     font-size: 1.1rem;
   }
 
@@ -485,7 +486,7 @@
     margin-top: 0.15rem;
     font-size: 0.7rem;
     font-weight: 400;
-    color: rgba(255, 255, 255, 0.32);
+    color: rgba(255, 255, 255, 0.55);
   }
 
   /* Settings (long-press home) — SettingsMainMenu rows */
@@ -542,7 +543,7 @@
     margin-top: 0.2rem;
     font-size: 0.72rem;
     font-weight: 400;
-    color: rgba(255, 255, 255, 0.45);
+    color: rgba(255, 255, 255, 0.7);
     line-height: 1.3;
   }
 
@@ -575,7 +576,7 @@
     margin: 0;
     font-size: 0.7rem;
     font-weight: 500;
-    color: rgba(255, 255, 255, 0.55);
+    color: rgba(255, 255, 255, 0.78);
     letter-spacing: 0.02em;
   }
 
@@ -635,7 +636,7 @@
     margin: 0.55rem 0 0;
     font-size: 0.78rem;
     font-weight: 400;
-    color: rgba(255, 255, 255, 0.7);
+    color: rgba(255, 255, 255, 0.88);
     line-height: 1.35;
   }
 
@@ -657,7 +658,7 @@
   }
 
   .ftw-moneylog__field.is-muted {
-    color: rgba(255, 255, 255, 0.35);
+    color: rgba(255, 255, 255, 0.55);
   }
 
   .ftw-moneylog__chips {
