@@ -27,6 +27,7 @@ const SITE = {
   ogImage: "https://ftw.ordinity.com/og-image.png",
   ogImageAlt: "ftw — a quiet Android launcher. Just text. No icons, no ads, no feed.",
   repo: "https://github.com/vkpdeveloper/ftw",
+  playStore: "https://play.google.com/store/apps/details?id=com.vkpdeveloper.ftw",
   author: "vkpdeveloper",
   authorUrl: "https://github.com/vkpdeveloper",
   lastmod: "2026-07-09",
@@ -121,9 +122,12 @@ const STRUCTURED_DATA = {
         },
       ],
       isAccessibleForFree: false,
+      downloadUrl: SITE.playStore,
+      installUrl: SITE.playStore,
       author: { "@id": `${SITE.url}/#person` },
       image: SITE.ogImage,
       featureList: [...FEATURE_LIST],
+      sameAs: [SITE.playStore],
     },
     {
       "@type": "FAQPage",
@@ -212,7 +216,7 @@ const renderPrivacyPage = () => `<!doctype html>
     <footer class="border-t border-fg-10 py-10">
       <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-6 text-sm text-fg-50 sm:px-8">
         <span>ftw · one-time purchase</span>
-        <a class="text-fg" href="${SITE.url}/#pricing">pricing</a>
+        <a class="text-fg" href="${SITE.playStore}">play store</a>
       </div>
     </footer>
   </body>
@@ -425,6 +429,7 @@ ftw replaces the Android home screen with a Raycast-style command bar. Swipe up,
 ## Links
 
 - [Website](${SITE.url}/): landing page
+- [Google Play](${SITE.playStore}): download ftw
 - [Pricing](${SITE.url}/#pricing): one-time purchase
 - [Privacy](${SITE.url}/privacy): privacy policy
 
