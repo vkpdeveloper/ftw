@@ -4,7 +4,7 @@ import { requestId } from "hono/request-id";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { env, isProd, logger } from "./lib/index.js";
+import { isProd, logger } from "./lib/index.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -19,19 +19,18 @@ const colors = {
 
 const SITE = {
   name: "ftw",
-  title: "ftw — open-source Android launcher with a Raycast-style command bar",
-  tagline: "A launcher for using your phone, not the other way round.",
+  title: "ftw — a quiet Android launcher",
+  tagline: "Use your phone. Not the other way round.",
   description:
-    "ftw is a free, open-source Android launcher. One Raycast-style command bar replaces your icon grid, calculator, and expense tracker. On-device, ad-free, private.",
+    "ftw is a free, open-source Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device.",
   url: "https://ftw.ordinity.com",
   ogImage: "https://ftw.ordinity.com/og-image.png",
-  ogImageAlt:
-    "ftw — your phone takes 8 hours a day, take them back. Raycast-style command bar for Android.",
+  ogImageAlt: "ftw — a quiet Android launcher. Just text. No icons, no ads, no feed.",
   repo: "https://github.com/vkpdeveloper/ftw",
   author: "vkpdeveloper",
   authorUrl: "https://github.com/vkpdeveloper",
   license: "GPL-3.0",
-  lastmod: "2026-06-12",
+  lastmod: "2026-07-09",
 } as const;
 
 const FAQ = [
@@ -175,7 +174,7 @@ const renderPrivacyPage = () => `<!doctype html>
 
         <section>
           <h2 class="text-xl font-normal text-fg">Permissions</h2>
-          <p class="mt-4">ftw requests permissions only when needed for a feature. Accessibility access is used for the optional double-tap-to-lock action. Notification access and SMS access support optional on-device transaction detection. Contacts access supports contact search and calling. Usage access supports screen-time information and local app ranking. Health Connect access reads step counts for the glance bar. Overlay, exact alarm, and battery-optimization permissions support reminders, workflows, and the transaction-entry overlay.</p>
+          <p class="mt-4">ftw requests permissions only when needed for a feature. Accessibility access powers optional conveniences: the double-tap-to-lock action, lock and screenshot system commands, and workflows triggered when an app opens; ftw observes only which app comes to the foreground and never reads or stores screen content. Notification access and SMS access support optional on-device transaction detection. Contacts access supports contact search and calling. Usage access supports screen-time information and local app ranking. Health Connect access reads step counts for the glance bar. Overlay, exact alarm, and battery-optimization permissions support reminders, workflows, and the transaction-entry overlay.</p>
         </section>
 
         <section>
@@ -208,38 +207,9 @@ const renderPrivacyPage = () => `<!doctype html>
   </body>
 </html>`;
 
-const SCREEN_TIME_BARS = [
-  { label: "average smartphone user", value: "8h 04m", width: "100%", strong: false },
-  { label: "what ftw is built to get you to", value: "1h 30m", width: "19%", strong: true },
-] as const;
-
-const DRAWER_ROWS = [
-  { query: "12*40", result: "480", hint: "calculator" },
-  { query: "100 usd inr", result: "8,320", hint: "live fx" },
-  { query: "5pm tokyo to bengaluru", result: "1:30 PM", hint: "timezones" },
-  { query: "mom", result: "call", hint: "contacts" },
-  { query: "coffee 220", result: "logged", hint: "money log" },
-  { query: "wind down", result: "run", hint: "workflow" },
-] as const;
-
-const FEATURE_LINES = [
-  { name: "deep mode", text: "one toggle blocks social apps and silences the phone" },
-  { name: "habits", text: "streaks as plain text on your home screen, no dopamine tricks" },
-  { name: "finance", text: "bank SMS parsed on-device, every spend a JSON file you own" },
-  { name: "workflows", text: "trigger-action automations - charger at 10pm, wind down" },
-  { name: "config.json", text: "one file is the source of truth, sync it however you like" },
-  { name: "privacy", text: "no ads, no tracking, no account - zero data leaves the device" },
-] as const;
-
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../public");
 const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-const v2Html = Bun.file(join(SERVER_DIR, "v2.html"));
-const v2Css = Bun.file(join(SERVER_DIR, "v2.css"));
-const v2Js = Bun.file(join(SERVER_DIR, "v2.js"));
-const v3Html = Bun.file(join(SERVER_DIR, "v3.html"));
-const v3Css = Bun.file(join(SERVER_DIR, "v3.css"));
-const v3Js = Bun.file(join(SERVER_DIR, "v3.js"));
+const landingHtml = Bun.file(join(SERVER_DIR, "landing.html"));
 
 const getStatusColor = (status: number) => {
   if (status >= 500) return colors.red;
@@ -279,146 +249,10 @@ const getLevelColor = (level: string) => {
   }
 };
 
-const escapeHtml = (value: string) =>
-  value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-
-const sectionLabel = (label: string) =>
-  `<div class="mb-10 text-xs uppercase tracking-[0.2em] text-fg-40">${escapeHtml(label)}</div>`;
-
-const screenTimeMarkup = SCREEN_TIME_BARS.map(
-  (bar) => `
-    <div class="py-4">
-      <div class="mb-3 flex items-baseline justify-between gap-4">
-        <span class="text-sm ${bar.strong ? "text-fg" : "text-fg-50"}">${escapeHtml(bar.label)}</span>
-        <span class="font-mono text-sm ${bar.strong ? "text-fg" : "text-fg-50"}">${escapeHtml(bar.value)}</span>
-      </div>
-      <div class="h-1.5 w-full bg-fg-06"><div class="h-full ${bar.strong ? "bg-fg" : "bg-fg-25"}" style="width:${bar.width}"></div></div>
-    </div>`,
-).join("");
-
-const drawerMarkup = DRAWER_ROWS.map(
-  (row) => `
-    <div class="grid grid-cols-[1fr_auto] items-baseline gap-4 border-b border-fg-10 py-4 sm:py-5">
-      <div class="min-w-0 font-mono text-sm sm:text-base">
-        <span class="text-fg-40 mr-3">&gt;</span>
-        <span class="text-fg break-words">${escapeHtml(row.query)}</span>
-      </div>
-      <div class="flex items-baseline gap-3 sm:gap-4">
-        <span class="font-mono text-sm text-fg-50 sm:text-base">${escapeHtml(row.result)}</span>
-        <span class="hidden w-20 text-right font-mono text-xs text-fg-25 sm:inline">${escapeHtml(row.hint)}</span>
-      </div>
-    </div>`,
-).join("");
-
-const featuresMarkup = FEATURE_LINES.map(
-  (feature) => `
-    <div class="grid grid-cols-[7rem_1fr] items-baseline gap-4 border-b border-fg-10 py-4 sm:grid-cols-[9rem_1fr] sm:py-5">
-      <span class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">${escapeHtml(feature.name)}</span>
-      <span class="text-sm text-fg-50 leading-relaxed sm:text-base">${escapeHtml(feature.text)}</span>
-    </div>`,
-).join("");
-
-const renderLandingPage = () => `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#000000" />
-    <title>${escapeHtml(SITE.title)}</title>
-    <meta name="description" content="${escapeHtml(SITE.description)}" />
-    <meta name="author" content="${escapeHtml(SITE.author)}" />
-    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
-    <link rel="canonical" href="${SITE.url}/" />
-    <meta property="og:site_name" content="${escapeHtml(SITE.name)}" />
-    <meta property="og:title" content="${escapeHtml(SITE.title)}" />
-    <meta property="og:description" content="${escapeHtml(SITE.description)}" />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="${SITE.url}/" />
-    <meta property="og:locale" content="en_US" />
-    <meta property="og:image" content="${SITE.ogImage}" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:alt" content="${escapeHtml(SITE.ogImageAlt)}" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="${escapeHtml(SITE.title)}" />
-    <meta name="twitter:description" content="${escapeHtml(SITE.description)}" />
-    <meta name="twitter:image" content="${SITE.ogImage}" />
-    <meta name="twitter:image:alt" content="${escapeHtml(SITE.ogImageAlt)}" />
-    <link rel="stylesheet" href="/styles.css" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <script type="application/ld+json">${structuredDataJson}</script>
-  </head>
-  <body class="bg-bg text-fg font-sans antialiased">
-    <header class="pt-8 sm:pt-10">
-      <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-        <div class="flex items-center justify-between text-sm">
-          <a href="/" class="font-light tracking-tight">${SITE.name}</a>
-          <nav class="flex items-center gap-4 text-fg-50 sm:gap-6">
-            <a href="#command-bar" class="hover:text-fg">command bar</a>
-            <a href="${SITE.repo}/releases" class="hover:text-fg">releases</a>
-            <a href="${SITE.repo}" class="hover:text-fg">github</a>
-          </nav>
-        </div>
-      </div>
-    </header>
-    <main>
-      <section class="pt-28 pb-20 sm:pt-40 sm:pb-28">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          <div class="text-xs uppercase tracking-[0.2em] text-fg-40">ftw &middot; open-source android launcher</div>
-          <h1 class="mt-8 text-[clamp(2.75rem,9vw,5.5rem)] leading-[1.02] font-light tracking-tight">Your phone takes<br />8 hours a day.<br /><span class="text-fg-40">Take them back.</span></h1>
-          <p class="mt-10 max-w-xl text-lg font-light text-fg leading-relaxed sm:text-xl">ftw is Raycast for your Android home screen. One command bar replaces your icon grid, your calculator, your expense tracker, and most of the reasons you unlock your phone.</p>
-          <div class="mt-12 flex flex-wrap items-center gap-3">
-            <a href="${SITE.repo}" class="inline-flex items-center gap-2 border border-fg px-5 py-2.5 text-sm font-light hover:bg-fg hover:text-bg transition-colors">view on github <span aria-hidden="true">&nearr;</span></a>
-            <a href="${SITE.repo}#build-it-yourself" class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 hover:text-fg transition-colors">build it yourself</a>
-          </div>
-          <div class="mt-20 border-t border-fg-10">${screenTimeMarkup}</div>
-          <p class="mt-4 text-sm text-fg-40 leading-relaxed">No icons to wander into. No feed to fall into. You unlock, you do the thing, you put the phone down.</p>
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="command-bar" class="scroll-mt-24">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("the command bar")}
-          <h2 class="mb-3 text-2xl font-light leading-tight sm:text-3xl">If you&#39;ve used Raycast, you already know how this works.</h2>
-          <p class="mb-10 max-w-xl text-fg-50 leading-relaxed">Swipe up, type, done. Apps, contacts, math, currency, timezones, system toggles, money logging, workflows - one field for all of it, ranked by an on-device neural net that learns what you pick.</p>
-          <div class="border-t border-fg-10">${drawerMarkup}</div>
-          <p class="mt-6 text-sm text-fg-40 leading-relaxed">Anything that matches nothing falls through to web search. One field, zero dead ends.</p>
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section id="features">
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          ${sectionLabel("also in the box")}
-          <h2 class="mb-10 text-2xl font-light leading-tight sm:text-3xl">Not separate apps. That&#39;s the point.</h2>
-          <div class="border-t border-fg-10">${featuresMarkup}</div>
-        </div>
-      </section>
-      <hr class="my-20 border-0 h-px bg-fg-10 sm:my-24" />
-      <section>
-        <div class="mx-auto w-full max-w-2xl px-6 sm:px-8">
-          <div class="max-w-xl">
-            <p class="text-2xl font-light leading-snug sm:text-3xl">Use your phone.<br /><span class="text-fg-40">Not the other way round.</span></p>
-            <div class="mt-10 flex flex-wrap items-center gap-3">
-              <a href="${SITE.repo}" class="inline-flex items-center gap-2 border border-fg px-5 py-2.5 text-sm font-light hover:bg-fg hover:text-bg transition-colors">view on github <span aria-hidden="true">&nearr;</span></a>
-              <a href="${SITE.repo}/releases" class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 hover:text-fg transition-colors">releases</a>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
-    <footer class="mt-32 border-t border-fg-10 py-12">
-      <div class="mx-auto w-full max-w-2xl px-6 sm:px-8"><div class="flex flex-col gap-4 text-sm text-fg-50 sm:flex-row sm:items-center sm:justify-between"><div class="flex items-center gap-3"><span class="font-light tracking-tight">ftw</span><span class="text-fg-25">&middot;</span><span>${SITE.license}</span></div><div class="flex items-center gap-6"><a class="text-fg hover:text-fg" href="/privacy">privacy</a><a class="text-fg hover:text-fg" href="${SITE.repo}">github</a><a class="text-fg hover:text-fg" href="${SITE.repo}#readme">readme</a><a class="text-fg hover:text-fg" href="${SITE.repo}/releases">releases</a></div></div></div>
-    </footer>
-  </body>
-</html>`;
+const htmlHeaders = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Cache-Control": "public, max-age=300",
+} as const;
 
 const app = new Hono();
 
@@ -450,31 +284,23 @@ app.use("*", async (c, next) => {
   }
 });
 
-app.get("/v2", async (c) =>
-  c.body(await v2Html.text(), 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }),
-);
-app.get("/v2.css", async (c) =>
-  c.body(await v2Css.text(), 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }),
-);
-app.get("/v2.js", async (c) =>
-  c.body(await v2Js.text(), 200, {
-    "Content-Type": "application/javascript; charset=utf-8",
-    "Cache-Control": "public, max-age=3600",
-  }),
-);
+const serveLanding = async (c: { body: (data: string, status: number, headers: Record<string, string>) => Response }) => {
+  let html = await landingHtml.text();
+  // Inject structured data once, after the theme-color meta.
+  if (!html.includes("application/ld+json")) {
+    html = html.replace(
+      "</head>",
+      `    <script type="application/ld+json">${structuredDataJson}</script>\n  </head>`,
+    );
+  }
+  return c.body(html, 200, htmlHeaders);
+};
 
-app.get("/v3", async (c) =>
-  c.body(await v3Html.text(), 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }),
-);
-app.get("/v3.css", async (c) =>
-  c.body(await v3Css.text(), 200, { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600" }),
-);
-app.get("/v3.js", async (c) =>
-  c.body(await v3Js.text(), 200, {
-    "Content-Type": "application/javascript; charset=utf-8",
-    "Cache-Control": "public, max-age=3600",
-  }),
-);
+app.get("/", serveLanding);
+
+// Old landing variants → home
+app.get("/v2", (c) => c.redirect("/", 301));
+app.get("/v3", (c) => c.redirect("/", 301));
 
 app.use("/*", serveStatic({ root: PUBLIC_DIR }));
 
@@ -559,7 +385,6 @@ ftw replaces the Android home screen with a Raycast-style command bar. Swipe up,
 ${FAQ.map((item) => `### ${item.q}\n\n${item.a}`).join("\n\n")}
 `;
 
-app.get("/", (c) => c.html(renderLandingPage()));
 app.get("/privacy", (c) => c.html(renderPrivacyPage()));
 app.get("/robots.txt", (c) => c.text(ROBOTS_TXT));
 app.get("/sitemap.xml", (c) =>
