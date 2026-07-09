@@ -5,24 +5,69 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#000000" />
-    <title>ftw — a quiet Android launcher</title>
+    <meta name="application-name" content="ftw" />
+    <meta name="apple-mobile-web-app-title" content="ftw" />
+    <meta name="format-detection" content="telephone=no" />
+
+    <title>ftw — quiet Android launcher with command-bar search | one-time buy</title>
     <meta
       name="description"
-      content="ftw is a quiet Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device. One-time purchase."
+      content="ftw is a minimalist Android home screen launcher: text apps, on-device neural search, habits, spend logging, and deep mode — no ads, no tracking account. One-time purchase on Google Play."
+    />
+    <meta
+      name="keywords"
+      content="Android launcher, minimal launcher, text launcher, digital wellbeing, command bar, Raycast Android, private launcher, habit tracker, expense tracking, deep work, ftw launcher"
     />
     <meta name="author" content="vkpdeveloper" />
-    <meta name="robots" content="index, follow" />
-    <link rel="canonical" href="https://ftw.ordinity.com/" />
-    <meta property="og:site_name" content="ftw" />
-    <meta property="og:title" content="ftw — a quiet Android launcher" />
+    <meta name="creator" content="vkpdeveloper" />
+    <meta name="publisher" content="ftw" />
     <meta
-      property="og:description"
-      content="Just text. No icons, no ads, no feed. Your phone is about to say a lot less."
+      name="robots"
+      content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
     />
+    <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="bingbot" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <link rel="canonical" href="https://ftw.ordinity.com/" />
+    <link rel="alternate" hreflang="en" href="https://ftw.ordinity.com/" />
+    <link rel="alternate" hreflang="x-default" href="https://ftw.ordinity.com/" />
+    <link
+      rel="alternate"
+      href="https://play.google.com/store/apps/details?id=com.vkpdeveloper.ftw"
+      title="ftw on Google Play"
+    />
+    <link rel="sitemap" type="application/xml" href="https://ftw.ordinity.com/sitemap.xml" />
+    <link rel="help" href="https://ftw.ordinity.com/llms.txt" title="llms.txt" />
+
+    <!-- Open Graph -->
+    <meta property="og:site_name" content="ftw" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://ftw.ordinity.com/" />
+    <meta property="og:title" content="ftw — quiet Android launcher with command-bar search" />
+    <meta
+      property="og:description"
+      content="Text home screen. On-device search that learns you. Money, habits, focus — optional. No ads. One-time purchase."
+    />
     <meta property="og:image" content="https://ftw.ordinity.com/og-image.png" />
+    <meta property="og:image:secure_url" content="https://ftw.ordinity.com/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="ftw Android launcher — a quiet text-based home screen"
+    />
+
+    <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="ftw — quiet Android launcher with command-bar search" />
+    <meta
+      name="twitter:description"
+      content="Text home screen. On-device search that learns you. No ads. One-time purchase on Google Play."
+    />
+    <meta name="twitter:image" content="https://ftw.ordinity.com/og-image.png" />
+    <meta name="twitter:image:alt" content="ftw Android launcher — a quiet text-based home screen" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -36,6 +81,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
+    <!-- JSON-LD injected by server from structured data graph -->
   </head>
   <body class="bg-bg text-fg font-sans antialiased">
     <!-- Nav -->
@@ -244,6 +290,12 @@
             <p class="reveal mt-6 max-w-md text-base font-light leading-relaxed text-fg-50 sm:mt-7 sm:text-lg" data-reveal>
               Just text. No icons, no ads, no feed begging for your attention.
               Your phone is about to say a lot less.
+            </p>
+            <p class="sr-only">
+              ftw is a minimalist Android launcher app available on Google Play as a one-time purchase.
+              It replaces the icon grid with a text home screen and a Raycast-style command bar:
+              swipe up to search apps, contacts, calculator, currency, habits, money logging, deep mode, and more.
+              Search ranking and personal data stay on-device. No ftw account required.
             </p>
             <div class="reveal mt-8 flex flex-wrap items-center gap-3 sm:mt-10" data-reveal>
               <a
@@ -524,6 +576,19 @@
             <details class="group py-5">
               <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
                 <span class="flex items-center justify-between gap-4">
+                  What is ftw?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                A minimalist Android launcher: text home screen and a command bar.
+                Swipe up, type, and open apps, contacts, math, money logs, deep mode, and more —
+                ranked by an on-device neural engine.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
                   How much does it cost?
                   <span class="text-fg-25 transition group-open:rotate-45">+</span>
                 </span>
@@ -542,8 +607,8 @@
                 </span>
               </summary>
               <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                No analytics and no cloud account. Habits, spends, and logs live in JSON
-                in the folder you choose. Ask AI only shares files when you explicitly trigger it.
+                No analytics and no ftw cloud account. Search ranking, habits, and spends run on the device.
+                Files you care about live in a folder you pick. Ask AI only shares files when you choose.
               </p>
             </details>
             <details class="group py-5">
@@ -591,8 +656,19 @@
                 </span>
               </summary>
               <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                No. It enables Do Not Disturb and blocks launching social apps.
+                No. Deep mode enables Do Not Disturb and blocks launching social apps.
                 Calls are not intercepted.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  Which Android versions does ftw support?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                Android 7.0 (API 24) and newer, including phones, tablets, landscape, e-ink, and 18+ languages.
               </p>
             </details>
           </div>
