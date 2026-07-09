@@ -110,14 +110,14 @@
                   <div class="device__bezel">
                     <div class="device__island" aria-hidden="true"></div>
                     <div class="device__screen">
-                      <!-- HOME — layout mirrors HomeScreen (right-aligned apps mode) -->
+                      <!-- HOME — apps / habits / deep mode (toggled by demo) -->
                       <div class="ftw-home" data-phone-home>
                         <p class="ftw-home__screentime">2h 14m</p>
 
                         <div class="ftw-home__header">
                           <p class="ftw-home__clock" data-clock>19:05</p>
                           <p class="ftw-home__date" data-date>Thu, 9 Jul, 87%</p>
-                          <p class="ftw-home__habits">
+                          <p class="ftw-home__habits" data-home-habit-chips>
                             <span class="ftw-habit is-done">gym 13</span>
                             <span class="ftw-sep">·</span>
                             <span class="ftw-habit">read 4</span>
@@ -126,7 +126,8 @@
                           </p>
                         </div>
 
-                        <div class="ftw-home__apps">
+                        <!-- Apps mode (default) -->
+                        <div class="ftw-home__apps" data-home-apps>
                           <span>code</span>
                           <span>tasks</span>
                           <span>music</span>
@@ -135,8 +136,36 @@
                           <span>money</span>
                         </div>
 
-                        <div class="ftw-home__glance">
-                          <span>₹1,885</span>
+                        <!-- Habits history mode: name + week dots -->
+                        <div class="ftw-home__habit-rows" data-home-habit-rows hidden>
+                          <div class="ftw-habit-row">
+                            <p class="ftw-habit-row__name is-done">gym 5/7</p>
+                            <div class="ftw-habit-row__dots" aria-hidden="true">
+                              <i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-miss"></i><i class="is-on"></i><i class="is-on"></i><i class="is-pending"></i>
+                            </div>
+                          </div>
+                          <div class="ftw-habit-row">
+                            <p class="ftw-habit-row__name">read 4/7</p>
+                            <div class="ftw-habit-row__dots" aria-hidden="true">
+                              <i class="is-on"></i><i class="is-miss"></i><i class="is-on"></i><i class="is-on"></i><i class="is-miss"></i><i class="is-on"></i><i class="is-pending"></i>
+                            </div>
+                          </div>
+                          <div class="ftw-habit-row">
+                            <p class="ftw-habit-row__name is-done">water 6/7</p>
+                            <div class="ftw-habit-row__dots" aria-hidden="true">
+                              <i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-pending"></i>
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- Deep mode: focus timer replaces apps -->
+                        <div class="ftw-home__deep" data-home-deep hidden>
+                          <p class="ftw-home__deep-time" data-deep-time>01:24:08</p>
+                          <p class="ftw-home__deep-label">deep work</p>
+                        </div>
+
+                        <div class="ftw-home__glance" data-home-glance>
+                          <span data-glance-spend>₹1,885</span>
                           <span class="ftw-sep">·</span>
                           <span>8,432</span>
                         </div>

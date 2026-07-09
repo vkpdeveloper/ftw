@@ -191,20 +191,30 @@ const PHONE_SCENES = [
     ],
   },
   {
+    caption: "type · call a contact",
+    query: "mom",
+    results: [
+      { title: "Mom", hint: "tap to call", top: true },
+      { title: "Mom work", hint: "contact" },
+      { title: "Messages" },
+    ],
+  },
+  {
     caption: "type · it calculates",
     query: "12*40",
     results: [
       { title: "480", hint: "calculator", top: true },
-      { title: "Chrome" },
     ],
   },
   {
-    caption: "type · launch music",
-    query: "spot",
+    caption: "ask ai · any AI you already have",
+    query: "ask ai",
     results: [
-      { title: "Spotify", top: true },
-      { title: "YouTube" },
-      { title: "Settings" },
+      { title: "Ask AI", hint: "share files you choose", top: true },
+      { title: "ChatGPT", hint: "installed app" },
+      { title: "Claude", hint: "installed app" },
+      { title: "Gemini", hint: "installed app" },
+      { title: "Perplexity", hint: "or whatever you use" },
     ],
   },
 ];
@@ -218,19 +228,38 @@ function initPhoneDemo() {
   const settings = $("[data-phone-settings]", root);
   const notif = $("[data-phone-notif]", root);
   const moneylog = $("[data-phone-moneylog]", root);
-  const chips = $$("[data-chip]", root);
+  const chips = $$("[data-money-chips] [data-chip]", root);
   const saveBtn = $(".ftw-moneylog__save", root);
   const list = $("[data-drawer-list]", root);
   const queryEl = $("[data-drawer-query]", root);
   const finger = $("[data-phone-finger]", root);
   const press = $("[data-phone-press]", root);
   const caption = $("[data-phone-caption]", root);
-  const glance = $(".ftw-home__glance", root);
+  const glanceSpend = $("[data-glance-spend]", root);
+  const homeApps = $("[data-home-apps]", root);
+  const homeHabitChips = $("[data-home-habit-chips]", root);
+  const homeHabitRows = $("[data-home-habit-rows]", root);
+  const homeDeep = $("[data-home-deep]", root);
+  const deepTime = $("[data-deep-time]", root);
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function setCaption(text) {
     if (caption) caption.textContent = text;
+  }
+
+  function setHomeMode(mode) {
+    // mode: "apps" | "habits" | "deep"
+    home.classList.remove("is-deep");
+    if (homeApps) homeApps.hidden = mode !== "apps";
+    if (homeHabitRows) homeHabitRows.hidden = mode !== "habits";
+    if (homeDeep) homeDeep.hidden = mode !== "deep";
+    if (homeHabitChips) homeHabitChips.hidden = mode === "deep";
+    if (mode === "deep") home.classList.add("is-deep");
+  }
+
+  function setPrivacy(on) {
+    home.classList.toggle("is-privacy", on);
   }
 
   function hideAllOverlays() {
@@ -246,6 +275,8 @@ function initPhoneDemo() {
     queryEl.textContent = "";
     list.innerHTML = "";
     chips.forEach((c) => c.classList.remove("is-selected"));
+    setPrivacy(false);
+    setHomeMode("apps");
   }
 
   function renderList(rows, animate) {
@@ -307,19 +338,84 @@ function initPhoneDemo() {
     for (let i = 0; i < scene.query.length; i++) {
       queryEl.textContent = scene.query.slice(0, i + 1);
       const q = scene.query.slice(0, i + 1).toLowerCase();
-      const filtered = pool.filter((a) => a.title.toLowerCase().includes(q)).slice(0, 6);
-      if (filtered.length) {
+
+      // Special progressive hints for non-app queries
+      if (scene.query === "mom" && q.length >= 2) {
         renderList(
-          filtered.map((a, idx) => ({ title: a.title, top: idx === 0 })),
+          [
+            { title: "Mom", top: true, hint: "tap to call" },
+            { title: "Mom work", hint: "contact" },
+          ],
           false,
         );
+      } else if (scene.query === "ask ai" && q.length >= 2) {
+        renderList(
+          [
+            { title: "Ask AI", top: true, hint: "share files you choose" },
+            { title: "ChatGPT", hint: "installed app" },
+            { title: "Claude", hint: "installed app" },
+          ],
+          false,
+        );
+      } else {
+        const filtered = pool.filter((a) => a.title.toLowerCase().includes(q)).slice(0, 6);
+        if (filtered.length) {
+          renderList(
+            filtered.map((a, idx) => ({ title: a.title, top: idx === 0 })),
+            false,
+          );
+        }
       }
       await sleep(reduced ? 0 : 55 + Math.random() * 40);
     }
 
     await sleep(reduced ? 0 : 280);
     renderList(scene.results, !reduced);
-    await sleep(reduced ? 1000 : 1800);
+    // Ask AI beat holds longer so people read the AI apps
+    const hold = scene.query === "ask ai" ? 2800 : scene.query === "mom" ? 2200 : 1700;
+    await sleep(reduced ? 1000 : hold);
+  }
+
+  async function showHabitDots() {
+    setHomeMode("habits");
+    setCaption("habits · streaks as plain dots");
+    await sleep(reduced ? 1200 : 2800);
+    setHomeMode("apps");
+    setCaption("home");
+    await sleep(reduced ? 200 : 500);
+  }
+
+  async function showDeepMode() {
+    setCaption("deep mode · block social, stay focused");
+    setHomeMode("deep");
+    // tick timer a bit
+    if (deepTime && !reduced) {
+      let secs = 1 * 3600 + 24 * 60 + 8;
+      for (let i = 0; i < 5; i++) {
+        secs += 1;
+        const h = String(Math.floor(secs / 3600)).padStart(2, "0");
+        const m = String(Math.floor((secs % 3600) / 60)).padStart(2, "0");
+        const s = String(secs % 60).padStart(2, "0");
+        deepTime.textContent = `${h}:${m}:${s}`;
+        await sleep(400);
+      }
+    } else {
+      await sleep(reduced ? 1200 : 2200);
+    }
+    setHomeMode("apps");
+    setCaption("home");
+    await sleep(reduced ? 200 : 500);
+  }
+
+  async function showPrivacy() {
+    setCaption("privacy blur · hide money on screen");
+    setPrivacy(true);
+    await sleep(reduced ? 1000 : 2200);
+    setCaption("your amounts stay private");
+    await sleep(reduced ? 600 : 1200);
+    setPrivacy(false);
+    setCaption("home");
+    await sleep(reduced ? 200 : 500);
   }
 
   async function showSettings() {
@@ -337,7 +433,7 @@ function initPhoneDemo() {
     settings.classList.add("is-open");
     settings.setAttribute("aria-hidden", "false");
     setCaption("settings · long-press home");
-    await sleep(reduced ? 1400 : 3200);
+    await sleep(reduced ? 1400 : 2800);
     settings.classList.remove("is-open");
     settings.setAttribute("aria-hidden", "true");
     home.classList.remove("is-exit");
@@ -347,10 +443,9 @@ function initPhoneDemo() {
 
   async function showMoneyFlow() {
     setCaption("bank SMS · money detected");
-    // Notification slides in over home
     notif.classList.add("is-in");
     notif.setAttribute("aria-hidden", "false");
-    await sleep(reduced ? 900 : 1800);
+    await sleep(reduced ? 900 : 1700);
 
     setCaption("log spend · one tap to file");
     notif.classList.remove("is-in");
@@ -358,68 +453,71 @@ function initPhoneDemo() {
     moneylog.classList.add("is-open");
     moneylog.setAttribute("aria-hidden", "false");
 
-    // Reset chips, then select food
     chips.forEach((c) => c.classList.remove("is-selected"));
-    await sleep(reduced ? 200 : 700);
+    await sleep(reduced ? 200 : 650);
     const food = chips.find((c) => c.getAttribute("data-chip") === "food") || chips[0];
     if (food) food.classList.add("is-selected");
-    await sleep(reduced ? 400 : 900);
+    await sleep(reduced ? 400 : 850);
 
-    // Pulse save
     if (saveBtn) {
       saveBtn.classList.remove("is-pulse");
       void saveBtn.offsetWidth;
       saveBtn.classList.add("is-pulse");
     }
-    await sleep(reduced ? 300 : 550);
+    await sleep(reduced ? 300 : 500);
 
     moneylog.classList.remove("is-open");
     moneylog.setAttribute("aria-hidden", "true");
     if (saveBtn) saveBtn.classList.remove("is-pulse");
     chips.forEach((c) => c.classList.remove("is-selected"));
 
-    // Glance updates slightly — spend was logged
-    if (glance) {
-      glance.innerHTML = `<span>₹2,225</span><span class="ftw-sep">·</span><span>8,432</span>`;
-    }
+    if (glanceSpend) glanceSpend.textContent = "₹2,225";
     setCaption("logged · ₹340 · Swiggy → food");
-    await sleep(reduced ? 800 : 1600);
-    if (glance) {
-      glance.innerHTML = `<span>₹1,885</span><span class="ftw-sep">·</span><span>8,432</span>`;
-    }
+    await sleep(reduced ? 800 : 1400);
+    if (glanceSpend) glanceSpend.textContent = "₹1,885";
     setCaption("home");
   }
 
   async function runLoop() {
-    await sleep(reduced ? 400 : 1500);
+    setHomeMode("apps");
+    await sleep(reduced ? 400 : 1400);
 
     while (true) {
-      // 1–2 search scenes
+      // Habit dots on home
+      await showHabitDots();
+
+      // Search: app, contact, calc, ask ai
       for (let i = 0; i < PHONE_SCENES.length; i++) {
         await swipeOpen();
         showHomeApps();
-        await sleep(reduced ? 80 : 300);
+        await sleep(reduced ? 80 : 280);
         await typeAndShow(PHONE_SCENES[i]);
         await swipeClose();
-        await sleep(reduced ? 300 : 900);
+        await sleep(reduced ? 250 : 700);
       }
 
-      // Settings via long-press
-      await showSettings();
-      await sleep(reduced ? 300 : 900);
+      // Deep mode
+      await showDeepMode();
+      await sleep(reduced ? 250 : 700);
 
-      // Bank SMS → money log overlay
+      // Privacy blur
+      await showPrivacy();
+      await sleep(reduced ? 250 : 700);
+
+      // Settings
+      await showSettings();
+      await sleep(reduced ? 250 : 700);
+
+      // Money log
       await showMoneyFlow();
-      await sleep(reduced ? 400 : 1200);
+      await sleep(reduced ? 400 : 1100);
     }
   }
 
   if (reduced) {
     hideAllOverlays();
-    home.classList.add("is-exit");
-    settings.classList.add("is-open");
-    settings.setAttribute("aria-hidden", "false");
-    setCaption("settings · long-press home");
+    setHomeMode("habits");
+    setCaption("habits · streaks as plain dots");
     return;
   }
 

@@ -398,6 +398,110 @@
     color: #fff;
   }
 
+  .ftw-home__apps[hidden],
+  .ftw-home__habit-rows[hidden],
+  .ftw-home__deep[hidden],
+  .ftw-home__habits[hidden] {
+    display: none !important;
+  }
+
+  /* Habits history mode — name + week dots (mirrors HabitHistoryRow) */
+  .ftw-home__habit-rows {
+    position: absolute;
+    right: 1.15rem;
+    left: 1.15rem;
+    bottom: 3.5rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.85rem;
+  }
+
+  .ftw-habit-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.28rem;
+  }
+
+  .ftw-habit-row__name {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 300;
+    letter-spacing: -0.02em;
+    color: rgba(255, 255, 255, 0.62);
+    line-height: 1.2;
+  }
+
+  .ftw-habit-row__name.is-done {
+    color: #fff;
+  }
+
+  .ftw-habit-row__dots {
+    display: flex;
+    align-items: center;
+    gap: 0.28rem;
+  }
+
+  .ftw-habit-row__dots i {
+    display: block;
+    width: 0.48rem;
+    height: 0.48rem;
+    border-radius: 999px;
+    box-sizing: border-box;
+  }
+
+  .ftw-habit-row__dots i.is-on {
+    background: rgba(255, 255, 255, 0.92);
+  }
+
+  .ftw-habit-row__dots i.is-miss {
+    background: transparent;
+    border: 1.5px solid rgba(255, 255, 255, 0.35);
+  }
+
+  .ftw-habit-row__dots i.is-pending {
+    background: transparent;
+    border: 1.5px solid rgba(255, 255, 255, 0.55);
+  }
+
+  /* Deep mode — timer replaces home apps */
+  .ftw-home__deep {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding-bottom: 1.5rem;
+    pointer-events: none;
+  }
+
+  .ftw-home__deep-time {
+    margin: 0;
+    font-size: 2.35rem;
+    font-weight: 300;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ftw-home__deep-label {
+    margin: 0.55rem 0 0;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.55);
+  }
+
+  .ftw-home.is-deep .ftw-home__screentime,
+  .ftw-home.is-deep .ftw-home__habits,
+  .ftw-home.is-deep .ftw-home__apps,
+  .ftw-home.is-deep .ftw-home__habit-rows {
+    opacity: 0;
+    pointer-events: none;
+  }
+
   .ftw-home__glance {
     position: absolute;
     left: 1.15rem;
@@ -407,6 +511,17 @@
     font-size: 0.75rem;
     font-weight: 400;
     color: rgba(255, 255, 255, 0.72);
+  }
+
+  /* Privacy blur on money amounts */
+  .ftw-home.is-privacy [data-glance-spend],
+  .ftw-home.is-privacy .ftw-home__glance span:first-child {
+    filter: blur(5px);
+    user-select: none;
+  }
+
+  .ftw-home.is-privacy .ftw-home__glance {
+    color: rgba(255, 255, 255, 0.85);
   }
 
   /* Drawer */
