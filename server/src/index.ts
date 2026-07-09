@@ -409,6 +409,7 @@ const renderPrivacyPage = () =>
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../public");
 const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const landingHtml = Bun.file(join(SERVER_DIR, "landing.html"));
+const terraHtml = Bun.file(join(SERVER_DIR, "terra", "landing.html"));
 
 const getStatusColor = (status: number) => {
   if (status >= 500) return colors.red;
@@ -548,6 +549,13 @@ const serveLanding = async (c: {
 };
 
 app.get("/", serveLanding);
+
+app.get("/terra", async (c) =>
+  c.body(await terraHtml.text(), 200, {
+    ...htmlHeaders,
+    "Cache-Control": "public, max-age=300, stale-while-revalidate=86400",
+  }),
+);
 
 // Old landing variants → home
 app.get("/v2", (c) => c.redirect("/", 301));
