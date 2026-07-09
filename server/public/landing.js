@@ -233,6 +233,7 @@ function initPhoneDemo() {
   const queryEl = $("[data-drawer-query]", root);
   const finger = $("[data-phone-finger]", root);
   const caption = $("[data-phone-caption]", root);
+  // Class hooks live on the elements themselves (ftw-home / ftw-drawer / device__finger).
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

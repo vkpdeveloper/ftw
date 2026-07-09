@@ -100,61 +100,68 @@
             </div>
           </div>
 
-          <!-- Phone demo: real home + swipe-up drawer -->
+          <!-- Phone demo: device chrome + real FTW home/drawer -->
           <div class="reveal flex justify-center lg:justify-end" data-reveal>
-            <div class="w-full max-w-[280px] sm:max-w-[300px]" data-phone-demo>
-              <div class="phone-frame">
-                <div class="phone-screen" aria-label="FTW home screen demo">
-                  <!-- HOME (matches app: clock, date+battery, habits, screen time, apps, glance) -->
-                  <div class="phone-home" data-phone-home>
-                    <div class="phone-home__top">
-                      <div class="phone-home__left">
-                        <p class="phone-home__clock" data-clock>19:05</p>
-                        <p class="phone-home__date" data-date>Thu, 9 Jul, 87%</p>
-                        <p class="phone-home__habits">
-                          <span class="phone-habit is-done">gym 13</span>
-                          <span class="phone-habit__sep">·</span>
-                          <span class="phone-habit">read 4</span>
-                          <span class="phone-habit__sep">·</span>
-                          <span class="phone-habit is-done">water 7</span>
-                        </p>
+            <div class="phone-demo" data-phone-demo>
+              <div class="device" aria-label="FTW home screen demo">
+                <div class="device__shell">
+                  <div class="device__side device__side--left" aria-hidden="true"></div>
+                  <div class="device__side device__side--right" aria-hidden="true"></div>
+                  <div class="device__bezel">
+                    <div class="device__island" aria-hidden="true"></div>
+                    <div class="device__screen">
+                      <!-- HOME — layout mirrors HomeScreen (right-aligned apps mode) -->
+                      <div class="ftw-home" data-phone-home>
+                        <p class="ftw-home__screentime">2h 14m</p>
+
+                        <div class="ftw-home__header">
+                          <p class="ftw-home__clock" data-clock>19:05</p>
+                          <p class="ftw-home__date" data-date>Thu, 9 Jul, 87%</p>
+                          <p class="ftw-home__habits">
+                            <span class="ftw-habit is-done">gym 13</span>
+                            <span class="ftw-sep">·</span>
+                            <span class="ftw-habit">read 4</span>
+                            <span class="ftw-sep">·</span>
+                            <span class="ftw-habit is-done">water 7</span>
+                          </p>
+                        </div>
+
+                        <div class="ftw-home__apps">
+                          <span>code</span>
+                          <span>tasks</span>
+                          <span>music</span>
+                          <span>browser</span>
+                          <span>ai</span>
+                          <span>money</span>
+                        </div>
+
+                        <div class="ftw-home__glance">
+                          <span>₹1,885</span>
+                          <span class="ftw-sep">·</span>
+                          <span>8,432</span>
+                        </div>
                       </div>
-                      <p class="phone-home__screentime" title="screen time">2h 14m</p>
-                    </div>
 
-                    <div class="phone-home__apps" data-phone-apps>
-                      <span>code</span>
-                      <span>tasks</span>
-                      <span>music</span>
-                      <span>browser</span>
-                      <span>ai</span>
-                      <span>money</span>
-                    </div>
+                      <!-- DRAWER — swipe up -->
+                      <div class="ftw-drawer" data-phone-drawer aria-hidden="true">
+                        <div class="ftw-drawer__search">
+                          <span class="ftw-drawer__query" data-drawer-query></span>
+                          <span class="caret ftw-drawer__caret" aria-hidden="true"></span>
+                        </div>
+                        <ul class="ftw-drawer__list" data-drawer-list></ul>
+                      </div>
 
-                    <div class="phone-home__glance">
-                      <span>₹1,885</span>
-                      <span class="phone-habit__sep">·</span>
-                      <span>8,432</span>
-                    </div>
-                  </div>
+                      <div class="device__finger" data-phone-finger aria-hidden="true">
+                        <span class="device__finger-dot"></span>
+                        <span class="device__finger-trail"></span>
+                      </div>
 
-                  <!-- DRAWER (swipe up) -->
-                  <div class="phone-drawer" data-phone-drawer aria-hidden="true">
-                    <div class="phone-drawer__search">
-                      <span class="phone-drawer__query" data-drawer-query></span>
-                      <span class="caret phone-drawer__caret" aria-hidden="true"></span>
+                      <div class="device__home-bar" aria-hidden="true"></div>
                     </div>
-                    <ul class="phone-drawer__list" data-drawer-list></ul>
-                  </div>
-
-                  <!-- Simulated finger for swipe -->
-                  <div class="phone-finger" data-phone-finger aria-hidden="true">
-                    <span class="phone-finger__dot"></span>
-                    <span class="phone-finger__trail"></span>
                   </div>
                 </div>
               </div>
-              <p class="mt-4 text-center text-xs text-fg-25" data-phone-caption>home · swipe up to search</p>
+              <p class="phone-demo__caption" data-phone-caption>home · swipe up to search</p>
             </div>
           </div>
         </div>

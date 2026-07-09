@@ -173,228 +173,347 @@
     backdrop-filter: blur(12px) saturate(1.2);
   }
 
-  /* ── Phone demo (mirrors FTW home + drawer) ── */
+  /* ── Device mock + FTW home/drawer (matches app layout) ── */
 
-  .phone-frame {
-    border-radius: 2rem;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: #000;
-    padding: 0.55rem;
-    box-shadow:
-      0 0 0 1px rgba(255, 255, 255, 0.04),
-      0 24px 60px -20px rgba(0, 0, 0, 0.8);
+  .phone-demo {
+    width: 100%;
+    max-width: 18.5rem;
   }
 
-  .phone-screen {
+  @media (min-width: 640px) {
+    .phone-demo {
+      max-width: 19.5rem;
+    }
+  }
+
+  .phone-demo__caption {
+    margin-top: 1rem;
+    text-align: center;
+    font-size: 0.75rem;
+    color: rgba(255, 255, 255, 0.28);
+    letter-spacing: 0.01em;
+  }
+
+  /* Physical phone shell — graphite frame, not black-on-black */
+  .device {
+    position: relative;
+    width: 100%;
+    filter: drop-shadow(0 28px 50px rgba(0, 0, 0, 0.65));
+  }
+
+  .device__shell {
+    position: relative;
+    border-radius: 2.65rem;
+    background: linear-gradient(160deg, #3a3a3e 0%, #1c1c1f 38%, #0e0e10 100%);
+    padding: 0.7rem;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+      0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+
+  .device__side {
+    position: absolute;
+    width: 0.18rem;
+    border-radius: 0.1rem;
+    background: linear-gradient(180deg, #555 0%, #2a2a2c 50%, #444 100%);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  }
+
+  .device__side--left {
+    left: -0.12rem;
+    top: 6.2rem;
+    height: 2rem;
+  }
+
+  .device__side--left::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 2.6rem;
+    width: 0.18rem;
+    height: 3rem;
+    border-radius: 0.1rem;
+    background: inherit;
+  }
+
+  .device__side--left::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6rem;
+    width: 0.18rem;
+    height: 3rem;
+    border-radius: 0.1rem;
+    background: inherit;
+  }
+
+  .device__side--right {
+    right: -0.12rem;
+    top: 8.5rem;
+    height: 4.2rem;
+  }
+
+  .device__bezel {
+    position: relative;
+    border-radius: 2.15rem;
+    background: #000;
+    padding: 0.38rem;
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.05),
+      0 0 0 1px rgba(0, 0, 0, 0.8);
+  }
+
+  .device__island {
+    position: absolute;
+    z-index: 4;
+    top: 0.72rem;
+    left: 50%;
+    width: 5.1rem;
+    height: 1.35rem;
+    margin-left: -2.55rem;
+    border-radius: 999px;
+    background: #050505;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  }
+
+  .device__screen {
     position: relative;
     overflow: hidden;
-    border-radius: 1.45rem;
+    border-radius: 1.85rem;
     background: #000;
-    aspect-ratio: 9 / 19.2;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    aspect-ratio: 9 / 19.4;
   }
 
-  .phone-home {
+  .device__home-bar {
+    position: absolute;
+    z-index: 3;
+    left: 50%;
+    bottom: 0.45rem;
+    width: 6.5rem;
+    height: 0.22rem;
+    margin-left: -3.25rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.28);
+  }
+
+  /*
+   * FTW home — mirrors HomeScreen with END alignment:
+   * clock/date/habits top-right, screen time top-left,
+   * apps bottom-right, glance bottom.
+   * Type scale roughly maps app sp → phone px:
+   * time 66sp, date/small 18sp, apps 30sp.
+   */
+  .ftw-home {
     position: absolute;
     inset: 0;
-    display: flex;
-    flex-direction: column;
-    padding: 2.35rem 1.15rem 1.35rem;
+    font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
     transition:
       opacity 0.45s var(--ease-out-expo),
       transform 0.55s var(--ease-out-expo);
     will-change: transform, opacity;
   }
 
-  .phone-home.is-exit {
-    opacity: 0.25;
-    transform: translateY(10%) scale(0.98);
+  .ftw-home.is-exit {
+    opacity: 0.22;
+    transform: translateY(8%) scale(0.985);
   }
 
-  .phone-home__top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.75rem;
+  .ftw-home__screentime {
+    position: absolute;
+    top: 3.35rem;
+    left: 1.15rem;
+    margin: 0;
+    font-size: 0.8125rem; /* ~13px, textSmall feel */
+    font-weight: 400;
+    line-height: 1.2;
+    color: rgba(255, 255, 255, 0.5);
+    letter-spacing: 0;
   }
 
-  .phone-home__clock {
-    font-size: 2.35rem;
+  .ftw-home__header {
+    position: absolute;
+    top: 3.15rem;
+    right: 1.15rem;
+    left: 4.5rem;
+    text-align: right;
+  }
+
+  .ftw-home__clock {
+    margin: 0;
+    font-size: 2.75rem; /* large light clock like the app */
     font-weight: 300;
     line-height: 1;
     letter-spacing: -0.03em;
+    color: #fff;
   }
 
-  .phone-home__date {
-    margin-top: 0.35rem;
-    font-size: 0.78rem;
+  .ftw-home__date {
+    margin: 0.4rem 0 0;
+    font-size: 0.875rem;
     font-weight: 400;
-    color: rgba(255, 255, 255, 0.55);
+    line-height: 1.25;
+    color: rgba(255, 255, 255, 0.72);
   }
 
-  .phone-home__habits {
-    margin-top: 0.55rem;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.15rem 0;
-    font-size: 0.78rem;
-    line-height: 1.4;
-  }
-
-  .phone-habit {
+  .ftw-home__habits {
+    margin: 0.55rem 0 0;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    line-height: 1.35;
     color: rgba(255, 255, 255, 0.4);
-    font-weight: 400;
   }
 
-  .phone-habit.is-done {
-    color: rgba(255, 255, 255, 0.9);
+  .ftw-habit {
+    color: rgba(255, 255, 255, 0.4);
   }
 
-  .phone-habit__sep {
-    margin: 0 0.35rem;
+  .ftw-habit.is-done {
+    color: rgba(255, 255, 255, 0.92);
+  }
+
+  .ftw-sep {
+    margin: 0 0.32rem;
     color: rgba(255, 255, 255, 0.28);
   }
 
-  .phone-home__screentime {
-    margin-top: 0.55rem;
-    font-size: 0.75rem;
-    font-weight: 400;
-    color: rgba(255, 255, 255, 0.45);
-    white-space: nowrap;
-  }
-
-  .phone-home__apps {
-    margin-top: auto;
-    margin-bottom: 2.5rem;
+  .ftw-home__apps {
+    position: absolute;
+    right: 1.15rem;
+    bottom: 3.6rem;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 0.55rem;
-    font-size: 1.35rem;
-    font-weight: 300;
-    letter-spacing: -0.02em;
-    line-height: 1.15;
-    color: rgba(255, 255, 255, 0.95);
+    gap: 0.62rem; /* ~ homeAppPaddingVertical */
   }
 
-  .phone-home__glance {
+  .ftw-home__apps > span {
+    display: block;
+    font-size: 1.375rem; /* textLarge ~30sp scaled */
+    font-weight: 300;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: #fff;
+  }
+
+  .ftw-home__glance {
+    position: absolute;
+    left: 1.15rem;
+    bottom: 1.55rem;
     display: flex;
     align-items: center;
-    justify-content: flex-start;
-    font-size: 0.72rem;
-    color: rgba(255, 255, 255, 0.4);
+    font-size: 0.75rem;
     font-weight: 400;
+    color: rgba(255, 255, 255, 0.42);
   }
 
-  /* drawer slides up over home */
-  .phone-drawer {
+  /* Drawer */
+  .ftw-drawer {
     position: absolute;
     inset: 0;
+    z-index: 2;
     display: flex;
     flex-direction: column;
-    padding: 2.5rem 1.15rem 1.25rem;
+    padding: 3.4rem 1.15rem 1.8rem;
     background: #000;
     transform: translateY(105%);
     opacity: 0;
     transition:
       transform 0.55s var(--ease-out-expo),
-      opacity 0.35s ease;
+      opacity 0.3s ease;
     will-change: transform, opacity;
+    font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   }
 
-  .phone-drawer.is-open {
+  .ftw-drawer.is-open {
     transform: translateY(0);
     opacity: 1;
   }
 
-  .phone-drawer__search {
-    position: relative;
-    min-height: 1.75rem;
+  .ftw-drawer__search {
     display: flex;
     align-items: center;
-    font-size: 1.35rem;
+    min-height: 2rem;
+    font-size: 1.5rem;
     font-weight: 300;
     letter-spacing: -0.02em;
     color: #fff;
   }
 
-  .phone-drawer__query:empty::before {
+  .ftw-drawer__query:empty::before {
     content: "Search anything…";
-    color: rgba(255, 255, 255, 0.35);
+    color: rgba(255, 255, 255, 0.32);
   }
 
-  .phone-drawer__list {
-    margin-top: 1.75rem;
+  .ftw-drawer__list {
+    margin: 1.6rem 0 0;
+    padding: 0;
+    list-style: none;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 0.7rem;
-    list-style: none;
+    gap: 0.85rem;
     overflow: hidden;
   }
 
-  .phone-drawer__list li {
-    font-size: 1.2rem;
+  .ftw-drawer__list li {
+    font-size: 1.25rem;
     font-weight: 300;
     letter-spacing: -0.02em;
     color: rgba(255, 255, 255, 0.92);
+    text-align: right;
     opacity: 0;
     transform: translateY(8px);
     transition:
       opacity 0.3s var(--ease-out-expo),
-      transform 0.3s var(--ease-out-expo),
-      color 0.2s ease;
+      transform 0.3s var(--ease-out-expo);
   }
 
-  .phone-drawer__list li.is-in {
+  .ftw-drawer__list li.is-in {
     opacity: 1;
     transform: translateY(0);
   }
 
-  .phone-drawer__list li.is-top {
-    color: #fff;
+  .ftw-drawer__list li.is-muted {
+    color: rgba(255, 255, 255, 0.42);
+    font-size: 1.1rem;
   }
 
-  .phone-drawer__list li.is-muted {
-    color: rgba(255, 255, 255, 0.45);
-    font-size: 1.05rem;
-  }
-
-  .phone-drawer__list li .hint {
+  .ftw-drawer__list li .hint {
     display: block;
     margin-top: 0.15rem;
     font-size: 0.7rem;
-    color: rgba(255, 255, 255, 0.35);
-    text-align: right;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.32);
   }
 
-  /* finger swipe cue */
-  .phone-finger {
+  /* Finger swipe */
+  .device__finger {
     position: absolute;
+    z-index: 6;
     left: 50%;
-    bottom: 18%;
-    width: 2.4rem;
-    height: 2.4rem;
-    margin-left: -1.2rem;
+    bottom: 22%;
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-left: -1.25rem;
     pointer-events: none;
     opacity: 0;
-    z-index: 5;
   }
 
-  .phone-finger.is-active {
+  .device__finger.is-active {
     opacity: 1;
   }
 
-  .phone-finger__dot {
+  .device__finger-dot {
     position: absolute;
-    inset: 0.35rem;
+    inset: 0.4rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.85);
-    box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.88);
+    box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.12);
   }
 
-  .phone-finger__trail {
+  .device__finger-trail {
     position: absolute;
     left: 50%;
     bottom: 50%;
@@ -402,30 +521,29 @@
     height: 0;
     margin-left: -1px;
     border-radius: 2px;
-    background: linear-gradient(to top, rgba(255, 255, 255, 0.45), transparent);
-    transform-origin: bottom center;
+    background: linear-gradient(to top, rgba(255, 255, 255, 0.5), transparent);
   }
 
-  .phone-finger.is-swiping {
-    animation: finger-swipe-up 0.7s var(--ease-out-expo) forwards;
+  .device__finger.is-swiping {
+    animation: finger-swipe-up 0.72s var(--ease-out-expo) forwards;
   }
 
-  .phone-finger.is-swiping .phone-finger__trail {
-    animation: finger-trail 0.7s var(--ease-out-expo) forwards;
+  .device__finger.is-swiping .device__finger-trail {
+    animation: finger-trail 0.72s var(--ease-out-expo) forwards;
   }
 
   @keyframes finger-swipe-up {
     0% {
       opacity: 0;
-      transform: translateY(12px) scale(0.9);
+      transform: translateY(14px) scale(0.92);
     }
-    15% {
+    12% {
       opacity: 1;
       transform: translateY(0) scale(1);
     }
     100% {
       opacity: 0;
-      transform: translateY(-120px) scale(0.85);
+      transform: translateY(-130px) scale(0.88);
     }
   }
 
@@ -434,25 +552,25 @@
       height: 0;
       opacity: 0;
     }
-    30% {
-      height: 2.5rem;
+    28% {
+      height: 2.6rem;
       opacity: 1;
     }
     100% {
-      height: 5rem;
+      height: 5.2rem;
       opacity: 0;
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .phone-home,
-    .phone-drawer,
-    .phone-drawer__list li {
+    .ftw-home,
+    .ftw-drawer,
+    .ftw-drawer__list li {
       transition: none;
     }
 
-    .phone-finger.is-swiping,
-    .phone-finger.is-swiping .phone-finger__trail {
+    .device__finger.is-swiping,
+    .device__finger.is-swiping .device__finger-trail {
       animation: none;
     }
   }
