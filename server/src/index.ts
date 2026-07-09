@@ -142,7 +142,9 @@ const renderPrivacyPage = () => `<!doctype html>
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="${SITE.url}/privacy" />
     <link rel="stylesheet" href="/styles.css" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   </head>
   <body class="bg-bg text-fg font-sans antialiased">
     <header class="border-b border-fg-10 py-6">
@@ -393,9 +395,6 @@ app.get("/sitemap.xml", (c) =>
 app.get("/llms.txt", (c) => c.text(LLMS_TXT));
 app.get("/health", (c) => c.json({ status: "ok" }));
 app.get("/api/hello", (c) => c.json({ message: "Hello from FTW Server!" }));
-app.get("/favicon.ico", (c) => c.body(null, 204));
-app.get("/favicon.png", (c) => c.body(null, 204));
-
 app.notFound((c) => c.json({ error: "Not Found" }, 404));
 
 app.onError((err, c) => {
