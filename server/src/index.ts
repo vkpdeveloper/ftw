@@ -33,7 +33,42 @@ const SITE = {
   author: "vkpdeveloper",
   authorUrl: "https://github.com/vkpdeveloper",
   lastmod: "2026-07-09",
+  /** Google Analytics 4 measurement ID */
+  gaId: "G-DTR18Z0LW9",
 } as const;
+
+/**
+ * gtag bootstrap for every HTML page. `page_title` / `page_path` set the
+ * default page view name in GA4 reports.
+ */
+const gtagHeadSnippet = (pageTitle: string, pagePath: string) => `
+    <!-- Google tag (gtag.js) -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=${SITE.gaId}"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+      gtag('config', '${SITE.gaId}', {
+        page_title: ${JSON.stringify(pageTitle)},
+        page_path: ${JSON.stringify(pagePath)},
+        page_location: ${JSON.stringify(`${SITE.url}${pagePath === "/" ? "/" : pagePath}`)},
+        send_page_view: true,
+        anonymize_ip: true
+      });
+      window.__FTW_GA_ID = ${JSON.stringify(SITE.gaId)};
+    </script>
+    <script src="/analytics.js" defer></script>`;
+
+const injectGtag = (html: string, pageTitle: string, pagePath: string) => {
+  if (html.includes("googletagmanager.com/gtag/js")) {
+    // Already present (e.g. static landing) — still ensure analytics helper loads.
+    if (!html.includes("/analytics.js")) {
+      return html.replace("</head>", `    <script src="/analytics.js" defer></script>\n  </head>`);
+    }
+    return html;
+  }
+  return html.replace("</head>", `${gtagHeadSnippet(pageTitle, pagePath)}\n  </head>`);
+};
 
 /** FAQ must match visible FAQ copy on the landing page for rich results + GEO. */
 const FAQ = [
@@ -286,7 +321,9 @@ const STRUCTURED_DATA = {
 
 const structuredDataJson = JSON.stringify(STRUCTURED_DATA).replaceAll("<", "\\u003c");
 
-const renderPrivacyPage = () => `<!doctype html>
+const renderPrivacyPage = () =>
+  injectGtag(
+    `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -302,7 +339,7 @@ const renderPrivacyPage = () => `<!doctype html>
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   </head>
-  <body class="bg-bg text-fg font-sans antialiased">
+  <body class="bg-bg text-fg font-sans antialiased" data-page="privacy">
     <header class="border-b border-fg-10 py-6">
       <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-6 sm:px-8">
         <a href="/" class="font-light tracking-tight">ftw</a>
@@ -317,6 +354,7 @@ const renderPrivacyPage = () => `<!doctype html>
         <section>
           <h2 class="text-xl font-normal text-fg">Summary</h2>
           <p class="mt-4">ftw is an Android launcher built to work without advertising, analytics, tracking, or an ftw account. Personal information used by launcher features is processed on your device. ftw does not sell personal information.</p>
+          <p class="mt-4">This website (ftw.ordinity.com) uses Google Analytics to understand traffic and product interest (for example page views and Play Store clicks). That website analytics is separate from the Android app, which does not include Google Analytics.</p>
         </section>
 
         <section>
@@ -363,7 +401,10 @@ const renderPrivacyPage = () => `<!doctype html>
       </div>
     </footer>
   </body>
-</html>`;
+</html>`,
+    "Privacy policy — ftw",
+    "/privacy",
+  );
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../public");
 const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -476,6 +517,12 @@ const serveLanding = async (c: {
     );
   } else {
     html = html.replace("</head>", `${ldTag}  </head>`);
+  }
+
+  // Google Analytics on every home page response
+  html = injectGtag(html, "Home — ftw", "/");
+  if (!html.includes('data-page=')) {
+    html = html.replace("<body", '<body data-page="home"');
   }
 
   // Prefer edge geo headers (Vercel / Cloudflare). Empty → client fallback.
