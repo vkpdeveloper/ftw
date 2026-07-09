@@ -1,126 +1,115 @@
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-
-const DEMO_RESULTS = [
-  { match: (q) => /^[\d\s*+\-/.%]+$/.test(q.trim()) && /\d/.test(q), q: "12*40", r: "480", h: "calculator" },
-  { match: (q) => /usd|inr|eur|gbp|fx|convert/i.test(q), q: "100 usd inr", r: "8,320", h: "live fx" },
-  { match: (q) => /tokyo|bengaluru|timezone|to\s/i.test(q), q: "5pm tokyo to bengaluru", r: "1:30 PM", h: "timezones" },
-  { match: (q) => /mom|dad|call|text/i.test(q), q: "call mom", r: "contact", h: "contacts" },
-  { match: (q) => /coffee|spent|log/i.test(q) || (/^\w+\s+\d{2,}$/.test(q.trim()) && !/usd|inr|weight/.test(q)), q: "coffee 220", r: "logged", h: "money log" },
-  { match: (q) => /weight|wt/i.test(q), q: "weight 72.4", r: "saved", h: "body log" },
-  { match: (q) => /deep\s*mode/i.test(q), q: "deep mode", r: "start", h: "focus" },
-  { match: (q) => /^wa\s/i.test(q), q: "wa mom", r: "open chat", h: "whatsapp" },
-  { match: (q) => /ask\s*ai/i.test(q), q: "ask ai", r: "share files", h: "ai apps" },
-];
-
-const HERO_SEQUENCE = [
-  { text: "coffee 220", results: [{ q: "coffee 220", r: "logged", h: "money log" }], hold: 2200 },
-  { text: "12*40", results: [{ q: "12*40", r: "480", h: "calculator" }], hold: 1800 },
-  { text: "wa mom", results: [{ q: "wa mom", r: "open chat", h: "whatsapp" }], hold: 2000 },
-  { text: "deep mode", results: [{ q: "deep mode", r: "start", h: "focus" }], hold: 2000 },
-];
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
+// ── Search demo script (mirrors OnboardingDemoSearch) ──
+
+const SEARCH_SCRIPT = [
+  { query: "128*7", title: "= 896", caption: null },
+  { query: "50 usd", title: "= 4,187 INR", caption: null },
+  { query: "torch", title: "Torch", caption: "System command" },
+  { query: "time in tokyo", title: "9:41 PM", caption: "Tokyo · tomorrow" },
+  { query: "coffee 220", title: "₹220 logged", caption: "coffee · money log" },
+];
+
+const DEMO_RESULTS = [
+  {
+    match: (q) => /^[\d\s*+\-/.%()]+$/.test(q.trim()) && /\d/.test(q),
+    rows: (q) => {
+      try {
+        // Safe-ish eval for demo only — digits and operators
+        const expr = q.replace(/[^0-9+\-*/().%\s]/g, "");
+        // eslint-disable-next-line no-new-func
+        const val = Function(`"use strict"; return (${expr.replace(/%/g, "/100")})`)();
+        if (typeof val === "number" && Number.isFinite(val)) {
+          return [{ q, r: String(Math.round(val * 1000) / 1000), h: "calculator" }];
+        }
+      } catch {
+        /* ignore */
+      }
+      return [{ q: "12*40", r: "480", h: "calculator" }];
+    },
+  },
+  {
+    match: (q) => /usd|inr|eur|gbp|jpy|fx|convert/i.test(q),
+    rows: () => [{ q: "100 usd inr", r: "8,320", h: "live fx" }],
+  },
+  {
+    match: (q) => /tokyo|bengaluru|timezone|time in|to\s/i.test(q),
+    rows: () => [{ q: "time in tokyo", r: "9:41 PM", h: "timezones" }],
+  },
+  {
+    match: (q) => /mom|dad|call|contact/i.test(q),
+    rows: () => [{ q: "mom", r: "call", h: "contacts" }],
+  },
+  {
+    match: (q) => /torch/i.test(q),
+    rows: () => [{ q: "torch", r: "toggle", h: "system" }],
+  },
+  {
+    match: (q) => /deep\s*mode/i.test(q),
+    rows: () => [{ q: "deep mode", r: "start", h: "focus" }],
+  },
+  {
+    match: (q) => /^wa\s/i.test(q),
+    rows: (q) => [{ q, r: "open chat", h: "whatsapp" }],
+  },
+  {
+    match: (q) => /weight|wt\s/i.test(q),
+    rows: (q) => [{ q, r: "saved", h: "body log" }],
+  },
+  {
+    match: (q) => /mood|water|journal|^j\s|did\s/i.test(q),
+    rows: (q) => [{ q, r: "saved", h: "quick log" }],
+  },
+  {
+    match: (q) => /ask\s*ai/i.test(q),
+    rows: () => [{ q: "ask ai", r: "share files", h: "ai apps" }],
+  },
+  {
+    match: (q) => /clipboard/i.test(q),
+    rows: () => [{ q: "clipboard", r: "open", h: "history" }],
+  },
+  {
+    match: (q) => /subscription/i.test(q),
+    rows: () => [{ q: "subscriptions", r: "browse", h: "finance" }],
+  },
+  {
+    match: (q) => /^\w+\s+\d+(\.\d+)?$/.test(q.trim()),
+    rows: (q) => [{ q, r: "logged", h: "money log" }],
+  },
+];
+
+const FINANCE_SCRIPT = [
+  {
+    sms: "AXISBK: INR 340.00 spent at SWIGGY on card x4291",
+    logged: "₹340 · Swiggy → food ✓",
+  },
+  {
+    sms: "AXISBK: INR 180.00 spent at BLUE TOKAI on card x4291",
+    logged: "₹180 · Blue Tokai → coffee ✓",
+  },
+  {
+    sms: "AXISBK: INR 96.00 spent at METRO on card x4291",
+    logged: "₹96 · Metro → transit ✓",
+  },
+];
+
+// ── Nav ──
+
 function initNav() {
-  const nav = $("[data-nav]");
-  if (!nav) return;
-  const onScroll = () => nav.classList.toggle("is-scrolled", window.scrollY > 24);
+  const wrap = $("[data-nav-inner]");
+  if (!wrap) return;
+  const onScroll = () => {
+    if (window.scrollY > 16) wrap.setAttribute("data-scrolled", "");
+    else wrap.removeAttribute("data-scrolled");
+  };
   onScroll();
   window.addEventListener("scroll", onScroll, { passive: true });
 }
 
-function initCustomCursor() {
-  if (!finePointer || reduced) return;
-  const cursor = $(".cursor");
-  if (!cursor) return;
-  const dot = $(".cursor__dot", cursor);
-  const ring = $(".cursor__ring", cursor);
-
-  let mx = window.innerWidth / 2;
-  let my = window.innerHeight / 2;
-  let rx = mx;
-  let ry = my;
-  let raf = null;
-
-  const render = () => {
-    rx += (mx - rx) * 0.18;
-    ry += (my - ry) * 0.18;
-    cursor.style.transform = `translate3d(${mx}px, ${my}px, 0)`;
-    if (dot) dot.style.transform = `translate3d(${rx - mx}px, ${ry - my}px, 0)`;
-    raf = null;
-  };
-
-  const tick = () => {
-    rx += (mx - rx) * 0.18;
-    ry += (my - ry) * 0.18;
-    cursor.style.transform = `translate3d(${mx}px, ${my}px, 0)`;
-    ring.style.transform = `translate3d(${rx - mx}px, ${ry - my}px, 0)`;
-    requestAnimationFrame(tick);
-  };
-
-  const onMove = (e) => {
-    mx = e.clientX;
-    my = e.clientY;
-    if (!raf) raf = requestAnimationFrame(render);
-  };
-
-  const onOver = (e) => {
-    const t = e.target.closest("a, button, input, [data-magnetic], [data-card]");
-    cursor.classList.toggle("is-hover", !!t);
-  };
-
-  const onDown = () => cursor.classList.add("is-pressing");
-  const onUp = () => cursor.classList.remove("is-pressing");
-
-  window.addEventListener("pointermove", onMove, { passive: true });
-  window.addEventListener("pointerover", onOver, { passive: true });
-  window.addEventListener("pointerdown", onDown, { passive: true });
-  window.addEventListener("pointerup", onUp, { passive: true });
-  requestAnimationFrame(tick);
-}
-
-function initMagnetic() {
-  if (!finePointer || reduced) return;
-  $$("[data-magnetic]").forEach((el) => {
-    const strength = 0.35;
-    let raf = null;
-    let tx = 0;
-    let ty = 0;
-    let cx = 0;
-    let cy = 0;
-
-    const onMove = (e) => {
-      const rect = el.getBoundingClientRect();
-      const x = e.clientX - (rect.left + rect.width / 2);
-      const y = e.clientY - (rect.top + rect.height / 2);
-      tx = x * strength;
-      ty = y * strength;
-      if (!raf) raf = requestAnimationFrame(animate);
-    };
-
-    const animate = () => {
-      cx += (tx - cx) * 0.18;
-      cy += (ty - cy) * 0.18;
-      el.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
-      if (Math.abs(tx - cx) > 0.05 || Math.abs(ty - cy) > 0.05) {
-        raf = requestAnimationFrame(animate);
-      } else {
-        raf = null;
-      }
-    };
-
-    const onLeave = () => {
-      tx = 0;
-      ty = 0;
-      if (!raf) raf = requestAnimationFrame(animate);
-    };
-
-    el.addEventListener("pointermove", onMove, { passive: true });
-    el.addEventListener("pointerleave", onLeave, { passive: true });
-  });
-}
+// ── Reveal on scroll ──
 
 function initReveal() {
   const items = $$("[data-reveal]");
@@ -139,137 +128,314 @@ function initReveal() {
         observer.unobserve(entry.target);
       });
     },
-    { threshold: 0.12, rootMargin: "0px 0px -8% 0px" },
+    { threshold: 0.1, rootMargin: "0px 0px -6% 0px" },
   );
 
   items.forEach((el) => observer.observe(el));
 }
 
-function initSplitWords() {
-  $$("[data-split-words]").forEach((group) => {
-    if (reduced) {
-      group.classList.add("is-visible");
-      return;
-    }
-    const words = $$(".word", group);
-    words.forEach((w, i) => {
-      w.style.transitionDelay = `${i * 80}ms`;
-    });
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
-          entry.target.classList.add("is-visible");
-          observer.unobserve(entry.target);
-        });
-      },
-      { threshold: 0.3 },
-    );
-    observer.observe(group);
-  });
-}
-
-function initHeroCounter() {
-  const counter = $("[data-counter]");
-  if (!counter) return;
-  const target = Number(counter.dataset.counter) || 8;
-  if (reduced) {
-    counter.textContent = String(target);
-    return;
-  }
-  const duration = 1500;
-  let start = null;
-  const step = (t) => {
-    if (!start) start = t;
-    const p = Math.min((t - start) / duration, 1);
-    const eased = 1 - Math.pow(1 - p, 3);
-    counter.textContent = String(Math.round(eased * target));
-    if (p < 1) requestAnimationFrame(step);
-  };
-  const observer = new IntersectionObserver(
-    (entries) => {
-      if (!entries[0]?.isIntersecting) return;
-      requestAnimationFrame(step);
-      observer.disconnect();
-    },
-    { threshold: 0.4 },
-  );
-  observer.observe(counter);
-}
+// ── Clock / date on phone ──
 
 function initClock() {
-  const el = $("[data-clock]");
-  if (!el) return;
-  const update = () => {
-    const d = new Date();
-    const h = d.getHours();
-    const m = d.getMinutes().toString().padStart(2, "0");
-    const display = h > 12 ? `${h - 12}:${m}` : `${h}:${m}`;
-    el.textContent = display;
-  };
-  update();
-  setInterval(update, 30000);
+  const clock = $("[data-clock]");
+  const day = $("[data-day]");
+  const date = $("[data-date]");
+  const now = new Date();
+
+  if (clock) {
+    const update = () => {
+      const d = new Date();
+      let h = d.getHours();
+      const m = d.getMinutes().toString().padStart(2, "0");
+      const display = h === 0 ? `12:${m}` : h > 12 ? `${h - 12}:${m}` : `${h}:${m}`;
+      clock.textContent = display;
+    };
+    update();
+    setInterval(update, 30000);
+  }
+
+  if (day) {
+    day.textContent = now.toLocaleDateString("en-US", { weekday: "long" }).toLowerCase();
+  }
+  if (date) {
+    date.textContent = now
+      .toLocaleDateString("en-US", { month: "long", day: "numeric" })
+      .toLowerCase();
+  }
 }
 
-function renderResultRows(list, rows) {
+// ── Onboarding-style search typing demo ──
+
+function renderSearchResult(container, step) {
+  if (!step) {
+    container.innerHTML = `<p class="text-2xl font-light tracking-tight text-fg-25">Search anything…</p>`;
+    return;
+  }
+  const caption = step.caption
+    ? `<p class="mt-1 text-sm text-fg-50">${step.caption}</p>`
+    : "";
+  container.innerHTML = `
+    <div class="result-pop">
+      <p class="text-2xl font-light tracking-tight">${step.title}</p>
+      ${caption}
+    </div>`;
+}
+
+function initSearchDemo() {
+  const root = $("[data-search-demo]");
+  if (!root) return;
+
+  const typedEl = $("[data-search-typed]", root);
+  const resultEl = $("[data-search-result]", root);
+  const labelEl = $("[data-search-label]", root);
+  const chips = $$("[data-chip]", root);
+
+  let autoTimer = null;
+  let userLocked = false;
+  let si = 0;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function typeQuery(step) {
+    typedEl.textContent = "";
+    renderSearchResult(resultEl, null);
+    for (let i = 0; i < step.query.length; i++) {
+      if (userLocked) return;
+      typedEl.textContent = step.query.slice(0, i + 1);
+      await sleep(55 + Math.random() * 40);
+    }
+    if (userLocked) return;
+    await sleep(320);
+    if (userLocked) return;
+    renderSearchResult(resultEl, step);
+  }
+
+  async function runAuto() {
+    while (!userLocked) {
+      const step = SEARCH_SCRIPT[si];
+      if (labelEl) labelEl.textContent = "live demo";
+      await typeQuery(step);
+      if (userLocked) return;
+      await sleep(1600);
+      if (userLocked) return;
+      root.classList.add("is-dim");
+      // fade via result container
+      resultEl.style.opacity = "0";
+      typedEl.style.opacity = "0";
+      await sleep(200);
+      resultEl.style.opacity = "";
+      typedEl.style.opacity = "";
+      si = (si + 1) % SEARCH_SCRIPT.length;
+    }
+  }
+
+  function showStepInstant(step) {
+    typedEl.textContent = step.query;
+    renderSearchResult(resultEl, step);
+  }
+
+  function findStep(query) {
+    return SEARCH_SCRIPT.find((s) => s.query === query) || {
+      query,
+      title: query,
+      caption: "result",
+    };
+  }
+
+  chips.forEach((chip) => {
+    chip.addEventListener("click", async () => {
+      userLocked = true;
+      if (autoTimer) clearTimeout(autoTimer);
+      if (labelEl) labelEl.textContent = "you";
+      const q = chip.getAttribute("data-chip");
+      const step = findStep(q);
+      typedEl.style.opacity = "";
+      resultEl.style.opacity = "";
+      typedEl.textContent = "";
+      renderSearchResult(resultEl, null);
+
+      if (reduced) {
+        showStepInstant(step);
+      } else {
+        for (let i = 0; i < step.query.length; i++) {
+          typedEl.textContent = step.query.slice(0, i + 1);
+          await sleep(40);
+        }
+        await sleep(200);
+        renderSearchResult(resultEl, step);
+      }
+
+      // Resume auto after idle
+      autoTimer = setTimeout(() => {
+        userLocked = false;
+        si = (SEARCH_SCRIPT.findIndex((s) => s.query === q) + 1) % SEARCH_SCRIPT.length;
+        runAuto();
+      }, 5000);
+    });
+  });
+
+  if (reduced) {
+    showStepInstant(SEARCH_SCRIPT[0]);
+    return;
+  }
+
+  // Start when in view
+  const start = () => {
+    runAuto();
+  };
+
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          start();
+          io.disconnect();
+        }
+      },
+      { threshold: 0.25 },
+    );
+    io.observe(root);
+  } else {
+    start();
+  }
+}
+
+// ── Finance SMS demo (mirrors OnboardingDemoFinance) ──
+
+function initFinanceDemo() {
+  const root = $("[data-finance-demo]");
+  if (!root) return;
+
+  const smsEl = $("[data-finance-sms]", root);
+  const logEl = $("[data-finance-log]", root);
+  const labelEl = $("[data-finance-label]", root);
+  const chips = $$("[data-finance-chip]", root);
+
+  let index = 0;
+  let userLocked = false;
+  let autoTimer = null;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function apply(i, animate) {
+    const spend = FINANCE_SCRIPT[i];
+    index = i;
+    if (!animate || reduced) {
+      smsEl.textContent = spend.sms;
+      logEl.textContent = spend.logged;
+      smsEl.classList.remove("is-dim");
+      logEl.classList.remove("is-dim");
+      smsEl.classList.remove("sms-slide");
+      logEl.classList.remove("result-pop");
+      return;
+    }
+    smsEl.classList.add("is-dim");
+    logEl.classList.add("is-dim");
+    setTimeout(() => {
+      smsEl.textContent = spend.sms;
+      logEl.textContent = spend.logged;
+      smsEl.classList.remove("is-dim");
+      smsEl.classList.remove("sms-slide");
+      void smsEl.offsetWidth;
+      smsEl.classList.add("sms-slide");
+      setTimeout(() => {
+        logEl.classList.remove("is-dim");
+        logEl.classList.remove("result-pop");
+        void logEl.offsetWidth;
+        logEl.classList.add("result-pop");
+      }, 450);
+    }, 180);
+  }
+
+  async function runAuto() {
+    while (!userLocked) {
+      if (labelEl) labelEl.textContent = "demo";
+      apply(index, true);
+      await sleep(2800);
+      if (userLocked) return;
+      index = (index + 1) % FINANCE_SCRIPT.length;
+    }
+  }
+
+  chips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      userLocked = true;
+      if (autoTimer) clearTimeout(autoTimer);
+      if (labelEl) labelEl.textContent = "you";
+      const i = Number(chip.getAttribute("data-finance-chip")) || 0;
+      apply(i, true);
+      autoTimer = setTimeout(() => {
+        userLocked = false;
+        index = (i + 1) % FINANCE_SCRIPT.length;
+        runAuto();
+      }, 5000);
+    });
+  });
+
+  if (reduced) {
+    apply(0, false);
+    return;
+  }
+
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          runAuto();
+          io.disconnect();
+        }
+      },
+      { threshold: 0.25 },
+    );
+    io.observe(root);
+  } else {
+    runAuto();
+  }
+}
+
+// ── Interactive command bar ──
+
+function resolveResults(raw) {
+  const q = raw.trim();
+  if (!q) {
+    return [
+      { q: "12*40", r: "480", h: "calculator" },
+      { q: "100 usd inr", r: "8,320", h: "live fx" },
+      { q: "coffee 220", r: "logged", h: "money log" },
+      { q: "deep mode", r: "start", h: "focus" },
+    ];
+  }
+
+  for (const item of DEMO_RESULTS) {
+    if (item.match(q)) return item.rows(q);
+  }
+  return [{ q, r: "search web", h: "fallback" }];
+}
+
+function renderTerminalRows(list, rows) {
   list.innerHTML = rows
     .map(
-      (row, i) =>
-        `<li class="${i === 0 ? "is-top" : ""}" style="animation-delay:${i * 60}ms"><span>&gt; ${row.q}</span><span class="r">${row.r}</span><span class="h">${row.h}</span></li>`,
+      (row, i) => `
+      <li class="grid grid-cols-[1fr_auto] items-baseline gap-4 px-5 py-3.5 sm:grid-cols-[1fr_auto_auto] ${
+        i === 0 ? "bg-fg-04" : ""
+      }">
+        <div class="min-w-0 font-mono text-sm">
+          <span class="mr-2 text-fg-40">&gt;</span>
+          <span class="break-words text-fg">${escapeHtml(row.q)}</span>
+        </div>
+        <span class="font-mono text-sm text-fg-50">${escapeHtml(row.r)}</span>
+        <span class="hidden w-20 text-right font-mono text-xs text-fg-25 sm:inline">${escapeHtml(row.h)}</span>
+      </li>`,
     )
     .join("");
 }
 
-function initHeroTyping() {
-  const input = $("[data-hero-type]");
-  const list = $("[data-hero-results]");
-  if (!input || !list) return;
-
-  if (reduced) {
-    const first = HERO_SEQUENCE[0];
-    input.textContent = first.text;
-    renderResultRows(list, first.results);
-    return;
-  }
-
-  let si = 0;
-  let ci = 0;
-  let deleting = false;
-  let timer = null;
-
-  const run = () => {
-    const current = HERO_SEQUENCE[si];
-    const full = current.text;
-
-    if (!deleting) {
-      ci += 1;
-      input.textContent = full.slice(0, ci);
-      if (ci === full.length) {
-        renderResultRows(list, current.results);
-        timer = setTimeout(() => {
-          deleting = true;
-          run();
-        }, current.hold);
-        return;
-      }
-      timer = setTimeout(run, 55 + Math.random() * 35);
-      return;
-    }
-
-    ci -= 1;
-    input.textContent = full.slice(0, ci);
-    if (ci <= 0) {
-      deleting = false;
-      list.innerHTML = "";
-      si = (si + 1) % HERO_SEQUENCE.length;
-      timer = setTimeout(run, 500);
-      return;
-    }
-    timer = setTimeout(run, 28);
-  };
-
-  timer = setTimeout(run, 1100);
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }
 
 function initTerminal() {
@@ -277,95 +443,15 @@ function initTerminal() {
   const list = $("#demo-results");
   if (!input || !list) return;
 
-  const render = () => {
-    const raw = input.value.trim();
-    let rows = raw
-      ? DEMO_RESULTS.filter((item) => item.match(raw.toLowerCase())).map((item) => ({
-          q: item.q,
-          r: item.r,
-          h: item.h,
-        }))
-      : DEMO_RESULTS.slice(0, 4).map((item) => ({ q: item.q, r: item.r, h: item.h }));
-
-    if (raw && !rows.length) rows = [{ q: raw, r: "search web", h: "fallback" }];
-    renderResultRows(list, rows);
-  };
-
+  const render = () => renderTerminalRows(list, resolveResults(input.value));
   render();
   input.addEventListener("input", render);
 
-  const row = $(".terminal__input-row");
-  if (row) row.addEventListener("click", () => input.focus());
+  const label = input.closest("label");
+  if (label) label.addEventListener("click", () => input.focus());
 }
 
-function initPhoneTilt() {
-  if (!finePointer || reduced) return;
-  const phone = $("[data-phone-tilt]");
-  if (!phone) return;
-
-  const wrap = phone.parentElement;
-  let raf = null;
-  let tx = 0;
-  let ty = 0;
-  let cx = 0;
-  let cy = 0;
-
-  const animate = () => {
-    cx += (tx - cx) * 0.08;
-    cy += (ty - cy) * 0.08;
-    phone.style.transform = `rotateY(${cx}deg) rotateX(${-cy}deg) translateZ(0)`;
-    if (Math.abs(tx - cx) > 0.05 || Math.abs(ty - cy) > 0.05) {
-      raf = requestAnimationFrame(animate);
-    } else {
-      raf = null;
-    }
-  };
-
-  const onMove = (e) => {
-    const rect = wrap.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / rect.width - 0.5;
-    const y = (e.clientY - rect.top) / rect.height - 0.5;
-    tx = x * 14;
-    ty = y * 14;
-    if (!raf) raf = requestAnimationFrame(animate);
-  };
-
-  const onLeave = () => {
-    tx = 0;
-    ty = 0;
-    if (!raf) raf = requestAnimationFrame(animate);
-  };
-
-  wrap.addEventListener("pointermove", onMove, { passive: true });
-  wrap.addEventListener("pointerleave", onLeave, { passive: true });
-}
-
-function initFeatureCardParallax() {
-  if (!finePointer || reduced) return;
-  $$("[data-card]").forEach((card) => {
-    let raf = null;
-    const onMove = (e) => {
-      const rect = card.getBoundingClientRect();
-      const x = (e.clientX - rect.left) / rect.width - 0.5;
-      const y = (e.clientY - rect.top) / rect.height - 0.5;
-      const index = $(".feature-card__index", card);
-      if (!raf) {
-        raf = requestAnimationFrame(() => {
-          card.style.background = `radial-gradient(circle at ${(x + 0.5) * 100}% ${(y + 0.5) * 100}%, rgba(200,184,154,0.08), rgba(244,241,234,0.02) 60%)`;
-          if (index) index.style.transform = `translate(${x * 6}px, ${y * 6}px)`;
-          raf = null;
-        });
-      }
-    };
-    const onLeave = () => {
-      card.style.background = "";
-      const index = $(".feature-card__index", card);
-      if (index) index.style.transform = "";
-    };
-    card.addEventListener("pointermove", onMove, { passive: true });
-    card.addEventListener("pointerleave", onLeave, { passive: true });
-  });
-}
+// ── Smooth anchors ──
 
 function initSmoothAnchors() {
   $$('a[href^="#"]').forEach((link) => {
@@ -375,8 +461,7 @@ function initSmoothAnchors() {
       const target = document.querySelector(id);
       if (!target) return;
       event.preventDefault();
-      const navOffset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--nav-h")) || 72;
-      const top = target.getBoundingClientRect().top + window.scrollY - navOffset;
+      const top = target.getBoundingClientRect().top + window.scrollY - 72;
       window.scrollTo({ top, behavior: reduced ? "auto" : "smooth" });
     });
   });
@@ -384,15 +469,10 @@ function initSmoothAnchors() {
 
 document.addEventListener("DOMContentLoaded", () => {
   initNav();
-  initCustomCursor();
-  initMagnetic();
   initReveal();
-  initSplitWords();
-  initHeroCounter();
   initClock();
-  initHeroTyping();
+  initSearchDemo();
+  initFinanceDemo();
   initTerminal();
-  initPhoneTilt();
-  initFeatureCardParallax();
   initSmoothAnchors();
 });

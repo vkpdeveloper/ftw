@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #000000;
+  --color-fg: #ffffff;
+  --color-fg-90: rgba(255, 255, 255, 0.9);
+  --color-fg-80: rgba(255, 255, 255, 0.8);
+  --color-fg-50: rgba(255, 255, 255, 0.5);
+  --color-fg-40: rgba(255, 255, 255, 0.4);
+  --color-fg-25: rgba(255, 255, 255, 0.25);
+  --color-fg-15: rgba(255, 255, 255, 0.15);
+  --color-fg-10: rgba(255, 255, 255, 0.1);
+  --color-fg-06: rgba(255, 255, 255, 0.06);
+  --color-fg-04: rgba(255, 255, 255, 0.04);
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    min-height: 100vh;
+    font-weight: 300;
+    line-height: 1.55;
+  }
+
+  ::selection {
+    background: var(--color-fg);
+    color: var(--color-bg);
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  button,
+  input {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    color: var(--color-fg-80);
+    background: var(--color-fg-06);
+    padding: 0.1em 0.35em;
+    border-radius: 0.25em;
+  }
+}
+
+@layer utilities {
+  .reveal {
+    opacity: 0;
+    transform: translateY(12px);
+    transition:
+      opacity 0.7s var(--ease-out-expo),
+      transform 0.7s var(--ease-out-expo);
+  }
+
+  .reveal.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reveal {
+      opacity: 1;
+      transform: none;
+      transition: none;
+    }
+  }
+}
+
+@layer components {
+  .caret {
+    display: inline-block;
+    width: 2px;
+    height: 1.05em;
+    margin-left: 2px;
+    vertical-align: text-bottom;
+    background: currentColor;
+    animation: caret-blink 1s steps(1) infinite;
+  }
+
+  @keyframes caret-blink {
+    0%,
+    49% {
+      opacity: 1;
+    }
+    50%,
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .caret {
+      animation: none;
+      opacity: 1;
+    }
+  }
+
+  .demo-fade {
+    transition: opacity 0.2s ease;
+  }
+
+  .demo-fade.is-dim {
+    opacity: 0;
+  }
+
+  .result-pop {
+    animation: result-pop 0.18s var(--ease-out-expo) both;
+  }
+
+  @keyframes result-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .result-pop {
+      animation: none;
+    }
+  }
+
+  .sms-slide {
+    animation: sms-slide 0.25s var(--ease-out-expo) both;
+  }
+
+  @keyframes sms-slide {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sms-slide {
+      animation: none;
+    }
+  }
+
+  .phone-screen {
+    background: #000;
+  }
+
+  .nav-blur {
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+    backdrop-filter: blur(12px) saturate(1.2);
+  }
+}

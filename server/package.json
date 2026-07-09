@@ -5,7 +5,10 @@
   "scripts": {
     "dev": "bun run --watch ./src/dev.ts",
     "dev:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --watch=always",
-    "build:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --minify"
+    "dev:v3": "tailwindcss -i ./src/v3.css -o ./v3.css --watch=always",
+    "build:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --minify",
+    "build:v3": "tailwindcss -i ./src/v3.css -o ./v3.css --minify",
+    "build:all-css": "bun run build:css && bun run build:v3"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4",
