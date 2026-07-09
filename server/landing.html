@@ -100,32 +100,61 @@
             </div>
           </div>
 
-          <!-- Phone mock: home -->
+          <!-- Phone demo: real home + swipe-up drawer -->
           <div class="reveal flex justify-center lg:justify-end" data-reveal>
-            <div class="w-full max-w-[280px] sm:max-w-[300px]">
-              <div class="rounded-[2rem] border border-fg-15 bg-bg p-2.5 shadow-[0_0_0_1px_rgba(255,255,255,0.04)]">
-                <div class="phone-screen relative overflow-hidden rounded-[1.5rem] border border-fg-06 aspect-[9/19]">
-                  <div class="flex items-center justify-between px-5 pt-4 text-[10px] text-fg-50">
-                    <span data-clock>9:41</span>
-                    <span class="tracking-widest">●●●</span>
-                  </div>
-                  <div class="flex h-[calc(100%-2rem)] flex-col px-6 pb-6 pt-10">
-                    <p class="text-2xl font-light tracking-tight" data-day>tuesday</p>
-                    <p class="mt-1 text-sm text-fg-40" data-date>july 9</p>
-                    <p class="mt-10 text-base font-light leading-relaxed text-fg-80">
-                      maps · notes · camera
-                    </p>
-                    <p class="mt-6 text-sm text-fg-50">
-                      read · <span class="text-fg">12 day streak</span>
-                    </p>
-                    <p class="mt-2 text-sm text-fg-40">screen time · 2h 14m</p>
-                    <div class="mt-auto border-t border-fg-10 pt-4">
-                      <p class="font-mono text-[11px] text-fg-40">87% · ₹420 · 8,432 steps</p>
+            <div class="w-full max-w-[280px] sm:max-w-[300px]" data-phone-demo>
+              <div class="phone-frame">
+                <div class="phone-screen" aria-label="FTW home screen demo">
+                  <!-- HOME (matches app: clock, date+battery, habits, screen time, apps, glance) -->
+                  <div class="phone-home" data-phone-home>
+                    <div class="phone-home__top">
+                      <div class="phone-home__left">
+                        <p class="phone-home__clock" data-clock>19:05</p>
+                        <p class="phone-home__date" data-date>Thu, 9 Jul, 87%</p>
+                        <p class="phone-home__habits">
+                          <span class="phone-habit is-done">gym 13</span>
+                          <span class="phone-habit__sep">·</span>
+                          <span class="phone-habit">read 4</span>
+                          <span class="phone-habit__sep">·</span>
+                          <span class="phone-habit is-done">water 7</span>
+                        </p>
+                      </div>
+                      <p class="phone-home__screentime" title="screen time">2h 14m</p>
                     </div>
+
+                    <div class="phone-home__apps" data-phone-apps>
+                      <span>code</span>
+                      <span>tasks</span>
+                      <span>music</span>
+                      <span>browser</span>
+                      <span>ai</span>
+                      <span>money</span>
+                    </div>
+
+                    <div class="phone-home__glance">
+                      <span>₹1,885</span>
+                      <span class="phone-habit__sep">·</span>
+                      <span>8,432</span>
+                    </div>
+                  </div>
+
+                  <!-- DRAWER (swipe up) -->
+                  <div class="phone-drawer" data-phone-drawer aria-hidden="true">
+                    <div class="phone-drawer__search">
+                      <span class="phone-drawer__query" data-drawer-query></span>
+                      <span class="caret phone-drawer__caret" aria-hidden="true"></span>
+                    </div>
+                    <ul class="phone-drawer__list" data-drawer-list></ul>
+                  </div>
+
+                  <!-- Simulated finger for swipe -->
+                  <div class="phone-finger" data-phone-finger aria-hidden="true">
+                    <span class="phone-finger__dot"></span>
+                    <span class="phone-finger__trail"></span>
                   </div>
                 </div>
               </div>
-              <p class="mt-4 text-center text-xs text-fg-25">home — text only</p>
+              <p class="mt-4 text-center text-xs text-fg-25" data-phone-caption>home · swipe up to search</p>
             </div>
           </div>
         </div>

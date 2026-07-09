@@ -134,33 +134,228 @@ function initReveal() {
   items.forEach((el) => observer.observe(el));
 }
 
-// ── Clock / date on phone ──
+// ── Clock / date on phone (matches app: "EEE, d MMM, battery%") ──
 
 function initClock() {
   const clock = $("[data-clock]");
-  const day = $("[data-day]");
   const date = $("[data-date]");
-  const now = new Date();
 
   if (clock) {
     const update = () => {
       const d = new Date();
-      let h = d.getHours();
+      const h = d.getHours();
       const m = d.getMinutes().toString().padStart(2, "0");
-      const display = h === 0 ? `12:${m}` : h > 12 ? `${h - 12}:${m}` : `${h}:${m}`;
-      clock.textContent = display;
+      // 24h like the store screenshots (19:05), still readable
+      clock.textContent = `${h.toString().padStart(2, "0")}:${m}`;
     };
     update();
     setInterval(update, 30000);
   }
 
-  if (day) {
-    day.textContent = now.toLocaleDateString("en-US", { weekday: "long" }).toLowerCase();
-  }
   if (date) {
-    date.textContent = now
-      .toLocaleDateString("en-US", { month: "long", day: "numeric" })
-      .toLowerCase();
+    const now = new Date();
+    const day = now.toLocaleDateString("en-US", { weekday: "short" });
+    const rest = now.toLocaleDateString("en-US", { day: "numeric", month: "short" });
+    date.textContent = `${day}, ${rest}, 87%`;
+  }
+}
+
+// ── Hero phone: home → swipe up → drawer search loop ──
+
+const ALL_APPS = [
+  "WA Business",
+  "X",
+  "Chrome",
+  "Google",
+  "GPay",
+  "Netflix",
+  "YouTube",
+  "Maps",
+  "Spotify",
+  "Camera",
+  "Notes",
+  "Calculator",
+  "Phone",
+  "Messages",
+  "Settings",
+];
+
+const PHONE_SCENES = [
+  {
+    caption: "swipe up · open an app",
+    query: "maps",
+    results: [
+      { title: "Maps", top: true },
+      { title: "Messages" },
+      { title: "Camera" },
+    ],
+  },
+  {
+    caption: "type · it calculates",
+    query: "12*40",
+    results: [
+      { title: "480", hint: "calculator", top: true },
+      { title: "Chrome" },
+    ],
+  },
+  {
+    caption: "type · log a spend",
+    query: "coffee 220",
+    results: [
+      { title: "₹220 logged", hint: "coffee · money", top: true },
+    ],
+  },
+  {
+    caption: "type · launch music",
+    query: "spot",
+    results: [
+      { title: "Spotify", top: true },
+      { title: "YouTube" },
+      { title: "Settings" },
+    ],
+  },
+  {
+    caption: "type · system command",
+    query: "torch",
+    results: [
+      { title: "Torch", hint: "system command", top: true },
+    ],
+  },
+];
+
+function initPhoneDemo() {
+  const root = $("[data-phone-demo]");
+  if (!root) return;
+
+  const home = $("[data-phone-home]", root);
+  const drawer = $("[data-phone-drawer]", root);
+  const list = $("[data-drawer-list]", root);
+  const queryEl = $("[data-drawer-query]", root);
+  const finger = $("[data-phone-finger]", root);
+  const caption = $("[data-phone-caption]", root);
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function renderList(rows, animate) {
+    list.innerHTML = rows
+      .map(
+        (row, i) =>
+          `<li class="${row.top ? "is-top" : "is-muted"}" style="transition-delay:${animate ? i * 50 : 0}ms">
+            ${escapeHtml(row.title)}
+            ${row.hint ? `<span class="hint">${escapeHtml(row.hint)}</span>` : ""}
+          </li>`,
+      )
+      .join("");
+
+    if (animate) {
+      // force reflow then pop in
+      void list.offsetWidth;
+      $$("li", list).forEach((li) => li.classList.add("is-in"));
+    } else {
+      $$("li", list).forEach((li) => li.classList.add("is-in"));
+    }
+  }
+
+  function showHomeApps() {
+    // idle drawer shows a few apps like the real drawer when empty
+    renderList(
+      ALL_APPS.slice(0, 8).map((title, i) => ({ title, top: i === 0 })),
+      false,
+    );
+  }
+
+  async function swipeOpen() {
+    if (caption) caption.textContent = "swipe up · search";
+    if (finger && !reduced) {
+      finger.classList.remove("is-swiping", "is-active");
+      void finger.offsetWidth;
+      finger.classList.add("is-active", "is-swiping");
+      await sleep(280);
+    }
+    home.classList.add("is-exit");
+    drawer.classList.add("is-open");
+    drawer.setAttribute("aria-hidden", "false");
+    await sleep(reduced ? 0 : 520);
+    if (finger) finger.classList.remove("is-swiping", "is-active");
+  }
+
+  async function swipeClose() {
+    if (finger && !reduced) {
+      // reverse: finger starts high and drops (closing feel via drawer slide only)
+    }
+    drawer.classList.remove("is-open");
+    drawer.setAttribute("aria-hidden", "true");
+    home.classList.remove("is-exit");
+    queryEl.textContent = "";
+    list.innerHTML = "";
+    await sleep(reduced ? 0 : 480);
+    if (caption) caption.textContent = "home · swipe up to search";
+  }
+
+  async function typeAndShow(scene) {
+    if (caption) caption.textContent = scene.caption;
+    queryEl.textContent = "";
+    // While typing, show progressively filtered apps
+    const pool = ALL_APPS.map((title) => ({ title }));
+
+    for (let i = 0; i < scene.query.length; i++) {
+      queryEl.textContent = scene.query.slice(0, i + 1);
+      const q = scene.query.slice(0, i + 1).toLowerCase();
+      const filtered = pool.filter((a) => a.title.toLowerCase().includes(q)).slice(0, 6);
+      if (filtered.length) {
+        renderList(
+          filtered.map((a, idx) => ({ title: a.title, top: idx === 0 })),
+          false,
+        );
+      }
+      await sleep(reduced ? 0 : 55 + Math.random() * 40);
+    }
+
+    await sleep(reduced ? 0 : 280);
+    renderList(scene.results, !reduced);
+    await sleep(reduced ? 1200 : 2000);
+  }
+
+  async function runLoop() {
+    let i = 0;
+    // brief home beat first
+    await sleep(reduced ? 400 : 1600);
+
+    while (true) {
+      const scene = PHONE_SCENES[i % PHONE_SCENES.length];
+      await swipeOpen();
+      showHomeApps();
+      await sleep(reduced ? 100 : 350);
+      await typeAndShow(scene);
+      await swipeClose();
+      await sleep(reduced ? 400 : 1400);
+      i += 1;
+    }
+  }
+
+  if (reduced) {
+    // Static open mid-search for reduced motion
+    home.classList.add("is-exit");
+    drawer.classList.add("is-open");
+    queryEl.textContent = PHONE_SCENES[0].query;
+    renderList(PHONE_SCENES[0].results, false);
+    if (caption) caption.textContent = PHONE_SCENES[0].caption;
+    return;
+  }
+
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          runLoop();
+          io.disconnect();
+        }
+      },
+      { threshold: 0.35 },
+    );
+    io.observe(root);
+  } else {
+    runLoop();
   }
 }
 
@@ -471,6 +666,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initNav();
   initReveal();
   initClock();
+  initPhoneDemo();
   initSearchDemo();
   initFinanceDemo();
   initTerminal();
