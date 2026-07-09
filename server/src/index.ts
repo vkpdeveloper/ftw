@@ -22,29 +22,28 @@ const SITE = {
   title: "ftw — a quiet Android launcher",
   tagline: "Use your phone. Not the other way round.",
   description:
-    "ftw is a free, open-source Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device.",
+    "ftw is a quiet Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device. One-time purchase: ₹299 in India, $10 elsewhere.",
   url: "https://ftw.ordinity.com",
   ogImage: "https://ftw.ordinity.com/og-image.png",
   ogImageAlt: "ftw — a quiet Android launcher. Just text. No icons, no ads, no feed.",
   repo: "https://github.com/vkpdeveloper/ftw",
   author: "vkpdeveloper",
   authorUrl: "https://github.com/vkpdeveloper",
-  license: "GPL-3.0",
   lastmod: "2026-07-09",
 } as const;
 
 const FAQ = [
   {
     q: "What is ftw?",
-    a: "ftw is a free, open-source launcher for Android. Instead of an icon grid, it gives you a Raycast-style command bar: swipe up, type, and launch apps, call contacts, do math, convert currency and timezones, log expenses, or run workflows from one field.",
+    a: "ftw is a minimalist launcher for Android. Instead of an icon grid, it gives you a Raycast-style command bar: swipe up, type, and launch apps, call contacts, do math, convert currency and timezones, log expenses, or run workflows from one field.",
   },
   {
-    q: "Is ftw free and open source?",
-    a: "Yes. ftw is licensed under GPL-3.0 with the full source code on GitHub. There are no ads, no accounts, and no paid tiers. You can install it from GitHub releases or build it yourself.",
+    q: "How much does ftw cost?",
+    a: "One-time purchase: ₹299 in India and $10 outside India. No subscription, no ads, no freemium lock after a trial.",
   },
   {
     q: "Does ftw collect my data?",
-    a: "No. Zero data leaves the device. The neural ranker trains on-device, bank SMS parsing for expense tracking happens locally, and there are no analytics, no tracking, and no cloud. All your data lives in plain JSON files in a folder you choose.",
+    a: "No. Zero data leaves the device. The neural ranker trains on-device, bank SMS parsing for expense tracking happens locally, and there are no analytics, no tracking, and no ftw cloud account. All your data lives in plain JSON files in a folder you choose.",
   },
   {
     q: "What can the ftw command bar do?",
@@ -105,13 +104,23 @@ const STRUCTURED_DATA = {
       description: SITE.description,
       applicationCategory: "UtilitiesApplication",
       operatingSystem: "Android 7.0+",
-      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-      isAccessibleForFree: true,
-      license: "https://www.gnu.org/licenses/gpl-3.0.html",
-      downloadUrl: `${SITE.repo}/releases`,
-      installUrl: `${SITE.repo}/releases`,
-      softwareHelp: `${SITE.repo}#readme`,
-      sameAs: [SITE.repo],
+      offers: [
+        {
+          "@type": "Offer",
+          price: "299",
+          priceCurrency: "INR",
+          availability: "https://schema.org/InStock",
+          description: "One-time purchase · India",
+        },
+        {
+          "@type": "Offer",
+          price: "10",
+          priceCurrency: "USD",
+          availability: "https://schema.org/InStock",
+          description: "One-time purchase · outside India",
+        },
+      ],
+      isAccessibleForFree: false,
       author: { "@id": `${SITE.url}/#person` },
       image: SITE.ogImage,
       featureList: [...FEATURE_LIST],
@@ -202,8 +211,8 @@ const renderPrivacyPage = () => `<!doctype html>
     </main>
     <footer class="border-t border-fg-10 py-10">
       <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-6 text-sm text-fg-50 sm:px-8">
-        <span>ftw · GPL-3.0</span>
-        <a class="text-fg" href="${SITE.repo}">source code</a>
+        <span>ftw · ₹299 · $10 one-time</span>
+        <a class="text-fg" href="${SITE.url}/#pricing">pricing</a>
       </div>
     </footer>
   </body>
@@ -366,9 +375,9 @@ ftw replaces the Android home screen with a Raycast-style command bar. Swipe up,
 
 ## Key facts
 
-- Free and open source (${SITE.license}): ${SITE.repo}
+- One-time purchase: ₹299 in India, $10 outside India — no subscription
 - Android 7.0+ (API 24), tablets, landscape and e-ink supported, 19 languages
-- Privacy: zero data leaves the device — no ads, no tracking, no analytics, no accounts, no cloud
+- Privacy: on-device processing — no ads, no tracking, no analytics, no ftw cloud account
 - The search ranker is a neural net trained entirely on-device
 - Expense tracking parses bank SMS locally; every spend is a JSON file the user owns
 - Deep mode blocks social apps and silences the phone with one toggle
@@ -379,8 +388,8 @@ ftw replaces the Android home screen with a Raycast-style command bar. Swipe up,
 ## Links
 
 - [Website](${SITE.url}/): landing page
-- [GitHub](${SITE.repo}): source code and README
-- [Releases](${SITE.repo}/releases): downloadable APKs
+- [Pricing](${SITE.url}/#pricing): ₹299 · $10 one-time
+- [Privacy](${SITE.url}/privacy): privacy policy
 
 ## FAQ
 

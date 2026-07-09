@@ -8,7 +8,7 @@
     <title>ftw — a quiet Android launcher</title>
     <meta
       name="description"
-      content="ftw is a free, open-source Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device."
+      content="ftw is a quiet Android launcher. Just text. No icons, no ads, no feed. One search bar for apps, math, money, contacts, and commands — all on-device. One-time purchase: ₹299 in India, $10 elsewhere."
     />
     <meta name="author" content="vkpdeveloper" />
     <meta name="robots" content="index, follow" />
@@ -47,13 +47,13 @@
             <a href="#why" class="transition-colors hover:text-fg">why</a>
             <a href="#folder" class="transition-colors hover:text-fg">folder</a>
             <a href="#privacy" class="transition-colors hover:text-fg">privacy</a>
-            <a href="https://github.com/vkpdeveloper/ftw/releases" class="transition-colors hover:text-fg">releases</a>
+            <a href="#pricing" class="transition-colors hover:text-fg">pricing</a>
           </nav>
           <a
-            href="https://github.com/vkpdeveloper/ftw"
+            href="#pricing"
             class="inline-flex items-center gap-1.5 text-sm font-light text-fg-50 transition-colors hover:text-fg"
           >
-            github <span aria-hidden="true">↗</span>
+            get ftw
           </a>
         </div>
       </div>
@@ -233,7 +233,7 @@
           <!-- Copy below phone on mobile; left column on desktop -->
           <div class="hero__copy order-2 lg:order-1">
             <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>
-              open-source · android launcher
+              android launcher · one-time buy
             </p>
             <h1 class="reveal mt-5 text-[clamp(2.25rem,8vw,4.25rem)] font-light leading-[1.05] tracking-tight sm:mt-6" data-reveal>
               Hello.<br />
@@ -245,16 +245,16 @@
             </p>
             <div class="reveal mt-8 flex flex-wrap items-center gap-3 sm:mt-10" data-reveal>
               <a
-                href="https://github.com/vkpdeveloper/ftw"
+                href="#pricing"
                 class="inline-flex items-center gap-2 border border-fg px-5 py-2.5 text-sm font-light transition-colors hover:bg-fg hover:text-bg"
               >
-                view on github <span aria-hidden="true">↗</span>
+                get ftw
               </a>
               <a
-                href="https://github.com/vkpdeveloper/ftw/releases"
+                href="#pricing"
                 class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 transition-colors hover:text-fg"
               >
-                download apk
+                ₹299 · $10 one-time
               </a>
             </div>
             <div class="reveal mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-fg-40 sm:mt-12" data-reveal>
@@ -262,7 +262,7 @@
               <span class="text-fg-15">·</span>
               <span>no accounts</span>
               <span class="text-fg-15">·</span>
-              <span>GPL-3.0</span>
+              <span>one-time</span>
               <span class="text-fg-15">·</span>
               <span>Android 7.0+</span>
             </div>
@@ -364,27 +364,105 @@
           </p>
 
           <div class="reveal mt-14 grid gap-10 lg:grid-cols-2 lg:gap-16" data-reveal>
-            <pre class="overflow-x-auto rounded-2xl border border-fg-10 bg-fg-04 p-5 font-mono text-xs leading-relaxed text-fg-50 sm:p-6 sm:text-sm"><code>&lt;your-root&gt;/
-  finance/
-    config.json          ← launcher settings
-    budget.json
-    subscriptions.json
-    2026-W28.json        ← weekly spends
-  habit.json
-  deep-work.json
-  logs/
-    weight/…
-    mood/…
-    journal/…</code></pre>
+            <div class="file-tree" aria-label="Example ftw root folder">
+              <div class="file-tree__chrome">
+                <span class="file-tree__dot"></span>
+                <span class="file-tree__dot"></span>
+                <span class="file-tree__dot"></span>
+                <span class="file-tree__path">ftw-root</span>
+              </div>
+              <ul class="file-tree__list">
+                <li class="file-tree__item file-tree__item--root">
+                  <div class="file-tree__row">
+                    <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
+                    <span class="file-tree__name">your-root</span>
+                  </div>
+                  <ul class="file-tree__list">
+                    <li class="file-tree__item">
+                      <div class="file-tree__row">
+                        <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
+                        <span class="file-tree__name">finance</span>
+                      </div>
+                      <ul class="file-tree__list">
+                        <li class="file-tree__item">
+                          <div class="file-tree__row">
+                            <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
+                            <span class="file-tree__name">config.json</span>
+                            <span class="file-tree__meta">launcher settings</span>
+                          </div>
+                        </li>
+                        <li class="file-tree__item">
+                          <div class="file-tree__row">
+                            <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
+                            <span class="file-tree__name">budget.json</span>
+                          </div>
+                        </li>
+                        <li class="file-tree__item">
+                          <div class="file-tree__row">
+                            <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
+                            <span class="file-tree__name">subscriptions.json</span>
+                          </div>
+                        </li>
+                        <li class="file-tree__item">
+                          <div class="file-tree__row">
+                            <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
+                            <span class="file-tree__name">2026-W28.json</span>
+                            <span class="file-tree__meta">weekly spends</span>
+                          </div>
+                        </li>
+                      </ul>
+                    </li>
+                    <li class="file-tree__item">
+                      <div class="file-tree__row">
+                        <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
+                        <span class="file-tree__name">habit.json</span>
+                      </div>
+                    </li>
+                    <li class="file-tree__item">
+                      <div class="file-tree__row">
+                        <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
+                        <span class="file-tree__name">deep-work.json</span>
+                      </div>
+                    </li>
+                    <li class="file-tree__item">
+                      <div class="file-tree__row">
+                        <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
+                        <span class="file-tree__name">logs</span>
+                      </div>
+                      <ul class="file-tree__list">
+                        <li class="file-tree__item">
+                          <div class="file-tree__row">
+                            <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
+                            <span class="file-tree__name">weight</span>
+                          </div>
+                        </li>
+                        <li class="file-tree__item">
+                          <div class="file-tree__row">
+                            <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
+                            <span class="file-tree__name">mood</span>
+                          </div>
+                        </li>
+                        <li class="file-tree__item">
+                          <div class="file-tree__row">
+                            <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
+                            <span class="file-tree__name">journal</span>
+                          </div>
+                        </li>
+                      </ul>
+                    </li>
+                  </ul>
+                </li>
+              </ul>
+            </div>
 
             <div class="space-y-8">
               <div>
                 <p class="text-sm font-medium text-fg">Why a folder beats an account</p>
                 <ul class="mt-4 space-y-3 text-sm leading-relaxed text-fg-50">
                   <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Edit on a laptop, refresh on the phone</li>
-                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Sync with Syncthing, Dropbox, git — or nothing</li>
+                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Sync with Syncthing, Dropbox, Drive — or nothing</li>
                   <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Backup is copy-paste, not “export my data”</li>
-                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Grep your spends. Diff your habits. Own the timeline</li>
+                  <li class="flex gap-3"><span class="text-fg-25 shrink-0">→</span> Grep your spends. Own the timeline</li>
                 </ul>
               </div>
               <div>
@@ -444,10 +522,10 @@
               </p>
             </div>
             <div class="bg-bg p-6 sm:p-8">
-              <p class="text-sm font-medium text-fg">Open to audit</p>
+              <p class="text-sm font-medium text-fg">Permissions, not a profile</p>
               <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                GPL-3.0 source on GitHub. Permissions only for features you enable —
-                contacts, SMS, overlay, usage stats, and so on. Full policy on
+                Contacts, SMS, overlay, usage stats — only for features you turn on.
+                Full policy on
                 <a class="text-fg underline decoration-fg-25 underline-offset-4 hover:decoration-fg" href="/privacy">/privacy</a>.
               </p>
             </div>
@@ -469,8 +547,39 @@
             <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">landscape</span>
             <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">e-ink friendly</span>
             <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">18+ languages</span>
-            <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">GPL-3.0</span>
+            <span class="rounded-full border border-fg-10 px-4 py-2 text-sm text-fg-50">one-time purchase</span>
           </div>
+        </div>
+      </section>
+
+      <!-- Pricing -->
+      <section class="border-t border-fg-10 py-20 sm:py-28" id="pricing" aria-labelledby="pricing-title">
+        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>pricing</p>
+          <h2 id="pricing-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+            One payment.<br />
+            <span class="text-fg-50">Yours forever.</span>
+          </h2>
+          <p class="reveal mt-6 max-w-xl text-base font-light leading-relaxed text-fg-50" data-reveal>
+            No subscription. No ads. No freemium wall after a week.
+            Buy once — use the quiet home screen as long as you want.
+          </p>
+
+          <div class="reveal mt-14 grid gap-px bg-fg-10 sm:grid-cols-2" data-reveal>
+            <div class="bg-bg p-8 sm:p-10">
+              <p class="text-xs uppercase tracking-[0.15em] text-fg-40">India</p>
+              <p class="mt-4 text-4xl font-light tracking-tight text-fg sm:text-5xl">₹299</p>
+              <p class="mt-2 text-sm text-fg-50">one-time · all features</p>
+            </div>
+            <div class="bg-bg p-8 sm:p-10">
+              <p class="text-xs uppercase tracking-[0.15em] text-fg-40">Outside India</p>
+              <p class="mt-4 text-4xl font-light tracking-tight text-fg sm:text-5xl">$10</p>
+              <p class="mt-2 text-sm text-fg-50">one-time · all features</p>
+            </div>
+          </div>
+          <p class="reveal mt-8 text-sm text-fg-40" data-reveal>
+            Same app everywhere. Price depends on the storefront region.
+          </p>
         </div>
       </section>
 
@@ -485,13 +594,13 @@
             <details class="group py-5">
               <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
                 <span class="flex items-center justify-between gap-4">
-                  Is it free?
+                  How much does it cost?
                   <span class="text-fg-25 transition group-open:rotate-45">+</span>
                 </span>
               </summary>
               <p class="mt-3 text-sm leading-relaxed text-fg-50">
-                Yes. GPL-3.0, full source on GitHub. No ads, no accounts, no paid tiers.
-                Install from releases or build it yourself.
+                One-time purchase: <strong class="font-normal text-fg">₹299</strong> in India,
+                <strong class="font-normal text-fg">$10</strong> outside India. No subscription, no ads, no paid tiers later.
               </p>
             </details>
             <details class="group py-5">
@@ -567,20 +676,20 @@
             <span class="text-fg-50">Not the other way round.</span>
           </h2>
           <p class="reveal mt-6 text-base font-light text-fg-40" data-reveal>
-            That's it. Enjoy the quiet. GPL-3.0 — audit it, fork it, ship your own.
+            That's it. Enjoy the quiet. One-time — ₹299 in India, $10 elsewhere.
           </p>
           <div class="reveal mt-10 flex flex-wrap items-center gap-3" data-reveal>
             <a
-              href="https://github.com/vkpdeveloper/ftw"
+              href="#pricing"
               class="inline-flex items-center gap-2 border border-fg px-5 py-2.5 text-sm font-light transition-colors hover:bg-fg hover:text-bg"
             >
-              view on github <span aria-hidden="true">↗</span>
+              get ftw
             </a>
             <a
-              href="https://github.com/vkpdeveloper/ftw/releases"
+              href="#pricing"
               class="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-light text-fg-50 transition-colors hover:text-fg"
             >
-              get releases
+              see pricing
             </a>
           </div>
         </div>
@@ -593,13 +702,13 @@
         <div class="flex items-center gap-3">
           <span class="font-light tracking-tight text-fg">ftw</span>
           <span class="text-fg-25">·</span>
-          <span>GPL-3.0</span>
+          <span>₹299 · $10 one-time</span>
         </div>
         <nav class="flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Footer">
-          <a class="transition-colors hover:text-fg" href="https://github.com/vkpdeveloper/ftw">github</a>
-          <a class="transition-colors hover:text-fg" href="https://github.com/vkpdeveloper/ftw#readme">readme</a>
+          <a class="transition-colors hover:text-fg" href="#pricing">pricing</a>
           <a class="transition-colors hover:text-fg" href="/privacy">privacy</a>
-          <a class="transition-colors hover:text-fg" href="https://github.com/vkpdeveloper/ftw/releases">releases</a>
+          <a class="transition-colors hover:text-fg" href="#why">why</a>
+          <a class="transition-colors hover:text-fg" href="#folder">folder</a>
         </nav>
       </div>
     </footer>
