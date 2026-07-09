@@ -409,6 +409,7 @@ const renderPrivacyPage = () =>
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../public");
 const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const landingHtml = Bun.file(join(SERVER_DIR, "landing.html"));
+const lunaHtml = Bun.file(join(SERVER_DIR, "luna/landing.html"));
 
 const getStatusColor = (status: number) => {
   if (status >= 500) return colors.red;
@@ -548,6 +549,16 @@ const serveLanding = async (c: {
 };
 
 app.get("/", serveLanding);
+
+const serveLuna = async (c: {
+  body: (data: string, status: number, headers: Record<string, string>) => Response;
+}) => {
+  const html = injectGtag(await lunaHtml.text(), "Luna — ftw", "/luna");
+  return c.body(html, 200, htmlHeaders);
+};
+
+app.get("/luna", serveLuna);
+app.get("/luna/", serveLuna);
 
 // Old landing variants → home
 app.get("/v2", (c) => c.redirect("/", 301));
