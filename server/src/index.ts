@@ -302,14 +302,15 @@ const applyLandingPricing = (html: string, countryCode: string) => {
   const amount = india ? "₹299" : "$10";
   const region = india ? "India" : "International";
   // Server-side paint so users never flash both prices.
+  // Use a replacer fn — "$10" would be misread as "$1" + "0" in a string replacement.
   return html
     .replace(
       /(<[^>]*\bdata-price-amount\b[^>]*>)([^<]*)(<\/)/g,
-      `$1${amount}$3`,
+      (_m, open: string, _old: string, close: string) => `${open}${amount}${close}`,
     )
     .replace(
       /(<[^>]*\bdata-price-region\b[^>]*>)([^<]*)(<\/)/g,
-      `$1${region}$3`,
+      (_m, open: string, _old: string, close: string) => `${open}${region}${close}`,
     );
 };
 
