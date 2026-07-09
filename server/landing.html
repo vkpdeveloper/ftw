@@ -151,10 +151,83 @@
                         <ul class="ftw-drawer__list" data-drawer-list></ul>
                       </div>
 
+                      <!-- SETTINGS — long-press home -->
+                      <div class="ftw-settings" data-phone-settings aria-hidden="true">
+                        <div class="ftw-settings__scroll">
+                          <button type="button" class="ftw-settings__row" tabindex="-1">
+                            <span class="ftw-settings__title">Personalization</span>
+                            <span class="ftw-settings__sub">Dark · 6 apps · Right</span>
+                          </button>
+                          <button type="button" class="ftw-settings__row" tabindex="-1">
+                            <span class="ftw-settings__title">Gestures</span>
+                            <span class="ftw-settings__sub">Swipe down: Notifications</span>
+                          </button>
+                          <button type="button" class="ftw-settings__row" tabindex="-1">
+                            <span class="ftw-settings__title">Search</span>
+                            <span class="ftw-settings__sub">Shortcuts on · all apps</span>
+                          </button>
+                          <button type="button" class="ftw-settings__row" tabindex="-1">
+                            <span class="ftw-settings__title">Finance</span>
+                            <span class="ftw-settings__sub">Budget set · Spents active</span>
+                          </button>
+                          <button type="button" class="ftw-settings__row" tabindex="-1">
+                            <span class="ftw-settings__title">Habits</span>
+                            <span class="ftw-settings__sub">Streaks &amp; tracking</span>
+                          </button>
+                          <button type="button" class="ftw-settings__row" tabindex="-1">
+                            <span class="ftw-settings__title">Automations</span>
+                            <span class="ftw-settings__sub">Workflows engine</span>
+                          </button>
+                          <button type="button" class="ftw-settings__row" tabindex="-1">
+                            <span class="ftw-settings__title">System</span>
+                            <span class="ftw-settings__sub">Root set · Synced</span>
+                          </button>
+                          <button type="button" class="ftw-settings__row" tabindex="-1">
+                            <span class="ftw-settings__title">Setup</span>
+                            <span class="ftw-settings__sub">5 of 6 capabilities on</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Bank SMS notification toast -->
+                      <div class="ftw-notif" data-phone-notif aria-hidden="true">
+                        <p class="ftw-notif__app">AXIS Bank</p>
+                        <p class="ftw-notif__body">INR 340.00 spent at SWIGGY on card x4291</p>
+                      </div>
+
+                      <!-- Money log overlay (mirrors MoneyLogOverlayService) -->
+                      <div class="ftw-moneylog" data-phone-moneylog aria-hidden="true">
+                        <div class="ftw-moneylog__panel">
+                          <p class="ftw-moneylog__title">Log spend</p>
+                          <p class="ftw-moneylog__detected">₹340 · Swiggy · card x4291</p>
+
+                          <p class="ftw-moneylog__label">Amount</p>
+                          <p class="ftw-moneylog__field">340</p>
+
+                          <p class="ftw-moneylog__label">Category</p>
+                          <div class="ftw-moneylog__chips" data-money-chips>
+                            <span class="ftw-chip" data-chip="food">food</span>
+                            <span class="ftw-chip" data-chip="coffee">coffee</span>
+                            <span class="ftw-chip" data-chip="transit">transit</span>
+                            <span class="ftw-chip" data-chip="shopping">shopping</span>
+                            <span class="ftw-chip" data-chip="other">other</span>
+                          </div>
+
+                          <p class="ftw-moneylog__label">Bank account</p>
+                          <p class="ftw-moneylog__field">x4291</p>
+
+                          <p class="ftw-moneylog__label">Remark</p>
+                          <p class="ftw-moneylog__field is-muted">Optional</p>
+
+                          <p class="ftw-moneylog__save">Save</p>
+                        </div>
+                      </div>
+
                       <div class="device__finger" data-phone-finger aria-hidden="true">
                         <span class="device__finger-dot"></span>
                         <span class="device__finger-trail"></span>
                       </div>
+                      <div class="device__press" data-phone-press aria-hidden="true"></div>
 
                       <div class="device__home-bar" aria-hidden="true"></div>
                     </div>

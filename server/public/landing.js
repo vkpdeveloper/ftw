@@ -199,26 +199,12 @@ const PHONE_SCENES = [
     ],
   },
   {
-    caption: "type · log a spend",
-    query: "coffee 220",
-    results: [
-      { title: "₹220 logged", hint: "coffee · money", top: true },
-    ],
-  },
-  {
     caption: "type · launch music",
     query: "spot",
     results: [
       { title: "Spotify", top: true },
       { title: "YouTube" },
       { title: "Settings" },
-    ],
-  },
-  {
-    caption: "type · system command",
-    query: "torch",
-    results: [
-      { title: "Torch", hint: "system command", top: true },
     ],
   },
 ];
@@ -229,13 +215,38 @@ function initPhoneDemo() {
 
   const home = $("[data-phone-home]", root);
   const drawer = $("[data-phone-drawer]", root);
+  const settings = $("[data-phone-settings]", root);
+  const notif = $("[data-phone-notif]", root);
+  const moneylog = $("[data-phone-moneylog]", root);
+  const chips = $$("[data-chip]", root);
+  const saveBtn = $(".ftw-moneylog__save", root);
   const list = $("[data-drawer-list]", root);
   const queryEl = $("[data-drawer-query]", root);
   const finger = $("[data-phone-finger]", root);
+  const press = $("[data-phone-press]", root);
   const caption = $("[data-phone-caption]", root);
-  // Class hooks live on the elements themselves (ftw-home / ftw-drawer / device__finger).
+  const glance = $(".ftw-home__glance", root);
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function setCaption(text) {
+    if (caption) caption.textContent = text;
+  }
+
+  function hideAllOverlays() {
+    drawer.classList.remove("is-open");
+    drawer.setAttribute("aria-hidden", "true");
+    settings.classList.remove("is-open");
+    settings.setAttribute("aria-hidden", "true");
+    notif.classList.remove("is-in");
+    notif.setAttribute("aria-hidden", "true");
+    moneylog.classList.remove("is-open");
+    moneylog.setAttribute("aria-hidden", "true");
+    home.classList.remove("is-exit");
+    queryEl.textContent = "";
+    list.innerHTML = "";
+    chips.forEach((c) => c.classList.remove("is-selected"));
+  }
 
   function renderList(rows, animate) {
     list.innerHTML = rows
@@ -249,7 +260,6 @@ function initPhoneDemo() {
       .join("");
 
     if (animate) {
-      // force reflow then pop in
       void list.offsetWidth;
       $$("li", list).forEach((li) => li.classList.add("is-in"));
     } else {
@@ -258,7 +268,6 @@ function initPhoneDemo() {
   }
 
   function showHomeApps() {
-    // idle drawer shows a few apps like the real drawer when empty
     renderList(
       ALL_APPS.slice(0, 8).map((title, i) => ({ title, top: i === 0 })),
       false,
@@ -266,7 +275,7 @@ function initPhoneDemo() {
   }
 
   async function swipeOpen() {
-    if (caption) caption.textContent = "swipe up · search";
+    setCaption("swipe up · search");
     if (finger && !reduced) {
       finger.classList.remove("is-swiping", "is-active");
       void finger.offsetWidth;
@@ -281,22 +290,18 @@ function initPhoneDemo() {
   }
 
   async function swipeClose() {
-    if (finger && !reduced) {
-      // reverse: finger starts high and drops (closing feel via drawer slide only)
-    }
     drawer.classList.remove("is-open");
     drawer.setAttribute("aria-hidden", "true");
     home.classList.remove("is-exit");
     queryEl.textContent = "";
     list.innerHTML = "";
     await sleep(reduced ? 0 : 480);
-    if (caption) caption.textContent = "home · swipe up to search";
+    setCaption("home");
   }
 
   async function typeAndShow(scene) {
-    if (caption) caption.textContent = scene.caption;
+    setCaption(scene.caption);
     queryEl.textContent = "";
-    // While typing, show progressively filtered apps
     const pool = ALL_APPS.map((title) => ({ title }));
 
     for (let i = 0; i < scene.query.length; i++) {
@@ -314,33 +319,107 @@ function initPhoneDemo() {
 
     await sleep(reduced ? 0 : 280);
     renderList(scene.results, !reduced);
-    await sleep(reduced ? 1200 : 2000);
+    await sleep(reduced ? 1000 : 1800);
+  }
+
+  async function showSettings() {
+    setCaption("long-press · settings");
+    if (press && !reduced) {
+      press.classList.remove("is-pressing");
+      void press.offsetWidth;
+      press.classList.add("is-pressing");
+      await sleep(650);
+      press.classList.remove("is-pressing");
+    } else {
+      await sleep(200);
+    }
+    home.classList.add("is-exit");
+    settings.classList.add("is-open");
+    settings.setAttribute("aria-hidden", "false");
+    setCaption("settings · long-press home");
+    await sleep(reduced ? 1400 : 3200);
+    settings.classList.remove("is-open");
+    settings.setAttribute("aria-hidden", "true");
+    home.classList.remove("is-exit");
+    await sleep(reduced ? 0 : 450);
+    setCaption("home");
+  }
+
+  async function showMoneyFlow() {
+    setCaption("bank SMS · money detected");
+    // Notification slides in over home
+    notif.classList.add("is-in");
+    notif.setAttribute("aria-hidden", "false");
+    await sleep(reduced ? 900 : 1800);
+
+    setCaption("log spend · one tap to file");
+    notif.classList.remove("is-in");
+    notif.setAttribute("aria-hidden", "true");
+    moneylog.classList.add("is-open");
+    moneylog.setAttribute("aria-hidden", "false");
+
+    // Reset chips, then select food
+    chips.forEach((c) => c.classList.remove("is-selected"));
+    await sleep(reduced ? 200 : 700);
+    const food = chips.find((c) => c.getAttribute("data-chip") === "food") || chips[0];
+    if (food) food.classList.add("is-selected");
+    await sleep(reduced ? 400 : 900);
+
+    // Pulse save
+    if (saveBtn) {
+      saveBtn.classList.remove("is-pulse");
+      void saveBtn.offsetWidth;
+      saveBtn.classList.add("is-pulse");
+    }
+    await sleep(reduced ? 300 : 550);
+
+    moneylog.classList.remove("is-open");
+    moneylog.setAttribute("aria-hidden", "true");
+    if (saveBtn) saveBtn.classList.remove("is-pulse");
+    chips.forEach((c) => c.classList.remove("is-selected"));
+
+    // Glance updates slightly — spend was logged
+    if (glance) {
+      glance.innerHTML = `<span>₹2,225</span><span class="ftw-sep">·</span><span>8,432</span>`;
+    }
+    setCaption("logged · ₹340 · Swiggy → food");
+    await sleep(reduced ? 800 : 1600);
+    if (glance) {
+      glance.innerHTML = `<span>₹1,885</span><span class="ftw-sep">·</span><span>8,432</span>`;
+    }
+    setCaption("home");
   }
 
   async function runLoop() {
-    let i = 0;
-    // brief home beat first
-    await sleep(reduced ? 400 : 1600);
+    await sleep(reduced ? 400 : 1500);
 
     while (true) {
-      const scene = PHONE_SCENES[i % PHONE_SCENES.length];
-      await swipeOpen();
-      showHomeApps();
-      await sleep(reduced ? 100 : 350);
-      await typeAndShow(scene);
-      await swipeClose();
-      await sleep(reduced ? 400 : 1400);
-      i += 1;
+      // 1–2 search scenes
+      for (let i = 0; i < PHONE_SCENES.length; i++) {
+        await swipeOpen();
+        showHomeApps();
+        await sleep(reduced ? 80 : 300);
+        await typeAndShow(PHONE_SCENES[i]);
+        await swipeClose();
+        await sleep(reduced ? 300 : 900);
+      }
+
+      // Settings via long-press
+      await showSettings();
+      await sleep(reduced ? 300 : 900);
+
+      // Bank SMS → money log overlay
+      await showMoneyFlow();
+      await sleep(reduced ? 400 : 1200);
     }
   }
 
   if (reduced) {
-    // Static open mid-search for reduced motion
+    hideAllOverlays();
     home.classList.add("is-exit");
-    drawer.classList.add("is-open");
-    queryEl.textContent = PHONE_SCENES[0].query;
-    renderList(PHONE_SCENES[0].results, false);
-    if (caption) caption.textContent = PHONE_SCENES[0].caption;
+    settings.classList.add("is-open");
+    settings.setAttribute("aria-hidden", "false");
+    setCaption("settings · long-press home");
     return;
   }
 
