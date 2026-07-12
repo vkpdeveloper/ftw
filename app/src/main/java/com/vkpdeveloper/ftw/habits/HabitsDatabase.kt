@@ -11,6 +11,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 // ── Entities ──────────────────────────────────────────────────────────────────
@@ -52,6 +54,8 @@ data class HabitCheckInEntity(
     val date: String,        // yyyy-MM-dd
     val type: String,        // "tapped" | "graced"
     val createdAt: Long,
+    /** "How did it go?" note captured after marking done; null when the habit doesn't ask or the user dismissed. */
+    val note: String? = null,
 ) {
     companion object {
         const val TYPE_TAPPED = "tapped"
@@ -96,6 +100,9 @@ interface HabitsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCheckIns(rows: List<HabitCheckInEntity>)
 
+    @Query("UPDATE habit_check_ins SET note = :note WHERE habitId = :id AND date = :day")
+    suspend fun updateCheckInNote(id: String, day: String, note: String?)
+
     @Query("DELETE FROM habit_check_ins WHERE habitId = :id AND date = :day")
     suspend fun deleteCheckIn(id: String, day: String)
 
@@ -117,7 +124,7 @@ interface HabitsDao {
 
 @Database(
     entities = [HabitRuntimeEntity::class, HabitCheckInEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class HabitsDatabase : RoomDatabase() {
@@ -127,13 +134,19 @@ abstract class HabitsDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: HabitsDatabase? = null
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE habit_check_ins ADD COLUMN note TEXT")
+            }
+        }
+
         fun getInstance(context: Context): HabitsDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HabitsDatabase::class.java,
                     "habits.db",
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
     }
 }

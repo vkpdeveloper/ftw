@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.habits.HabitDay
 import com.vkpdeveloper.ftw.habits.HabitDefinition
+import com.vkpdeveloper.ftw.habits.HabitReminderScheduler
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.showToast
@@ -72,6 +74,8 @@ fun HabitEditorScreen(
     var daysOfWeek by remember {
         mutableStateOf(existing?.daysOfWeek ?: HabitDefinition.ALL_DAYS)
     }
+    var askHowItWent by remember { mutableStateOf(existing?.askHowItWent ?: false) }
+    var doneBy by remember { mutableStateOf(existing?.doneBy) }
     var message by remember { mutableStateOf<String?>(null) }
 
 
@@ -99,6 +103,8 @@ fun HabitEditorScreen(
                             startDate = startDate,
                             wantEnabled = enabled,
                             daysOfWeek = daysOfWeek,
+                            askHowItWent = askHowItWent,
+                            doneBy = doneBy,
                             onMessage = { message = it },
                             onDone = onDone,
                         )
@@ -119,6 +125,9 @@ fun HabitEditorScreen(
                                     runCatching {
                                         HabitsRepository(context.applicationContext)
                                             .clearHabitRuntime(existing.id)
+                                    }
+                                    runCatching {
+                                        HabitReminderScheduler.cancel(context, existing.id)
                                     }
                                 }
                                 onDone()
@@ -196,6 +205,84 @@ fun HabitEditorScreen(
             alpha = 0.6f,
             color = FtwTheme.colors.primaryTrans80,
         )
+
+        Spacer(modifier = Modifier.height(24.dp))
+        FtwText(text = "MUST BE DONE BEFORE", style = FtwTheme.typography.textSmallBold)
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        showTimePicker(
+                            context = context,
+                            current = doneBy,
+                            onPicked = { doneBy = it },
+                        )
+                    }
+                    .padding(12.dp),
+            ) {
+                FtwText(
+                    text = doneBy ?: "no deadline",
+                    style = FtwTheme.typography.textSmall,
+                    alpha = if (doneBy == null) 0.5f else 1f,
+                )
+            }
+            if (doneBy != null) {
+                Box(
+                    modifier = Modifier
+                        .clickable { doneBy = null }
+                        .padding(8.dp),
+                ) {
+                    FtwText(
+                        text = "CLEAR",
+                        style = FtwTheme.typography.textSmallBold,
+                        color = FtwTheme.colors.primaryTrans80,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        FtwText(
+            text = "if not done by this time, you'll get a gentle reminder",
+            style = FtwTheme.typography.textSmall,
+            alpha = 0.6f,
+            color = FtwTheme.colors.primaryTrans80,
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                FtwText(
+                    text = "How did it go?",
+                    style = FtwTheme.typography.textSmall,
+                    color = FtwTheme.colors.primaryTrans80,
+                )
+                FtwText(
+                    text = "ask for a short note after marking done. can't be turned off later.",
+                    style = FtwTheme.typography.textSmall,
+                    alpha = 0.6f,
+                    color = FtwTheme.colors.primaryTrans80,
+                )
+            }
+            Switch(
+                checked = askHowItWent,
+                onCheckedChange = { want ->
+                    // Enable-only: once committed on an existing habit it stays on.
+                    if (existing?.askHowItWent == true && !want) {
+                        context.showToast("\"How did it go?\" can't be turned off once enabled")
+                    } else {
+                        askHowItWent = want
+                    }
+                },
+            )
+        }
 
         Spacer(modifier = Modifier.height(24.dp))
         Row(
@@ -307,6 +394,23 @@ private fun showDatePicker(
     dlg.show()
 }
 
+private fun showTimePicker(
+    context: android.content.Context,
+    current: String?,
+    onPicked: (String) -> Unit,
+) {
+    val parts = current?.split(":")?.mapNotNull { it.toIntOrNull() }
+    val hour = parts?.getOrNull(0) ?: 21
+    val minute = parts?.getOrNull(1) ?: 0
+    TimePickerDialog(
+        context,
+        { _, h, m -> onPicked("%02d:%02d".format(h, m)) },
+        hour,
+        minute,
+        true,
+    ).show()
+}
+
 private fun saveHabit(
     context: android.content.Context,
     existing: HabitDefinition?,
@@ -314,6 +418,8 @@ private fun saveHabit(
     startDate: String,
     wantEnabled: Boolean,
     daysOfWeek: Set<Int>,
+    askHowItWent: Boolean,
+    doneBy: String?,
     onMessage: (String) -> Unit,
     onDone: () -> Unit,
 ) {
@@ -342,6 +448,10 @@ private fun saveHabit(
             return
         }
     }
+    if (doneBy != null && !HabitDefinition.isValidDoneBy(doneBy)) {
+        onMessage("pick a valid deadline time")
+        return
+    }
     val id = existing?.id ?: UUID.randomUUID().toString()
     val order = existing?.order ?: current.size
     val next = HabitDefinition(
@@ -351,6 +461,9 @@ private fun saveHabit(
         enabled = wantEnabled,
         order = order,
         daysOfWeek = daysOfWeek,
+        // Enable-only: never let a save flip it back off once persisted.
+        askHowItWent = askHowItWent || existing?.askHowItWent == true,
+        doneBy = doneBy,
     )
     val nextList = if (existing != null) {
         current.map { if (it.id == id) next else it }
@@ -367,6 +480,9 @@ private fun saveHabit(
                 runCatching {
                     HabitsRepository(context.applicationContext).resetRuntime(id)
                 }
+            }
+            if (saved) {
+                runCatching { HabitReminderScheduler.schedule(context, next) }
             }
             saved
         }

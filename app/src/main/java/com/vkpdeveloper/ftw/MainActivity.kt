@@ -295,7 +295,10 @@ class MainActivity : AppCompatActivity() {
             }
             AppConfigStore.startMirroring(this@MainActivity)
             com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this@MainActivity)
-            com.vkpdeveloper.ftw.habits.HabitsRegistry.warmUp(this@MainActivity)
+            withContext(Dispatchers.IO) {
+                com.vkpdeveloper.ftw.habits.HabitsRegistry.reload(this@MainActivity)
+                com.vkpdeveloper.ftw.habits.HabitReminderScheduler.scheduleAll(this@MainActivity)
+            }
             if (configChanged) {
                 viewModel.refreshHome.postValue(true)
             }

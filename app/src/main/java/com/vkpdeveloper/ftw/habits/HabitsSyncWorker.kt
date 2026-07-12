@@ -122,6 +122,7 @@ class HabitsSyncWorker(
                     .put("date", row.date)
                     .put("type", row.type)
                     .put("createdAt", row.createdAt)
+                    .put("note", row.note ?: JSONObject.NULL)
             )
         }
         val daysArr = JSONArray()

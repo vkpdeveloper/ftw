@@ -169,6 +169,9 @@ fun HomeScreen(
     // dismissing the dialog).
     var tipShown by remember { mutableStateOf(false) }
     var tipCursor by remember { mutableStateOf(0) }
+    // "How did it go?" prompt shown right after marking a habit done when the
+    // habit opted in. Holds the habit's (id, name) or null when hidden.
+    var howItWentHabit by remember { mutableStateOf<Pair<String, String>?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
     val homeAlignment = homeAlignmentInt ?: prefs.homeAlignment
@@ -471,6 +474,10 @@ fun HomeScreen(
                                             runCatching {
                                                 HabitsRepository(context.applicationContext)
                                                     .markToday(item.definition.id)
+                                            }.onSuccess { state ->
+                                                if (state?.isDoneToday == true && item.definition.askHowItWent) {
+                                                    howItWentHabit = item.definition.id to item.definition.name
+                                                }
                                             }
                                         }
                                     }
@@ -585,6 +592,22 @@ fun HomeScreen(
             )
         }
 
+        howItWentHabit?.let { (habitId, habitName) ->
+            HowItWentDialog(
+                habitName = habitName,
+                onDismiss = { howItWentHabit = null },
+                onSubmit = { note ->
+                    howItWentHabit = null
+                    coroutineScope.launch {
+                        runCatching {
+                            HabitsRepository(context.applicationContext)
+                                .saveHowItWentNote(habitId, note)
+                        }
+                    }
+                },
+            )
+        }
+
         if (homeContentAlpha > 0f && !deepModeActive && homeContent == Constants.HomeContent.APPS) {
         Column(
             modifier = Modifier
@@ -659,6 +682,10 @@ fun HomeScreen(
                                     runCatching {
                                         HabitsRepository(context.applicationContext)
                                             .markToday(item.definition.id)
+                                    }.onSuccess { state ->
+                                        if (state?.isDoneToday == true && item.definition.askHowItWent) {
+                                            howItWentHabit = item.definition.id to item.definition.name
+                                        }
                                     }
                                 }
                             }
@@ -1211,6 +1238,82 @@ private fun formatElapsed(startedAt: Long): String {
     val m = (elapsed % 3600) / 60
     val s = elapsed % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+@Composable
+private fun HowItWentDialog(
+    habitName: String,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    val isValid = text.isNotBlank()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FtwTheme.colors.dialogShade)
+            .pointerInput(Unit) { /* block clicks behind */ }
+            .padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(FtwTheme.colors.primaryInverse)
+                .padding(24.dp),
+        ) {
+            FtwText(
+                text = "How did it go?",
+                style = FtwTheme.typography.textLarge,
+                color = FtwTheme.colors.primary,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            FtwText(
+                text = "a quick note about today's \"$habitName\"",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primary,
+                alpha = 0.6f,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            SimpleTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = "felt great, kept it short…",
+                singleLine = false,
+                capitalization = KeyboardCapitalization.Sentences,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onDismiss() }
+                        .padding(8.dp),
+                ) {
+                    FtwText(text = "Skip", style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primary, alpha = 0.6f)
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .then(if (isValid) Modifier.clickable { onSubmit(text) } else Modifier)
+                        .padding(8.dp),
+                ) {
+                    FtwText(
+                        text = "Save",
+                        style = FtwTheme.typography.textSmallBold,
+                        color = FtwTheme.colors.primary,
+                        alpha = if (isValid) 1f else 0.3f,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

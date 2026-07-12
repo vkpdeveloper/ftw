@@ -34,6 +34,20 @@ data class HabitDefinition(
      * the 21-day cycle, and don't consume the per-cycle grace.
      */
     val daysOfWeek: Set<Int> = ALL_DAYS,
+    /**
+     * When true, marking the habit done prompts the user for a short
+     * "How did it go?" note, stored on that day's check-in. Enable-only:
+     * once on, the editor doesn't offer a way back off. Habits saved
+     * before this field existed default to false.
+     */
+    val askHowItWent: Boolean = false,
+    /**
+     * "Must be done before" time of day as HH:mm (24h), or null when the
+     * habit has no deadline. When set and the habit is still unmarked at
+     * that time on a scheduled day, a reminder notification is posted.
+     * Habits saved before this field existed default to null.
+     */
+    val doneBy: String? = null,
 ) {
     fun toJson(): JSONObject {
         val daysArr = JSONArray()
@@ -45,6 +59,8 @@ data class HabitDefinition(
             .put("enabled", enabled)
             .put("order", order)
             .put("daysOfWeek", daysArr)
+            .put("askHowItWent", askHowItWent)
+            .put("doneBy", doneBy ?: JSONObject.NULL)
     }
 
     companion object {
@@ -67,6 +83,8 @@ data class HabitDefinition(
                 enabled = json.optBoolean("enabled", true),
                 order = json.optInt("order", 0),
                 daysOfWeek = parseDaysOfWeek(json.optJSONArray("daysOfWeek")),
+                askHowItWent = json.optBoolean("askHowItWent", false),
+                doneBy = json.optString("doneBy").takeIf { isValidDoneBy(it) },
             )
         }
 
@@ -85,6 +103,12 @@ data class HabitDefinition(
         fun isValidDaysOfWeek(candidate: Set<Int>): Boolean {
             if (candidate.isEmpty()) return false
             return candidate.all { it in 1..7 }
+        }
+
+        /** HH:mm, 24-hour clock. */
+        fun isValidDoneBy(candidate: String?): Boolean {
+            if (candidate.isNullOrBlank()) return false
+            return Regex("""^([01]\d|2[0-3]):[0-5]\d$""").matches(candidate)
         }
 
         /**

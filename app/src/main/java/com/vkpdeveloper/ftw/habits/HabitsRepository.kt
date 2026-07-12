@@ -100,6 +100,24 @@ class HabitsRepository(private val context: Context) {
         return evaluate(habitId, today)
     }
 
+    /**
+     * Attach a "How did it go?" note to an existing TAPPED check-in. No-op
+     * when the day hasn't been marked (e.g. the user unmarked while the
+     * dialog was open) or the note is blank.
+     */
+    suspend fun saveHowItWentNote(
+        habitId: String,
+        note: String,
+        today: String = HabitDay.today(),
+    ) {
+        val trimmed = note.trim()
+        if (trimmed.isEmpty()) return
+        val existing = dao.checkIn(habitId, today) ?: return
+        if (existing.type != HabitCheckInEntity.TYPE_TAPPED) return
+        dao.updateCheckInNote(habitId, today, trimmed)
+        scheduleMirror()
+    }
+
     suspend fun unmarkToday(
         habitId: String,
         today: String = HabitDay.today(),
@@ -160,6 +178,7 @@ class HabitsRepository(private val context: Context) {
                     date = date,
                     type = c.optString("type", HabitCheckInEntity.TYPE_TAPPED),
                     createdAt = c.optLong("createdAt", System.currentTimeMillis()),
+                    note = c.optString("note").takeIf { it.isNotBlank() && !c.isNull("note") },
                 )
             }
             if (rows.isNotEmpty()) dao.upsertCheckIns(rows)
