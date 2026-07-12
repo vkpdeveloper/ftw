@@ -29,9 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vkpdeveloper.ftw.habits.HabitDay
 import com.vkpdeveloper.ftw.habits.HabitDefinition
 import com.vkpdeveloper.ftw.habits.HabitReminderScheduler
@@ -144,8 +144,10 @@ fun HabitEditorScreen(
             }
         }
 
+        val labelStyle = FtwTheme.typography.textSmallBold.copy(fontSize = 13.sp)
+
         Spacer(modifier = Modifier.height(24.dp))
-        FtwText(text = "NAME", style = FtwTheme.typography.textSmallBold)
+        FtwText(text = "NAME", style = labelStyle)
         Spacer(modifier = Modifier.height(8.dp))
         SimpleTextField(
             value = name,
@@ -153,16 +155,9 @@ fun HabitEditorScreen(
             placeholder = "meditate",
             keyboardType = KeyboardType.Text,
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        FtwText(
-            text = "single word, lowercase, up to 24 characters",
-            style = FtwTheme.typography.textSmall,
-            alpha = 0.6f,
-            color = FtwTheme.colors.primaryTrans80,
-        )
 
         Spacer(modifier = Modifier.height(24.dp))
-        FtwText(text = "START DATE", style = FtwTheme.typography.textSmallBold)
+        FtwText(text = "START DATE", style = labelStyle)
         Spacer(modifier = Modifier.height(8.dp))
         Box(
             modifier = Modifier
@@ -180,16 +175,9 @@ fun HabitEditorScreen(
         ) {
             FtwText(text = startDate, style = FtwTheme.typography.textSmall)
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        FtwText(
-            text = "today or later",
-            style = FtwTheme.typography.textSmall,
-            alpha = 0.6f,
-            color = FtwTheme.colors.primaryTrans80,
-        )
 
         Spacer(modifier = Modifier.height(24.dp))
-        FtwText(text = "DAYS", style = FtwTheme.typography.textSmallBold)
+        FtwText(text = "DAYS", style = labelStyle)
         Spacer(modifier = Modifier.height(8.dp))
         DaysOfWeekRow(
             selected = daysOfWeek,
@@ -198,16 +186,9 @@ fun HabitEditorScreen(
                 if (next.isNotEmpty()) daysOfWeek = next
             },
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        FtwText(
-            text = "tap to toggle. off-days are hidden on home and don't count toward the cycle.",
-            style = FtwTheme.typography.textSmall,
-            alpha = 0.6f,
-            color = FtwTheme.colors.primaryTrans80,
-        )
 
         Spacer(modifier = Modifier.height(24.dp))
-        FtwText(text = "MUST BE DONE BEFORE", style = FtwTheme.typography.textSmallBold)
+        FtwText(text = "MUST BE DONE BEFORE", style = labelStyle)
         Spacer(modifier = Modifier.height(8.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -239,49 +220,11 @@ fun HabitEditorScreen(
                 ) {
                     FtwText(
                         text = "CLEAR",
-                        style = FtwTheme.typography.textSmallBold,
+                        style = labelStyle,
                         color = FtwTheme.colors.primaryTrans80,
                     )
                 }
             }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        FtwText(
-            text = "if not done by this time, you'll get a gentle reminder",
-            style = FtwTheme.typography.textSmall,
-            alpha = 0.6f,
-            color = FtwTheme.colors.primaryTrans80,
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                FtwText(
-                    text = "How did it go?",
-                    style = FtwTheme.typography.textSmall,
-                    color = FtwTheme.colors.primaryTrans80,
-                )
-                FtwText(
-                    text = "ask for a short note after marking done. can't be turned off later.",
-                    style = FtwTheme.typography.textSmall,
-                    alpha = 0.6f,
-                    color = FtwTheme.colors.primaryTrans80,
-                )
-            }
-            Switch(
-                checked = askHowItWent,
-                onCheckedChange = { want ->
-                    // Enable-only: once committed on an existing habit it stays on.
-                    if (existing?.askHowItWent == true && !want) {
-                        context.showToast("\"How did it go?\" can't be turned off once enabled")
-                    } else {
-                        askHowItWent = want
-                    }
-                },
-            )
         }
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -290,9 +233,21 @@ fun HabitEditorScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             FtwText(
-                text = "Show on home",
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans80,
+                text = "HOW DID IT GO?",
+                style = labelStyle,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = askHowItWent, onCheckedChange = { askHowItWent = it })
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            FtwText(
+                text = "SHOW ON HOME",
+                style = labelStyle,
                 modifier = Modifier.weight(1f),
             )
             Switch(checked = enabled, onCheckedChange = { enabled = it })
@@ -423,9 +378,9 @@ private fun saveHabit(
     onMessage: (String) -> Unit,
     onDone: () -> Unit,
 ) {
-    val name = nameInput.trim().lowercase(Locale.US)
+    val name = nameInput.trim()
     if (!HabitDefinition.isValidName(name)) {
-        onMessage("name must be a single lowercase word")
+        onMessage("give the habit a name")
         return
     }
     if (!HabitDefinition.isValidDate(startDate)) {
@@ -461,8 +416,8 @@ private fun saveHabit(
         enabled = wantEnabled,
         order = order,
         daysOfWeek = daysOfWeek,
-        // Enable-only: never let a save flip it back off once persisted.
-        askHowItWent = askHowItWent || existing?.askHowItWent == true,
+        // Turning this off later keeps already-saved notes; it only stops asking.
+        askHowItWent = askHowItWent,
         doneBy = doneBy,
     )
     val nextList = if (existing != null) {

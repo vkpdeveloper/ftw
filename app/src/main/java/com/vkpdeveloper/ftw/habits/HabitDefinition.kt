@@ -11,7 +11,7 @@ import java.util.UUID
  * stored here — those live in Room and are mirrored to `<root>/habit.json`.
  *
  * Constraints enforced at the editor:
- *  - [name]: lowercase, single word (no whitespace), trimmed
+ *  - [name]: non-blank, up to 24 characters (any casing/spacing)
  *  - [startDate]: yyyy-MM-dd, today or in the future
  *  - [daysOfWeek]: at least one day, ISO weekday numbers (1=Mon..7=Sun)
  *  - At most 5 [enabled] habits at any time across the full list
@@ -36,9 +36,9 @@ data class HabitDefinition(
     val daysOfWeek: Set<Int> = ALL_DAYS,
     /**
      * When true, marking the habit done prompts the user for a short
-     * "How did it go?" note, stored on that day's check-in. Enable-only:
-     * once on, the editor doesn't offer a way back off. Habits saved
-     * before this field existed default to false.
+     * "How did it go?" note, stored on that day's check-in. Turning it
+     * off later keeps previously saved notes — it only stops asking.
+     * Habits saved before this field existed default to false.
      */
     val askHowItWent: Boolean = false,
     /**
@@ -88,12 +88,9 @@ data class HabitDefinition(
             )
         }
 
-        /** lowercase, single word, no whitespace, 1..24 chars. */
+        /** non-blank, 1..24 chars. */
         fun isValidName(candidate: String): Boolean {
-            if (candidate.isBlank()) return false
-            if (candidate.length > 24) return false
-            if (candidate.any { it.isWhitespace() }) return false
-            return candidate.all { it.isLowerCase() || it.isDigit() }
+            return candidate.isNotBlank() && candidate.length <= 24
         }
 
         fun isValidDate(candidate: String): Boolean {
