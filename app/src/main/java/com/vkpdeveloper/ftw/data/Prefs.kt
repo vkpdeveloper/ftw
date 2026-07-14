@@ -131,6 +131,9 @@ class Prefs(context: Context) {
     private val DRAWER_SHORTCUT_SCOPE = "DRAWER_SHORTCUT_SCOPE"
     private val DRAWER_SHORTCUT_DISABLED_PACKAGES = "DRAWER_SHORTCUT_DISABLED_PACKAGES"
     private val DRAWER_SHORTCUT_ENABLED_PACKAGES = "DRAWER_SHORTCUT_ENABLED_PACKAGES"
+    private val CHAT_GPT_ENABLED = "CHAT_GPT_ENABLED"
+    private val CHAT_GPT_MODEL = "CHAT_GPT_MODEL"
+    private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -752,6 +755,40 @@ class Prefs(context: Context) {
     var drawerShortcutEnabledPackages: Set<String>
         get() = prefs.getStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, value.toSortedSet()).apply() }
+
+    var chatGptEnabled: Boolean
+        get() = prefs.getBoolean(CHAT_GPT_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(CHAT_GPT_ENABLED, value).apply() }
+
+    var chatGptModel: String
+        get() = prefs.getString(CHAT_GPT_MODEL, "gpt-5.6-terra").orEmpty()
+            .ifBlank { "gpt-5.6-terra" }
+        set(value) = prefs.edit {
+            putString(CHAT_GPT_MODEL, value.ifBlank { "gpt-5.6-terra" }).apply()
+        }
+
+    var chatGptReasoningEffort: String
+        get() = when (prefs.getString(CHAT_GPT_REASONING_EFFORT, "medium").orEmpty().lowercase()) {
+            "none" -> "none"
+            "minimal" -> "minimal"
+            "low" -> "low"
+            "high" -> "high"
+            "xhigh" -> "xhigh"
+            else -> "medium"
+        }
+        set(value) = prefs.edit {
+            putString(
+                CHAT_GPT_REASONING_EFFORT,
+                when (value.lowercase()) {
+                    "none" -> "none"
+                    "minimal" -> "minimal"
+                    "low" -> "low"
+                    "high" -> "high"
+                    "xhigh" -> "xhigh"
+                    else -> "medium"
+                },
+            ).apply()
+        }
 
     fun isDrawerShortcutAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false

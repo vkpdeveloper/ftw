@@ -91,6 +91,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".chatgpt.ChatGptActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize" />
+
 <receiver
             android:name=".listener.DeviceAdmin"
             android:exported="false"

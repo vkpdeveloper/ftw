@@ -33,6 +33,13 @@ object AppAliasController {
     private val cache = AtomicReference<Map<String, List<String>>>(emptyMap())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // Flips true once the cache reflects Prefs. Guards against AppIndex
+    // building its raw index before init() has run (Application.onCreate kicks
+    // off the index rebuild before MainActivity.onCreate calls init()) — that
+    // race used to bake empty alias lists into the index for the whole session.
+    @Volatile
+    private var loaded = false
+
     private const val MAX_ALIASES_PER_APP = 8
     private const val MAX_ALIAS_LENGTH = 30
 
@@ -48,7 +55,26 @@ object AppAliasController {
      * back into Prefs so the rest of the app sees it synchronously.
      */
     fun init(context: Context, prefs: Prefs) {
+        loadFromPrefs(context, prefs)
+    }
+
+    /**
+     * Make sure the cache reflects Prefs before anyone reads it. Called by
+     * [AppIndex] at the top of every raw-index rebuild so the index can never
+     * be built from a not-yet-initialized (empty) cache, regardless of which
+     * entry point (Application vs MainActivity) won the startup race.
+     */
+    fun ensureLoaded(context: Context) {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            loadFromPrefs(context.applicationContext, Prefs(context.applicationContext))
+        }
+    }
+
+    private fun loadFromPrefs(context: Context, prefs: Prefs) {
         cache.set(parse(prefs.appAliasesJson))
+        loaded = true
         if (cache.get().isEmpty()) {
             scope.launch {
                 val fromRoom = withContext(Dispatchers.IO) {
@@ -77,6 +103,10 @@ object AppAliasController {
             .distinctBy { it.lowercase() }
             .take(MAX_ALIASES_PER_APP)
 
+        // If the cache never got seeded this session, seed it from Prefs first
+        // so a save for one app doesn't wipe every other app's aliases.
+        ensureLoaded(context)
+
         val next = cache.get().toMutableMap()
         if (cleaned.isEmpty()) next.remove(packageName) else next[packageName] = cleaned
         cache.set(next)
@@ -98,6 +128,7 @@ object AppAliasController {
             v.map { it.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
         }.filterValues { it.isNotEmpty() }
         cache.set(cleaned)
+        loaded = true
         prefs.appAliasesJson = serialize(cleaned)
         scope.launch {
             val dao = RankerDatabase.getInstance(context).appAliasDao()

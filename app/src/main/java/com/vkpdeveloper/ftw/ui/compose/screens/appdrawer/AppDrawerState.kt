@@ -277,6 +277,11 @@ class AppDrawerState(
             AiAppDetector.hasAny() &&
             matchesAiTrigger(query)
 
+        val chatGptHit = flag == Constants.FLAG_LAUNCH_APP &&
+            prefs.chatGptEnabled &&
+            query.isNotBlank() &&
+            matchesChatGptTrigger(query)
+
         val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
             query.isNotBlank() &&
             subscriptionItems.isNotEmpty() &&
@@ -298,6 +303,9 @@ class AppDrawerState(
         }
         if (askAiHit) {
             results += SearchResult.AskAi(appCount = AiAppDetector.installedAiApps.size)
+        }
+        if (chatGptHit) {
+            results += SearchResult.ChatGptNewChat
         }
         if (clipboardEntryHit) {
             results += SearchResult.ClipboardHistory(count = clipboardEntries.size)
@@ -408,6 +416,15 @@ class AppDrawerState(
         val q = query.trim().lowercase()
         if (q.isBlank()) return false
         return q == "ai" || q == "ask" || q == "ask ai" || "ask ai".startsWith(q) && q.length >= 4
+    }
+
+    private fun matchesChatGptTrigger(query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.length < 2) return false
+        // Prefix-match against the phrases users actually type for a fresh
+        // conversation, so "ne", "new c", "chat", "gp" all surface New Chat.
+        val phrases = listOf("new chat", "newchat", "chat", "chatgpt", "gpt")
+        return phrases.any { it == q || it.startsWith(q) }
     }
 
     private fun matchesSubscriptionsTrigger(query: String): Boolean {

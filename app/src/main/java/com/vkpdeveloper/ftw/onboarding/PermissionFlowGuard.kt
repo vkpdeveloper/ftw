@@ -15,18 +15,19 @@ import android.os.SystemClock
  */
 object PermissionFlowGuard {
 
-    private const val WINDOW_MS = 60_000L
+    private const val DEFAULT_WINDOW_MS = 60_000L
 
-    private var startedAt = 0L
+    @Volatile
+    private var activeUntil = 0L
 
-    fun begin() {
-        startedAt = SystemClock.elapsedRealtime()
+    fun begin(windowMs: Long = DEFAULT_WINDOW_MS) {
+        activeUntil = SystemClock.elapsedRealtime() + windowMs.coerceAtLeast(0L)
     }
 
     val isActive: Boolean
-        get() = startedAt != 0L && SystemClock.elapsedRealtime() - startedAt < WINDOW_MS
+        get() = activeUntil != 0L && SystemClock.elapsedRealtime() < activeUntil
 
     fun end() {
-        startedAt = 0L
+        activeUntil = 0L
     }
 }

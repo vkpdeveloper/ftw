@@ -173,6 +173,10 @@ object AppIndex {
     }
 
     private suspend fun rebuildRawIndex(context: Context) {
+        // Aliases must be in memory before we bake them into IndexedApps —
+        // Application.onCreate can trigger this rebuild before MainActivity
+        // has called AppAliasController.init().
+        AppAliasController.ensureLoaded(context)
         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
         val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
         val collator = Collator.getInstance()

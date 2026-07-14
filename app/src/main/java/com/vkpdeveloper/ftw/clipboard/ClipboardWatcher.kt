@@ -67,6 +67,7 @@ object ClipboardWatcher {
     }
 
     private fun isSensitive(description: ClipDescription): Boolean {
+        if (description.label?.toString() == "ChatGPT device code") return true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         return description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
     }

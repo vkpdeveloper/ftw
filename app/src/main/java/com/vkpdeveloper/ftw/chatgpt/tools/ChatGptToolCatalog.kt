@@ -1,0 +1,175 @@
+package com.vkpdeveloper.ftw.chatgpt.tools
+
+import com.vkpdeveloper.ftw.logs.QuickLogRepository
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class ToolApprovalPolicy {
+    AUTOMATIC,
+    REQUIRE_USER_APPROVAL,
+}
+
+data class ChatGptToolSpec(
+    val name: String,
+    val definition: JSONObject,
+    val approvalPolicy: ToolApprovalPolicy = ToolApprovalPolicy.AUTOMATIC,
+) {
+    val requiresApproval: Boolean
+        get() = approvalPolicy == ToolApprovalPolicy.REQUIRE_USER_APPROVAL
+
+    fun metadataJson(): JSONObject = JSONObject()
+        .put("name", name)
+        .put("approval_policy", when (approvalPolicy) {
+            ToolApprovalPolicy.AUTOMATIC -> "automatic"
+            ToolApprovalPolicy.REQUIRE_USER_APPROVAL -> "require_user_approval"
+        })
+}
+
+/** Function definitions sent directly in a Responses API `tools` array. */
+object ChatGptToolCatalog {
+    val specs: List<ChatGptToolSpec> = listOf(
+        spec(
+            name = "get_spend_summary",
+            description = "Summarize the user's locally recorded spending for a bounded date range.",
+            properties = linkedMapOf(
+                "start_date" to dateProperty("First date to include, formatted YYYY-MM-DD."),
+                "end_date" to dateProperty("Last date to include, formatted YYYY-MM-DD."),
+            ),
+        ),
+        spec(
+            name = "list_transactions",
+            description = "List a bounded, redacted page of locally recorded transactions. Account ids, hashes, and bank references are never returned.",
+            properties = linkedMapOf(
+                "start_date" to dateProperty("First date to include, formatted YYYY-MM-DD."),
+                "end_date" to dateProperty("Last date to include, formatted YYYY-MM-DD."),
+                "category" to nullableStringProperty("Exact category filter, or null."),
+                "merchant" to nullableStringProperty("Case-insensitive merchant substring, or null.", maxLength = 80),
+                "limit" to integerProperty("Maximum rows to return.", minimum = 1, maximum = 50),
+                "cursor" to integerProperty("Zero-based row offset returned by a previous call, or 0.", minimum = 0, maximum = 10_000),
+            ),
+        ),
+        spec(
+            name = "get_budget_overview",
+            description = "Read the user's local budget targets, fixed payments, savings goal, and active subscription total.",
+            properties = linkedMapOf(),
+        ),
+        spec(
+            name = "list_subscriptions",
+            description = "List locally recorded subscriptions without modifying them.",
+            properties = linkedMapOf(
+                "include_deleted" to booleanProperty("Whether deleted subscriptions should be included."),
+                "limit" to integerProperty("Maximum subscriptions to return.", minimum = 1, maximum = 100),
+            ),
+        ),
+        spec(
+            name = "list_log_kinds",
+            description = "List the supported local quick-log kinds and which kinds currently have entries.",
+            properties = linkedMapOf(),
+        ),
+        spec(
+            name = "read_logs",
+            description = "Read a bounded set of structured entries from one local quick-log kind. Arbitrary paths are not accepted.",
+            properties = linkedMapOf(
+                "kind" to enumProperty("Quick-log kind.", QuickLogRepository.SUPPORTED_KINDS.sorted()),
+                "start_date" to nullableDateProperty("Optional first date, formatted YYYY-MM-DD."),
+                "end_date" to nullableDateProperty("Optional last date, formatted YYYY-MM-DD."),
+                "limit" to integerProperty("Maximum entries to return.", minimum = 1, maximum = 50),
+            ),
+        ),
+        spec(
+            name = "list_habits",
+            description = "List local habit definitions and today's current state.",
+            properties = linkedMapOf(
+                "include_disabled" to booleanProperty("Whether disabled habits should be included."),
+            ),
+        ),
+        spec(
+            name = "get_habit_history",
+            description = "Read a bounded recent history for one habit id returned by list_habits.",
+            properties = linkedMapOf(
+                "habit_id" to stringProperty("Habit id returned by list_habits.", maxLength = 100),
+                "limit" to integerProperty("Maximum check-ins to return.", minimum = 1, maximum = 100),
+            ),
+        ),
+        spec(
+            name = "append_log",
+            description = "Append one small typed entry to FTW's local quick logs. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "kind" to enumProperty("Quick-log kind.", QuickLogRepository.SUPPORTED_KINDS.sorted()),
+                "value" to nullableNumberProperty("Numeric value or workout repetitions; null for journal entries."),
+                "note" to nullableStringProperty("Short note, journal text, or workout detail.", maxLength = QuickLogRepository.MAX_NOTE_LENGTH),
+                "exercise" to nullableStringProperty("Exercise name for workout entries; null otherwise.", maxLength = QuickLogRepository.MAX_EXERCISE_LENGTH),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+    )
+
+    fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
+        specs.forEach { put(JSONObject(it.definition.toString())) }
+    }
+
+    fun metadata(): JSONArray = JSONArray().apply {
+        specs.forEach { put(it.metadataJson()) }
+    }
+
+    fun find(name: String): ChatGptToolSpec? = specs.firstOrNull { it.name == name }
+
+    private fun spec(
+        name: String,
+        description: String,
+        properties: LinkedHashMap<String, JSONObject>,
+        approvalPolicy: ToolApprovalPolicy = ToolApprovalPolicy.AUTOMATIC,
+    ): ChatGptToolSpec {
+        val parameters = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject().apply { properties.forEach { (key, value) -> put(key, value) } })
+            .put("required", JSONArray().apply { properties.keys.forEach { put(it) } })
+            .put("additionalProperties", false)
+        return ChatGptToolSpec(
+            name = name,
+            definition = JSONObject()
+                .put("type", "function")
+                .put("name", name)
+                .put("description", description)
+                .put("parameters", parameters)
+                .put("strict", true),
+            approvalPolicy = approvalPolicy,
+        )
+    }
+
+    private fun stringProperty(description: String, maxLength: Int = 120): JSONObject = JSONObject()
+        .put("type", "string")
+        .put("description", description)
+        .put("minLength", 1)
+        .put("maxLength", maxLength)
+
+    private fun nullableStringProperty(description: String, maxLength: Int = 120): JSONObject = JSONObject()
+        .put("type", JSONArray().put("string").put("null"))
+        .put("description", description)
+        .put("maxLength", maxLength)
+
+    private fun dateProperty(description: String): JSONObject = stringProperty(description, maxLength = 10)
+        .put("pattern", "^\\d{4}-\\d{2}-\\d{2}$")
+
+    private fun nullableDateProperty(description: String): JSONObject = nullableStringProperty(description, maxLength = 10)
+        .put("pattern", "^\\d{4}-\\d{2}-\\d{2}$")
+
+    private fun enumProperty(description: String, values: List<String>): JSONObject = JSONObject()
+        .put("type", "string")
+        .put("description", description)
+        .put("enum", JSONArray().apply { values.forEach { put(it) } })
+
+    private fun integerProperty(description: String, minimum: Int, maximum: Int): JSONObject = JSONObject()
+        .put("type", "integer")
+        .put("description", description)
+        .put("minimum", minimum)
+        .put("maximum", maximum)
+
+    private fun booleanProperty(description: String): JSONObject = JSONObject()
+        .put("type", "boolean")
+        .put("description", description)
+
+    private fun nullableNumberProperty(description: String): JSONObject = JSONObject()
+        .put("type", JSONArray().put("number").put("null"))
+        .put("description", description)
+}

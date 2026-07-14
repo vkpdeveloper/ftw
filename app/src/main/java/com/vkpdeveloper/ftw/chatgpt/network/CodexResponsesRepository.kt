@@ -1,0 +1,175 @@
+package com.vkpdeveloper.ftw.chatgpt.network
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
+
+sealed interface CodexInputItem {
+    fun toJson(): JSONObject
+
+    data class Message(val role: String, val text: String) : CodexInputItem {
+        override fun toJson(): JSONObject = JSONObject()
+            .put("type", "message")
+            .put("role", role)
+            .put(
+                "content",
+                JSONArray().put(
+                    JSONObject()
+                        .put("type", if (role == "assistant") "output_text" else "input_text")
+                        .put("text", text),
+                ),
+            )
+    }
+
+    data class ToolResult(val callId: String, val output: String) : CodexInputItem {
+        override fun toJson(): JSONObject = JSONObject()
+            .put("type", "function_call_output")
+            .put("call_id", callId)
+            .put("output", output)
+    }
+
+    data class Raw(val json: String) : CodexInputItem {
+        override fun toJson(): JSONObject = JSONObject(json)
+    }
+}
+
+data class CodexResponseRequest(
+    val model: String,
+    val instructions: String,
+    val input: List<CodexInputItem>,
+    val toolDefinitions: JSONArray = JSONArray(),
+    val reasoningEffort: String = "medium",
+    val reasoningSummary: String = "auto",
+    val parallelToolCalls: Boolean = false,
+)
+
+sealed interface CodexStreamEvent {
+    data class TextDelta(val text: String) : CodexStreamEvent
+    data class ReasoningDelta(val text: String) : CodexStreamEvent
+    data class OutputItem(val rawJson: String) : CodexStreamEvent
+    data class ToolCall(val callId: String, val name: String, val arguments: String) : CodexStreamEvent
+    data class Completed(val responseId: String?, val inputTokens: Long?, val outputTokens: Long?) : CodexStreamEvent
+    data class Failed(val code: String?, val message: String) : CodexStreamEvent
+}
+
+class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticatedClient) {
+    private val sessionId = UUID.randomUUID().toString()
+
+    fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = flow {
+        val httpRequest = Request.Builder()
+            .url("${CodexAuthenticatedClient.CODEX_BASE_URL}/responses")
+            .header("Accept", "text/event-stream")
+            .header("session-id", sessionId)
+            .post(request.toJson().toString().toRequestBody(JSON))
+        authenticatedClient.execute(httpRequest).use { response ->
+            if (!response.isSuccessful) {
+                val message = runCatching {
+                    JSONObject(response.requireBodyText()).optJSONObject("error")?.optString("message")
+                }.getOrNull().orEmpty()
+                throw IOException(message.ifBlank { "ChatGPT request failed (${response.code})" })
+            }
+            val source = response.body?.source() ?: throw IOException("ChatGPT returned an empty response")
+            var completed = false
+            val dataLines = mutableListOf<String>()
+            while (!source.exhausted()) {
+                val line = source.readUtf8Line() ?: break
+                if (line.isBlank()) {
+                    if (dataLines.isNotEmpty()) {
+                        val data = dataLines.joinToString("\n")
+                        dataLines.clear()
+                        if (data != "[DONE]") {
+                            val event = CodexSseParser.parse(data)
+                            if (event != null) emit(event)
+                            if (event is CodexStreamEvent.Completed || event is CodexStreamEvent.Failed) {
+                                completed = true
+                                break
+                            }
+                        }
+                    }
+                } else if (line.startsWith("data:")) {
+                    dataLines += line.removePrefix("data:").trimStart()
+                }
+            }
+            if (!completed) throw IOException("ChatGPT stream ended before completion")
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun CodexResponseRequest.toJson(): JSONObject = JSONObject()
+        .put("model", model)
+        .put("instructions", instructions)
+        .put("input", JSONArray().apply { input.forEach { put(it.toJson()) } })
+        .put("tools", JSONArray(toolDefinitions.toString()))
+        .put("tool_choice", "auto")
+        .put("parallel_tool_calls", parallelToolCalls)
+        .put(
+            "reasoning",
+            JSONObject()
+                .put("effort", reasoningEffort)
+                .put("summary", reasoningSummary),
+        )
+        .put("store", false)
+        .put("stream", true)
+        .put("include", JSONArray().put("reasoning.encrypted_content"))
+
+    private companion object {
+        val JSON = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+internal object CodexSseParser {
+    fun parse(data: String): CodexStreamEvent? {
+        val json = runCatching { JSONObject(data) }.getOrNull() ?: return null
+        return when (json.optString("type")) {
+            "response.output_text.delta" -> json.optString("delta").takeIf(String::isNotEmpty)
+                ?.let(CodexStreamEvent::TextDelta)
+            "response.reasoning_summary_text.delta", "response.reasoning_text.delta" ->
+                json.optString("delta").takeIf(String::isNotEmpty)?.let(CodexStreamEvent::ReasoningDelta)
+            "response.output_item.done" -> parseOutputItem(json.optJSONObject("item"))
+            "response.completed" -> parseCompleted(json.optJSONObject("response"))
+            "response.failed", "response.incomplete" -> parseFailure(json.optJSONObject("response"))
+            else -> null
+        }
+    }
+
+    private fun parseOutputItem(item: JSONObject?): CodexStreamEvent? {
+        item ?: return null
+        return when (item.optString("type")) {
+            "function_call", "custom_tool_call" -> {
+                val callId = item.optString("call_id").ifBlank { item.optString("id") }
+                val name = item.optString("name")
+                if (callId.isBlank() || name.isBlank()) null else CodexStreamEvent.ToolCall(
+                    callId = callId,
+                    name = name,
+                    arguments = item.optString("arguments").ifBlank { item.optString("input", "{}") },
+                )
+            }
+            else -> CodexStreamEvent.OutputItem(item.toString())
+        }
+    }
+
+    private fun parseCompleted(response: JSONObject?): CodexStreamEvent.Completed {
+        val usage = response?.optJSONObject("usage")
+        return CodexStreamEvent.Completed(
+            responseId = response?.optString("id")?.takeIf(String::isNotBlank),
+            inputTokens = usage?.optLong("input_tokens", -1)?.takeIf { it >= 0 },
+            outputTokens = usage?.optLong("output_tokens", -1)?.takeIf { it >= 0 },
+        )
+    }
+
+    private fun parseFailure(response: JSONObject?): CodexStreamEvent.Failed {
+        val error = response?.optJSONObject("error")
+        return CodexStreamEvent.Failed(
+            code = error?.optString("code")?.takeIf(String::isNotBlank),
+            message = error?.optString("message")?.takeIf(String::isNotBlank)
+                ?: "ChatGPT could not complete the response",
+        )
+    }
+}

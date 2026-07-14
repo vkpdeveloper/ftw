@@ -31,6 +31,7 @@ data class AppConfig(
     val search: SearchConfig = SearchConfig(),
     val glanceBar: GlanceBarConfig = GlanceBarConfig(),
     val tips: TipsConfig = TipsConfig(),
+    val chatGpt: ChatGptConfig = ChatGptConfig(),
     val workflows: WorkflowsConfig = WorkflowsConfig(),
     val habits: HabitsConfig = HabitsConfig(),
 ) {
@@ -46,6 +47,7 @@ data class AppConfig(
         .put("search", search.toJson())
         .put("glanceBar", glanceBar.toJson())
         .put("tips", tips.toJson())
+        .put("chatGpt", chatGpt.toJson())
         .put("workflows", workflows.toJson())
         .put("habits", habits.toJson())
 
@@ -98,8 +100,38 @@ data class AppConfig(
                 search = SearchConfig.fromJson(json.optJSONObject("search")),
                 glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
                 tips = TipsConfig.fromJson(json.optJSONObject("tips")),
+                chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
                 workflows = WorkflowsConfig.fromJson(json.optJSONArray("workflows")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
+            )
+        }
+    }
+}
+
+data class ChatGptConfig(
+    val enabled: Boolean = false,
+    val model: String = "gpt-5.6-terra",
+    val reasoningEffort: String = "medium",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("model", model)
+        .put("reasoningEffort", reasoningEffort)
+
+    companion object {
+        fun fromJson(json: JSONObject?): ChatGptConfig {
+            if (json == null) return ChatGptConfig()
+            return ChatGptConfig(
+                enabled = json.optBoolean("enabled", false),
+                model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },
+                reasoningEffort = when (json.optString("reasoningEffort", "medium").lowercase()) {
+                    "none" -> "none"
+                    "minimal" -> "minimal"
+                    "low" -> "low"
+                    "high" -> "high"
+                    "xhigh" -> "xhigh"
+                    else -> "medium"
+                },
             )
         }
     }

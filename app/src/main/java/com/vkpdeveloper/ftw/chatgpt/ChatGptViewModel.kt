@@ -1,0 +1,710 @@
+package com.vkpdeveloper.ftw.chatgpt
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
+import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
+import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
+import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
+import com.vkpdeveloper.ftw.chatgpt.network.CodexUsageRepository
+import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
+import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+data class ChatGptMessageUi(
+    val id: String,
+    val role: Role,
+    val text: String,
+    val isStreaming: Boolean = false,
+    val toolName: String? = null,
+    val toolStatus: ToolStatus? = null,
+    val isCollapsing: Boolean = false,
+) {
+    enum class Role { USER, ASSISTANT, TOOL }
+    enum class ToolStatus { RUNNING, COMPLETE, FAILED, APPROVED, DENIED }
+}
+
+enum class ChatGptResponsePhase { WAITING, THINKING }
+
+data class PendingToolApprovalUi(
+    val toolName: String,
+    val summary: String,
+)
+
+enum class ChatGptAccountState { DISABLED, SIGNED_OUT, CONNECTING, READY, ERROR }
+
+data class ChatGptModelOption(
+    val id: String,
+    val label: String,
+)
+
+/** Local humanizer for model ids, e.g. "gpt-5.6-terra" -> "GPT 5.6 Terra". No API metadata needed. */
+fun humanizeModelId(modelId: String): String = modelId
+    .split('-', '_')
+    .filter { it.isNotBlank() }
+    .joinToString(" ") { part ->
+        when {
+            part.equals("gpt", ignoreCase = true) -> "GPT"
+            part.all { it.isDigit() || it == '.' } -> part
+            else -> part.replaceFirstChar(Char::uppercase)
+        }
+    }
+    .ifBlank { modelId }
+
+data class ChatGptUiState(
+    val accountState: ChatGptAccountState = ChatGptAccountState.DISABLED,
+    val accountLabel: String? = null,
+    val planLabel: String? = null,
+    val model: String = CodexModelsRepository.DEFAULT_MODEL,
+    val modelLabel: String = CodexModelsRepository.DEFAULT_MODEL,
+    val availableModels: List<ChatGptModelOption> = emptyList(),
+    val reasoningEffort: String = "medium",
+    val availableReasoningEfforts: List<String> = listOf("low", "medium"),
+    val usageLabel: String? = null,
+    val usageRemainingPercent: Int? = null,
+    val usageWindowLabel: String? = null,
+    val secondaryUsageRemainingPercent: Int? = null,
+    val secondaryUsageWindowLabel: String? = null,
+    val input: String = "",
+    val messages: List<ChatGptMessageUi> = emptyList(),
+    val isResponding: Boolean = false,
+    val responsePhase: ChatGptResponsePhase? = null,
+    val pendingApproval: PendingToolApprovalUi? = null,
+    val statusMessage: String? = null,
+)
+
+class ChatGptViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = Prefs(application)
+    private val httpClient = OkHttpClient.Builder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    private val auth = CodexAuthRepository(CodexCredentialStore(application), httpClient)
+    private val authenticatedClient = CodexAuthenticatedClient(httpClient, auth)
+    private val models = CodexModelsRepository(application, authenticatedClient, CODEX_PROTOCOL_VERSION)
+    private val usage = CodexUsageRepository(authenticatedClient)
+    private val responses = CodexResponsesRepository(authenticatedClient)
+    private val tools = ChatGptToolExecutor(application)
+    private val transcript = mutableListOf<CodexInputItem>()
+    private val mutableUiState = MutableStateFlow(stateFromPrefs())
+    val uiState: StateFlow<ChatGptUiState> = mutableUiState.asStateFlow()
+
+    private var responseJob: Job? = null
+    private var pendingRound: PendingRound? = null
+    private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
+
+    init {
+        if (prefs.chatGptEnabled) restoreSession()
+    }
+
+    fun refreshLocalSettings() {
+        val enabled = prefs.chatGptEnabled
+        mutableUiState.update {
+            it.copy(
+                accountState = when {
+                    !enabled -> ChatGptAccountState.DISABLED
+                    it.accountState == ChatGptAccountState.DISABLED -> ChatGptAccountState.SIGNED_OUT
+                    else -> it.accountState
+                },
+                model = prefs.chatGptModel,
+                modelLabel = humanizeModelId(prefs.chatGptModel),
+                reasoningEffort = prefs.chatGptReasoningEffort,
+            )
+        }
+        if (!enabled) cancelResponse()
+        else if (mutableUiState.value.accountState == ChatGptAccountState.SIGNED_OUT) restoreSession()
+    }
+
+    fun connect() {
+        if (!prefs.chatGptEnabled) {
+            mutableUiState.update { it.copy(statusMessage = "Enable ChatGPT in Settings first") }
+            return
+        }
+        if (mutableUiState.value.accountState == ChatGptAccountState.CONNECTING) return
+        responseJob?.cancel()
+        responseJob = viewModelScope.launch {
+            var copiedDeviceCode: String? = null
+            mutableUiState.update {
+                it.copy(accountState = ChatGptAccountState.CONNECTING, statusMessage = "Starting secure sign in…")
+            }
+            try {
+                val session = auth.startLogin()
+                copyDeviceCode(session.userCode)
+                copiedDeviceCode = session.userCode
+                mutableUiState.update {
+                    it.copy(statusMessage = "Code ${session.userCode} copied. Paste it in the browser, then return to FTW.")
+                }
+                PermissionFlowGuard.begin(AUTH_WINDOW_MS)
+                getApplication<Application>().startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(session.verificationUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                val account = auth.completeLogin(session)
+                mutableUiState.update {
+                    it.copy(
+                        accountState = ChatGptAccountState.READY,
+                        accountLabel = account.email ?: "Connected account",
+                        planLabel = account.planType,
+                        statusMessage = null,
+                    )
+                }
+                refreshRemoteMetadata()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                mutableUiState.update {
+                    it.copy(
+                        accountState = ChatGptAccountState.ERROR,
+                        statusMessage = safeError(error, "ChatGPT sign in did not finish"),
+                    )
+                }
+            } finally {
+                copiedDeviceCode?.let(::clearDeviceCode)
+                PermissionFlowGuard.end()
+            }
+        }
+    }
+
+    fun disconnect() {
+        responseJob?.cancel()
+        responseJob = viewModelScope.launch {
+            runCatching { auth.logout() }
+            transcript.clear()
+            pendingRound = null
+            mutableUiState.value = stateFromPrefs().copy(
+                accountState = if (prefs.chatGptEnabled) {
+                    ChatGptAccountState.SIGNED_OUT
+                } else {
+                    ChatGptAccountState.DISABLED
+                },
+            )
+        }
+    }
+
+    fun updateInput(value: String) {
+        mutableUiState.update { it.copy(input = value.take(MAX_INPUT_LENGTH), statusMessage = null) }
+    }
+
+    fun selectNextModel() {
+        val state = mutableUiState.value
+        if (state.availableModels.isEmpty() || state.isResponding || state.pendingApproval != null) return
+        val current = state.availableModels.indexOfFirst { it.id == state.model }
+        val selected = state.availableModels[(current + 1).mod(state.availableModels.size)].id
+        applyModelSelection(selected)
+    }
+
+    fun selectModel(model: String) {
+        val state = mutableUiState.value
+        if (state.availableModels.none { it.id == model } || state.isResponding || state.pendingApproval != null) return
+        applyModelSelection(model)
+    }
+
+    private fun applyModelSelection(selected: String) {
+        prefs.chatGptModel = selected
+        val reasoning = validReasoning(selected, prefs.chatGptReasoningEffort)
+        prefs.chatGptReasoningEffort = reasoning
+        mutableUiState.update {
+            it.copy(
+                model = selected,
+                modelLabel = humanizeModelId(selected),
+                reasoningEffort = reasoning,
+                availableReasoningEfforts = reasoningEfforts(selected),
+            )
+        }
+    }
+
+    fun selectReasoning(reasoning: String) {
+        val normalized = reasoning.lowercase()
+        if (normalized !in mutableUiState.value.availableReasoningEfforts) return
+        val selected = validReasoning(mutableUiState.value.model, normalized)
+        prefs.chatGptReasoningEffort = selected
+        mutableUiState.update { it.copy(reasoningEffort = selected) }
+    }
+
+    fun sendMessage() {
+        val text = mutableUiState.value.input.trim()
+        if (text.isEmpty() || mutableUiState.value.accountState != ChatGptAccountState.READY ||
+            mutableUiState.value.isResponding || pendingRound != null
+        ) return
+
+        transcript += CodexInputItem.Message("user", text)
+        mutableUiState.update {
+            it.copy(
+                input = "",
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+                statusMessage = null,
+                messages = it.messages + ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, text),
+            )
+        }
+        responseJob = viewModelScope.launch { runConversationRound(0) }
+    }
+
+    fun newChat() {
+        responseJob?.cancel()
+        responseJob = null
+        pendingRound = null
+        transcript.clear()
+        mutableUiState.update {
+            it.copy(
+                input = "",
+                messages = emptyList(),
+                isResponding = false,
+                responsePhase = null,
+                pendingApproval = null,
+                statusMessage = null,
+            )
+        }
+    }
+
+    fun cancelResponse() {
+        responseJob?.cancel()
+        responseJob = null
+        pendingRound = null
+        mutableUiState.update {
+            it.copy(
+                isResponding = false,
+                responsePhase = null,
+                pendingApproval = null,
+                messages = it.messages.map { message -> message.copy(isStreaming = false) },
+                statusMessage = if (it.isResponding) "Response stopped" else it.statusMessage,
+            )
+        }
+    }
+
+    fun approvePendingTool() = resolvePendingTool(approved = true)
+
+    fun denyPendingTool() = resolvePendingTool(approved = false)
+
+    private fun resolvePendingTool(approved: Boolean) {
+        val pending = pendingRound ?: return
+        pendingRound = null
+        mutableUiState.update {
+            it.copy(
+                pendingApproval = null,
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+            )
+        }
+        responseJob = viewModelScope.launch {
+            val output = if (approved) {
+                tools.executeOutput(pending.call.name, pending.call.arguments, userApproved = true)
+            } else {
+                JSONObject()
+                    .put("ok", false)
+                    .put("tool", pending.call.name)
+                    .put("error", JSONObject().put("code", "user_denied").put("message", "The user denied this write."))
+                    .toString()
+            }
+            transcript += CodexInputItem.ToolResult(pending.call.callId, output)
+            val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
+            addToolMessage(
+                name = pending.call.name,
+                text = when {
+                    !approved -> "Write declined"
+                    succeeded -> "Write approved"
+                    else -> "Write failed"
+                },
+                status = when {
+                    !approved -> ChatGptMessageUi.ToolStatus.DENIED
+                    succeeded -> ChatGptMessageUi.ToolStatus.APPROVED
+                    else -> ChatGptMessageUi.ToolStatus.FAILED
+                },
+            )
+            processToolCalls(pending.remaining, pending.nextRound)
+        }
+    }
+
+    private fun restoreSession() {
+        viewModelScope.launch {
+            val account = runCatching { auth.currentAccount() }.getOrNull() ?: return@launch
+            mutableUiState.update {
+                it.copy(
+                    accountState = ChatGptAccountState.READY,
+                    accountLabel = account.email ?: "Connected account",
+                    planLabel = account.planType,
+                    statusMessage = null,
+                )
+            }
+            refreshRemoteMetadata()
+        }
+    }
+
+    private suspend fun refreshRemoteMetadata() {
+        val available = runCatching { models.models() }.getOrDefault(CodexModelsRepository.FALLBACK_MODELS)
+        modelMetadata = available
+        val selected = prefs.chatGptModel.takeIf { id -> available.any { it.id == id } }
+            ?: available.firstOrNull()?.id
+            ?: CodexModelsRepository.DEFAULT_MODEL
+        if (selected != prefs.chatGptModel) prefs.chatGptModel = selected
+        val reasoning = validReasoning(selected, prefs.chatGptReasoningEffort)
+        if (reasoning != prefs.chatGptReasoningEffort) prefs.chatGptReasoningEffort = reasoning
+        val currentUsage = runCatching { usage.usage() }.getOrNull()
+        mutableUiState.update {
+            it.copy(
+                model = selected,
+                modelLabel = humanizeModelId(selected),
+                availableModels = available.map { model -> ChatGptModelOption(model.id, humanizeModelId(model.id)) },
+                reasoningEffort = reasoning,
+                availableReasoningEfforts = reasoningEfforts(selected),
+                planLabel = currentUsage?.planType?.takeIf(String::isNotBlank) ?: it.planLabel,
+                usageLabel = currentUsage?.let { value ->
+                    when {
+                        value.limitReached || !value.allowed -> "Limit reached"
+                        value.primaryWindow != null -> "${value.primaryWindow.usedPercent}% used"
+                        else -> "Available"
+                    }
+                },
+                usageRemainingPercent = currentUsage?.let { value ->
+                    when {
+                        value.limitReached || !value.allowed -> 0
+                        value.primaryWindow != null -> (100 - value.primaryWindow.usedPercent).coerceIn(0, 100)
+                        else -> null
+                    }
+                },
+                usageWindowLabel = currentUsage?.primaryWindow?.windowSeconds?.let(::usageWindowLabel),
+                secondaryUsageRemainingPercent = currentUsage?.secondaryWindow?.usedPercent
+                    ?.let { used -> (100 - used).coerceIn(0, 100) },
+                secondaryUsageWindowLabel = currentUsage?.secondaryWindow?.windowSeconds
+                    ?.let(::usageWindowLabel),
+            )
+        }
+    }
+
+    private suspend fun runConversationRound(round: Int) {
+        if (round >= MAX_TOOL_ROUNDS) {
+            finishWithError("ChatGPT used too many tool steps")
+            return
+        }
+        val toolCalls = mutableListOf<PendingCall>()
+        var assistantMessageId: String? = null
+        mutableUiState.update { state ->
+            if (state.isResponding && state.responsePhase == null) {
+                state.copy(responsePhase = ChatGptResponsePhase.WAITING)
+            } else {
+                state
+            }
+        }
+        try {
+            responses.stream(
+                CodexResponseRequest(
+                    model = mutableUiState.value.model,
+                    instructions = ChatGptSystemPrompt.text(getApplication()),
+                    input = transcript.takeLast(MAX_TRANSCRIPT_ITEMS),
+                    toolDefinitions = ChatGptToolCatalog.responsesApiDefinitions(),
+                    reasoningEffort = mutableUiState.value.reasoningEffort,
+                ),
+            ).collect { event ->
+                when (event) {
+                    is CodexStreamEvent.TextDelta -> {
+                        mutableUiState.update { it.copy(responsePhase = null) }
+                        if (assistantMessageId == null) {
+                            collapseToolMessages()
+                            assistantMessageId = beginAssistantMessage()
+                        }
+                        appendAssistantText(assistantMessageId!!, event.text)
+                    }
+                    is CodexStreamEvent.OutputItem -> transcript += CodexInputItem.Raw(event.rawJson)
+                    is CodexStreamEvent.ToolCall -> {
+                        transcript += CodexInputItem.Raw(
+                            JSONObject()
+                                .put("type", "function_call")
+                                .put("call_id", event.callId)
+                                .put("name", event.name)
+                                .put("arguments", event.arguments)
+                                .toString(),
+                        )
+                        toolCalls += PendingCall(event.callId, event.name, event.arguments)
+                    }
+                    is CodexStreamEvent.Failed -> throw IOException(event.message)
+                    is CodexStreamEvent.ReasoningDelta -> mutableUiState.update {
+                        it.copy(responsePhase = ChatGptResponsePhase.THINKING)
+                    }
+                    is CodexStreamEvent.Completed -> Unit
+                }
+            }
+            assistantMessageId?.let(::finishAssistantMessage)
+            if (toolCalls.isEmpty()) {
+                mutableUiState.update {
+                    it.copy(isResponding = false, responsePhase = null, statusMessage = null)
+                }
+                refreshRemoteMetadata()
+            } else {
+                processToolCalls(toolCalls, round + 1)
+            }
+        } catch (_: CancellationException) {
+            assistantMessageId?.let(::finishAssistantMessage)
+        } catch (error: Throwable) {
+            assistantMessageId?.let(::finishAssistantMessage)
+            handleConversationError(error)
+        }
+    }
+
+    private suspend fun processToolCalls(calls: List<PendingCall>, nextRound: Int) {
+        if (calls.isEmpty()) {
+            runConversationRound(nextRound)
+            return
+        }
+        val call = calls.first()
+        val spec = ChatGptToolCatalog.find(call.name)
+        if (spec?.requiresApproval == true) {
+            pendingRound = PendingRound(call, calls.drop(1), nextRound)
+            mutableUiState.update {
+                it.copy(
+                    isResponding = false,
+                    responsePhase = null,
+                    pendingApproval = PendingToolApprovalUi(call.name, approvalSummary(call)),
+                    statusMessage = "Review this write before FTW runs it",
+                )
+            }
+            return
+        }
+        mutableUiState.update { it.copy(responsePhase = null) }
+        val toolMessageId = beginToolMessage(call.name)
+        val output = tools.executeOutput(call.name, call.arguments)
+        transcript += CodexInputItem.ToolResult(call.callId, output)
+        val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
+        finishToolMessage(
+            id = toolMessageId,
+            status = if (succeeded) ChatGptMessageUi.ToolStatus.COMPLETE else ChatGptMessageUi.ToolStatus.FAILED,
+            text = if (succeeded) "Completed" else "Could not complete",
+        )
+        processToolCalls(calls.drop(1), nextRound)
+    }
+
+    private fun beginAssistantMessage(): String {
+        val id = UUID.randomUUID().toString()
+        mutableUiState.update {
+            it.copy(messages = it.messages + ChatGptMessageUi(id, ChatGptMessageUi.Role.ASSISTANT, "", true))
+        }
+        return id
+    }
+
+    private fun appendAssistantText(id: String, delta: String) {
+        mutableUiState.update {
+            it.copy(messages = it.messages.map { message ->
+                if (message.id == id) message.copy(text = message.text + delta) else message
+            })
+        }
+    }
+
+    private fun finishAssistantMessage(id: String) {
+        mutableUiState.update {
+            it.copy(messages = it.messages.map { message ->
+                if (message.id == id) message.copy(isStreaming = false) else message
+            })
+        }
+    }
+
+    private fun beginToolMessage(name: String): String {
+        val id = UUID.randomUUID().toString()
+        mutableUiState.update {
+            it.copy(
+                messages = it.messages + ChatGptMessageUi(
+                    id = id,
+                    role = ChatGptMessageUi.Role.TOOL,
+                    text = toolActivityLabel(name),
+                    toolName = name,
+                    toolStatus = ChatGptMessageUi.ToolStatus.RUNNING,
+                ),
+            )
+        }
+        return id
+    }
+
+    private fun finishToolMessage(id: String, status: ChatGptMessageUi.ToolStatus, text: String) {
+        mutableUiState.update {
+            it.copy(messages = it.messages.map { message ->
+                if (message.id == id) message.copy(text = text, toolStatus = status) else message
+            })
+        }
+    }
+
+    private fun addToolMessage(name: String, text: String, status: ChatGptMessageUi.ToolStatus) {
+        mutableUiState.update {
+            it.copy(
+                messages = it.messages + ChatGptMessageUi(
+                    id = UUID.randomUUID().toString(),
+                    role = ChatGptMessageUi.Role.TOOL,
+                    text = text,
+                    toolName = name,
+                    toolStatus = status,
+                ),
+            )
+        }
+    }
+
+    private fun collapseToolMessages() {
+        val collapsingIds = mutableUiState.value.messages
+            .filter { it.role == ChatGptMessageUi.Role.TOOL && !it.isCollapsing }
+            .mapTo(mutableSetOf(), ChatGptMessageUi::id)
+        if (collapsingIds.isEmpty()) return
+        mutableUiState.update {
+            it.copy(messages = it.messages.map { message ->
+                if (message.id in collapsingIds) message.copy(isCollapsing = true) else message
+            })
+        }
+        viewModelScope.launch {
+            delay(TOOL_COLLAPSE_MS)
+            mutableUiState.update {
+                it.copy(messages = it.messages.filterNot { message -> message.id in collapsingIds })
+            }
+        }
+    }
+
+    private fun finishWithError(message: String) {
+        mutableUiState.update {
+            it.copy(
+                isResponding = false,
+                responsePhase = null,
+                pendingApproval = null,
+                statusMessage = message,
+            )
+        }
+    }
+
+    private suspend fun handleConversationError(error: Throwable) {
+        if (runCatching { auth.currentAccount() }.getOrNull() == null) {
+            transcript.clear()
+            mutableUiState.update {
+                it.copy(
+                    accountState = ChatGptAccountState.SIGNED_OUT,
+                    isResponding = false,
+                    responsePhase = null,
+                    pendingApproval = null,
+                    accountLabel = null,
+                    planLabel = null,
+                    usageLabel = null,
+                    usageRemainingPercent = null,
+                    usageWindowLabel = null,
+                    secondaryUsageRemainingPercent = null,
+                    secondaryUsageWindowLabel = null,
+                    statusMessage = "Your ChatGPT session expired. Sign in again.",
+                )
+            }
+        } else {
+            finishWithError(safeError(error, "ChatGPT could not complete the response"))
+        }
+    }
+
+
+    private fun validReasoning(modelId: String, requested: String): String {
+        val model = modelMetadata.firstOrNull { it.id == modelId } ?: return requested
+        val supported = model.supportedReasoningEfforts
+        if (supported.isEmpty() || requested in supported) return requested
+        return model.defaultReasoningEffort?.takeIf { it in supported }
+            ?: supported.firstOrNull { it == "medium" }
+            ?: supported.first()
+    }
+
+    private fun reasoningEfforts(modelId: String): List<String> =
+        modelMetadata.firstOrNull { it.id == modelId }
+            ?.supportedReasoningEfforts
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf("low", "medium", "high")
+
+    private fun approvalSummary(call: PendingCall): String {
+        val args = runCatching { JSONObject(call.arguments) }.getOrNull()
+        return if (call.name == "append_log" && args != null) {
+            buildString {
+                append("Add a ${args.optString("kind", "quick")} log")
+                args.optString("note").takeIf(String::isNotBlank)?.let { append(": ${it.take(120)}") }
+            }
+        } else {
+            "Run ${toolLabel(call.name)}"
+        }
+    }
+
+    private fun toolLabel(name: String): String = name.replace('_', ' ')
+
+    private fun toolActivityLabel(name: String): String = when (name) {
+        "get_spend_summary" -> "Reading spend summary"
+        "list_transactions" -> "Reading transactions"
+        "get_budget_overview" -> "Reading budget"
+        "list_subscriptions" -> "Reading subscriptions"
+        "list_log_kinds", "read_logs" -> "Reading logs"
+        "list_habits", "get_habit_history" -> "Reading habits"
+        "append_log" -> "Writing log"
+        else -> "Using ${toolLabel(name)}"
+    }
+
+    private fun usageWindowLabel(seconds: Long): String = when {
+        seconds >= 7 * 24 * 60 * 60 -> "Weekly limit"
+        seconds >= 24 * 60 * 60 -> "${seconds / (24 * 60 * 60)} day limit"
+        seconds >= 60 * 60 -> "${seconds / (60 * 60)} hour limit"
+        else -> "Usage limit"
+    }
+
+    private fun copyDeviceCode(code: String) {
+        val clipboard = getApplication<Application>()
+            .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val clip = ClipData.newPlainText(DEVICE_CODE_CLIP_LABEL, code)
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(SENSITIVE_CLIP_EXTRA, true)
+        }
+        clipboard.setPrimaryClip(clip)
+    }
+
+    private fun clearDeviceCode(code: String) {
+        val clipboard = getApplication<Application>()
+            .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val current = runCatching {
+            clipboard.primaryClip?.getItemAt(0)?.coerceToText(getApplication())?.toString()
+        }.getOrNull()
+        if (current != code) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            clipboard.clearPrimaryClip()
+        } else {
+            clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+        }
+    }
+
+    private fun safeError(error: Throwable, fallback: String): String =
+        error.message?.takeIf(String::isNotBlank)?.take(180) ?: fallback
+
+    private fun stateFromPrefs(): ChatGptUiState = ChatGptUiState(
+        accountState = if (prefs.chatGptEnabled) ChatGptAccountState.SIGNED_OUT else ChatGptAccountState.DISABLED,
+        model = prefs.chatGptModel,
+        modelLabel = humanizeModelId(prefs.chatGptModel),
+        reasoningEffort = prefs.chatGptReasoningEffort,
+    )
+
+    private data class PendingCall(val callId: String, val name: String, val arguments: String)
+    private data class PendingRound(val call: PendingCall, val remaining: List<PendingCall>, val nextRound: Int)
+
+    private companion object {
+        const val AUTH_WINDOW_MS = 16 * 60_000L
+        const val MAX_INPUT_LENGTH = 12_000
+        const val MAX_TRANSCRIPT_ITEMS = 100
+        const val MAX_TOOL_ROUNDS = 8
+        const val TOOL_COLLAPSE_MS = 450L
+        const val DEVICE_CODE_CLIP_LABEL = "ChatGPT device code"
+        const val SENSITIVE_CLIP_EXTRA = "android.content.extra.IS_SENSITIVE"
+        const val CODEX_PROTOCOL_VERSION = "0.144.1"
+    }
+}

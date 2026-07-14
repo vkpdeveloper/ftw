@@ -110,6 +110,7 @@ fun AppDrawerScreen(
     onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
     onAskAiClick: (SearchResult.AskAi) -> Unit,
+    onChatGptNewChatClick: () -> Unit,
     onAiBackClick: () -> Unit,
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
@@ -422,6 +423,7 @@ fun AppDrawerScreen(
                                 onClipboardItemClick = onClipboardItemClick,
                                 onClipboardItemDelete = onClipboardItemDelete,
                                 onAskAiClick = onAskAiClick,
+                                onChatGptNewChatClick = onChatGptNewChatClick,
                                 onAiBackClick = onAiBackClick,
                                 onAiFileClick = onAiFileClick,
                                 onSubscriptionsClick = onSubscriptionsClick,
@@ -464,6 +466,7 @@ private fun ResultRow(
     onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
     onAskAiClick: (SearchResult.AskAi) -> Unit,
+    onChatGptNewChatClick: () -> Unit,
     onAiBackClick: () -> Unit,
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
@@ -577,6 +580,12 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = { onAskAiClick(item) },
         )
+        is SearchResult.ChatGptNewChat -> TwoLineRow(
+            title = "New Chat",
+            subtitle = "ChatGPT · start a clean conversation",
+            appLabelGravity = appLabelGravity,
+            onClick = onChatGptNewChatClick,
+        )
         is SearchResult.AiBack -> TwoLineRow(
             title = item.title,
             subtitle = "",
@@ -676,6 +685,7 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.ClipboardBack -> "clipboard:back"
     is SearchResult.ClipboardItem -> "clipboard:item:${item.id}"
     is SearchResult.AskAi -> "ai:ask"
+    is SearchResult.ChatGptNewChat -> "chatgpt:new"
     is SearchResult.AiBack -> "ai:back"
     is SearchResult.AiFileItem -> "ai:file:${item.fileLabel}"
     is SearchResult.SubscriptionsList -> "subs:list"

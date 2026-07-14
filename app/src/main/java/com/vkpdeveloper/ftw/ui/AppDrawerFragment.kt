@@ -28,6 +28,7 @@ import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.chatgpt.ChatGptActivity
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
@@ -189,6 +190,7 @@ class AppDrawerFragment : Fragment() {
                         onClipboardItemClick = ::onClipboardItemClick,
                         onClipboardItemDelete = ::onClipboardItemDelete,
                         onAskAiClick = { enterAiMode() },
+                        onChatGptNewChatClick = ::openNewChatGpt,
                         onAiBackClick = { exitAiMode() },
                         onAiFileClick = ::onAiFileClick,
                         onSubscriptionsClick = { enterSubscriptionsMode() },
@@ -255,6 +257,10 @@ class AppDrawerFragment : Fragment() {
             }
             com.vkpdeveloper.ftw.logs.QuickLogParser.parse(q)?.let { entry ->
                 onQuickLogClick(SearchResult.QuickLog(entry.kind, entry.value, entry.note, entry.preview, entry.exercise))
+                return
+            }
+            if (drawerState.currentResults.any { it is SearchResult.ChatGptNewChat }) {
+                openNewChatGpt()
                 return
             }
             if (drawerState.launchSingleAppIfAvailable(::onAppClick)) return
@@ -459,6 +465,10 @@ class AppDrawerFragment : Fragment() {
         drawerState.selectedLogKind = null
         ensureAiAppsLoaded()
         lifecycleScope.launch { drawerState.filter("") }
+    }
+
+    private fun openNewChatGpt() {
+        ChatGptActivity.launch(requireContext(), newChat = true)
     }
 
     private fun exitAiMode() {
@@ -915,6 +925,7 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.ClipboardBack,
                 is SearchResult.ClipboardItem,
                 is SearchResult.AskAi,
+                is SearchResult.ChatGptNewChat,
                 is SearchResult.AiBack,
                 is SearchResult.AiFileItem,
                 is SearchResult.SubscriptionsList,
@@ -979,6 +990,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.ClipboardBack -> "clipboard:back"
         is SearchResult.ClipboardItem -> "clipboard:item:$id"
         is SearchResult.AskAi -> "ai:ask"
+        is SearchResult.ChatGptNewChat -> "chatgpt:new"
         is SearchResult.AiBack -> "ai:back"
         is SearchResult.AiFileItem -> "ai:file:$fileLabel"
         is SearchResult.SubscriptionsList -> "subs:list"

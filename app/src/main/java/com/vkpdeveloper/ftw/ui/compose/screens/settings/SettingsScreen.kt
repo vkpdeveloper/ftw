@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.MainViewModel
+import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
@@ -40,6 +41,7 @@ private sealed class SettingsSubScreen {
     object Personalization : SettingsSubScreen()
     object Gestures : SettingsSubScreen()
     object Search : SettingsSubScreen()
+    object ChatGPT : SettingsSubScreen()
     object LifeOS : SettingsSubScreen()
     object System : SettingsSubScreen()
 }
@@ -53,6 +55,11 @@ fun SettingsScreen(
     onNavigateToHabits: () -> Unit,
     onNavigateToSetup: () -> Unit,
     onNavigateToSpendSetup: () -> Unit,
+    onNavigateToChatGpt: () -> Unit,
+    chatGptState: ChatGptUiState,
+    onRefreshChatGpt: () -> Unit,
+    onSelectChatGptModel: (String) -> Unit,
+    onSelectChatGptReasoning: (String) -> Unit,
 ) {
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
     var currentScreen by remember { mutableStateOf<SettingsSubScreen>(SettingsSubScreen.Main) }
@@ -123,6 +130,14 @@ fun SettingsScreen(
                 SettingsSubScreen.Search -> SearchScreen(
                     prefs = prefs,
                     viewModel = viewModel,
+                )
+                SettingsSubScreen.ChatGPT -> ChatGptSettingsScreen(
+                    prefs = prefs,
+                    state = chatGptState,
+                    onOpenChat = onNavigateToChatGpt,
+                    onRefresh = onRefreshChatGpt,
+                    onSelectModel = onSelectChatGptModel,
+                    onSelectReasoning = onSelectChatGptReasoning,
                 )
                 SettingsSubScreen.LifeOS -> LifeOsScreen(
                     prefs = prefs,
@@ -214,6 +229,14 @@ private fun SettingsMainMenu(
             title = "Search",
             subtitle = shortcutsSub,
             onClick = { onNavigate(SettingsSubScreen.Search) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "ChatGPT",
+            subtitle = if (prefs.chatGptEnabled) "Enabled" else "Not connected",
+            onClick = { onNavigate(SettingsSubScreen.ChatGPT) },
         )
 
         Spacer(Modifier.height(14.dp))

@@ -140,6 +140,11 @@ sealed class SearchResult {
         override val label: String = "Ask AI"
     }
 
+    /** Opens a clean ChatGPT conversation. */
+    object ChatGptNewChat : SearchResult() {
+        override val label: String = "New Chat"
+    }
+
     /** Back row pinned at the top while in AI mode. */
     data class AiBack(
         val title: String = "← Apps",

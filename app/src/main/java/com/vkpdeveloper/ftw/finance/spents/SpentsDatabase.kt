@@ -97,6 +97,38 @@ data class CategoryAccountSum(
     @ColumnInfo(name = "total") val total: Double,
 )
 
+/** Redacted aggregate used by the optional ChatGPT finance tools. */
+data class SpendSummaryTotals(
+    @ColumnInfo(name = "spendTotal") val spendTotal: Double,
+    @ColumnInfo(name = "investmentTotal") val investmentTotal: Double,
+    @ColumnInfo(name = "savingsTotal") val savingsTotal: Double,
+    @ColumnInfo(name = "selfTotal") val selfTotal: Double,
+    @ColumnInfo(name = "creditTotal") val creditTotal: Double,
+    @ColumnInfo(name = "spendCount") val spendCount: Long,
+)
+
+/**
+ * Deliberately excludes transaction hashes, account ids, bank references, and
+ * the raw source message. This is the only transaction shape exposed to the
+ * optional ChatGPT integration.
+ */
+data class RedactedSpentTransaction(
+    val day: String,
+    val smsReceivedAt: Long,
+    val amount: Double,
+    val currency: String,
+    val type: String,
+    val category: String,
+    val merchant: String,
+    val accountLast4: String,
+    val bankName: String,
+    val paymentRail: String,
+    val upiMode: String,
+    val remark: String,
+    val source: String,
+    val amountConfirmed: Boolean,
+)
+
 // ── DAOs ──────────────────────────────────────────────────────────────────────
 
 @Dao
@@ -283,6 +315,42 @@ interface SpentsDao {
         """
     )
     suspend fun monthlySpendByCategoryAndAccount(startDay: String, endDay: String): List<CategoryAccountSum>
+
+    @Query(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN type = 'debit' AND LOWER(category) NOT IN ('investment', 'savings', 'self') THEN amount ELSE 0 END), 0) AS spendTotal,
+            COALESCE(SUM(CASE WHEN type = 'debit' AND LOWER(category) = 'investment' THEN amount ELSE 0 END), 0) AS investmentTotal,
+            COALESCE(SUM(CASE WHEN type = 'debit' AND LOWER(category) = 'savings' THEN amount ELSE 0 END), 0) AS savingsTotal,
+            COALESCE(SUM(CASE WHEN type = 'debit' AND LOWER(category) = 'self' THEN amount ELSE 0 END), 0) AS selfTotal,
+            COALESCE(SUM(CASE WHEN type = 'credit' AND LOWER(category) NOT IN ('investment', 'savings', 'self') THEN amount ELSE 0 END), 0) AS creditTotal,
+            COALESCE(SUM(CASE WHEN type = 'debit' AND LOWER(category) NOT IN ('investment', 'savings', 'self') THEN 1 ELSE 0 END), 0) AS spendCount
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+        """
+    )
+    suspend fun spendSummary(startDay: String, endDay: String): SpendSummaryTotals
+
+    @Query(
+        """
+        SELECT day, smsReceivedAt, amount, currency, type, category, merchant,
+            accountLast4, bankName, paymentRail, upiMode, remark, source, amountConfirmed
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay
+            AND (:category = '' OR LOWER(category) = LOWER(:category))
+            AND (:merchant = '' OR INSTR(LOWER(merchant), LOWER(:merchant)) > 0)
+        ORDER BY day DESC, smsReceivedAt DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun redactedTransactions(
+        startDay: String,
+        endDay: String,
+        category: String,
+        merchant: String,
+        limit: Int,
+        offset: Int,
+    ): List<RedactedSpentTransaction>
 }
 
 @Dao

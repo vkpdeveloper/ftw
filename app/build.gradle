@@ -116,6 +116,9 @@ dependencies {
     implementation libs.navigation.compose
     implementation libs.lifecycle.runtime.compose
     implementation libs.lifecycle.viewmodel.compose
+    implementation libs.commonmark.core
+    implementation libs.commonmark.gfm.strikethrough
+    implementation libs.commonmark.gfm.tables
     debugImplementation libs.compose.ui.tooling
 
 }

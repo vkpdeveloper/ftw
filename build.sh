@@ -31,5 +31,5 @@ if [[ -z "$adb_serial" ]]; then
 fi
 
 echo "Installing $(basename "$APK_PATH") on ADB device $adb_serial..."
-adb -s "$adb_serial" install -r "$APK_PATH"
+adb install -r "$APK_PATH"
 echo "Install complete."

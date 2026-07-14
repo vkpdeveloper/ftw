@@ -70,6 +70,10 @@ object AppConfigStore {
         "DRAWER_SHORTCUT_SCOPE",
         "DRAWER_SHORTCUT_DISABLED_PACKAGES",
         "DRAWER_SHORTCUT_ENABLED_PACKAGES",
+        // ChatGPT
+        "CHAT_GPT_ENABLED",
+        "CHAT_GPT_MODEL",
+        "CHAT_GPT_REASONING_EFFORT",
         // glance bar
         "GLANCE_SHOW_BATTERY",
         "GLANCE_SHOW_SPEND",
@@ -444,6 +448,11 @@ object AppConfigStore {
         tips = TipsConfig(
             enabled = prefs.tipsEnabled,
         ),
+        chatGpt = ChatGptConfig(
+            enabled = prefs.chatGptEnabled,
+            model = prefs.chatGptModel,
+            reasoningEffort = prefs.chatGptReasoningEffort,
+        ),
     )
 
     /**
@@ -545,6 +554,10 @@ object AppConfigStore {
         prefs.glanceItemOrder = config.glanceBar.itemOrder.joinToString(",")
         // Tips
         prefs.tipsEnabled = config.tips.enabled
+        // ChatGPT
+        prefs.chatGptEnabled = config.chatGpt.enabled
+        prefs.chatGptModel = config.chatGpt.model
+        prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue

@@ -5,11 +5,14 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Appends typed log entries to weekly JSONL files under
@@ -87,9 +90,14 @@ class QuickLogRepository(private val context: Context) {
 
     /** Returns the set number for workouts (1, 2, …), null for other kinds. */
     fun append(entry: QuickLogEntry, now: Long = System.currentTimeMillis()): Result<Int?> = runCatching {
+        validateEntry(entry)
+        writeMutex.withLock { appendLocked(entry, now) }
+    }
+
+    private fun appendLocked(entry: QuickLogEntry, now: Long): Int? {
         val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
             ?: error("Select a log folder in Settings first")
-        if (entry.kind == "workout") return@runCatching appendWorkout(Uri.parse(rootUri), entry, now)
+        if (entry.kind == "workout") return appendWorkout(Uri.parse(rootUri), entry, now)
         val kindDir = kindDirectory(Uri.parse(rootUri), entry.kind)
 
         val fileName = "${weekFormat.format(Date(now))}.jsonl"
@@ -112,7 +120,55 @@ class QuickLogRepository(private val context: Context) {
         context.contentResolver.openOutputStream(file.uri, "wt")?.use {
             it.write(payload.toByteArray())
         } ?: error("Could not write $fileName")
-        null
+        return null
+    }
+
+    /** Bounded structured read; callers never supply a relative path. */
+    fun readEntries(
+        kind: String,
+        startDate: String?,
+        endDate: String?,
+        limit: Int,
+    ): Result<QuickLogReadResult> = runCatching {
+        require(kind in SUPPORTED_KINDS) { "Unsupported log kind" }
+        require(limit in 1..MAX_READ_LIMIT) { "Limit must be between 1 and $MAX_READ_LIMIT" }
+        writeMutex.withLock {
+            val dir = logsDir()?.findFile(kind)?.takeIf { it.isDirectory }
+                ?: return@withLock QuickLogReadResult(emptyList(), truncated = false)
+            val files = dir.listFiles()
+                .filter { it.isFile && isLogFile(it.name) }
+                .sortedByDescending { it.name.orEmpty() }
+
+            val entries = mutableListOf<QuickLogReadEntry>()
+            var bytesRemaining = MAX_TOTAL_READ_BYTES
+            var truncated = files.size > MAX_READ_FILES
+            for (file in files.take(MAX_READ_FILES)) {
+                if (bytesRemaining <= 0) {
+                    truncated = true
+                    break
+                }
+                val bounded = readBounded(file.uri, bytesRemaining)
+                bytesRemaining -= bounded.bytesRead
+                if (bounded.truncated) {
+                    truncated = true
+                    break
+                }
+                entries += if (kind == "workout") {
+                    parseWorkoutEntries(bounded.text)
+                } else {
+                    parseJsonLines(bounded.text)
+                }
+            }
+            val filtered = entries.asSequence()
+                .filter { startDate == null || it.at.take(10) >= startDate }
+                .filter { endDate == null || it.at.take(10) <= endDate }
+                .sortedByDescending { it.at }
+                .toList()
+            QuickLogReadResult(
+                entries = filtered.take(limit),
+                truncated = truncated || filtered.size > limit,
+            )
+        }
     }
 
     /**
@@ -168,4 +224,91 @@ class QuickLogRepository(private val context: Context) {
             ?: logs.createDirectory(kind)
             ?: error("Could not create logs/$kind folder")
     }
+
+    private fun validateEntry(entry: QuickLogEntry) {
+        require(entry.kind in SUPPORTED_KINDS) { "Unsupported log kind" }
+        require(entry.value == null || entry.value.isFinite()) { "Log value must be finite" }
+        require(entry.note == null || entry.note.length <= MAX_NOTE_LENGTH) { "Log note is too long" }
+        require(entry.exercise == null || entry.exercise.length <= MAX_EXERCISE_LENGTH) { "Exercise is too long" }
+    }
+
+    private fun parseJsonLines(text: String): List<QuickLogReadEntry> = text.lineSequence().mapNotNull { line ->
+        val json = runCatching { JSONObject(line) }.getOrNull() ?: return@mapNotNull null
+        val at = json.optString("at").takeIf { it.length >= 10 } ?: return@mapNotNull null
+        QuickLogReadEntry(
+            at = at,
+            kind = json.optString("kind"),
+            value = json.opt("value").let { if (it is Number) it.toDouble() else null },
+            note = json.optString("note").takeIf { it.isNotBlank() },
+        )
+    }.toList()
+
+    private fun parseWorkoutEntries(text: String): List<QuickLogReadEntry> {
+        val days = runCatching { JSONObject(text).optJSONObject("days") }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<QuickLogReadEntry>()
+        val keys = days.keys()
+        while (keys.hasNext()) {
+            val values = days.optJSONArray(keys.next()) ?: continue
+            for (i in 0 until values.length()) {
+                val json = values.optJSONObject(i) ?: continue
+                val at = json.optString("at").takeIf { it.length >= 10 } ?: continue
+                out += QuickLogReadEntry(
+                    at = at,
+                    kind = "workout",
+                    value = json.optInt("reps").toDouble(),
+                    note = json.optString("detail").takeIf { it.isNotBlank() },
+                    exercise = json.optString("exercise").takeIf { it.isNotBlank() },
+                    set = json.optInt("set").takeIf { it > 0 },
+                )
+            }
+        }
+        return out
+    }
+
+    private fun readBounded(uri: Uri, maxBytes: Int): BoundedText {
+        val input = context.contentResolver.openInputStream(uri) ?: error("Could not read log file")
+        return input.use { stream ->
+            val output = ByteArrayOutputStream(minOf(maxBytes, 16 * 1024))
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            var truncated = false
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                if (total + read > maxBytes) {
+                    truncated = true
+                    break
+                }
+                output.write(buffer, 0, read)
+                total += read
+            }
+            BoundedText(output.toString(Charsets.UTF_8.name()), total, truncated)
+        }
+    }
+
+    private data class BoundedText(val text: String, val bytesRead: Int, val truncated: Boolean)
+
+    companion object {
+        val SUPPORTED_KINDS: Set<String> = setOf("weight", "mood", "water", "reading", "journal", "workout")
+        const val MAX_NOTE_LENGTH = 4_000
+        const val MAX_EXERCISE_LENGTH = 120
+        private const val MAX_READ_LIMIT = 100
+        private const val MAX_READ_FILES = 64
+        private const val MAX_TOTAL_READ_BYTES = 2 * 1024 * 1024
+        private val writeMutex = ReentrantLock()
+    }
 }
+
+data class QuickLogReadEntry(
+    val at: String,
+    val kind: String,
+    val value: Double?,
+    val note: String?,
+    val exercise: String? = null,
+    val set: Int? = null,
+)
+
+data class QuickLogReadResult(
+    val entries: List<QuickLogReadEntry>,
+    val truncated: Boolean,
+)
