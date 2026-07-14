@@ -81,7 +81,6 @@ fun ChatGptScreen(
     onCancel: () -> Unit,
     onApproveTool: () -> Unit,
     onDenyTool: () -> Unit,
-    onNewChat: () -> Unit,
 ) {
     var headerVisible by remember { mutableStateOf(true) }
     Column(
@@ -100,24 +99,7 @@ fun ChatGptScreen(
             exit = slideOutVertically { -it } + fadeOut(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FtwText(text = "ChatGPT", style = FtwTheme.typography.textSmallBold)
-                    FtwText(
-                        text = "New chat",
-                        style = FtwTheme.typography.textSmallBold.copy(
-                            fontSize = FtwTheme.typography.textSmall.fontSize * 0.76f,
-                        ),
-                        color = FtwTheme.colors.primaryTrans80,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(onClick = onNewChat)
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                    )
-                }
+                FtwText(text = "ChatGPT", style = FtwTheme.typography.textSmallBold)
                 Spacer(Modifier.height(22.dp))
             }
         }

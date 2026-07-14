@@ -421,9 +421,9 @@ class AppDrawerState(
     private fun matchesChatGptTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.length < 2) return false
-        // Prefix-match against the phrases users actually type for a fresh
-        // conversation, so "ne", "new c", "chat", "gp" all surface New Chat.
-        val phrases = listOf("new chat", "newchat", "chat", "chatgpt", "gpt")
+        // Prefix-match "new chat" only, so "ne", "new", "new c" surface New
+        // Chat while "chat"/"chatgpt"/"gpt" stay reserved for app search.
+        val phrases = listOf("new chat", "newchat")
         return phrases.any { it == q || it.startsWith(q) }
     }
 
