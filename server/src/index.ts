@@ -409,6 +409,7 @@ const renderPrivacyPage = () =>
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../public");
 const SERVER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const landingHtml = Bun.file(join(SERVER_DIR, "landing.html"));
+const solHtml = Bun.file(join(SERVER_DIR, "sol/landing.html"));
 
 const getStatusColor = (status: number) => {
   if (status >= 500) return colors.red;
@@ -548,6 +549,19 @@ const serveLanding = async (c: {
 };
 
 app.get("/", serveLanding);
+
+const serveSol = async (c: {
+  body: (data: string, status: number, headers: Record<string, string>) => Response;
+}) => {
+  const html = injectGtag(await solHtml.text(), "Sol — ftw", "/sol");
+  return c.body(html, 200, {
+    ...htmlHeaders,
+    "Cache-Control": "public, max-age=300, stale-while-revalidate=86400",
+  });
+};
+
+app.get("/sol", serveSol);
+app.get("/sol/", serveSol);
 
 // Old landing variants → home
 app.get("/v2", (c) => c.redirect("/", 301));
