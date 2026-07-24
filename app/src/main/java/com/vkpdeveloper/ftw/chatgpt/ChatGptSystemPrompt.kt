@@ -8,7 +8,68 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+/**
+ * The instructions block is the head of the prompt-cache prefix, so it must be
+ * byte-identical across the turns of one chat — a prompt that re-renders the
+ * wall clock every round busts the cache on every request and re-bills the whole
+ * prefix as fresh input.
+ *
+ * [snapshot] renders it once per chat and pins that text. The snapshot is only
+ * re-minted when it would be misleading: the local calendar date rolled over, or
+ * it aged past [MAX_SNAPSHOT_AGE_MS]. Each re-mint costs one cold prefix.
+ */
+data class ChatGptPromptSnapshot(
+    val text: String,
+    val renderedAtMs: Long,
+    val localDate: String,
+) {
+    fun isFreshAt(nowEpochMs: Long): Boolean =
+        nowEpochMs - renderedAtMs in 0 until ChatGptSystemPrompt.MAX_SNAPSHOT_AGE_MS &&
+            localDate == ChatGptSystemPrompt.localDate(nowEpochMs)
+}
+
 object ChatGptSystemPrompt {
+    /** An hour of clock drift inside one chat; beyond that, re-render. */
+    const val MAX_SNAPSHOT_AGE_MS = 60 * 60_000L
+
+    internal fun localDate(nowEpochMs: Long): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }.format(Date(nowEpochMs))
+
+    /**
+     * Reuse [existing] while it is still fresh, otherwise render a new snapshot.
+     * Callers keep the returned value for the lifetime of the chat.
+     */
+    fun snapshot(
+        context: Context,
+        existing: ChatGptPromptSnapshot?,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): ChatGptPromptSnapshot {
+        existing?.takeIf { it.isFreshAt(nowEpochMs) }?.let { return it }
+        return ChatGptPromptSnapshot(
+            text = text(context, nowEpochMs),
+            renderedAtMs = nowEpochMs,
+            localDate = localDate(nowEpochMs),
+        )
+    }
+
+    /**
+     * Re-render the snapshot a resumed chat was last using, so its cached prefix
+     * still matches. Returns null when there is nothing to restore; the caller
+     * then stamps a fresh one. If the user changed currency, timezone, or the
+     * FTW root since, the text legitimately differs and that chat pays for one
+     * cold prefix.
+     */
+    fun restore(context: Context, stampedAtMs: Long): ChatGptPromptSnapshot? {
+        if (stampedAtMs <= 0) return null
+        return ChatGptPromptSnapshot(
+            text = text(context, stampedAtMs),
+            renderedAtMs = stampedAtMs,
+            localDate = localDate(stampedAtMs),
+        )
+    }
+
     fun text(context: Context, nowEpochMs: Long = System.currentTimeMillis()): String {
         val timeZone = TimeZone.getDefault()
         val localDateTime = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.getDefault()).apply {
@@ -25,7 +86,7 @@ object ChatGptSystemPrompt {
         You are ChatGPT inside FTW, a private, minimalist Android launcher.
 
         User context:
-        - Current local date and time: $localDateTime
+        - Local date, and the time this conversation was last stamped: $localDateTime (the date is exact; the clock time may be up to an hour behind, so avoid stating the current time to the minute)
         - Timezone: ${timeZone.id} (UTC$utcOffset)
         - Locale: ${Locale.getDefault().toLanguageTag()}
         - Preferred time format: ${if (uses24Hour) "24-hour" else "12-hour"}

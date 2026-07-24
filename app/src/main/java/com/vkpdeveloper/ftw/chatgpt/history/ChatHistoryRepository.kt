@@ -42,6 +42,15 @@ data class ChatHistoryRecord(
     val reasoningEffort: String,
     val transcript: List<CodexInputItem>,
     val messages: List<ChatGptMessageUi>,
+    /**
+     * When this chat's system prompt was stamped, and where its send-window
+     * starts. Both are part of the prompt-cache prefix: restoring them lets a
+     * resumed chat rebuild the exact prefix it was using and keep reading from
+     * its shard (the chat id is the cache key) instead of paying for a cold one.
+     * 0 means "not recorded" — older files simply re-stamp on resume.
+     */
+    val promptStampedAtMs: Long = 0,
+    val transcriptWindowStart: Int = 0,
 )
 
 /**
@@ -246,6 +255,9 @@ class ChatHistoryRepository(private val context: Context) {
             reasoningEffort = json.optString("reasoningEffort").ifBlank { "medium" },
             transcript = transcript,
             messages = messages,
+            promptStampedAtMs = json.optLong("promptStampedAtMs", 0),
+            transcriptWindowStart = json.optInt("transcriptWindowStart", 0)
+                .coerceIn(0, transcript.size),
         )
     }
 
@@ -288,6 +300,8 @@ class ChatHistoryRepository(private val context: Context) {
             .put("updatedAt", updatedAt)
             .put("model", model)
             .put("reasoningEffort", reasoningEffort)
+            .put("promptStampedAtMs", promptStampedAtMs)
+            .put("transcriptWindowStart", transcriptWindowStart)
             .put("transcript", transcriptArr)
             .put("messages", messagesArr)
     }

@@ -49,6 +49,15 @@ data class CodexResponseRequest(
     val reasoningEffort: String = "medium",
     val reasoningSummary: String = "auto",
     val parallelToolCalls: Boolean = false,
+    /**
+     * Pins the request to one prompt-cache shard so a stable prefix
+     * (instructions + tool schemas + the unchanged head of the transcript) is
+     * read from cache instead of re-billed as fresh input on every turn. Use the
+     * chat id, so all turns of one conversation share a shard and separate chats
+     * never collide. `store = false` below disables response *storage*, not
+     * caching — the two are independent.
+     */
+    val promptCacheKey: String? = null,
 )
 
 sealed interface CodexStreamEvent {
@@ -56,7 +65,13 @@ sealed interface CodexStreamEvent {
     data class ReasoningDelta(val text: String) : CodexStreamEvent
     data class OutputItem(val rawJson: String) : CodexStreamEvent
     data class ToolCall(val callId: String, val name: String, val arguments: String) : CodexStreamEvent
-    data class Completed(val responseId: String?, val inputTokens: Long?, val outputTokens: Long?) : CodexStreamEvent
+    data class Completed(
+        val responseId: String?,
+        val inputTokens: Long?,
+        val outputTokens: Long?,
+        /** Portion of [inputTokens] served from the prompt cache (0 on a cold shard). */
+        val cachedInputTokens: Long = 0,
+    ) : CodexStreamEvent
     data class Failed(val code: String?, val message: String) : CodexStreamEvent
 }
 
@@ -67,7 +82,9 @@ class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticat
         val httpRequest = Request.Builder()
             .url("${CodexAuthenticatedClient.CODEX_BASE_URL}/responses")
             .header("Accept", "text/event-stream")
-            .header("session-id", sessionId)
+            // The per-chat cache key doubles as the session id so backend routing
+            // and the prompt-cache shard follow the same conversation.
+            .header("session-id", request.promptCacheKey ?: sessionId)
             .post(request.toJson().toString().toRequestBody(JSON))
         authenticatedClient.execute(httpRequest).use { response ->
             if (!response.isSuccessful) {
@@ -118,6 +135,7 @@ class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticat
         .put("store", false)
         .put("stream", true)
         .put("include", JSONArray().put("reasoning.encrypted_content"))
+        .apply { promptCacheKey?.takeIf(String::isNotBlank)?.let { put("prompt_cache_key", it) } }
 
     private companion object {
         val JSON = "application/json; charset=utf-8".toMediaType()
@@ -161,6 +179,9 @@ internal object CodexSseParser {
             responseId = response?.optString("id")?.takeIf(String::isNotBlank),
             inputTokens = usage?.optLong("input_tokens", -1)?.takeIf { it >= 0 },
             outputTokens = usage?.optLong("output_tokens", -1)?.takeIf { it >= 0 },
+            cachedInputTokens = usage?.optJSONObject("input_tokens_details")
+                ?.optLong("cached_tokens", 0)
+                ?.coerceAtLeast(0) ?: 0,
         )
     }
 

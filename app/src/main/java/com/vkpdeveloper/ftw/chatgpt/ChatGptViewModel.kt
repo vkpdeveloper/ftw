@@ -22,6 +22,7 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
+import com.vkpdeveloper.ftw.chatgpt.network.CodexTranscriptWindow
 import com.vkpdeveloper.ftw.chatgpt.network.CodexUsageRepository
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
@@ -135,9 +136,26 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private var pendingRound: PendingRound? = null
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
 
-    /** Identity of the active chat once persisted; null until the first save. */
+    /**
+     * Identity of the active chat. Minted before the first request (not at the
+     * first save) because it doubles as the prompt-cache key: turn 1 already has
+     * to be on the shard that turn 2 will read from.
+     */
     private var currentChatId: String? = null
     private var currentChatCreatedAt: Long? = null
+
+    /**
+     * The pinned instructions block for this chat. Re-rendering it every round
+     * would change the head of the prompt and bust the cache, so it is rendered
+     * once and reused until it goes stale (date rollover / age).
+     */
+    private var promptSnapshot: ChatGptPromptSnapshot? = null
+
+    /**
+     * Sticky start index of the transcript send-window. Held across turns so the
+     * cached prefix survives; see [CodexTranscriptWindow].
+     */
+    private var transcriptWindowStart = 0
 
     /**
      * When a chat is resumed from history its model/reasoning are pinned to the
@@ -231,6 +249,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             pendingRound = null
             currentChatId = null
             currentChatCreatedAt = null
+            promptSnapshot = null
+            transcriptWindowStart = 0
             pinnedModel = null
             pinnedReasoning = null
             mutableUiState.value = stateFromPrefs().copy(
@@ -317,6 +337,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         transcript.clear()
         currentChatId = null
         currentChatCreatedAt = null
+        // A new chat starts on its own cache shard with a freshly stamped prompt.
+        promptSnapshot = null
+        transcriptWindowStart = 0
         pinnedModel = null
         pinnedReasoning = null
         mutableUiState.update {
@@ -423,6 +446,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             // Store the FULL transcript, not the truncated send window.
             transcript = transcript.toList(),
             messages = state.messages.map { it.copy(isStreaming = false, isCollapsing = false) },
+            promptStampedAtMs = promptSnapshot?.renderedAtMs ?: 0,
+            transcriptWindowStart = transcriptWindowStart,
         )
         viewModelScope.launch { history.save(record) }
     }
@@ -503,6 +528,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         transcript.addAll(record.transcript)
         currentChatId = record.id
         currentChatCreatedAt = record.createdAt
+        // Rebuild the exact prefix this chat was last sending. The cache key is
+        // the chat id, so a resumed chat can still hit its own warm shard.
+        promptSnapshot = ChatGptSystemPrompt.restore(getApplication(), record.promptStampedAtMs)
+        transcriptWindowStart = record.transcriptWindowStart.coerceIn(0, transcript.size)
         pinnedModel = record.model.takeIf { it.isNotBlank() } ?: prefs.chatGptModel
         pinnedReasoning = record.reasoningEffort.takeIf { it.isNotBlank() } ?: "medium"
         mutableUiState.update {
@@ -597,13 +626,20 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         try {
+            // Everything before `input` is the cacheable prefix: the pinned
+            // instructions, then the tool schemas (a stable catalog), then the
+            // unchanged head of the window.
+            val snapshot = ChatGptSystemPrompt.snapshot(getApplication(), promptSnapshot)
+                .also { promptSnapshot = it }
+            transcriptWindowStart = CodexTranscriptWindow.nextStart(transcript, transcriptWindowStart)
             responses.stream(
                 CodexResponseRequest(
                     model = mutableUiState.value.model,
-                    instructions = ChatGptSystemPrompt.text(getApplication()),
-                    input = transcript.takeLast(MAX_TRANSCRIPT_ITEMS),
+                    instructions = snapshot.text,
+                    input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
                     toolDefinitions = ChatGptToolCatalog.responsesApiDefinitions(),
                     reasoningEffort = mutableUiState.value.reasoningEffort,
+                    promptCacheKey = cacheKey(),
                 ),
             ).collect { event ->
                 when (event) {
@@ -631,7 +667,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     is CodexStreamEvent.ReasoningDelta -> mutableUiState.update {
                         it.copy(responsePhase = ChatGptResponsePhase.THINKING)
                     }
-                    is CodexStreamEvent.Completed -> Unit
+                    is CodexStreamEvent.Completed -> logCacheUsage(event)
                 }
             }
             assistantMessageId?.let(::finishAssistantMessage)
@@ -800,6 +836,28 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     }
 
 
+    /**
+     * The prompt-cache shard for this chat. Minted here rather than at first
+     * save so the very first request already lands on the shard later turns read
+     * from; a resumed chat reuses its stored id and so keeps its warm prefix.
+     */
+    private fun cacheKey(): String =
+        currentChatId ?: UUID.randomUUID().toString().also {
+            currentChatId = it
+            currentChatCreatedAt = currentChatCreatedAt ?: System.currentTimeMillis()
+        }
+
+    private fun logCacheUsage(event: CodexStreamEvent.Completed) {
+        val input = event.inputTokens ?: return
+        if (input <= 0) return
+        val hitPercent = (event.cachedInputTokens * 100 / input).toInt()
+        android.util.Log.d(
+            TAG,
+            "prompt cache: ${event.cachedInputTokens}/$input input tokens cached ($hitPercent%), " +
+                "output=${event.outputTokens ?: 0}, window=${transcript.size - transcriptWindowStart}/${transcript.size}",
+        )
+    }
+
     private fun validReasoning(modelId: String, requested: String): String {
         val model = modelMetadata.firstOrNull { it.id == modelId } ?: return requested
         val supported = model.supportedReasoningEfforts
@@ -885,9 +943,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private data class PendingRound(val call: PendingCall, val remaining: List<PendingCall>, val nextRound: Int)
 
     private companion object {
+        const val TAG = "ChatGptViewModel"
         const val AUTH_WINDOW_MS = 16 * 60_000L
         const val MAX_INPUT_LENGTH = 12_000
-        const val MAX_TRANSCRIPT_ITEMS = 100
         const val MAX_TOOL_ROUNDS = 8
         const val TOOL_COLLAPSE_MS = 450L
         const val TITLE_MAX_LENGTH = 120
