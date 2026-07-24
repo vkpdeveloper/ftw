@@ -145,6 +145,11 @@ sealed class SearchResult {
         override val label: String = "New Chat"
     }
 
+    /** Opens the ChatGPT conversation history. */
+    object ChatGptHistory : SearchResult() {
+        override val label: String = "History"
+    }
+
     /** Back row pinned at the top while in AI mode. */
     data class AiBack(
         val title: String = "← Apps",

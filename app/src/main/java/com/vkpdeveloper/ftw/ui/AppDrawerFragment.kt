@@ -191,6 +191,7 @@ class AppDrawerFragment : Fragment() {
                         onClipboardItemDelete = ::onClipboardItemDelete,
                         onAskAiClick = { enterAiMode() },
                         onChatGptNewChatClick = ::openNewChatGpt,
+                        onChatGptHistoryClick = ::openChatGptHistory,
                         onAiBackClick = { exitAiMode() },
                         onAiFileClick = ::onAiFileClick,
                         onSubscriptionsClick = { enterSubscriptionsMode() },
@@ -469,6 +470,10 @@ class AppDrawerFragment : Fragment() {
 
     private fun openNewChatGpt() {
         ChatGptActivity.launch(requireContext(), newChat = true)
+    }
+
+    private fun openChatGptHistory() {
+        ChatGptActivity.launch(requireContext(), openHistory = true)
     }
 
     private fun exitAiMode() {
@@ -926,6 +931,7 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.ClipboardItem,
                 is SearchResult.AskAi,
                 is SearchResult.ChatGptNewChat,
+                is SearchResult.ChatGptHistory,
                 is SearchResult.AiBack,
                 is SearchResult.AiFileItem,
                 is SearchResult.SubscriptionsList,
@@ -991,6 +997,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.ClipboardItem -> "clipboard:item:$id"
         is SearchResult.AskAi -> "ai:ask"
         is SearchResult.ChatGptNewChat -> "chatgpt:new"
+        is SearchResult.ChatGptHistory -> "chatgpt:history"
         is SearchResult.AiBack -> "ai:back"
         is SearchResult.AiFileItem -> "ai:file:$fileLabel"
         is SearchResult.SubscriptionsList -> "subs:list"

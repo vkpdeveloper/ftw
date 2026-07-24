@@ -12,6 +12,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
+import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
+import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRecord
+import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
@@ -78,6 +81,15 @@ fun humanizeModelId(modelId: String): String = modelId
     }
     .ifBlank { modelId }
 
+data class ChatHistoryUiState(
+    val visible: Boolean = false,
+    val query: String = "",
+    val items: List<ChatHistoryMeta> = emptyList(),
+    val isLoading: Boolean = false,
+    val isSearching: Boolean = false,
+    val canLoadMore: Boolean = false,
+)
+
 data class ChatGptUiState(
     val accountState: ChatGptAccountState = ChatGptAccountState.DISABLED,
     val accountLabel: String? = null,
@@ -111,13 +123,34 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private val usage = CodexUsageRepository(authenticatedClient)
     private val responses = CodexResponsesRepository(authenticatedClient)
     private val tools = ChatGptToolExecutor(application)
+    private val history = ChatHistoryRepository(application)
     private val transcript = mutableListOf<CodexInputItem>()
     private val mutableUiState = MutableStateFlow(stateFromPrefs())
     val uiState: StateFlow<ChatGptUiState> = mutableUiState.asStateFlow()
 
+    private val mutableHistoryState = MutableStateFlow(ChatHistoryUiState())
+    val historyState: StateFlow<ChatHistoryUiState> = mutableHistoryState.asStateFlow()
+
     private var responseJob: Job? = null
     private var pendingRound: PendingRound? = null
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
+
+    /** Identity of the active chat once persisted; null until the first save. */
+    private var currentChatId: String? = null
+    private var currentChatCreatedAt: Long? = null
+
+    /**
+     * When a chat is resumed from history its model/reasoning are pinned to the
+     * stored values for that session, independent of the current Prefs defaults.
+     * A brand-new chat leaves these null and follows Prefs.
+     */
+    private var pinnedModel: String? = null
+    private var pinnedReasoning: String? = null
+    private val isPinnedSession: Boolean get() = pinnedModel != null
+
+    private var historyOffset = 0
+    private var historyTotal = 0
+    private var searchJob: Job? = null
 
     init {
         if (prefs.chatGptEnabled) restoreSession()
@@ -132,9 +165,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     it.accountState == ChatGptAccountState.DISABLED -> ChatGptAccountState.SIGNED_OUT
                     else -> it.accountState
                 },
-                model = prefs.chatGptModel,
-                modelLabel = humanizeModelId(prefs.chatGptModel),
-                reasoningEffort = prefs.chatGptReasoningEffort,
+                model = pinnedModel ?: prefs.chatGptModel,
+                modelLabel = humanizeModelId(pinnedModel ?: prefs.chatGptModel),
+                reasoningEffort = pinnedReasoning ?: prefs.chatGptReasoningEffort,
             )
         }
         if (!enabled) cancelResponse()
@@ -196,6 +229,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             runCatching { auth.logout() }
             transcript.clear()
             pendingRound = null
+            currentChatId = null
+            currentChatCreatedAt = null
+            pinnedModel = null
+            pinnedReasoning = null
             mutableUiState.value = stateFromPrefs().copy(
                 accountState = if (prefs.chatGptEnabled) {
                     ChatGptAccountState.SIGNED_OUT
@@ -225,9 +262,17 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun applyModelSelection(selected: String) {
-        prefs.chatGptModel = selected
-        val reasoning = validReasoning(selected, prefs.chatGptReasoningEffort)
-        prefs.chatGptReasoningEffort = reasoning
+        val reasoning = validReasoning(selected, mutableUiState.value.reasoningEffort)
+        // A resumed chat keeps its own pinned model/reasoning; changing it here
+        // updates the pin (persisted on the next completed round) without
+        // touching the global Prefs defaults. A fresh chat updates Prefs.
+        if (isPinnedSession) {
+            pinnedModel = selected
+            pinnedReasoning = reasoning
+        } else {
+            prefs.chatGptModel = selected
+            prefs.chatGptReasoningEffort = reasoning
+        }
         mutableUiState.update {
             it.copy(
                 model = selected,
@@ -242,7 +287,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         val normalized = reasoning.lowercase()
         if (normalized !in mutableUiState.value.availableReasoningEfforts) return
         val selected = validReasoning(mutableUiState.value.model, normalized)
-        prefs.chatGptReasoningEffort = selected
+        if (isPinnedSession) pinnedReasoning = selected else prefs.chatGptReasoningEffort = selected
         mutableUiState.update { it.copy(reasoningEffort = selected) }
     }
 
@@ -270,6 +315,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         responseJob = null
         pendingRound = null
         transcript.clear()
+        currentChatId = null
+        currentChatCreatedAt = null
+        pinnedModel = null
+        pinnedReasoning = null
         mutableUiState.update {
             it.copy(
                 input = "",
@@ -278,6 +327,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 responsePhase = null,
                 pendingApproval = null,
                 statusMessage = null,
+                // Unpin back to the current Prefs defaults for a brand-new chat.
+                model = prefs.chatGptModel,
+                modelLabel = humanizeModelId(prefs.chatGptModel),
+                reasoningEffort = validReasoning(prefs.chatGptModel, prefs.chatGptReasoningEffort),
+                availableReasoningEfforts = reasoningEfforts(prefs.chatGptModel),
             )
         }
     }
@@ -340,6 +394,134 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ── History ────────────────────────────────────────────────────────────
+
+    /**
+     * Persist the chat once a stable state with at least one assistant message
+     * is reached. The uuid is minted on the first save and reused thereafter, so
+     * subsequent rounds overwrite the same file. Runs on a background dispatcher
+     * inside the repository; failures are swallowed there.
+     */
+    private fun persistCurrentChat() {
+        if (!history.hasRoot()) return
+        val state = mutableUiState.value
+        val hasAssistant = state.messages.any {
+            it.role == ChatGptMessageUi.Role.ASSISTANT && it.text.isNotBlank()
+        }
+        val firstUser = state.messages.firstOrNull { it.role == ChatGptMessageUi.Role.USER }?.text?.trim()
+        if (!hasAssistant || firstUser.isNullOrBlank()) return
+
+        val id = currentChatId ?: UUID.randomUUID().toString().also { currentChatId = it }
+        val createdAt = currentChatCreatedAt ?: System.currentTimeMillis().also { currentChatCreatedAt = it }
+        val record = ChatHistoryRecord(
+            id = id,
+            title = firstUser.take(TITLE_MAX_LENGTH),
+            createdAt = createdAt,
+            updatedAt = System.currentTimeMillis(),
+            model = state.model,
+            reasoningEffort = state.reasoningEffort,
+            // Store the FULL transcript, not the truncated send window.
+            transcript = transcript.toList(),
+            messages = state.messages.map { it.copy(isStreaming = false, isCollapsing = false) },
+        )
+        viewModelScope.launch { history.save(record) }
+    }
+
+    fun openHistory() {
+        mutableHistoryState.update { it.copy(visible = true) }
+        if (mutableHistoryState.value.query.isBlank()) loadRecencyPage(reset = true)
+    }
+
+    fun closeHistory() {
+        searchJob?.cancel()
+        searchJob = null
+        mutableHistoryState.update { it.copy(visible = false) }
+    }
+
+    fun newChatFromHistory() {
+        newChat()
+        closeHistory()
+    }
+
+    fun searchHistory(query: String) {
+        mutableHistoryState.update { it.copy(query = query) }
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            searchJob = null
+            loadRecencyPage(reset = true)
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            mutableHistoryState.update { it.copy(isSearching = true) }
+            val results = history.search(query)
+            mutableHistoryState.update {
+                if (it.query != query) it // a newer query superseded this run
+                else it.copy(items = results, isSearching = false, canLoadMore = false)
+            }
+        }
+    }
+
+    fun loadMoreHistory() {
+        val state = mutableHistoryState.value
+        if (state.query.isNotBlank() || state.isLoading || !state.canLoadMore) return
+        loadRecencyPage(reset = false)
+    }
+
+    private fun loadRecencyPage(reset: Boolean) {
+        if (mutableHistoryState.value.isLoading) return
+        mutableHistoryState.update { it.copy(isLoading = true) }
+        viewModelScope.launch {
+            val offset = if (reset) 0 else historyOffset
+            val page = history.loadPage(offset, HISTORY_PAGE_SIZE)
+            historyTotal = page.total
+            historyOffset = offset + page.items.size
+            mutableHistoryState.update { current ->
+                if (current.query.isNotBlank()) return@update current.copy(isLoading = false)
+                val combined = if (reset) page.items else current.items + page.items
+                current.copy(
+                    items = combined.distinctBy { it.id }.sortedByDescending { it.updatedAt },
+                    isLoading = false,
+                    canLoadMore = historyOffset < historyTotal,
+                )
+            }
+        }
+    }
+
+    fun loadChat(id: String) {
+        responseJob?.cancel()
+        viewModelScope.launch {
+            val record = history.load(id) ?: return@launch
+            applyLoadedChat(record)
+        }
+    }
+
+    private fun applyLoadedChat(record: ChatHistoryRecord) {
+        responseJob = null
+        pendingRound = null
+        transcript.clear()
+        transcript.addAll(record.transcript)
+        currentChatId = record.id
+        currentChatCreatedAt = record.createdAt
+        pinnedModel = record.model.takeIf { it.isNotBlank() } ?: prefs.chatGptModel
+        pinnedReasoning = record.reasoningEffort.takeIf { it.isNotBlank() } ?: "medium"
+        mutableUiState.update {
+            it.copy(
+                input = "",
+                messages = record.messages,
+                isResponding = false,
+                responsePhase = null,
+                pendingApproval = null,
+                statusMessage = null,
+                model = pinnedModel!!,
+                modelLabel = humanizeModelId(pinnedModel!!),
+                reasoningEffort = pinnedReasoning!!,
+                availableReasoningEfforts = reasoningEfforts(pinnedModel!!),
+            )
+        }
+        closeHistory()
+    }
+
     private fun restoreSession() {
         viewModelScope.launch {
             val account = runCatching { auth.currentAccount() }.getOrNull() ?: return@launch
@@ -358,12 +540,16 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun refreshRemoteMetadata() {
         val available = runCatching { models.models() }.getOrDefault(CodexModelsRepository.FALLBACK_MODELS)
         modelMetadata = available
-        val selected = prefs.chatGptModel.takeIf { id -> available.any { it.id == id } }
+        // A resumed chat keeps using its pinned model/reasoning even if the id is
+        // no longer advertised by the API (don't silently swap); a fresh chat
+        // follows Prefs, falling back to the first advertised model.
+        val selected = pinnedModel
+            ?: prefs.chatGptModel.takeIf { id -> available.any { it.id == id } }
             ?: available.firstOrNull()?.id
             ?: CodexModelsRepository.DEFAULT_MODEL
-        if (selected != prefs.chatGptModel) prefs.chatGptModel = selected
-        val reasoning = validReasoning(selected, prefs.chatGptReasoningEffort)
-        if (reasoning != prefs.chatGptReasoningEffort) prefs.chatGptReasoningEffort = reasoning
+        if (!isPinnedSession && selected != prefs.chatGptModel) prefs.chatGptModel = selected
+        val reasoning = pinnedReasoning ?: validReasoning(selected, prefs.chatGptReasoningEffort)
+        if (!isPinnedSession && reasoning != prefs.chatGptReasoningEffort) prefs.chatGptReasoningEffort = reasoning
         val currentUsage = runCatching { usage.usage() }.getOrNull()
         mutableUiState.update {
             it.copy(
@@ -453,6 +639,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 mutableUiState.update {
                     it.copy(isResponding = false, responsePhase = null, statusMessage = null)
                 }
+                persistCurrentChat()
                 refreshRemoteMetadata()
             } else {
                 processToolCalls(toolCalls, round + 1)
@@ -703,6 +890,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         const val MAX_TRANSCRIPT_ITEMS = 100
         const val MAX_TOOL_ROUNDS = 8
         const val TOOL_COLLAPSE_MS = 450L
+        const val TITLE_MAX_LENGTH = 120
+        const val HISTORY_PAGE_SIZE = 30
+        const val SEARCH_DEBOUNCE_MS = 250L
         const val DEVICE_CODE_CLIP_LABEL = "ChatGPT device code"
         const val SENSITIVE_CLIP_EXTRA = "android.content.extra.IS_SENSITIVE"
         const val CODEX_PROTOCOL_VERSION = "0.144.1"

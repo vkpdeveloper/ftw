@@ -13,6 +13,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +82,7 @@ fun ChatGptScreen(
     onCancel: () -> Unit,
     onApproveTool: () -> Unit,
     onDenyTool: () -> Unit,
+    onOpenHistory: () -> Unit,
 ) {
     var headerVisible by remember { mutableStateOf(true) }
     Column(
@@ -99,7 +101,31 @@ fun ChatGptScreen(
             exit = slideOutVertically { -it } + fadeOut(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                FtwText(text = "ChatGPT", style = FtwTheme.typography.textSmallBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FtwText(
+                        text = "ChatGPT",
+                        style = FtwTheme.typography.textSmallBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.accountState == ChatGptAccountState.READY) {
+                        FtwText(
+                            text = "history",
+                            style = FtwTheme.typography.textSmall,
+                            color = FtwTheme.colors.primaryTrans50,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onOpenHistory,
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(22.dp))
             }
         }

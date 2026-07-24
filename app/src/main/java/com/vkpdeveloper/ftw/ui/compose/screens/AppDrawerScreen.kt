@@ -111,6 +111,7 @@ fun AppDrawerScreen(
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
     onAskAiClick: (SearchResult.AskAi) -> Unit,
     onChatGptNewChatClick: () -> Unit,
+    onChatGptHistoryClick: () -> Unit,
     onAiBackClick: () -> Unit,
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
@@ -424,6 +425,7 @@ fun AppDrawerScreen(
                                 onClipboardItemDelete = onClipboardItemDelete,
                                 onAskAiClick = onAskAiClick,
                                 onChatGptNewChatClick = onChatGptNewChatClick,
+                                onChatGptHistoryClick = onChatGptHistoryClick,
                                 onAiBackClick = onAiBackClick,
                                 onAiFileClick = onAiFileClick,
                                 onSubscriptionsClick = onSubscriptionsClick,
@@ -467,6 +469,7 @@ private fun ResultRow(
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
     onAskAiClick: (SearchResult.AskAi) -> Unit,
     onChatGptNewChatClick: () -> Unit,
+    onChatGptHistoryClick: () -> Unit,
     onAiBackClick: () -> Unit,
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
@@ -586,6 +589,12 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = onChatGptNewChatClick,
         )
+        is SearchResult.ChatGptHistory -> TwoLineRow(
+            title = "History",
+            subtitle = "ChatGPT · past conversations",
+            appLabelGravity = appLabelGravity,
+            onClick = onChatGptHistoryClick,
+        )
         is SearchResult.AiBack -> TwoLineRow(
             title = item.title,
             subtitle = "",
@@ -686,6 +695,7 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.ClipboardItem -> "clipboard:item:${item.id}"
     is SearchResult.AskAi -> "ai:ask"
     is SearchResult.ChatGptNewChat -> "chatgpt:new"
+    is SearchResult.ChatGptHistory -> "chatgpt:history"
     is SearchResult.AiBack -> "ai:back"
     is SearchResult.AiFileItem -> "ai:file:${item.fileLabel}"
     is SearchResult.SubscriptionsList -> "subs:list"

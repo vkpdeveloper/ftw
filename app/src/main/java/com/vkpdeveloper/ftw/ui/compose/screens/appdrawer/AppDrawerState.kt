@@ -282,6 +282,11 @@ class AppDrawerState(
             query.isNotBlank() &&
             matchesChatGptTrigger(query)
 
+        val chatGptHistoryHit = flag == Constants.FLAG_LAUNCH_APP &&
+            prefs.chatGptEnabled &&
+            query.isNotBlank() &&
+            matchesChatGptHistoryTrigger(query)
+
         val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
             query.isNotBlank() &&
             subscriptionItems.isNotEmpty() &&
@@ -306,6 +311,9 @@ class AppDrawerState(
         }
         if (chatGptHit) {
             results += SearchResult.ChatGptNewChat
+        }
+        if (chatGptHistoryHit) {
+            results += SearchResult.ChatGptHistory
         }
         if (clipboardEntryHit) {
             results += SearchResult.ClipboardHistory(count = clipboardEntries.size)
@@ -424,6 +432,13 @@ class AppDrawerState(
         // Prefix-match "new chat" only, so "ne", "new", "new c" surface New
         // Chat while "chat"/"chatgpt"/"gpt" stay reserved for app search.
         val phrases = listOf("new chat", "newchat")
+        return phrases.any { it == q || it.startsWith(q) }
+    }
+
+    private fun matchesChatGptHistoryTrigger(query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.length < 3) return false
+        val phrases = listOf("history", "chats")
         return phrases.any { it == q || it.startsWith(q) }
     }
 

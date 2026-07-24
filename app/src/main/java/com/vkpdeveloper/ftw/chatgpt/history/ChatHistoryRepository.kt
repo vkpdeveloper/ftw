@@ -1,0 +1,320 @@
+package com.vkpdeveloper.ftw.chatgpt.history
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.util.Log
+import androidx.documentfile.provider.DocumentFile
+import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/** Lightweight list-row metadata for a persisted chat. */
+data class ChatHistoryMeta(
+    val id: String,
+    val title: String,
+    val updatedAt: Long,
+)
+
+/** One page of the recency list plus the total number of chats on disk. */
+data class ChatHistoryPage(
+    val items: List<ChatHistoryMeta>,
+    val total: Int,
+)
+
+/**
+ * A fully restored chat: the exact API transcript (verbatim raw items so the
+ * conversation resumes against the API precisely) plus the rendered UI messages
+ * and the model/reasoning pinned to this chat.
+ */
+data class ChatHistoryRecord(
+    val id: String,
+    val title: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val model: String,
+    val reasoningEffort: String,
+    val transcript: List<CodexInputItem>,
+    val messages: List<ChatGptMessageUi>,
+)
+
+/**
+ * Persists ChatGPT conversations as one `{uuid}.json` file per chat under
+ * `<SAF root>/ai/`, reusing the same user-selected root the money log uses
+ * ([Prefs.moneyLogDirectoryUri]). If no root is configured, history is silently
+ * disabled — chat still works, nothing persists.
+ *
+ * SAF DocumentFile IO is slow, so listing uses a single bulk children query
+ * (name + lastModified) to order by recency without touching file contents, and
+ * only the visible page's files are read+parsed for their titles. Parsed
+ * metadata and per-chat search text are cached for the session so re-opening
+ * history and re-running searches are cheap.
+ */
+class ChatHistoryRepository(private val context: Context) {
+    private val prefs = Prefs(context)
+
+    private val cacheLock = Any()
+    @Volatile private var fileIndex: List<FileEntry>? = null
+    private val metaCache = ConcurrentHashMap<String, ChatHistoryMeta>()
+    private val searchCache = ConcurrentHashMap<String, SearchDoc>()
+
+    fun hasRoot(): Boolean = prefs.moneyLogDirectoryUri.isNotBlank()
+
+    /** Persist (create or overwrite) a chat. Failures are swallowed (logged). */
+    suspend fun save(record: ChatHistoryRecord): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val dir = aiDirForWrite() ?: return@withContext false
+            val name = "${record.id}.json"
+            val file = dir.findFile(name)?.takeIf { it.isFile }
+                ?: dir.createFile("application/json", name)
+                ?: return@withContext false
+            val payload = record.toJson().toString()
+            context.contentResolver.openOutputStream(file.uri, "wt")?.use {
+                it.write(payload.toByteArray())
+            } ?: return@withContext false
+            // Refresh caches: the row metadata and search text are known from the
+            // record itself; drop the file index so the next open re-orders by the
+            // new modification time.
+            synchronized(cacheLock) { fileIndex = null }
+            metaCache[record.id] = ChatHistoryMeta(record.id, record.title, record.updatedAt)
+            searchCache[record.id] = record.toSearchDoc()
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to save chat ${record.id}", t)
+            false
+        }
+    }
+
+    /** Recency-ordered metadata slice `[offset, offset + limit)`, newest first. */
+    suspend fun loadPage(offset: Int, limit: Int): ChatHistoryPage = withContext(Dispatchers.IO) {
+        val index = index()
+        val slice = index.drop(offset).take(limit)
+        val items = slice.mapNotNull { entry ->
+            metaCache[entry.id]
+                ?: searchCache[entry.id]?.let { ChatHistoryMeta(it.id, it.title, it.updatedAt) }
+                ?: readMeta(entry)?.also { metaCache[it.id] = it }
+        }
+        ChatHistoryPage(items = items, total = index.size)
+    }
+
+    /**
+     * Case-insensitive substring search over `title` + user/assistant message
+     * text across ALL chats on disk. Tool calls/results/raw items are never
+     * searched. Results ordered by `updatedAt` desc.
+     */
+    suspend fun search(query: String): List<ChatHistoryMeta> = withContext(Dispatchers.IO) {
+        val needle = query.trim().lowercase()
+        if (needle.isBlank()) return@withContext emptyList()
+        index().mapNotNull { entry ->
+            val doc = searchCache[entry.id] ?: buildSearchDoc(entry)?.also { searchCache[entry.id] = it }
+            doc?.takeIf { it.haystack.contains(needle) }
+                ?.let { ChatHistoryMeta(it.id, it.title, it.updatedAt) }
+        }.sortedByDescending { it.updatedAt }
+    }
+
+    /** Read and fully parse a single chat for resume. */
+    suspend fun load(id: String): ChatHistoryRecord? = withContext(Dispatchers.IO) {
+        try {
+            val dir = aiDirForRead() ?: return@withContext null
+            val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext null
+            val text = readText(file.uri) ?: return@withContext null
+            parseRecord(text)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to load chat $id", t)
+            null
+        }
+    }
+
+    // ── internals ────────────────────────────────────────────────────────────
+
+    private fun index(): List<FileEntry> {
+        fileIndex?.let { return it }
+        return synchronized(cacheLock) {
+            fileIndex ?: listFilesSorted().also { fileIndex = it }
+        }
+    }
+
+    /** Single bulk children query → (id, uri, lastModified), newest first. */
+    private fun listFilesSorted(): List<FileEntry> {
+        val rootUriString = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return emptyList()
+        val dir = aiDirForRead() ?: return emptyList()
+        val treeUri = Uri.parse(rootUriString)
+        val childrenUri = runCatching {
+            DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri,
+                DocumentsContract.getDocumentId(dir.uri),
+            )
+        }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<FileEntry>()
+        runCatching {
+            context.contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    if (!name.endsWith(".json")) continue
+                    val lastModified = if (cursor.isNull(2)) 0L else cursor.getLong(2)
+                    out += FileEntry(
+                        id = name.removeSuffix(".json"),
+                        uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId),
+                        lastModified = lastModified,
+                    )
+                }
+            }
+        }.onFailure { Log.w(TAG, "Failed to list ai/ directory", it) }
+        return out.sortedByDescending { it.lastModified }
+    }
+
+    private fun readMeta(entry: FileEntry): ChatHistoryMeta? {
+        val text = readText(entry.uri) ?: return null
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        return ChatHistoryMeta(
+            id = json.optString("id").ifBlank { entry.id },
+            title = json.optString("title").ifBlank { "Untitled" },
+            updatedAt = json.optLong("updatedAt", entry.lastModified),
+        )
+    }
+
+    private fun buildSearchDoc(entry: FileEntry): SearchDoc? {
+        val text = readText(entry.uri) ?: return null
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        val title = json.optString("title")
+        val builder = StringBuilder(title)
+        json.optJSONArray("messages")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val message = arr.optJSONObject(i) ?: continue
+                val role = message.optString("role")
+                if (role == ROLE_USER || role == ROLE_ASSISTANT) {
+                    builder.append('\n').append(message.optString("text"))
+                }
+            }
+        }
+        return SearchDoc(
+            id = json.optString("id").ifBlank { entry.id },
+            title = title.ifBlank { "Untitled" },
+            updatedAt = json.optLong("updatedAt", entry.lastModified),
+            haystack = builder.toString().lowercase(),
+        )
+    }
+
+    private fun parseRecord(text: String): ChatHistoryRecord? {
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
+
+        val transcriptArr = json.optJSONArray("transcript") ?: JSONArray()
+        val transcript = ArrayList<CodexInputItem>(transcriptArr.length())
+        for (i in 0 until transcriptArr.length()) {
+            transcriptArr.optJSONObject(i)?.let { transcript += CodexInputItem.Raw(it.toString()) }
+        }
+
+        val messagesArr = json.optJSONArray("messages") ?: JSONArray()
+        val messages = ArrayList<ChatGptMessageUi>(messagesArr.length())
+        for (i in 0 until messagesArr.length()) {
+            val obj = messagesArr.optJSONObject(i) ?: continue
+            val role = runCatching { ChatGptMessageUi.Role.valueOf(obj.optString("role")) }.getOrNull() ?: continue
+            messages += ChatGptMessageUi(
+                id = UUID.randomUUID().toString(),
+                role = role,
+                text = obj.optString("text"),
+                toolName = obj.optString("toolName").takeIf { it.isNotBlank() },
+                toolStatus = obj.optString("toolStatus").takeIf { it.isNotBlank() }
+                    ?.let { runCatching { ChatGptMessageUi.ToolStatus.valueOf(it) }.getOrNull() },
+            )
+        }
+
+        return ChatHistoryRecord(
+            id = id,
+            title = json.optString("title"),
+            createdAt = json.optLong("createdAt"),
+            updatedAt = json.optLong("updatedAt"),
+            model = json.optString("model"),
+            reasoningEffort = json.optString("reasoningEffort").ifBlank { "medium" },
+            transcript = transcript,
+            messages = messages,
+        )
+    }
+
+    private fun readText(uri: Uri): String? = runCatching {
+        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+    }.getOrNull()
+
+    private fun aiDirForRead(): DocumentFile? {
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return null
+        return root.findFile(DIR_NAME)?.takeIf { it.isDirectory }
+    }
+
+    private fun aiDirForWrite(): DocumentFile? {
+        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return null
+        if (!root.canWrite()) return null
+        return root.findFile(DIR_NAME)?.takeIf { it.isDirectory } ?: root.createDirectory(DIR_NAME)
+    }
+
+    private fun ChatHistoryRecord.toJson(): JSONObject {
+        val transcriptArr = JSONArray()
+        transcript.forEach { transcriptArr.put(it.toJson()) }
+        val messagesArr = JSONArray()
+        messages.forEach { message ->
+            messagesArr.put(
+                JSONObject()
+                    .put("role", message.role.name)
+                    .put("text", message.text)
+                    .apply {
+                        message.toolName?.let { put("toolName", it) }
+                        message.toolStatus?.let { put("toolStatus", it.name) }
+                    },
+            )
+        }
+        return JSONObject()
+            .put("id", id)
+            .put("title", title)
+            .put("createdAt", createdAt)
+            .put("updatedAt", updatedAt)
+            .put("model", model)
+            .put("reasoningEffort", reasoningEffort)
+            .put("transcript", transcriptArr)
+            .put("messages", messagesArr)
+    }
+
+    private fun ChatHistoryRecord.toSearchDoc(): SearchDoc {
+        val builder = StringBuilder(title)
+        messages.forEach { message ->
+            if (message.role == ChatGptMessageUi.Role.USER || message.role == ChatGptMessageUi.Role.ASSISTANT) {
+                builder.append('\n').append(message.text)
+            }
+        }
+        return SearchDoc(id, title, updatedAt, builder.toString().lowercase())
+    }
+
+    private data class FileEntry(val id: String, val uri: Uri, val lastModified: Long)
+
+    private data class SearchDoc(
+        val id: String,
+        val title: String,
+        val updatedAt: Long,
+        val haystack: String,
+    )
+
+    private companion object {
+        const val TAG = "ChatHistoryRepo"
+        const val DIR_NAME = "ai"
+        const val ROLE_USER = "USER"
+        const val ROLE_ASSISTANT = "ASSISTANT"
+    }
+}
