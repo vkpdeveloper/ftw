@@ -112,6 +112,9 @@ fun HomeTasksColumn(
 
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
+    // Reset per composing session: only a focus loss *after* the field has held
+    // focus means the user dismissed it.
+    var hasFocused by remember(composing) { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
@@ -257,7 +260,11 @@ fun HomeTasksColumn(
                     onFocusChanged = { focused ->
                         // Losing focus means the keyboard went away (back press,
                         // a tap elsewhere): close rather than leave a dead field.
-                        if (!focused) onComposingChange(false)
+                        // Guarded on hasFocused, because the callback fires with
+                        // false on first composition — before requestFocus has
+                        // run — which would close the composer as it opens.
+                        if (focused) hasFocused = true
+                        else if (hasFocused) onComposingChange(false)
                     },
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
