@@ -10,6 +10,9 @@ import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.logs.QuickLogEntry
 import com.vkpdeveloper.ftw.logs.QuickLogRepository
+import com.vkpdeveloper.ftw.tasks.TaskDay
+import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,6 +65,9 @@ class ChatGptToolExecutor(context: Context) {
                 "read_logs" -> readLogs(arguments)
                 "list_habits" -> listHabits(arguments)
                 "get_habit_history" -> getHabitHistory(arguments)
+                "list_tasks" -> listTasks(arguments)
+                "add_tasks" -> addTasks(arguments)
+                "update_task" -> updateTask(arguments)
                 "append_log" -> appendLog(arguments)
                 else -> return@withContext failure(name, "unknown_tool", "This tool is not available.")
             }
@@ -284,6 +290,83 @@ class ChatGptToolExecutor(context: Context) {
             .put("truncated", checkIns.size > limit)
     }
 
+    private suspend fun listTasks(args: JSONObject): JSONObject {
+        Input.requireOnlyKeys(args, "date")
+        val date = taskDate(args)
+        val repo = TasksRepository(appContext)
+        val tasks = if (date == TaskDay.today()) repo.todayTasks() else repo.tasksOn(date)
+        return JSONObject()
+            .put("date", date)
+            .put("tasks", JSONArray().apply {
+                tasks.take(MAX_TASK_ROWS).forEach { task ->
+                    put(JSONObject()
+                        .put("id", task.id)
+                        .put("text", task.text.safeText(TaskItem.MAX_TEXT_LENGTH))
+                        .put("done", task.done)
+                        .putNullable("rolled_from", task.rolledFrom))
+                }
+            })
+            .put("truncated", tasks.size > MAX_TASK_ROWS)
+    }
+
+    private suspend fun addTasks(args: JSONObject): JSONObject {
+        Input.requireOnlyKeys(args, "tasks", "date")
+        val texts = args.requiredStringArray(
+            key = "tasks",
+            min = 1,
+            max = ChatGptToolCatalog.MAX_TASKS_PER_CALL,
+            maxLength = TaskItem.MAX_TEXT_LENGTH,
+        )
+        val date = taskDate(args)
+        val added = TasksRepository(appContext).addAll(texts, date)
+        if (added.isEmpty()) throw ToolInputException("task_write_failed", "No tasks could be added.")
+        return JSONObject()
+            .put("written", true)
+            .put("date", date)
+            .put("added_count", added.size)
+            .put("tasks", JSONArray().apply {
+                added.forEach { task ->
+                    put(JSONObject()
+                        .put("id", task.id)
+                        .put("text", task.text.safeText(TaskItem.MAX_TEXT_LENGTH)))
+                }
+            })
+    }
+
+    private suspend fun updateTask(args: JSONObject): JSONObject {
+        Input.requireOnlyKeys(args, "task_id", "action", "text", "date")
+        val taskId = args.requiredString("task_id", maxLength = 100)
+        val action = args.requiredString("action", maxLength = 20)
+        val text = args.optionalString("text", maxLength = TaskItem.MAX_TEXT_LENGTH)
+        val date = taskDate(args)
+        val repo = TasksRepository(appContext)
+        val applied = when (action) {
+            "complete" -> repo.setDone(taskId, true, date)
+            "reopen" -> repo.setDone(taskId, false, date)
+            "delete" -> repo.delete(taskId, date)
+            "rename" -> {
+                if (text.isNullOrBlank()) {
+                    throw ToolInputException("invalid_argument", "rename requires text.")
+                }
+                repo.rename(taskId, text, date)
+            }
+            else -> throw ToolInputException("invalid_action", "Unsupported task action.")
+        }
+        if (!applied) throw ToolInputException("task_not_found", "No task with that id exists on $date.")
+        return JSONObject()
+            .put("written", true)
+            .put("date", date)
+            .put("task_id", taskId)
+            .put("action", action)
+    }
+
+    /** Tasks are app-internal, so only the date needs validating here. */
+    private fun taskDate(args: JSONObject): String {
+        val requested = args.optionalString("date", maxLength = 10) ?: return TaskDay.today()
+        Input.optionalDateRange(requested, null)
+        return requested
+    }
+
     private fun appendLog(args: JSONObject): JSONObject {
         Input.requireOnlyKeys(args, "kind", "value", "note", "exercise")
         val kind = args.requiredString("kind", maxLength = 20)
@@ -385,6 +468,7 @@ class ChatGptToolExecutor(context: Context) {
         private const val MAX_HABIT_ROWS = 100
         private const val MAX_HABIT_HISTORY_ROWS = 100
         private const val MAX_HABIT_NOTE_LENGTH = 1_000
+        private const val MAX_TASK_ROWS = 100
     }
 
     private object Input {
@@ -453,6 +537,22 @@ private fun JSONObject.optionalString(key: String, maxLength: Int): String? {
     val trimmed = value.trim()
     if (trimmed.length > maxLength) throw ToolInputException("invalid_argument", "$key is too long.")
     return trimmed.takeIf { it.isNotEmpty() }
+}
+
+private fun JSONObject.requiredStringArray(key: String, min: Int, max: Int, maxLength: Int): List<String> {
+    val value = opt(key)
+    if (value !is JSONArray) throw ToolInputException("invalid_argument", "$key must be an array of strings.")
+    val items = (0 until value.length()).map { index ->
+        val item = value.opt(index)
+        if (item !is String) throw ToolInputException("invalid_argument", "$key must contain only strings.")
+        val trimmed = item.trim()
+        if (trimmed.length > maxLength) throw ToolInputException("invalid_argument", "$key has an entry that is too long.")
+        trimmed
+    }.filter { it.isNotEmpty() }
+    if (items.size !in min..max) {
+        throw ToolInputException("invalid_argument", "$key must hold between $min and $max entries.")
+    }
+    return items
 }
 
 private fun JSONObject.requiredInt(key: String, min: Int, max: Int): Int {

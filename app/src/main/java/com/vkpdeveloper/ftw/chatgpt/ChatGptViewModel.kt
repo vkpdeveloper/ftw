@@ -875,13 +875,41 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
 
     private fun approvalSummary(call: PendingCall): String {
         val args = runCatching { JSONObject(call.arguments) }.getOrNull()
-        return if (call.name == "append_log" && args != null) {
-            buildString {
+            ?: return "Run ${toolLabel(call.name)}"
+        return when (call.name) {
+            "append_log" -> buildString {
                 append("Add a ${args.optString("kind", "quick")} log")
                 args.optString("note").takeIf(String::isNotBlank)?.let { append(": ${it.take(120)}") }
             }
-        } else {
-            "Run ${toolLabel(call.name)}"
+            "add_tasks" -> addTasksApprovalSummary(args)
+            "update_task" -> updateTaskApprovalSummary(args)
+            else -> "Run ${toolLabel(call.name)}"
+        }
+    }
+
+    private fun addTasksApprovalSummary(args: JSONObject): String {
+        val tasks = args.optJSONArray("tasks")
+        val texts = (0 until (tasks?.length() ?: 0))
+            .mapNotNull { tasks?.optString(it)?.trim()?.takeIf(String::isNotBlank) }
+        if (texts.isEmpty()) return "Add tasks"
+        val shown = texts.take(APPROVAL_TASK_PREVIEW_COUNT).joinToString(", ") { it.take(60) }
+        val overflow = texts.size - APPROVAL_TASK_PREVIEW_COUNT
+        return buildString {
+            append(if (texts.size == 1) "Add 1 task: " else "Add ${texts.size} tasks: ")
+            append(shown)
+            if (overflow > 0) append(" +$overflow more")
+        }
+    }
+
+    private fun updateTaskApprovalSummary(args: JSONObject): String {
+        val action = args.optString("action").takeIf(String::isNotBlank) ?: "update"
+        val text = args.optString("text").takeIf(String::isNotBlank)?.take(60)
+        return when (action) {
+            "complete" -> "Mark a task complete"
+            "reopen" -> "Reopen a task"
+            "delete" -> "Delete a task"
+            "rename" -> if (text != null) "Rename a task to: $text" else "Rename a task"
+            else -> "Update a task"
         }
     }
 
@@ -894,6 +922,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         "list_subscriptions" -> "Reading subscriptions"
         "list_log_kinds", "read_logs" -> "Reading logs"
         "list_habits", "get_habit_history" -> "Reading habits"
+        "list_tasks" -> "Reading tasks"
+        "add_tasks" -> "Adding tasks"
+        "update_task" -> "Updating task"
         "append_log" -> "Writing log"
         else -> "Using ${toolLabel(name)}"
     }
@@ -950,6 +981,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         const val TOOL_COLLAPSE_MS = 450L
         const val TITLE_MAX_LENGTH = 120
         const val HISTORY_PAGE_SIZE = 30
+        const val APPROVAL_TASK_PREVIEW_COUNT = 3
         const val SEARCH_DEBOUNCE_MS = 250L
         const val DEVICE_CODE_CLIP_LABEL = "ChatGPT device code"
         const val SENSITIVE_CLIP_EXTRA = "android.content.extra.IS_SENSITIVE"
