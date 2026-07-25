@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -54,6 +55,8 @@ fun SimpleTextField(
     onImeAction: (() -> Unit)? = null,
     /** Pass a requester to focus the field (and raise the keyboard) on open. */
     focusRequester: FocusRequester? = null,
+    /** Reports the inner field's focus, not the decoration Box's. */
+    onFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     var tfv by remember {
         mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
@@ -101,7 +104,12 @@ fun SimpleTextField(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier),
+                    .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+                    .then(
+                        onFocusChanged?.let { callback ->
+                            Modifier.onFocusChanged { callback(it.isFocused) }
+                        } ?: Modifier
+                    ),
                 decorationBox = { innerTextField ->
                     if (tfv.text.isEmpty() && placeholder.isNotEmpty()) {
                         FtwText(

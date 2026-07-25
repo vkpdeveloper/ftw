@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -154,6 +155,10 @@ fun HomeTasksColumn(
     }
 
     if (composing) {
+        // Also closes when the field loses focus. The system consumes the first
+        // back press to dismiss the keyboard without telling us, so relying on
+        // BackHandler alone leaves a focusless field open and the clock hidden
+        // until a second press.
         BackHandler { onComposingChange(false) }
         LaunchedEffect(Unit) { focusRequester.requestFocus() }
         // Focus alone only raises the keyboard; if the list is long enough to
@@ -172,6 +177,7 @@ fun HomeTasksColumn(
             // by the IME inset, so centred or bottom-aligned content lifts with
             // it instead of being typed into blind behind the keyboard.
             .imePadding()
+            .clipToBounds()
             // Only while composing. With many tasks the shrunken column can
             // overflow, and scrolling is the only way to reach the field — but a
             // permanently scrollable column would consume the vertical drags
@@ -248,6 +254,11 @@ fun HomeTasksColumn(
                     imeAction = ImeAction.Done,
                     onImeAction = { submitDraft() },
                     focusRequester = focusRequester,
+                    onFocusChanged = { focused ->
+                        // Losing focus means the keyboard went away (back press,
+                        // a tap elsewhere): close rather than leave a dead field.
+                        if (!focused) onComposingChange(false)
+                    },
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             } else {

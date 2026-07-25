@@ -480,8 +480,12 @@ fun HomeScreen(
             else -> -90f
         }
 
-        // Date / time header
-        if (homeContentAlpha > 0f && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
+        // Date / time header. Hidden while the task composer is open: the
+        // keyboard leaves the task column barely taller than the list itself, so
+        // a bottom-aligned list grows up into the clock's fixed 56dp band and
+        // the two overlap. The clock is the thing you can spare for the moment
+        // you're typing.
+        if (homeContentAlpha > 0f && !taskComposing && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
@@ -784,7 +788,10 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 112.dp, bottom = 78.dp)
+                    // The 112dp band exists to clear the clock; with the clock
+                    // hidden for composing, the list gets that space back
+                    // instead of being squeezed against the keyboard.
+                    .padding(top = if (taskComposing) 24.dp else 112.dp, bottom = 78.dp)
                     .alpha(appsAlpha * homeContentAlpha),
                 bottomAligned = bottomAlignment,
                 horizontalAlignment = horizontalAlignment,
