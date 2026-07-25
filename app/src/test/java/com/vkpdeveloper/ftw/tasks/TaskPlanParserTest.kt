@@ -99,6 +99,18 @@ class TaskPlanParserTest {
     }
 
     @Test
+    fun `a single element array is kept`() {
+        // One task in, one task out — the composer routes short lines locally,
+        // but a long single-clause description still reaches the model.
+        assertEquals(listOf("Finish the deck"), TaskPlanParser.parse("""["Finish the deck"]""", limit = 8))
+    }
+
+    @Test
+    fun `an empty array yields nothing so the caller can fall back`() {
+        assertTrue(TaskPlanParser.parse("[]", limit = 8).isEmpty())
+    }
+
+    @Test
     fun `a zero limit yields nothing`() {
         assertTrue(TaskPlanParser.parse("""["Finish the deck"]""", limit = 0).isEmpty())
     }

@@ -100,6 +100,7 @@ import com.vkpdeveloper.ftw.helper.HealthSteps
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
 import com.vkpdeveloper.ftw.helper.getUserHandleFromString
+import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
@@ -339,6 +340,9 @@ fun HomeScreen(
     val taskPlanner = remember(context) { TaskPlanner(context.applicationContext) }
     var taskAiAvailable by remember { mutableStateOf(false) }
     var taskPlanning by remember { mutableStateOf(false) }
+    // Owned here, not in the composer, because the root gesture handler below
+    // has to know when a field is focused.
+    var taskComposing by remember { mutableStateOf(false) }
     LaunchedEffect(taskPlanner) {
         taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
     }
@@ -354,10 +358,15 @@ fun HomeScreen(
             is TaskInputPlan.Single -> runCatching { tasksRepo.add(plan.text) }
             is TaskInputPlan.LocalSplit -> runCatching { tasksRepo.addAll(plan.texts) }
             is TaskInputPlan.AiSplit -> {
+                // The model's output is never shown for editing — it is parsed
+                // into tasks and added. A tick marks the moment they appear,
+                // since the user is no longer looking at a field they submitted.
                 taskPlanning = true
                 val planned = taskPlanner.plan(plan.text).getOrNull()?.takeIf { it.isNotEmpty() }
                 taskPlanning = false
-                runCatching { tasksRepo.addAll(planned ?: plan.fallback) }
+                val added = runCatching { tasksRepo.addAll(planned ?: plan.fallback) }
+                    .getOrDefault(emptyList())
+                if (added.isNotEmpty()) context.hapticTick()
             }
         }
     }
@@ -423,16 +432,24 @@ fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    val rootGestures = remember(prefs) {
-        FtwGestures(
-            onClick = { viewModel.checkForMessages.call() },
-            onLongClick = {
-                onNavigateToSettings()
-                viewModel.firstOpen(false)
-            },
-            onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
-            onSwipeDown = { expandNotificationDrawer(context) },
-        )
+    // While the task composer is up, the home surface stops acting on swipes and
+    // taps entirely. Otherwise the smallest drag while typing — reaching for a
+    // key, scrolling the field — reads as a full swipe, opens the app drawer,
+    // and takes the half-typed text with it.
+    val rootGestures = remember(prefs, taskComposing) {
+        if (taskComposing) {
+            FtwGestures()
+        } else {
+            FtwGestures(
+                onClick = { viewModel.checkForMessages.call() },
+                onLongClick = {
+                    onNavigateToSettings()
+                    viewModel.firstOpen(false)
+                },
+                onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                onSwipeDown = { expandNotificationDrawer(context) },
+            )
+        }
     }
 
     Box(
@@ -774,6 +791,8 @@ fun HomeScreen(
                 textAlign = textAlign,
                 aiAvailable = taskAiAvailable,
                 planning = taskPlanning,
+                composing = taskComposing,
+                onComposingChange = { taskComposing = it },
                 onToggle = { task ->
                     coroutineScope.launch {
                         runCatching { tasksRepo.setDone(task.id, !task.done) }

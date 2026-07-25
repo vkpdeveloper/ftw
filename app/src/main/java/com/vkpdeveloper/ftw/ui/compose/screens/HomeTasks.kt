@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -96,18 +98,30 @@ fun HomeTasksColumn(
     textAlign: TextAlign,
     aiAvailable: Boolean,
     planning: Boolean,
+    composing: Boolean,
+    onComposingChange: (Boolean) -> Unit,
     onToggle: (TaskItem) -> Unit,
     onDelete: (TaskItem) -> Unit,
     onAdd: (String) -> Unit,
 ) {
-    // Inline composer state. `composing` keeps the field open across submits so
-    // several tasks can be typed in a row; only an empty submit, back, or a
-    // dismiss closes it.
-    var composing by remember { mutableStateOf(false) }
+    // `composing` is hoisted: while the field is up the home surface has to stop
+    // treating swipes as navigation, and that decision belongs to the caller
+    // that owns the root gesture handler.
     var draft by remember { mutableStateOf("") }
 
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    // Dropping the field from composition doesn't reliably dismiss the IME, and
+    // a keyboard left over a list with no field is the worst of both.
+    LaunchedEffect(composing) {
+        if (!composing) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+        }
+    }
 
     fun openComposer() {
         // At the ceiling there is nowhere to put a new task, and the field is
@@ -118,22 +132,29 @@ fun HomeTasksColumn(
         // aimed at the field (e.g. to select a word) also reaches this handler.
         if (composing) return
         draft = ""
-        composing = true
+        onComposingChange(true)
     }
 
     fun submitDraft() {
         val text = draft.trim()
         if (text.isEmpty()) {
             // An empty submit is how the user says "done adding".
-            composing = false
+            onComposingChange(false)
             return
         }
         onAdd(text)
         draft = ""
     }
 
+    // A description handed to the model closes the composer: the tasks it
+    // produces are added directly, so leaving a focused, empty field up would
+    // just be somewhere else for the next stray swipe to land.
+    LaunchedEffect(planning) {
+        if (planning) onComposingChange(false)
+    }
+
     if (composing) {
-        BackHandler { composing = false }
+        BackHandler { onComposingChange(false) }
         LaunchedEffect(Unit) { focusRequester.requestFocus() }
         // Focus alone only raises the keyboard; if the list is long enough to
         // overflow the shrunken column the field can still sit below the fold,
@@ -192,7 +213,18 @@ fun HomeTasksColumn(
                 }
             }
 
-            if (tasks.size >= TasksRepository.MAX_TASKS_PER_DAY) {
+            if (planning) {
+                // Stands in for the composer while the model works, so the wait
+                // is visible without keeping a focused field on screen.
+                FtwText(
+                    text = stringResource(R.string.tasks_planning),
+                    style = FtwTheme.typography.textMedium,
+                    textAlign = textAlign,
+                    alpha = TASK_ALPHA_HINT,
+                    maxLines = 1,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else if (tasks.size >= TasksRepository.MAX_TASKS_PER_DAY) {
                 // The add affordance is replaced rather than merely disabled, so
                 // the ceiling reads as a deliberate limit instead of a dead tap.
                 FtwText(
@@ -218,16 +250,6 @@ fun HomeTasksColumn(
                     focusRequester = focusRequester,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
-                if (planning) {
-                    FtwText(
-                        text = stringResource(R.string.tasks_planning),
-                        style = FtwTheme.typography.textSmall,
-                        textAlign = textAlign,
-                        alpha = TASK_ALPHA_HINT,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                    )
-                }
             } else {
                 FtwText(
                     text = stringResource(R.string.tasks_add_row),
