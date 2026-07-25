@@ -121,4 +121,5 @@ dependencies {
     implementation libs.commonmark.gfm.tables
     debugImplementation libs.compose.ui.tooling
 
+    testImplementation libs.junit
 }

@@ -16,6 +16,7 @@ activityCompose = "1.9.3"
 navigationCompose = "2.8.5"
 lifecycleRuntimeCompose = "2.8.7"
 commonmark = "0.29.0"
+junit = "4.13.2"
 
 [libraries]
 appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
@@ -45,3 +46,4 @@ lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel
 commonmark-core = { module = "org.commonmark:commonmark", version.ref = "commonmark" }
 commonmark-gfm-strikethrough = { module = "org.commonmark:commonmark-ext-gfm-strikethrough", version.ref = "commonmark" }
 commonmark-gfm-tables = { module = "org.commonmark:commonmark-ext-gfm-tables", version.ref = "commonmark" }
+junit = { module = "junit:junit", version.ref = "junit" }

@@ -77,12 +77,15 @@ private val TASK_SIZE_STEP = 1.sp
  * Home "tasks" mode: today's list, one row per task.
  *
  * Double tap toggles done (the row then dims and a line sweeps through it),
- * long press arms delete and a second long press confirms it. Single tap is
- * deliberately unbound so a stray tap on the list behaves like a tap on the
- * home surface rather than mutating anything.
+ * long press deletes. Single tap is deliberately unbound so a stray tap on the
+ * list behaves like a tap on the home surface rather than mutating anything.
  *
  * The outer [Column] mirrors the habits-history block exactly (same padding,
  * arrangement and alignment) so switching home content doesn't shift the page.
+ *
+ * @param aiAvailable whether ChatGPT is connected. Only changes the composer's
+ *   placeholder — the routing decision itself is [TaskInputClassifier]'s.
+ * @param planning true while a description is being turned into tasks.
  */
 @Composable
 fun HomeTasksColumn(
@@ -91,6 +94,8 @@ fun HomeTasksColumn(
     bottomAligned: Boolean,
     horizontalAlignment: Alignment.Horizontal,
     textAlign: TextAlign,
+    aiAvailable: Boolean,
+    planning: Boolean,
     onToggle: (TaskItem) -> Unit,
     onDelete: (TaskItem) -> Unit,
     onAdd: (String) -> Unit,
@@ -100,15 +105,11 @@ fun HomeTasksColumn(
     // dismiss closes it.
     var composing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
-    // Long press arms deletion instead of destroying the row outright — a
-    // mis-grab while reading the list shouldn't lose a task.
-    var armedForDelete by remember { mutableStateOf<String?>(null) }
 
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
 
     fun openComposer() {
-        armedForDelete = null
         // At the ceiling there is nowhere to put a new task, and the field is
         // hidden anyway — opening it would raise a keyboard over nothing.
         if (tasks.size >= TasksRepository.MAX_TASKS_PER_DAY) return
@@ -141,15 +142,6 @@ fun HomeTasksColumn(
         val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
         LaunchedEffect(imeBottom, tasks.size) {
             if (imeBottom > 0) scrollState.animateScrollTo(scrollState.maxValue)
-        }
-    }
-
-    // An armed row should not stay armed once it disappears (deleted elsewhere,
-    // or rolled over at midnight), or the next long press on whatever takes its
-    // place could read as the confirming second press.
-    LaunchedEffect(tasks) {
-        if (armedForDelete != null && tasks.none { it.id == armedForDelete }) {
-            armedForDelete = null
         }
     }
 
@@ -194,19 +186,8 @@ fun HomeTasksColumn(
                     TaskRow(
                         task = task,
                         textAlign = textAlign,
-                        armedForDelete = armedForDelete == task.id,
-                        onDoubleTap = {
-                            armedForDelete = null
-                            onToggle(task)
-                        },
-                        onLongPress = {
-                            if (armedForDelete == task.id) {
-                                armedForDelete = null
-                                onDelete(task)
-                            } else {
-                                armedForDelete = task.id
-                            }
-                        },
+                        onDoubleTap = { onToggle(task) },
+                        onLongPress = { onDelete(task) },
                     )
                 }
             }
@@ -226,13 +207,27 @@ fun HomeTasksColumn(
                 SimpleTextField(
                     value = draft,
                     onValueChange = { draft = it },
-                    placeholder = stringResource(R.string.tasks_add_hint),
+                    // The placeholder is the only hint that describing a whole
+                    // day is on offer, so it tracks what's actually available.
+                    placeholder = stringResource(
+                        if (aiAvailable) R.string.tasks_add_hint_ai else R.string.tasks_add_hint
+                    ),
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done,
                     onImeAction = { submitDraft() },
                     focusRequester = focusRequester,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
+                if (planning) {
+                    FtwText(
+                        text = stringResource(R.string.tasks_planning),
+                        style = FtwTheme.typography.textSmall,
+                        textAlign = textAlign,
+                        alpha = TASK_ALPHA_HINT,
+                        maxLines = 1,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                    )
+                }
             } else {
                 FtwText(
                     text = stringResource(R.string.tasks_add_row),
@@ -263,7 +258,6 @@ fun HomeTasksColumn(
 private fun TaskRow(
     task: TaskItem,
     textAlign: TextAlign,
-    armedForDelete: Boolean,
     onDoubleTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -326,14 +320,6 @@ private fun TaskRow(
                             thickness = strikeWidthPx,
                         )
                     },
-            )
-        }
-        if (armedForDelete) {
-            FtwText(
-                text = stringResource(R.string.tasks_delete_confirm),
-                style = FtwTheme.typography.textSmall,
-                alpha = TASK_ALPHA_HINT,
-                maxLines = 1,
             )
         }
     }

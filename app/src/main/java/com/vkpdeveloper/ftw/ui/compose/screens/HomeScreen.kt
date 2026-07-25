@@ -104,7 +104,10 @@ import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.tasks.TaskInputClassifier
+import com.vkpdeveloper.ftw.tasks.TaskInputPlan
 import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TaskPlanner
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.tips.LauncherTip
 import com.vkpdeveloper.ftw.tips.LauncherTips
@@ -329,6 +332,35 @@ fun HomeScreen(
     suspend fun reloadTasks() {
         tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList())
     }
+
+    // Whether the composer may hand a description of a day to the model. Checked
+    // on resume rather than per keystroke because it involves reading stored
+    // credentials; a stale `false` only costs a local comma split.
+    val taskPlanner = remember(context) { TaskPlanner(context.applicationContext) }
+    var taskAiAvailable by remember { mutableStateOf(false) }
+    var taskPlanning by remember { mutableStateOf(false) }
+    LaunchedEffect(taskPlanner) {
+        taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
+    }
+
+    /**
+     * Route one composer submission. Short lines are added verbatim and never
+     * touch the network; comma-separated ones split locally; only something
+     * that reads like a description of a day is worth a model call, and if that
+     * call fails the local split still lands so the typing isn't lost.
+     */
+    suspend fun addTypedTask(text: String) {
+        when (val plan = TaskInputClassifier.classify(text, taskAiAvailable)) {
+            is TaskInputPlan.Single -> runCatching { tasksRepo.add(plan.text) }
+            is TaskInputPlan.LocalSplit -> runCatching { tasksRepo.addAll(plan.texts) }
+            is TaskInputPlan.AiSplit -> {
+                taskPlanning = true
+                val planned = taskPlanner.plan(plan.text).getOrNull()?.takeIf { it.isNotEmpty() }
+                taskPlanning = false
+                runCatching { tasksRepo.addAll(planned ?: plan.fallback) }
+            }
+        }
+    }
     LaunchedEffect(tasksRepo) {
         // StateFlow replays its current value, so the first collection doubles
         // as the initial load; no separate priming read is needed.
@@ -353,6 +385,11 @@ fun HomeScreen(
                 // the rollover, so coming back after midnight (or after
                 // ChatGPT added tasks in another process) shows the right day.
                 coroutineScope.launch { reloadTasks() }
+                // Re-checked here so connecting ChatGPT in Settings and coming
+                // straight back changes what the composer offers.
+                coroutineScope.launch {
+                    taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
+                }
                 // Decide whether to surface today's launcher tip. Only fires
                 // when (a) the user hasn't muted tips, (b) it's daytime
                 // locally, and (c) we haven't already shown one today.
@@ -735,6 +772,8 @@ fun HomeScreen(
                 bottomAligned = bottomAlignment,
                 horizontalAlignment = horizontalAlignment,
                 textAlign = textAlign,
+                aiAvailable = taskAiAvailable,
+                planning = taskPlanning,
                 onToggle = { task ->
                     coroutineScope.launch {
                         runCatching { tasksRepo.setDone(task.id, !task.done) }
@@ -744,7 +783,7 @@ fun HomeScreen(
                     coroutineScope.launch { runCatching { tasksRepo.delete(task.id) } }
                 },
                 onAdd = { text ->
-                    coroutineScope.launch { runCatching { tasksRepo.add(text) } }
+                    coroutineScope.launch { addTypedTask(text) }
                 },
             )
         }
