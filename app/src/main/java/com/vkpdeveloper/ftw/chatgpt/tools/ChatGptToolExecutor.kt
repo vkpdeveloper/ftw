@@ -306,6 +306,8 @@ class ChatGptToolExecutor(context: Context) {
                         .putNullable("rolled_from", task.rolledFrom))
                 }
             })
+            .put("max_tasks_per_day", TasksRepository.MAX_TASKS_PER_DAY)
+            .put("slots_remaining", (TasksRepository.MAX_TASKS_PER_DAY - tasks.size).coerceAtLeast(0))
             .put("truncated", tasks.size > MAX_TASK_ROWS)
     }
 
@@ -319,11 +321,32 @@ class ChatGptToolExecutor(context: Context) {
         )
         val date = taskDate(args)
         val added = TasksRepository(appContext).addAll(texts, date)
-        if (added.isEmpty()) throw ToolInputException("task_write_failed", "No tasks could be added.")
+        if (added.isEmpty()) {
+            throw ToolInputException(
+                "task_day_full",
+                "That day already holds ${TasksRepository.MAX_TASKS_PER_DAY} tasks. " +
+                    "Ask the user which one to drop before adding another.",
+            )
+        }
+        // The day cap can swallow the tail of a bulk add. Report what actually
+        // landed and what didn't, so the model tells the user rather than
+        // claiming every task was written.
+        val skipped = texts.size - added.size
         return JSONObject()
             .put("written", true)
             .put("date", date)
             .put("added_count", added.size)
+            .put("skipped_count", skipped)
+            .put("max_tasks_per_day", TasksRepository.MAX_TASKS_PER_DAY)
+            .apply {
+                if (skipped > 0) {
+                    put(
+                        "note",
+                        "$skipped task(s) were not added because a day holds at most " +
+                            "${TasksRepository.MAX_TASKS_PER_DAY}. Tell the user which ones were left out.",
+                    )
+                }
+            }
             .put("tasks", JSONArray().apply {
                 added.forEach { task ->
                     put(JSONObject()

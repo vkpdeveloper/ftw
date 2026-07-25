@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.chatgpt.tools
 
 import com.vkpdeveloper.ftw.logs.QuickLogRepository
 import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,8 +29,8 @@ data class ChatGptToolSpec(
 
 /** Function definitions sent directly in a Responses API `tools` array. */
 object ChatGptToolCatalog {
-    /** Keeps one planning turn from filling the home screen in a single write. */
-    const val MAX_TASKS_PER_CALL = 20
+    /** A day holds eight tasks, so no single call can usefully carry more. */
+    const val MAX_TASKS_PER_CALL = TasksRepository.MAX_TASKS_PER_DAY
 
     val specs: List<ChatGptToolSpec> = listOf(
         spec(
@@ -104,10 +105,10 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "add_tasks",
-            description = "Add one or more short tasks to the user's day. The app must obtain explicit user approval before executing this tool.",
+            description = "Add one or more short tasks to the user's day. A day holds at most ${TasksRepository.MAX_TASKS_PER_DAY} tasks in total; anything beyond that is not added. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
                 "tasks" to stringArrayProperty(
-                    description = "Task lines to add, each short enough to render in two lines on the home screen.",
+                    description = "Task lines to add, each under 10 words and specific enough to act on without further context.",
                     minItems = 1,
                     maxItems = MAX_TASKS_PER_CALL,
                     itemMaxLength = TaskItem.MAX_TEXT_LENGTH,

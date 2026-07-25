@@ -50,6 +50,7 @@
     <string name="tasks_empty">Double tap to add a task</string>
     <string name="tasks_add_row">+ add</string>
     <string name="tasks_delete_confirm">hold again to delete</string>
+    <string name="tasks_full">%1$d for today — finish one to add more</string>
     <string name="left">Left</string>
     <string name="right">Right</string>
     <string name="center">Center</string>

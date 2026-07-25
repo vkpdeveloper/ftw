@@ -53,9 +53,15 @@ class TasksRepository(context: Context) {
         if (clean.isEmpty()) return@withContext emptyList()
 
         val existing = TasksStore.read(appContext, date)
+        // A day holds at most MAX_TASKS_PER_DAY. Overflow is dropped rather
+        // than rejected wholesale so a bulk add still lands what it can; the
+        // caller compares the returned size against what it asked for.
+        val room = MAX_TASKS_PER_DAY - existing.count { it.isActive }
+        if (room <= 0) return@withContext emptyList()
+
         var nextOrder = (existing.maxOfOrNull { it.order } ?: -1) + 1
         val now = System.currentTimeMillis()
-        val added = clean.map { text ->
+        val added = clean.take(room).map { text ->
             TaskItem(
                 id = UUID.randomUUID().toString(),
                 text = text,
@@ -111,6 +117,7 @@ class TasksRepository(context: Context) {
         val now = System.currentTimeMillis()
         val replaced = texts.map { it.trim() }
             .filter { it.isNotEmpty() }
+            .take(MAX_TASKS_PER_DAY)
             .mapIndexed { index, text ->
                 val capped = text.take(TaskItem.MAX_TEXT_LENGTH)
                 byText[capped]?.copy(order = index)
@@ -142,7 +149,13 @@ class TasksRepository(context: Context) {
 
         for (date in earlier) {
             val dayTasks = TasksStore.read(appContext, date)
-            val pending = dayTasks.filter { it.isActive && !it.done }
+            // Respect the per-day ceiling. What doesn't fit is left untouched on
+            // its original day — no rolledTo stamp — so it is still pending and
+            // gets carried forward again once today has room. Dropping it to
+            // honour the cap would lose work the user never finished.
+            val room = MAX_TASKS_PER_DAY - todayTasks.count { it.isActive }
+            if (room <= 0) break
+            val pending = dayTasks.filter { it.isActive && !it.done }.take(room)
             if (pending.isEmpty()) continue
 
             val pendingIds = pending.mapTo(mutableSetOf()) { it.id }
@@ -187,6 +200,13 @@ class TasksRepository(context: Context) {
     }
 
     companion object {
+        /**
+         * Hard ceiling on active tasks per day. Eight is what fits on the home
+         * screen without the list turning into a backlog you scroll past — the
+         * point of the feature is a day you can actually finish.
+         */
+        const val MAX_TASKS_PER_DAY = 8
+
         private val mutableChanges = MutableStateFlow(0L)
 
         /** Emits on every task mutation, app-wide. */

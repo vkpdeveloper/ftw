@@ -8,8 +8,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -99,9 +105,13 @@ fun HomeTasksColumn(
     var armedForDelete by remember { mutableStateOf<String?>(null) }
 
     val focusRequester = remember { FocusRequester() }
+    val scrollState = rememberScrollState()
 
     fun openComposer() {
         armedForDelete = null
+        // At the ceiling there is nowhere to put a new task, and the field is
+        // hidden anyway — opening it would raise a keyboard over nothing.
+        if (tasks.size >= TasksRepository.MAX_TASKS_PER_DAY) return
         // Re-entering while already composing must not clear what's been typed:
         // the composer sits inside the column that opens it, so a double tap
         // aimed at the field (e.g. to select a word) also reaches this handler.
@@ -124,6 +134,14 @@ fun HomeTasksColumn(
     if (composing) {
         BackHandler { composing = false }
         LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        // Focus alone only raises the keyboard; if the list is long enough to
+        // overflow the shrunken column the field can still sit below the fold,
+        // so scroll to the bottom (where the composer lives) once the IME inset
+        // has actually been applied.
+        val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+        LaunchedEffect(imeBottom, tasks.size) {
+            if (imeBottom > 0) scrollState.animateScrollTo(scrollState.maxValue)
+        }
     }
 
     // An armed row should not stay armed once it disappears (deleted elsewhere,
@@ -136,7 +154,16 @@ fun HomeTasksColumn(
     }
 
     Column(
-        modifier = modifier,
+        modifier = modifier
+            // Keeps the composer above the keyboard: the column's height shrinks
+            // by the IME inset, so centred or bottom-aligned content lifts with
+            // it instead of being typed into blind behind the keyboard.
+            .imePadding()
+            // Only while composing. With many tasks the shrunken column can
+            // overflow, and scrolling is the only way to reach the field — but a
+            // permanently scrollable column would consume the vertical drags
+            // that swipe-up-for-drawer relies on.
+            .then(if (composing) Modifier.verticalScroll(scrollState) else Modifier),
         verticalArrangement = if (bottomAligned) Arrangement.Bottom else Arrangement.Center,
         horizontalAlignment = horizontalAlignment,
     ) {
@@ -184,7 +211,18 @@ fun HomeTasksColumn(
                 }
             }
 
-            if (composing) {
+            if (tasks.size >= TasksRepository.MAX_TASKS_PER_DAY) {
+                // The add affordance is replaced rather than merely disabled, so
+                // the ceiling reads as a deliberate limit instead of a dead tap.
+                FtwText(
+                    text = stringResource(R.string.tasks_full, TasksRepository.MAX_TASKS_PER_DAY),
+                    style = FtwTheme.typography.textSmall,
+                    textAlign = textAlign,
+                    alpha = TASK_ALPHA_HINT,
+                    maxLines = 1,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else if (composing) {
                 SimpleTextField(
                     value = draft,
                     onValueChange = { draft = it },

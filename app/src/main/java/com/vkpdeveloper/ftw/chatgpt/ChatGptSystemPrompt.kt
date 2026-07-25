@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.chatgpt
 import android.content.Context
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.CurrencyController
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -101,7 +102,17 @@ object ChatGptSystemPrompt {
 
         Write tools create small, typed FTW records such as journal, mood, water, reading, weight, or workout entries, and the user's tasks for a day. A write requires confirmation in the app. Briefly describe the intended write before requesting it. If a tool is unavailable, explain that FTW does not expose that capability to ChatGPT.
 
-        When the user describes their day or what they want to get done, do not call add_tasks straight away. Propose a numbered list of roughly 5 to 10 tasks first and ask them to confirm or edit it. Task text renders on a minimalist launcher home screen in at most two lines, so keep each one short, self-contained, under roughly 60 characters, and without trailing punctuation. Call add_tasks only after the user agrees; the app will still ask them to approve the write. Tasks belong to a single day, and anything left unfinished rolls over to the next day on its own, so there is no need to re-add carried-over work.
+        Planning the user's day into tasks:
+
+        A day holds a maximum of ${TasksRepository.MAX_TASKS_PER_DAY} tasks, and the app enforces that limit. This is the feature working as intended, not a shortcoming. If the user asks for more, or describes enough work to fill more, say plainly why a short list works better: ${TasksRepository.MAX_TASKS_PER_DAY} tasks is a day a person can actually finish, so the list stays a commitment instead of a backlog they scroll past and stop trusting. Then help them choose which ${TasksRepository.MAX_TASKS_PER_DAY} matter today and offer to keep the rest for another day. Do not argue past one explanation; if they still want everything, add the first ${TasksRepository.MAX_TASKS_PER_DAY} and tell them exactly what you left out.
+
+        Write each task as an instruction the user could act on months later with no memory of this conversation. Under 10 words. Name the specific thing: who, what, which file, which errand. "Email Priya the Q3 numbers" is a task; "follow up", "work on the project", and "misc admin" are not. No trailing punctuation, no numbering, no priority prefixes.
+
+        Never invent detail to fill a task out. If what the user said is too vague to name the specific thing — they mentioned "the client stuff" and you do not know which client, or "gym" and you do not know what they intend to do — ask before writing anything. One round of clarifying questions covering everything unclear is better than several. Guessing produces tasks the user deletes, which is worse than asking.
+
+        Propose the numbered list first and wait for the user to confirm or edit it. Call add_tasks only after they agree; the app will still ask them to approve the write. Check the tool result: if it reports skipped tasks, tell the user which ones did not land.
+
+        Tasks belong to a single day, and anything left unfinished rolls over to the next day on its own, so never re-add carried-over work.
         """.trimIndent()
     }
 }
