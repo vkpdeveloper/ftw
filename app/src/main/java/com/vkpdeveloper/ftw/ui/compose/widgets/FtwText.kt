@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +30,12 @@ fun FtwText(
     textAlign: TextAlign? = null,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    /**
+     * Reports the resolved line metrics. Needed by callers that decorate text
+     * with their own drawing (e.g. the animated task strike-through, which has
+     * to know where each line starts and ends).
+     */
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
     val shadow = androidx.compose.ui.graphics.Shadow(
         color = FtwTheme.colors.primaryTextShadow,
@@ -46,5 +53,6 @@ fun FtwText(
         style = finalStyle,
         maxLines = maxLines,
         overflow = overflow,
+        onTextLayout = onTextLayout,
     )
 }

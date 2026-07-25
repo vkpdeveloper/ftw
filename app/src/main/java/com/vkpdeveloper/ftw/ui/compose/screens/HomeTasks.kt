@@ -1,0 +1,390 @@
+package com.vkpdeveloper.ftw.ui.compose.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
+import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.SimpleTextField
+
+/** Pending tasks read at full weight; finished ones recede but stay countable. */
+private const val TASK_ALPHA_PENDING = 0.9f
+private const val TASK_ALPHA_DONE = 0.35f
+
+/** The "+ new task" affordance and the empty-state hint are quieter still. */
+private const val TASK_ALPHA_HINT = 0.3f
+
+/** How long the strike-through takes to sweep across a completed task. */
+private const val STRIKE_SWEEP_MS = 340
+
+private val STRIKE_THICKNESS = 1.5.dp
+
+/** Each task renders in at most this many lines; the font shrinks to fit. */
+private const val TASK_MAX_LINES = 2
+
+/**
+ * Autosizing floor, as a fraction of the base style size. Below this the text
+ * would be smaller than the glance-bar labels, so we ellipsize instead.
+ */
+private const val TASK_MIN_SIZE_FRACTION = 0.6f
+
+/** Autosizing step; 1sp is fine enough that the shrink is not noticeable. */
+private val TASK_SIZE_STEP = 1.sp
+
+/**
+ * Home "tasks" mode: today's list, one row per task.
+ *
+ * Double tap toggles done (the row then dims and a line sweeps through it),
+ * long press arms delete and a second long press confirms it. Single tap is
+ * deliberately unbound so a stray tap on the list behaves like a tap on the
+ * home surface rather than mutating anything.
+ *
+ * The outer [Column] mirrors the habits-history block exactly (same padding,
+ * arrangement and alignment) so switching home content doesn't shift the page.
+ */
+@Composable
+fun HomeTasksColumn(
+    tasks: List<TaskItem>,
+    modifier: Modifier = Modifier,
+    bottomAligned: Boolean,
+    horizontalAlignment: Alignment.Horizontal,
+    textAlign: TextAlign,
+    onToggle: (TaskItem) -> Unit,
+    onDelete: (TaskItem) -> Unit,
+    onAdd: (String) -> Unit,
+) {
+    // Inline composer state. `composing` keeps the field open across submits so
+    // several tasks can be typed in a row; only an empty submit, back, or a
+    // dismiss closes it.
+    var composing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    // Long press arms deletion instead of destroying the row outright — a
+    // mis-grab while reading the list shouldn't lose a task.
+    var armedForDelete by remember { mutableStateOf<String?>(null) }
+
+    val focusRequester = remember { FocusRequester() }
+
+    fun openComposer() {
+        armedForDelete = null
+        // Re-entering while already composing must not clear what's been typed:
+        // the composer sits inside the column that opens it, so a double tap
+        // aimed at the field (e.g. to select a word) also reaches this handler.
+        if (composing) return
+        draft = ""
+        composing = true
+    }
+
+    fun submitDraft() {
+        val text = draft.trim()
+        if (text.isEmpty()) {
+            // An empty submit is how the user says "done adding".
+            composing = false
+            return
+        }
+        onAdd(text)
+        draft = ""
+    }
+
+    if (composing) {
+        BackHandler { composing = false }
+        LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    }
+
+    // An armed row should not stay armed once it disappears (deleted elsewhere,
+    // or rolled over at midnight), or the next long press on whatever takes its
+    // place could read as the confirming second press.
+    LaunchedEffect(tasks) {
+        if (armedForDelete != null && tasks.none { it.id == armedForDelete }) {
+            armedForDelete = null
+        }
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = if (bottomAligned) Arrangement.Bottom else Arrangement.Center,
+        horizontalAlignment = horizontalAlignment,
+    ) {
+        // Gestures live on this inner wrapper rather than the fillMaxSize
+        // parent: the parent covers the whole screen, and binding taps there
+        // would swallow every home tap outside the list.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .ftwGestures(FtwGestures(onDoubleClick = { openComposer() })),
+            horizontalAlignment = horizontalAlignment,
+        ) {
+            if (tasks.isEmpty() && !composing) {
+                FtwText(
+                    text = stringResource(R.string.tasks_empty),
+                    style = FtwTheme.typography.textMedium,
+                    textAlign = textAlign,
+                    alpha = TASK_ALPHA_HINT,
+                    maxLines = 1,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+
+            tasks.forEach { task ->
+                // Keyed so a row keeps its identity (and therefore its strike
+                // animation state) across the reload that follows every write.
+                key(task.id) {
+                    TaskRow(
+                        task = task,
+                        textAlign = textAlign,
+                        armedForDelete = armedForDelete == task.id,
+                        onDoubleTap = {
+                            armedForDelete = null
+                            onToggle(task)
+                        },
+                        onLongPress = {
+                            if (armedForDelete == task.id) {
+                                armedForDelete = null
+                                onDelete(task)
+                            } else {
+                                armedForDelete = task.id
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (composing) {
+                SimpleTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = stringResource(R.string.tasks_add_hint),
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                    onImeAction = { submitDraft() },
+                    focusRequester = focusRequester,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                FtwText(
+                    text = stringResource(R.string.tasks_add_row),
+                    style = FtwTheme.typography.textMedium,
+                    textAlign = textAlign,
+                    alpha = TASK_ALPHA_HINT,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(vertical = 8.dp)
+                        .ftwGestures(
+                            FtwGestures(
+                                onClick = { openComposer() },
+                                onDoubleClick = { openComposer() },
+                            )
+                        ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * One task. Renders in at most [TASK_MAX_LINES] lines by shrinking the font
+ * until it fits (see [rememberFittedStyle]) and draws its own strike-through
+ * so the line can animate; [TextDecoration.LineThrough] can only be on or off.
+ */
+@Composable
+private fun TaskRow(
+    task: TaskItem,
+    textAlign: TextAlign,
+    armedForDelete: Boolean,
+    onDoubleTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    // A task already done when the row first composes renders fully struck
+    // without replaying the sweep: animateFloatAsState seeds its animatable at
+    // the initial target and skips the first update, so only later toggles
+    // animate. This relies on the row being `key`ed by task id — without that,
+    // recycling a row onto a different task would re-run the sweep.
+    val strikeProgress by animateFloatAsState(
+        targetValue = if (task.done) 1f else 0f,
+        animationSpec = tween(durationMillis = STRIKE_SWEEP_MS, easing = FastOutSlowInEasing),
+        label = "taskStrike",
+    )
+
+    val textAlpha = if (task.done) TASK_ALPHA_DONE else TASK_ALPHA_PENDING
+    // Faded here rather than inherited: FtwText appends `Modifier.alpha(alpha)`
+    // after the modifier we pass in, so the alpha layer is *inside* our
+    // drawWithContent node and never touches the line we draw over it.
+    val strikeColor = FtwTheme.colors.primary.copy(alpha = textAlpha)
+    val strikeWidthPx = with(LocalDensity.current) { STRIKE_THICKNESS.toPx() }
+
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .ftwGestures(
+                FtwGestures(
+                    onDoubleClick = onDoubleTap,
+                    onLongClick = onLongPress,
+                )
+            ),
+        horizontalAlignment = alignmentFor(textAlign),
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val style = rememberFittedStyle(
+                text = task.text,
+                base = FtwTheme.typography.textMedium,
+                maxWidthPx = constraints.maxWidth,
+            )
+            FtwText(
+                text = task.text,
+                style = style,
+                textAlign = textAlign,
+                alpha = textAlpha,
+                maxLines = TASK_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { layout = it },
+                modifier = Modifier
+                    .align(boxAlignmentFor(textAlign))
+                    .drawWithContent {
+                        drawContent()
+                        val result = layout ?: return@drawWithContent
+                        if (strikeProgress <= 0f) return@drawWithContent
+                        drawStrike(
+                            layout = result,
+                            progress = strikeProgress,
+                            color = strikeColor,
+                            thickness = strikeWidthPx,
+                        )
+                    },
+            )
+        }
+        if (armedForDelete) {
+            FtwText(
+                text = stringResource(R.string.tasks_delete_confirm),
+                style = FtwTheme.typography.textSmall,
+                alpha = TASK_ALPHA_HINT,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * Sweeps a single conceptual line across the whole wrapped text: the lines are
+ * treated as one continuous run so a two-line task is struck left→right,
+ * top line first, rather than both lines filling in together.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStrike(
+    layout: TextLayoutResult,
+    progress: Float,
+    color: androidx.compose.ui.graphics.Color,
+    thickness: Float,
+) {
+    val lineCount = layout.lineCount
+    if (lineCount == 0) return
+    val totalWidth = (0 until lineCount).sumOf { line ->
+        (layout.getLineRight(line) - layout.getLineLeft(line)).toDouble()
+    }.toFloat()
+    if (totalWidth <= 0f) return
+
+    var remaining = progress.coerceIn(0f, 1f) * totalWidth
+    for (line in 0 until lineCount) {
+        if (remaining <= 0f) return
+        val left = layout.getLineLeft(line)
+        val lineWidth = layout.getLineRight(line) - left
+        if (lineWidth <= 0f) continue
+        val drawn = minOf(remaining, lineWidth)
+        // Vertical middle of this line, so the rule reads as a strike rather
+        // than an underline on either line of a wrapped task.
+        val y = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
+        drawLine(
+            color = color,
+            start = Offset(left, y),
+            end = Offset(left + drawn, y),
+            strokeWidth = thickness,
+        )
+        remaining -= drawn
+    }
+}
+
+private fun boxAlignmentFor(textAlign: TextAlign): Alignment = when (textAlign) {
+    TextAlign.Start -> Alignment.CenterStart
+    TextAlign.End -> Alignment.CenterEnd
+    else -> Alignment.Center
+}
+
+private fun alignmentFor(textAlign: TextAlign): Alignment.Horizontal = when (textAlign) {
+    TextAlign.Start -> Alignment.Start
+    TextAlign.End -> Alignment.End
+    else -> Alignment.CenterHorizontally
+}
+
+/**
+ * Picks the largest font size at which [text] still fits [maxWidthPx] within
+ * [TASK_MAX_LINES], stepping down from the base size to
+ * [TASK_MIN_SIZE_FRACTION] of it. Measuring off-screen with a [rememberTextMeasurer]
+ * keeps this to one composition — the alternative (render, detect overflow,
+ * recompose smaller) visibly reflows the list.
+ *
+ * If nothing in the range fits, the floor size is returned and the caller's
+ * ellipsis takes over; truncating is only ever the last resort.
+ */
+@Composable
+private fun rememberFittedStyle(
+    text: String,
+    base: TextStyle,
+    maxWidthPx: Int,
+): TextStyle {
+    val measurer = rememberTextMeasurer()
+    val baseSize = base.fontSize
+    return remember(text, baseSize, maxWidthPx, base.fontFamily, base.letterSpacing) {
+        if (maxWidthPx <= 0 || baseSize == TextUnit.Unspecified) return@remember base
+        val floorSp = baseSize.value * TASK_MIN_SIZE_FRACTION
+        var size = baseSize.value
+        while (size > floorSp) {
+            val candidate = base.copy(fontSize = size.sp)
+            val fits = !measurer.measure(
+                text = text,
+                style = candidate,
+                maxLines = TASK_MAX_LINES,
+                overflow = TextOverflow.Clip,
+                constraints = Constraints(maxWidth = maxWidthPx),
+            ).hasVisualOverflow
+            if (fits) return@remember candidate
+            size -= TASK_SIZE_STEP.value
+        }
+        base.copy(fontSize = floorSp.sp)
+    }
+}

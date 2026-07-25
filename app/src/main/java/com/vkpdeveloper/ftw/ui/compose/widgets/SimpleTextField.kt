@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
@@ -18,8 +19,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -44,6 +48,12 @@ fun SimpleTextField(
     keyboardType: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     singleLine: Boolean = true,
+    /** Set to e.g. [ImeAction.Done] together with [onImeAction] for inline editors. */
+    imeAction: ImeAction = ImeAction.Default,
+    /** Invoked when the IME action key is pressed. */
+    onImeAction: (() -> Unit)? = null,
+    /** Pass a requester to focus the field (and raise the keyboard) on open. */
+    focusRequester: FocusRequester? = null,
 ) {
     var tfv by remember {
         mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
@@ -82,8 +92,16 @@ fun SimpleTextField(
                 keyboardOptions = KeyboardOptions(
                     keyboardType = keyboardType,
                     capitalization = capitalization,
+                    imeAction = imeAction,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                keyboardActions = KeyboardActions(
+                    onDone = { onImeAction?.invoke() },
+                    onGo = { onImeAction?.invoke() },
+                    onSend = { onImeAction?.invoke() },
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier),
                 decorationBox = { innerTextField ->
                     if (tfv.text.isEmpty() && placeholder.isNotEmpty()) {
                         FtwText(

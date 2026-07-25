@@ -104,6 +104,8 @@ import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.tips.LauncherTip
 import com.vkpdeveloper.ftw.tips.LauncherTips
 import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialog
@@ -143,6 +145,7 @@ fun HomeScreen(
     var todaySteps by remember { mutableStateOf<Long?>(null) }
     var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
     var recentHabits by remember { mutableStateOf<List<HabitHomeHistory>>(emptyList()) }
+    var tasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
     var timeText by remember { mutableStateOf(buildTimeText(context)) }
     var dockSubtitle by remember { mutableStateOf(buildDockSubtitle(context)) }
@@ -320,6 +323,18 @@ fun HomeScreen(
         }
     }
 
+    // Observe today's tasks. `TasksRepository.changes` is app-wide, so edits
+    // made anywhere (home, or the ChatGPT day-planning tools) land here too.
+    val tasksRepo = remember(context) { TasksRepository(context.applicationContext) }
+    suspend fun reloadTasks() {
+        tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(tasksRepo) {
+        // StateFlow replays its current value, so the first collection doubles
+        // as the initial load; no separate priming read is needed.
+        TasksRepository.changes.collect { reloadTasks() }
+    }
+
     // React to lifecycle resume — populate screen, status bar, default launcher check
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -334,6 +349,10 @@ fun HomeScreen(
                     todaySteps = todaySteps,
                 )
                 refreshSteps()
+                // Re-read tasks on every resume: `todayTasks()` also performs
+                // the rollover, so coming back after midnight (or after
+                // ChatGPT added tasks in another process) shows the right day.
+                coroutineScope.launch { reloadTasks() }
                 // Decide whether to surface today's launcher tip. Only fires
                 // when (a) the user hasn't muted tips, (b) it's daytime
                 // locally, and (c) we haven't already shown one today.
@@ -703,6 +722,31 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+
+        if (homeContentAlpha > 0f && !deepModeActive && homeContent == Constants.HomeContent.TASKS) {
+            HomeTasksColumn(
+                tasks = tasks,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 112.dp, bottom = 78.dp)
+                    .alpha(appsAlpha * homeContentAlpha),
+                bottomAligned = bottomAlignment,
+                horizontalAlignment = horizontalAlignment,
+                textAlign = textAlign,
+                onToggle = { task ->
+                    coroutineScope.launch {
+                        runCatching { tasksRepo.setDone(task.id, !task.done) }
+                    }
+                },
+                onDelete = { task ->
+                    coroutineScope.launch { runCatching { tasksRepo.delete(task.id) } }
+                },
+                onAdd = { text ->
+                    coroutineScope.launch { runCatching { tasksRepo.add(text) } }
+                },
+            )
         }
 
         // Glance bar — native Compose icons + draggable
