@@ -45,6 +45,9 @@
     <string name="show_on_home">Show on home</string>
     <string name="home_apps">Apps</string>
     <string name="home_habits">Habits</string>
+    <string name="home_tasks">Tasks</string>
+    <string name="tasks_add_hint">New task</string>
+    <string name="tasks_empty">Double tap to add a task</string>
     <string name="left">Left</string>
     <string name="right">Right</string>
     <string name="center">Center</string>

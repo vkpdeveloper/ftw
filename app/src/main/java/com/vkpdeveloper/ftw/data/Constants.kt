@@ -50,6 +50,7 @@ object Constants {
         const val APPS = 0
         const val HABITS = 1
         const val OFF = 2
+        const val TASKS = 3
     }
 
     object TextSize {
