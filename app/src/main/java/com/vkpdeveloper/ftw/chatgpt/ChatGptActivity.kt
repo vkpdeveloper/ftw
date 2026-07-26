@@ -30,8 +30,7 @@ class ChatGptActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (intent.getBooleanExtra(EXTRA_NEW_CHAT, false)) viewModel.newChat()
-        if (intent.getBooleanExtra(EXTRA_OPEN_HISTORY, false)) viewModel.openHistory()
+        applyLaunchIntent(intent)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -64,6 +63,26 @@ class ChatGptActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * The activity is `singleTask` (so the launcher's HOME intent can't tear it
+     * down mid sign-in), which means a re-launch arrives here instead of a fresh
+     * onCreate — the extras have to be applied by hand or "new chat" and
+     * "history" silently do nothing on the second launch.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyLaunchIntent(intent)
+    }
+
+    private fun applyLaunchIntent(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_NEW_CHAT, false)) viewModel.newChat()
+        if (intent.getBooleanExtra(EXTRA_OPEN_HISTORY, false)) viewModel.openHistory()
+        // Consumed: a later resume of this same task must not replay them.
+        intent.removeExtra(EXTRA_NEW_CHAT)
+        intent.removeExtra(EXTRA_OPEN_HISTORY)
     }
 
     override fun onResume() {
