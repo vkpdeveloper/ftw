@@ -81,7 +81,7 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="stateAlwaysHidden">
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
@@ -93,10 +93,11 @@
 
         <activity
             android:name=".chatgpt.ChatGptActivity"
-            android:excludeFromRecents="true"
             android:exported="false"
             android:theme="@style/AppTheme"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="adjustResize"
+            android:taskAffinity=".chatgpt"
+            android:launchMode="singleTask" />
 
 <receiver
             android:name=".listener.DeviceAdmin"

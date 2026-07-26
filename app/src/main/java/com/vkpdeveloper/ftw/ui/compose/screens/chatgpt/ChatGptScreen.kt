@@ -67,6 +67,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptResponsePhase
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
+import com.vkpdeveloper.ftw.chatgpt.DeviceAuthUi
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
@@ -83,6 +84,7 @@ fun ChatGptScreen(
     onApproveTool: () -> Unit,
     onDenyTool: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenVerificationLink: () -> Unit,
 ) {
     var headerVisible by remember { mutableStateOf(true) }
     Column(
@@ -142,7 +144,9 @@ fun ChatGptScreen(
             )
 
             ChatGptAccountState.DISABLED -> CenteredState("Enable ChatGPT from Settings to start a conversation")
-            ChatGptAccountState.CONNECTING -> CenteredState(state.statusMessage ?: "Waiting for sign in")
+            ChatGptAccountState.CONNECTING -> state.deviceAuth?.let { auth ->
+                DeviceAuthState(auth = auth, onOpenLink = onOpenVerificationLink)
+            } ?: CenteredState(state.statusMessage ?: "Waiting for sign in")
             ChatGptAccountState.SIGNED_OUT,
             ChatGptAccountState.ERROR,
             -> SignedOutState(state.statusMessage, onConnect)
@@ -487,6 +491,55 @@ private fun SignedOutState(message: String?, onConnect: () -> Unit) {
         )
         Spacer(Modifier.height(16.dp))
         ChatAction("Sign in with ChatGPT", onConnect)
+    }
+}
+
+/**
+ * The device-code step. The code is shown large and stays on screen for the
+ * whole sign-in: the browser is opened by the user, not for them, and this
+ * screen is never dismissed — so switching to the browser and back (or pressing
+ * home to check) always returns to a readable copy of the code.
+ */
+@Composable
+private fun DeviceAuthState(auth: DeviceAuthUi, onOpenLink: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        FtwText(
+            text = "Your sign-in code",
+            style = FtwTheme.typography.textSmall,
+            color = FtwTheme.colors.primaryTrans50,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(10.dp))
+        FtwText(
+            text = auth.userCode,
+            style = FtwTheme.typography.textLarge,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(10.dp))
+        FtwText(
+            text = "Copied to your clipboard",
+            style = FtwTheme.typography.textSmall,
+            color = FtwTheme.colors.primaryTrans50,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(28.dp))
+        FtwText(
+            text = if (auth.opened) {
+                "Enter the code in the browser, then come back here. This screen keeps waiting."
+            } else {
+                "Open the link, enter the code, then come back here."
+            },
+            style = FtwTheme.typography.textSmall,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(16.dp))
+        ChatAction(if (auth.opened) "Open link again" else "Open link", onOpenLink)
     }
 }
 

@@ -1,0 +1,220 @@
+package com.vkpdeveloper.ftw.tasks
+
+import android.content.Context
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+/**
+ * Today-only task list backed by per-day JSON files ([TasksStore]).
+ *
+ * Rollover is unconditional for now: any task left undone when the day turns
+ * is carried onto today the first time [todayTasks] runs. The old row keeps a
+ * `rolledTo` stamp so the historical file still says what happened, and the
+ * new row keeps `rolledFrom` pointing at the day it was first written.
+ *
+ * Callers observe [changes] to know when to re-read; every mutation bumps it
+ * and enqueues the SAF mirror.
+ */
+class TasksRepository(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    /** How far back rollover scans for unfinished work. */
+    private val rolloverLookbackDays = 14
+
+    suspend fun todayTasks(today: String = TaskDay.today()): List<TaskItem> = withContext(Dispatchers.IO) {
+        rollOverInto(today)
+        TasksStore.read(appContext, today).filter { it.isActive }
+    }
+
+    suspend fun tasksOn(date: String): List<TaskItem> = withContext(Dispatchers.IO) {
+        TasksStore.read(appContext, date).filter { it.isActive }
+    }
+
+    suspend fun add(
+        text: String,
+        date: String = TaskDay.today(),
+    ): TaskItem? = addAll(listOf(text), date).firstOrNull()
+
+    /** Bulk insert, used by the ChatGPT day-planning flow. */
+    suspend fun addAll(
+        texts: List<String>,
+        date: String = TaskDay.today(),
+    ): List<TaskItem> = withContext(Dispatchers.IO) {
+        val clean = texts.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { it.take(TaskItem.MAX_TEXT_LENGTH) }
+        if (clean.isEmpty()) return@withContext emptyList()
+
+        val existing = TasksStore.read(appContext, date)
+        // A day holds at most MAX_TASKS_PER_DAY. Overflow is dropped rather
+        // than rejected wholesale so a bulk add still lands what it can; the
+        // caller compares the returned size against what it asked for.
+        val room = MAX_TASKS_PER_DAY - existing.count { it.isActive }
+        if (room <= 0) return@withContext emptyList()
+
+        var nextOrder = (existing.maxOfOrNull { it.order } ?: -1) + 1
+        val now = System.currentTimeMillis()
+        val added = clean.take(room).map { text ->
+            TaskItem(
+                id = UUID.randomUUID().toString(),
+                text = text,
+                createdAt = now,
+                order = nextOrder++,
+            )
+        }
+        persist(date, existing + added)
+        added
+    }
+
+    suspend fun setDone(
+        id: String,
+        done: Boolean,
+        date: String = TaskDay.today(),
+    ): Boolean = withContext(Dispatchers.IO) {
+        val tasks = TasksStore.read(appContext, date)
+        if (tasks.none { it.id == id }) return@withContext false
+        persist(date, tasks.map { task ->
+            if (task.id != id) task
+            else task.copy(done = done, completedAt = if (done) System.currentTimeMillis() else null)
+        })
+        true
+    }
+
+    suspend fun rename(
+        id: String,
+        text: String,
+        date: String = TaskDay.today(),
+    ): Boolean = withContext(Dispatchers.IO) {
+        val trimmed = text.trim().take(TaskItem.MAX_TEXT_LENGTH)
+        if (trimmed.isEmpty()) return@withContext false
+        val tasks = TasksStore.read(appContext, date)
+        if (tasks.none { it.id == id }) return@withContext false
+        persist(date, tasks.map { if (it.id == id) it.copy(text = trimmed) else it })
+        true
+    }
+
+    suspend fun delete(id: String, date: String = TaskDay.today()): Boolean = withContext(Dispatchers.IO) {
+        val tasks = TasksStore.read(appContext, date)
+        if (tasks.none { it.id == id }) return@withContext false
+        persist(date, tasks.filterNot { it.id == id })
+        true
+    }
+
+    /** Replace today's list wholesale, preserving ids where the text matches. */
+    suspend fun replaceAll(
+        texts: List<String>,
+        date: String = TaskDay.today(),
+    ): List<TaskItem> = withContext(Dispatchers.IO) {
+        val previous = TasksStore.read(appContext, date).filter { it.isActive }
+        val byText = previous.associateBy { it.text }
+        val now = System.currentTimeMillis()
+        val replaced = texts.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(MAX_TASKS_PER_DAY)
+            .mapIndexed { index, text ->
+                val capped = text.take(TaskItem.MAX_TEXT_LENGTH)
+                byText[capped]?.copy(order = index)
+                    ?: TaskItem(
+                        id = UUID.randomUUID().toString(),
+                        text = capped,
+                        createdAt = now,
+                        order = index,
+                    )
+            }
+        val history = TasksStore.read(appContext, date).filterNot { it.isActive }
+        persist(date, history + replaced)
+        replaced
+    }
+
+    /**
+     * Carry unfinished tasks from earlier days onto [today]. Idempotent: a row
+     * is only moved once because moving it stamps `rolledTo`.
+     */
+    private fun rollOverInto(today: String) {
+        val earlier = TasksStore.dates(appContext).filter { it < today }
+            .filter { TaskDay.daysBetween(it, today) <= rolloverLookbackDays }
+            .sorted()
+        if (earlier.isEmpty()) return
+
+        val todayTasks = TasksStore.read(appContext, today).toMutableList()
+        var nextOrder = (todayTasks.maxOfOrNull { it.order } ?: -1) + 1
+        var movedAny = false
+
+        for (date in earlier) {
+            val dayTasks = TasksStore.read(appContext, date)
+            // Respect the per-day ceiling. What doesn't fit is left untouched on
+            // its original day — no rolledTo stamp — so it is still pending and
+            // gets carried forward again once today has room. Dropping it to
+            // honour the cap would lose work the user never finished.
+            val room = MAX_TASKS_PER_DAY - todayTasks.count { it.isActive }
+            if (room <= 0) break
+            val pending = dayTasks.filter { it.isActive && !it.done }.take(room)
+            if (pending.isEmpty()) continue
+
+            val pendingIds = pending.mapTo(mutableSetOf()) { it.id }
+            TasksStore.write(
+                appContext,
+                date,
+                dayTasks.map { if (it.id in pendingIds) it.copy(rolledTo = today) else it },
+            )
+            pending.forEach { task ->
+                todayTasks += task.copy(
+                    id = UUID.randomUUID().toString(),
+                    order = nextOrder++,
+                    rolledFrom = task.rolledFrom ?: date,
+                    rolledTo = null,
+                )
+            }
+            movedAny = true
+        }
+
+        if (movedAny) {
+            TasksStore.write(appContext, today, todayTasks)
+            scheduleMirror()
+            bump()
+        }
+    }
+
+    private fun persist(date: String, tasks: List<TaskItem>) {
+        val normalized = tasks.sortedBy { it.order }.mapIndexed { index, task -> task.copy(order = index) }
+        TasksStore.write(appContext, date, normalized)
+        scheduleMirror()
+        bump()
+    }
+
+    private fun scheduleMirror() {
+        val request = OneTimeWorkRequestBuilder<TasksSyncWorker>().build()
+        WorkManager.getInstance(appContext)
+            .enqueueUniqueWork(TasksSyncWorker.WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    private fun bump() {
+        mutableChanges.value = System.currentTimeMillis()
+    }
+
+    companion object {
+        /**
+         * Hard ceiling on active tasks per day. Eight is what fits on the home
+         * screen without the list turning into a backlog you scroll past — the
+         * point of the feature is a day you can actually finish.
+         */
+        const val MAX_TASKS_PER_DAY = 8
+
+        private val mutableChanges = MutableStateFlow(0L)
+
+        /** Emits on every task mutation, app-wide. */
+        val changes: StateFlow<Long> = mutableChanges
+
+        /** Nudge observers after an out-of-band edit (e.g. a SAF import). */
+        fun notifyChanged() {
+            mutableChanges.value = System.currentTimeMillis()
+        }
+    }
+}

@@ -33,11 +33,15 @@ fun ChatGptSettingsScreen(
     onRefresh: () -> Unit,
     onSelectModel: (String) -> Unit,
     onSelectReasoning: (String) -> Unit,
+    onSignOut: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(true) }
     var enabled by remember { mutableStateOf(prefs.chatGptEnabled) }
     var showModelSelector by remember { mutableStateOf(false) }
     var showReasoningSelector by remember { mutableStateOf(false) }
+    // Signing out drops stored credentials, so it asks once rather than
+    // acting on the tap that lands next to "Account".
+    var confirmSignOut by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -126,6 +130,31 @@ fun ChatGptSettingsScreen(
                     onSelect = { index ->
                         onSelectReasoning(values[index])
                         showReasoningSelector = false
+                    },
+                )
+            }
+
+            // Only offered once there is a session to end.
+            if (state.accountState == ChatGptAccountState.READY) {
+                SettingsRow(
+                    label = "Sign out",
+                    value = if (confirmSignOut) "Tap to confirm" else "",
+                    onClick = {
+                        if (confirmSignOut) {
+                            confirmSignOut = false
+                            showModelSelector = false
+                            showReasoningSelector = false
+                            // Signing out turns the integration off too. Leaving
+                            // it "On" with no account reads as still working, and
+                            // every ChatGPT-backed surface would keep offering
+                            // itself only to fail at the point of use.
+                            enabled = false
+                            prefs.chatGptEnabled = false
+                            onSignOut()
+                            onRefresh()
+                        } else {
+                            confirmSignOut = true
+                        }
                     },
                 )
             }

@@ -175,7 +175,7 @@ data class HomeConfig(
     /** "on", "off", "date_only". */
     val dateTimeVisibility: String = "on",
     val showStatusBar: Boolean = false,
-    /** "apps", "habits", "off". Replaces the legacy hideHomeApps boolean. */
+    /** "apps", "habits", "tasks", "off". Replaces the legacy hideHomeApps boolean. */
     val homeContent: String = "apps",
     /** Aesthetic dock clock when charging + physically landscape. */
     val dockMode: Boolean = false,
@@ -242,12 +242,14 @@ data class HomeConfig(
 
         fun homeContentToString(value: Int): String = when (value) {
             Constants.HomeContent.HABITS -> "habits"
+            Constants.HomeContent.TASKS -> "tasks"
             Constants.HomeContent.OFF -> "off"
             else -> "apps"
         }
 
         fun stringToHomeContent(value: String): Int = when (value.lowercase()) {
             "habits" -> Constants.HomeContent.HABITS
+            "tasks" -> Constants.HomeContent.TASKS
             "off" -> Constants.HomeContent.OFF
             else -> Constants.HomeContent.APPS
         }

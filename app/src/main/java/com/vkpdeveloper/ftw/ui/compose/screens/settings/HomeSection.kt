@@ -128,12 +128,14 @@ fun HomeSection(
                 options = listOf(
                     context.getString(R.string.home_apps),
                     context.getString(R.string.home_habits),
+                    context.getString(R.string.home_tasks),
                     context.getString(R.string.off),
                 ),
                 onSelect = { idx ->
                     val selected = when (idx) {
                         0 -> Constants.HomeContent.APPS
                         1 -> Constants.HomeContent.HABITS
+                        2 -> Constants.HomeContent.TASKS
                         else -> Constants.HomeContent.OFF
                     }
                     prefs.homeContent = selected
@@ -277,6 +279,7 @@ fun HomeSection(
 
 private fun homeContentLabel(mode: Int): Int = when (mode) {
     Constants.HomeContent.HABITS -> R.string.home_habits
+    Constants.HomeContent.TASKS -> R.string.home_tasks
     Constants.HomeContent.OFF -> R.string.off
     else -> R.string.home_apps
 }

@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
 import com.vkpdeveloper.ftw.logs.QuickLogRepository
+import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -27,6 +29,9 @@ data class ChatGptToolSpec(
 
 /** Function definitions sent directly in a Responses API `tools` array. */
 object ChatGptToolCatalog {
+    /** A day holds eight tasks, so no single call can usefully carry more. */
+    const val MAX_TASKS_PER_CALL = TasksRepository.MAX_TASKS_PER_DAY
+
     val specs: List<ChatGptToolSpec> = listOf(
         spec(
             name = "get_spend_summary",
@@ -92,6 +97,38 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
+            name = "list_tasks",
+            description = "List the user's tasks for one day. Tasks live on the launcher home screen and unfinished ones roll over automatically.",
+            properties = linkedMapOf(
+                "date" to nullableDateProperty("Optional day, formatted YYYY-MM-DD; null means today."),
+            ),
+        ),
+        spec(
+            name = "add_tasks",
+            description = "Add one or more short tasks to the user's day. A day holds at most ${TasksRepository.MAX_TASKS_PER_DAY} tasks in total; anything beyond that is not added. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "tasks" to stringArrayProperty(
+                    description = "Task lines to add, each under 10 words and specific enough to act on without further context.",
+                    minItems = 1,
+                    maxItems = MAX_TASKS_PER_CALL,
+                    itemMaxLength = TaskItem.MAX_TEXT_LENGTH,
+                ),
+                "date" to nullableDateProperty("Optional day, formatted YYYY-MM-DD; null means today."),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
+            name = "update_task",
+            description = "Complete, reopen, rename, or delete one existing task returned by list_tasks. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "task_id" to stringProperty("Task id returned by list_tasks.", maxLength = 100),
+                "action" to enumProperty("What to do with the task.", listOf("complete", "delete", "rename", "reopen")),
+                "text" to nullableStringProperty("Replacement text; required for rename and ignored otherwise.", maxLength = TaskItem.MAX_TEXT_LENGTH),
+                "date" to nullableDateProperty("Optional day the task belongs to, formatted YYYY-MM-DD; null means today."),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
             name = "append_log",
             description = "Append one small typed entry to FTW's local quick logs. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
@@ -153,6 +190,21 @@ object ChatGptToolCatalog {
 
     private fun nullableDateProperty(description: String): JSONObject = nullableStringProperty(description, maxLength = 10)
         .put("pattern", "^\\d{4}-\\d{2}-\\d{2}$")
+
+    private fun stringArrayProperty(
+        description: String,
+        minItems: Int,
+        maxItems: Int,
+        itemMaxLength: Int,
+    ): JSONObject = JSONObject()
+        .put("type", "array")
+        .put("description", description)
+        .put("minItems", minItems)
+        .put("maxItems", maxItems)
+        .put("items", JSONObject()
+            .put("type", "string")
+            .put("minLength", 1)
+            .put("maxLength", itemMaxLength))
 
     private fun enumProperty(description: String, values: List<String>): JSONObject = JSONObject()
         .put("type", "string")

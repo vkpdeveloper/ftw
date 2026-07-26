@@ -100,10 +100,16 @@ import com.vkpdeveloper.ftw.helper.HealthSteps
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
 import com.vkpdeveloper.ftw.helper.getUserHandleFromString
+import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.tasks.TaskInputClassifier
+import com.vkpdeveloper.ftw.tasks.TaskInputPlan
+import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TaskPlanner
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.tips.LauncherTip
 import com.vkpdeveloper.ftw.tips.LauncherTips
 import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialog
@@ -143,6 +149,7 @@ fun HomeScreen(
     var todaySteps by remember { mutableStateOf<Long?>(null) }
     var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
     var recentHabits by remember { mutableStateOf<List<HabitHomeHistory>>(emptyList()) }
+    var tasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
     var timeText by remember { mutableStateOf(buildTimeText(context)) }
     var dockSubtitle by remember { mutableStateOf(buildDockSubtitle(context)) }
@@ -320,6 +327,55 @@ fun HomeScreen(
         }
     }
 
+    // Observe today's tasks. `TasksRepository.changes` is app-wide, so edits
+    // made anywhere (home, or the ChatGPT day-planning tools) land here too.
+    val tasksRepo = remember(context) { TasksRepository(context.applicationContext) }
+    suspend fun reloadTasks() {
+        tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList())
+    }
+
+    // Whether the composer may hand a description of a day to the model. Checked
+    // on resume rather than per keystroke because it involves reading stored
+    // credentials; a stale `false` only costs a local comma split.
+    val taskPlanner = remember(context) { TaskPlanner(context.applicationContext) }
+    var taskAiAvailable by remember { mutableStateOf(false) }
+    var taskPlanning by remember { mutableStateOf(false) }
+    // Owned here, not in the composer, because the root gesture handler below
+    // has to know when a field is focused.
+    var taskComposing by remember { mutableStateOf(false) }
+    LaunchedEffect(taskPlanner) {
+        taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
+    }
+
+    /**
+     * Route one composer submission. Short lines are added verbatim and never
+     * touch the network; comma-separated ones split locally; only something
+     * that reads like a description of a day is worth a model call, and if that
+     * call fails the local split still lands so the typing isn't lost.
+     */
+    suspend fun addTypedTask(text: String) {
+        when (val plan = TaskInputClassifier.classify(text, taskAiAvailable)) {
+            is TaskInputPlan.Single -> runCatching { tasksRepo.add(plan.text) }
+            is TaskInputPlan.LocalSplit -> runCatching { tasksRepo.addAll(plan.texts) }
+            is TaskInputPlan.AiSplit -> {
+                // The model's output is never shown for editing — it is parsed
+                // into tasks and added. A tick marks the moment they appear,
+                // since the user is no longer looking at a field they submitted.
+                taskPlanning = true
+                val planned = taskPlanner.plan(plan.text).getOrNull()?.takeIf { it.isNotEmpty() }
+                taskPlanning = false
+                val added = runCatching { tasksRepo.addAll(planned ?: plan.fallback) }
+                    .getOrDefault(emptyList())
+                if (added.isNotEmpty()) context.hapticTick()
+            }
+        }
+    }
+    LaunchedEffect(tasksRepo) {
+        // StateFlow replays its current value, so the first collection doubles
+        // as the initial load; no separate priming read is needed.
+        TasksRepository.changes.collect { reloadTasks() }
+    }
+
     // React to lifecycle resume — populate screen, status bar, default launcher check
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -334,6 +390,15 @@ fun HomeScreen(
                     todaySteps = todaySteps,
                 )
                 refreshSteps()
+                // Re-read tasks on every resume: `todayTasks()` also performs
+                // the rollover, so coming back after midnight (or after
+                // ChatGPT added tasks in another process) shows the right day.
+                coroutineScope.launch { reloadTasks() }
+                // Re-checked here so connecting ChatGPT in Settings and coming
+                // straight back changes what the composer offers.
+                coroutineScope.launch {
+                    taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
+                }
                 // Decide whether to surface today's launcher tip. Only fires
                 // when (a) the user hasn't muted tips, (b) it's daytime
                 // locally, and (c) we haven't already shown one today.
@@ -367,16 +432,24 @@ fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    val rootGestures = remember(prefs) {
-        FtwGestures(
-            onClick = { viewModel.checkForMessages.call() },
-            onLongClick = {
-                onNavigateToSettings()
-                viewModel.firstOpen(false)
-            },
-            onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
-            onSwipeDown = { expandNotificationDrawer(context) },
-        )
+    // While the task composer is up, the home surface stops acting on swipes and
+    // taps entirely. Otherwise the smallest drag while typing — reaching for a
+    // key, scrolling the field — reads as a full swipe, opens the app drawer,
+    // and takes the half-typed text with it.
+    val rootGestures = remember(prefs, taskComposing) {
+        if (taskComposing) {
+            FtwGestures()
+        } else {
+            FtwGestures(
+                onClick = { viewModel.checkForMessages.call() },
+                onLongClick = {
+                    onNavigateToSettings()
+                    viewModel.firstOpen(false)
+                },
+                onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                onSwipeDown = { expandNotificationDrawer(context) },
+            )
+        }
     }
 
     Box(
@@ -407,8 +480,12 @@ fun HomeScreen(
             else -> -90f
         }
 
-        // Date / time header
-        if (homeContentAlpha > 0f && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
+        // Date / time header. Hidden while the task composer is open: the
+        // keyboard leaves the task column barely taller than the list itself, so
+        // a bottom-aligned list grows up into the clock's fixed 56dp band and
+        // the two overlap. The clock is the thing you can spare for the moment
+        // you're typing.
+        if (homeContentAlpha > 0f && !taskComposing && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
@@ -703,6 +780,38 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+
+        if (homeContentAlpha > 0f && !deepModeActive && homeContent == Constants.HomeContent.TASKS) {
+            HomeTasksColumn(
+                tasks = tasks,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+                    // The 112dp band exists to clear the clock; with the clock
+                    // hidden for composing, the list gets that space back
+                    // instead of being squeezed against the keyboard.
+                    .padding(top = if (taskComposing) 24.dp else 112.dp, bottom = 78.dp)
+                    .alpha(appsAlpha * homeContentAlpha),
+                bottomAligned = bottomAlignment,
+                horizontalAlignment = horizontalAlignment,
+                textAlign = textAlign,
+                aiAvailable = taskAiAvailable,
+                planning = taskPlanning,
+                composing = taskComposing,
+                onComposingChange = { taskComposing = it },
+                onToggle = { task ->
+                    coroutineScope.launch {
+                        runCatching { tasksRepo.setDone(task.id, !task.done) }
+                    }
+                },
+                onDelete = { task ->
+                    coroutineScope.launch { runCatching { tasksRepo.delete(task.id) } }
+                },
+                onAdd = { text ->
+                    coroutineScope.launch { addTypedTask(text) }
+                },
+            )
         }
 
         // Glance bar — native Compose icons + draggable

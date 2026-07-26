@@ -82,6 +82,7 @@ class SettingsFragment : Fragment() {
                         onRefreshChatGpt = chatGptViewModel::refreshLocalSettings,
                         onSelectChatGptModel = chatGptViewModel::selectModel,
                         onSelectChatGptReasoning = chatGptViewModel::selectReasoning,
+                        onSignOutChatGpt = chatGptViewModel::disconnect,
                     )
                 }
             }
