@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.PersistableBundle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
@@ -62,6 +61,20 @@ data class PendingToolApprovalUi(
     val summary: String,
 )
 
+/**
+ * A device-code sign-in waiting for the user to visit the verification page.
+ *
+ * Held in state (rather than the browser being launched straight away) so the
+ * code is on screen long enough to read and memorise before anything else takes
+ * over the display — the whole point of a device code is that you carry it to
+ * another surface.
+ */
+data class DeviceAuthUi(
+    val userCode: String,
+    val verificationUrl: String,
+    val opened: Boolean = false,
+)
+
 enum class ChatGptAccountState { DISABLED, SIGNED_OUT, CONNECTING, READY, ERROR }
 
 data class ChatGptModelOption(
@@ -110,6 +123,7 @@ data class ChatGptUiState(
     val isResponding: Boolean = false,
     val responsePhase: ChatGptResponsePhase? = null,
     val pendingApproval: PendingToolApprovalUi? = null,
+    val deviceAuth: DeviceAuthUi? = null,
     val statusMessage: String? = null,
 )
 
@@ -208,19 +222,27 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 val session = auth.startLogin()
                 copyDeviceCode(session.userCode)
                 copiedDeviceCode = session.userCode
+                // The browser is not launched here. The code goes on screen and
+                // the user opens the link when they've read it — launching
+                // immediately buries the code behind the browser, which is the
+                // one moment they need to see it.
                 mutableUiState.update {
-                    it.copy(statusMessage = "Code ${session.userCode} copied. Paste it in the browser, then return to FTW.")
+                    it.copy(
+                        deviceAuth = DeviceAuthUi(
+                            userCode = session.userCode,
+                            verificationUrl = session.verificationUrl,
+                        ),
+                        statusMessage = null,
+                    )
                 }
                 PermissionFlowGuard.begin(AUTH_WINDOW_MS)
-                getApplication<Application>().startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(session.verificationUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
                 val account = auth.completeLogin(session)
                 mutableUiState.update {
                     it.copy(
                         accountState = ChatGptAccountState.READY,
                         accountLabel = account.email ?: "Connected account",
                         planLabel = account.planType,
+                        deviceAuth = null,
                         statusMessage = null,
                     )
                 }
@@ -231,12 +253,35 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 mutableUiState.update {
                     it.copy(
                         accountState = ChatGptAccountState.ERROR,
+                        deviceAuth = null,
                         statusMessage = safeError(error, "ChatGPT sign in did not finish"),
                     )
                 }
             } finally {
                 copiedDeviceCode?.let(::clearDeviceCode)
                 PermissionFlowGuard.end()
+            }
+        }
+    }
+
+    /**
+     * Open the verification page for the in-flight device code. Separate from
+     * [connect] so the code is readable first; the polling job started there
+     * keeps running, so returning to FTW lands on a signed-in chat.
+     */
+    fun openVerificationLink() {
+        val auth = mutableUiState.value.deviceAuth ?: return
+        PermissionFlowGuard.begin(AUTH_WINDOW_MS)
+        runCatching {
+            getApplication<Application>().startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(auth.verificationUrl))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.onSuccess {
+            mutableUiState.update { it.copy(deviceAuth = auth.copy(opened = true)) }
+        }.onFailure {
+            mutableUiState.update {
+                it.copy(statusMessage = "No browser available. Open ${auth.verificationUrl} manually.")
             }
         }
     }
@@ -936,14 +981,16 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         else -> "Usage limit"
     }
 
+    /**
+     * Copied without the sensitive flag on purpose. Marking it sensitive makes
+     * the system paste preview render dots instead of the code, so the user
+     * can't confirm what they're about to paste — and the code is short-lived,
+     * single-use, and useless without the account it is being bound to.
+     */
     private fun copyDeviceCode(code: String) {
         val clipboard = getApplication<Application>()
             .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        val clip = ClipData.newPlainText(DEVICE_CODE_CLIP_LABEL, code)
-        clip.description.extras = PersistableBundle().apply {
-            putBoolean(SENSITIVE_CLIP_EXTRA, true)
-        }
-        clipboard.setPrimaryClip(clip)
+        clipboard.setPrimaryClip(ClipData.newPlainText(DEVICE_CODE_CLIP_LABEL, code))
     }
 
     private fun clearDeviceCode(code: String) {
@@ -984,7 +1031,6 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         const val APPROVAL_TASK_PREVIEW_COUNT = 3
         const val SEARCH_DEBOUNCE_MS = 250L
         const val DEVICE_CODE_CLIP_LABEL = "ChatGPT device code"
-        const val SENSITIVE_CLIP_EXTRA = "android.content.extra.IS_SENSITIVE"
         const val CODEX_PROTOCOL_VERSION = "0.144.1"
     }
 }

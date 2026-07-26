@@ -59,6 +59,7 @@ class ChatGptActivity : AppCompatActivity() {
                         onApproveTool = viewModel::approvePendingTool,
                         onDenyTool = viewModel::denyPendingTool,
                         onOpenHistory = viewModel::openHistory,
+                        onOpenVerificationLink = viewModel::openVerificationLink,
                     )
                 }
             }
