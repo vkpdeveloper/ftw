@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
         com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController.init(prefs)
         com.vkpdeveloper.ftw.finance.CurrencyController.init(this, prefs)
         com.vkpdeveloper.ftw.helper.AppAliasController.init(this, prefs)
+        com.vkpdeveloper.ftw.backup.BackupController.init(prefs)
 
         // Backup-restore detection. Android's auto-backup restores our
         // SharedPreferences on a fresh install if the user signs in with
@@ -283,6 +284,7 @@ class MainActivity : AppCompatActivity() {
         viewModel.getAppList()
         viewModel.setExchangeRatesWorker()
         viewModel.setSpentsSyncWorker()
+        viewModel.setBackupWorker()
         MoneyLogScheduler.scheduleNightlyReconciliation(this)
         MonthlySpendReportScheduler.schedule(this)
         com.vkpdeveloper.ftw.habits.HabitsRolloverWorker.schedule(this)

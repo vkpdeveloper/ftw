@@ -25,7 +25,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
 
 /**
- * The six onboarding pages plus the shared reveal/line helpers. All copy
+ * The seven onboarding pages plus the shared reveal/line helpers. All copy
  * lives here. Pages are pure content — step logic, CTAs, and system
  * intents stay in [OnboardingScreen] / [OnboardingActivity].
  */
@@ -215,6 +215,56 @@ fun FolderPage(isFolderSet: Boolean, reduceMotion: Boolean) {
 
 // ── Page 4 ──
 
+/**
+ * Offer to pull an earlier install back from Google Drive.
+ *
+ * Sits immediately after the folder page on purpose: a restore writes
+ * `config.json`, finance files and logs into the FTW Root, so the root has to
+ * exist and be writable before it can run.
+ */
+@Composable
+fun RestorePage(state: RestoreUiState, reduceMotion: Boolean) {
+    Column {
+        StaggeredReveal(0, reduceMotion) {
+            FtwText(
+                text = "Been here before?",
+                style = FtwTheme.typography.textLarge,
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        StaggeredReveal(1, reduceMotion) {
+            FtwText(
+                text = "If you've used FTW on another phone, your habits, tasks, spends and " +
+                    "settings are probably still sitting in your Google Drive. Pull them " +
+                    "back and carry on where you left off.",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+            )
+        }
+        if (state.message.isNotBlank()) {
+            Spacer(Modifier.height(20.dp))
+            StaggeredReveal(2, reduceMotion) {
+                FtwText(
+                    text = state.message,
+                    style = FtwTheme.typography.textSmall,
+                    color = FtwTheme.colors.primaryTrans80,
+                )
+            }
+        }
+        GrantedLine(visible = state.isDone, text = "✓ ${state.doneSummary}")
+    }
+}
+
+/** What the restore page is currently showing. Owned by [OnboardingActivity]. */
+data class RestoreUiState(
+    val isDone: Boolean = false,
+    val busy: Boolean = false,
+    val message: String = "",
+    val doneSummary: String = "Restored.",
+)
+
+// ── Page 5 ──
+
 @Composable
 fun FinanceTeasePage(reduceMotion: Boolean) {
     Column {
@@ -247,7 +297,7 @@ fun FinanceTeasePage(reduceMotion: Boolean) {
     }
 }
 
-// ── Page 5 ──
+// ── Page 6 ──
 
 @Composable
 fun GesturesPage(wantsSpendSetup: Boolean, reduceMotion: Boolean) {

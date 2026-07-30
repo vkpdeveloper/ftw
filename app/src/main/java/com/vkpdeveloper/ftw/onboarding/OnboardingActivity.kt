@@ -8,14 +8,20 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
+import com.vkpdeveloper.ftw.backup.BackupController
+import com.vkpdeveloper.ftw.backup.BackupRepository
+import com.vkpdeveloper.ftw.backup.BackupWorker
+import com.vkpdeveloper.ftw.backup.auth.DriveAuthorizer
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.config.BudgetStore
 import com.vkpdeveloper.ftw.data.Prefs
@@ -51,6 +57,35 @@ class OnboardingActivity : AppCompatActivity() {
 
     /** Compose-side hook that re-reads PermissionStatus after a system grant. */
     private var refreshTick by mutableIntStateOf(0)
+
+    /** Drive restore page state. Read by [OnboardingScreen] via a lambda. */
+    private var restoreState by mutableStateOf(RestoreUiState())
+
+    private val backupRepository by lazy { BackupRepository(applicationContext) }
+
+    /**
+     * Google's consent screen comes back as an activity result rather than a
+     * browser redirect. A dismissed dialog is RESULT_CANCELED — a normal
+     * outcome, so it just returns the page to its resting state.
+     */
+    private val consentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode != android.app.Activity.RESULT_OK) {
+            restoreState = restoreState.copy(busy = false, message = "")
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch {
+            runCatching { backupRepository.completeSignIn(result.data) }
+                .onSuccess { restoreLatest() }
+                .onFailure { error ->
+                    restoreState = restoreState.copy(
+                        busy = false,
+                        message = error.message ?: "Google sign-in failed",
+                    )
+                }
+        }
+    }
 
     private val homeRoleLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -129,6 +164,8 @@ class OnboardingActivity : AppCompatActivity() {
                     isDefaultLauncher = { isDefaultLauncher() },
                     onPickFolder = { runCatching { folderLauncher.launch(null) } },
                     isFolderSet = { prefs.moneyLogDirectoryUri.isNotBlank() },
+                    onStartDriveRestore = ::startDriveRestore,
+                    restoreState = { restoreState },
                     onFinish = ::finishOnboarding,
                     // E-ink panels ghost on looping animation; render demos
                     // as static frames and swap pages with plain fades.
@@ -144,6 +181,106 @@ class OnboardingActivity : AppCompatActivity() {
         hideStatusBar()
         // User may return after granting via system Settings; force recompose.
         refreshTick++
+    }
+
+    // ── Drive restore ────────────────────────────────────────────────────────
+
+    /**
+     * Step 4's primary CTA. Either starts a Google sign-in, or — once signed in
+     * — lists what's in Drive and restores the newest archive.
+     */
+    private fun startDriveRestore() {
+        if (restoreState.busy) return
+        if (!backupRepository.isConfigured) {
+            restoreState = restoreState.copy(
+                message = "Restoring from Drive needs Google Play services, which this device doesn't have.",
+            )
+            return
+        }
+        // Restore writes config.json, finance files and logs into the FTW Root.
+        // Without a writable root there is nowhere to put them.
+        if (prefs.moneyLogDirectoryUri.isBlank()) {
+            restoreState = restoreState.copy(message = "Choose your folder first — restored files need somewhere to live.")
+            return
+        }
+
+        restoreState = restoreState.copy(busy = true, message = "Asking Google…")
+        lifecycleScope.launch {
+            runCatching { backupRepository.beginSignIn() }
+                .onSuccess { outcome ->
+                    when (outcome) {
+                        is DriveAuthorizer.Outcome.NeedsConsent -> {
+                            // Picks up in the consentLauncher callback.
+                            restoreState = restoreState.copy(message = "")
+                            runCatching {
+                                consentLauncher.launch(
+                                    IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build(),
+                                )
+                            }.onFailure {
+                                restoreState = restoreState.copy(
+                                    busy = false,
+                                    message = it.message ?: "Could not open the Google consent screen.",
+                                )
+                            }
+                        }
+                        // Already granted on this device — no UI at all. Still
+                        // has to record the account: driveAccountEmail is what
+                        // arms the daily worker, and it is deny-listed from
+                        // restores, so nothing else would ever set it.
+                        is DriveAuthorizer.Outcome.Authorized -> {
+                            runCatching { backupRepository.refreshAccountEmail() }
+                                .onFailure { Log.w(TAG, "Could not read Drive account", it) }
+                            restoreLatest()
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    restoreState = restoreState.copy(
+                        busy = false,
+                        message = error.message ?: "Google sign-in failed",
+                    )
+                }
+        }
+    }
+
+    /**
+     * Restore the newest archive. Onboarding deliberately doesn't offer a picker
+     * — at this point the user wants their phone back, not a filing decision.
+     * Older archives are still reachable from Settings → Backup.
+     */
+    private suspend fun restoreLatest() {
+        restoreState = restoreState.copy(busy = true, message = "Looking for backups…")
+        runCatching {
+            val backups = backupRepository.listBackups()
+            val newest = backups.firstOrNull() ?: return@runCatching null
+            restoreState = restoreState.copy(busy = true, message = "Restoring…")
+            backupRepository.restore(newest)
+        }
+            .onSuccess { summary ->
+                restoreState = if (summary == null) {
+                    restoreState.copy(busy = false, message = "No backups found in this Google account.")
+                } else {
+                    BackupController.sync(prefs)
+                    // An account exists now, so arm the daily job.
+                    BackupWorker.schedule(applicationContext)
+                    restoreState.copy(
+                        isDone = true,
+                        busy = false,
+                        message = if (summary.isPartial) {
+                            "${summary.safFilesFailed} file(s) couldn't be written to your folder."
+                        } else {
+                            ""
+                        },
+                        doneSummary = "Restored — ${summary.manifest.summary()}.",
+                    )
+                }
+            }
+            .onFailure { error ->
+                restoreState = restoreState.copy(
+                    busy = false,
+                    message = error.message ?: "Could not restore from Drive.",
+                )
+            }
     }
 
     private fun launchHomeRolePicker() {

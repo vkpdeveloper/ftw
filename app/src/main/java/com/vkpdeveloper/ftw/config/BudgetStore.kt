@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.coroutineContext
 
 /**
  * Mirrors budget-planning state to `<root>/finance/budget.json` so that a
@@ -51,6 +52,13 @@ object BudgetStore {
 
     @Volatile
     private var mirroringPaused = false
+
+    /**
+     * External pauses, counted separately from [mirroringPaused] so an internal
+     * method's `finally` can't clear a caller's pause. See
+     * [com.vkpdeveloper.ftw.config.AppConfigStore.pauseMirroring].
+     */
+    private val externalPauseDepth = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** Create `budget.json` from current prefs if it's missing. No-op without Root. */
     suspend fun ensureExists(context: Context): Boolean = withContext(Dispatchers.IO) {
@@ -114,7 +122,7 @@ object BudgetStore {
         val appContext = context.applicationContext
         val prefsFile = appContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
         val handler = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (mirroringPaused) return@OnSharedPreferenceChangeListener
+            if (mirroringPaused || externalPauseDepth.get() > 0) return@OnSharedPreferenceChangeListener
             if (key == null || key !in TRACKED_KEYS) return@OnSharedPreferenceChangeListener
             scheduleMirror(appContext)
         }
@@ -128,6 +136,26 @@ object BudgetStore {
             .getSharedPreferences("com.vkpdeveloper.ftw", 0)
         prefsFile.unregisterOnSharedPreferenceChangeListener(handler)
         listener = null
+    }
+
+    /**
+     * Mute the mirror and cancel any queued snapshot, so a bulk Prefs write
+     * cannot race the `budget.json` it belongs with. See
+     * [com.vkpdeveloper.ftw.config.AppConfigStore.pauseMirroring]. Always pair
+     * with [resumeMirroring] in a `finally`.
+     */
+    suspend fun pauseMirroring() {
+        externalPauseDepth.incrementAndGet()
+        val current = coroutineContext[Job]
+        pendingWrite.getAndSet(null)?.let { pending ->
+            // Never join our own job — the mirror calls snapshotNow, so a future
+            // caller from inside that path would otherwise deadlock on itself.
+            if (pending !== current) runCatching { pending.cancelAndJoin() }
+        }
+    }
+
+    fun resumeMirroring() {
+        externalPauseDepth.updateAndGet { current -> if (current > 0) current - 1 else 0 }
     }
 
     // ── internals ────────────────────────────────────────────────────────────

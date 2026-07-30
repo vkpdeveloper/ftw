@@ -44,6 +44,7 @@ android {
 
         def exchangeRateApiKey = keystoreProperties.getProperty('exchangeRateApiKey', '')
         buildConfigField "String", "EXCHANGE_RATE_API_KEY", "\"${exchangeRateApiKey}\""
+
     }
 
     buildTypes {
@@ -97,6 +98,14 @@ dependencies {
 
     // OkHttp for HTTP requests
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
+    // Google Identity Services — Drive backup authorization. Google no longer
+    // accepts custom-scheme redirects for Android OAuth clients, so the token
+    // flow has to go through Play Services rather than a browser round trip.
+    implementation 'com.google.android.gms:play-services-auth:21.6.0'
+    // Task.await(). Arrives transitively via play-services-auth, but this code
+    // imports it directly, so declare it rather than depend on that staying true.
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.0'
 
     // Room
     implementation libs.room.runtime

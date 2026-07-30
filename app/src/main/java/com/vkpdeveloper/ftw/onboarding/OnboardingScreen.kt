@@ -44,15 +44,20 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
 /**
- * Six-page welcome flow shown on first launch (or whenever
+ * Seven-page welcome flow shown on first launch (or whenever
  * [com.vkpdeveloper.ftw.data.Prefs.onboardingDone] is false).
  *
  *   0. Hello / philosophy
  *   1. Universal search live demo
  *   2. Make FTW the default home app
  *   3. Pick a folder for config + finance data
- *   4. Finance auto-logging tease (opt-in to run its setup after)
- *   5. Gestures cheat sheet
+ *   4. Restore an earlier install from Google Drive
+ *   5. Finance auto-logging tease (opt-in to run its setup after)
+ *   6. Gestures cheat sheet
+ *
+ * Restore sits after the folder step because it writes `config.json`,
+ * finance files and logs into the FTW Root — there has to be a writable
+ * root before it can run.
  *
  * The activity owns the system intents (home role, SAF tree picker) and
  * passes status callbacks down so the cards can show "✓" when a step is
@@ -68,6 +73,8 @@ fun OnboardingScreen(
     isDefaultLauncher: () -> Boolean,
     onPickFolder: () -> Unit,
     isFolderSet: () -> Boolean,
+    onStartDriveRestore: () -> Unit,
+    restoreState: () -> RestoreUiState,
     onFinish: (wantsSpendSetup: Boolean) -> Unit,
     reduceMotion: Boolean = false,
 ) {
@@ -126,7 +133,8 @@ fun OnboardingScreen(
                         1 -> SearchDemoPage(reduceMotion)
                         2 -> DefaultHomePage(isDefaultLauncher(), reduceMotion)
                         3 -> FolderPage(isFolderSet(), reduceMotion)
-                        4 -> FinanceTeasePage(reduceMotion)
+                        4 -> RestorePage(restoreState(), reduceMotion)
+                        5 -> FinanceTeasePage(reduceMotion)
                         else -> GesturesPage(wantsSpendSetup, reduceMotion)
                     }
                 }
@@ -141,13 +149,15 @@ fun OnboardingScreen(
             step = step,
             isDefaultLauncher = isDefaultLauncher(),
             isFolderSet = isFolderSet(),
+            restoreState = restoreState(),
             wantsSpendSetup = wantsSpendSetup,
             onPrimary = {
                 when (step) {
                     0, 1 -> step++
                     2 -> if (isDefaultLauncher()) step = 3 else onPickHomeRole()
                     3 -> if (isFolderSet()) step = 4 else onPickFolder()
-                    4 -> step = 5
+                    4 -> if (restoreState().isDone) step = 5 else onStartDriveRestore()
+                    5 -> step = 6
                     else -> onFinish(wantsSpendSetup)
                 }
             },
@@ -155,11 +165,12 @@ fun OnboardingScreen(
                 when (step) {
                     2 -> step = 3 // skip home-role
                     3 -> step = 4 // skip folder pick
-                    4 -> {
+                    4 -> step = 5 // skip restore — most users are new
+                    5 -> {
                         // Opt in to the finance setup wizard after onboarding.
                         wantsSpendSetup = true
                         context.hapticTick()
-                        step = 5
+                        step = 6
                     }
                     else -> Unit
                 }
@@ -168,7 +179,7 @@ fun OnboardingScreen(
     }
 }
 
-private const val TOTAL_STEPS = 6
+private const val TOTAL_STEPS = 7
 
 @Composable
 private fun StepIndicator(currentStep: Int, totalSteps: Int) {
@@ -208,6 +219,7 @@ private fun BottomCtaBar(
     step: Int,
     isDefaultLauncher: Boolean,
     isFolderSet: Boolean,
+    restoreState: RestoreUiState,
     wantsSpendSetup: Boolean,
     onPrimary: () -> Unit,
     onSecondary: () -> Unit,
@@ -217,12 +229,20 @@ private fun BottomCtaBar(
         1 -> "NEXT"
         2 -> if (isDefaultLauncher) "NEXT" else "MAKE FTW MY HOME"
         3 -> if (isFolderSet) "NEXT" else "CHOOSE FOLDER"
-        4 -> "NEXT"
+        4 -> when {
+            restoreState.isDone -> "NEXT"
+            restoreState.busy -> "WORKING…"
+            else -> "RESTORE FROM DRIVE"
+        }
+        5 -> "NEXT"
         else -> "GET STARTED"
     }
     val secondaryLabel = when (step) {
         2, 3 -> "Skip"
-        4 -> if (wantsSpendSetup) "✓ We'll set it up after this" else "Set it up right after →"
+        // A restore is the exception, not the rule — most people here are new,
+        // so skipping stays a first-class option rather than a hidden one.
+        4 -> if (restoreState.isDone) null else "Skip"
+        5 -> if (wantsSpendSetup) "✓ We'll set it up after this" else "Set it up right after →"
         else -> null
     }
 

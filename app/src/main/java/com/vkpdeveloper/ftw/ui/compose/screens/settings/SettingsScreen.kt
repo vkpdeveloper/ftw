@@ -44,6 +44,7 @@ private sealed class SettingsSubScreen {
     object ChatGPT : SettingsSubScreen()
     object LifeOS : SettingsSubScreen()
     object System : SettingsSubScreen()
+    object Backup : SettingsSubScreen()
 }
 
 @Composable
@@ -64,6 +65,7 @@ fun SettingsScreen(
 ) {
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
     var currentScreen by remember { mutableStateOf<SettingsSubScreen>(SettingsSubScreen.Main) }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     // First settings open: show about dialog
     remember {
@@ -150,6 +152,12 @@ fun SettingsScreen(
                 SettingsSubScreen.System -> SystemScreen(
                     prefs = prefs,
                     viewModel = viewModel,
+                )
+                SettingsSubScreen.Backup -> BackupScreen(
+                    prefs = prefs,
+                    // Recreate so attachBaseContext and onCreate re-read the
+                    // restored Prefs (text scale, font, ink, currency, aliases).
+                    onRestoreFinished = { (context as? android.app.Activity)?.recreate() },
                 )
             }
         }
@@ -271,6 +279,16 @@ private fun SettingsMainMenu(
             title = "System",
             subtitle = systemSub,
             onClick = { onNavigate(SettingsSubScreen.System) },
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        MenuRow(
+            title = "Backup",
+            // Read from the controller, not prefs: SharedPreferences reads don't
+            // recompose, so a just-finished backup would show a stale subtitle.
+            subtitle = com.vkpdeveloper.ftw.backup.BackupController.menuSubtitle(context),
+            onClick = { onNavigate(SettingsSubScreen.Backup) },
         )
 
         Spacer(Modifier.height(14.dp))

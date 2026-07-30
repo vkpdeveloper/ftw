@@ -339,4 +339,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 workRequest
             )
     }
+
+    /**
+     * Daily Drive backup. Scheduling lives on the worker so the Settings toggle
+     * can reschedule through the same path.
+     */
+    fun setBackupWorker() {
+        com.vkpdeveloper.ftw.backup.BackupWorker.schedule(appContext)
+    }
 }

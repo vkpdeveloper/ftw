@@ -136,6 +136,16 @@ class Prefs(context: Context) {
     private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
     private val CHAT_GPT_PENDING_AUTH = "CHAT_GPT_PENDING_AUTH"
 
+    private val DRIVE_ACCOUNT_EMAIL = "DRIVE_ACCOUNT_EMAIL"
+    private val BACKUP_DAILY_ENABLED = "BACKUP_DAILY_ENABLED"
+    private val BACKUP_STATUS = "BACKUP_STATUS"
+    private val BACKUP_PROGRESS_PERCENT = "BACKUP_PROGRESS_PERCENT"
+    private val BACKUP_LAST_AT = "BACKUP_LAST_AT"
+    private val BACKUP_LAST_SIZE_BYTES = "BACKUP_LAST_SIZE_BYTES"
+    private val BACKUP_LAST_ERROR = "BACKUP_LAST_ERROR"
+    private val BACKUP_LAST_CONTENT_HASH = "BACKUP_LAST_CONTENT_HASH"
+    private val BACKUP_LAST_DRIVE_FILE_ID = "BACKUP_LAST_DRIVE_FILE_ID"
+
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
     var glanceShowBattery: Boolean
@@ -800,6 +810,50 @@ class Prefs(context: Context) {
         get() = prefs.getString(CHAT_GPT_PENDING_AUTH, "").orEmpty()
         set(value) = prefs.edit { putString(CHAT_GPT_PENDING_AUTH, value).apply() }
 
+    // ── Google Drive backup ──────────────────────────────────────────────────
+    // All of these are device-local state and are deny-listed by PrefsCodec:
+    // restoring another device's backup bookkeeping would make this device
+    // think it had already uploaded what it hasn't.
+
+    /** Signed-in Drive account, read from `/about`. Blank means signed out. */
+    var driveAccountEmail: String
+        get() = prefs.getString(DRIVE_ACCOUNT_EMAIL, "").orEmpty()
+        set(value) = prefs.edit { putString(DRIVE_ACCOUNT_EMAIL, value).apply() }
+
+    var backupDailyEnabled: Boolean
+        get() = prefs.getBoolean(BACKUP_DAILY_ENABLED, true)
+        set(value) = prefs.edit { putBoolean(BACKUP_DAILY_ENABLED, value).apply() }
+
+    /** One of [BACKUP_STATUS_IDLE], `..._RUNNING`, `..._OK`, `..._ERROR`. */
+    var backupStatus: String
+        get() = prefs.getString(BACKUP_STATUS, BACKUP_STATUS_IDLE).orEmpty()
+        set(value) = prefs.edit { putString(BACKUP_STATUS, value).apply() }
+
+    var backupProgressPercent: Int
+        get() = prefs.getInt(BACKUP_PROGRESS_PERCENT, 0)
+        set(value) = prefs.edit { putInt(BACKUP_PROGRESS_PERCENT, value).apply() }
+
+    var backupLastAt: Long
+        get() = prefs.getLong(BACKUP_LAST_AT, 0L)
+        set(value) = prefs.edit { putLong(BACKUP_LAST_AT, value).apply() }
+
+    var backupLastSizeBytes: Long
+        get() = prefs.getLong(BACKUP_LAST_SIZE_BYTES, 0L)
+        set(value) = prefs.edit { putLong(BACKUP_LAST_SIZE_BYTES, value).apply() }
+
+    var backupLastError: String
+        get() = prefs.getString(BACKUP_LAST_ERROR, "").orEmpty()
+        set(value) = prefs.edit { putString(BACKUP_LAST_ERROR, value).apply() }
+
+    /** SHA-256 of the last uploaded archive; lets an unchanged day skip the network. */
+    var backupLastContentHash: String
+        get() = prefs.getString(BACKUP_LAST_CONTENT_HASH, "").orEmpty()
+        set(value) = prefs.edit { putString(BACKUP_LAST_CONTENT_HASH, value).apply() }
+
+    var backupLastDriveFileId: String
+        get() = prefs.getString(BACKUP_LAST_DRIVE_FILE_ID, "").orEmpty()
+        set(value) = prefs.edit { putString(BACKUP_LAST_DRIVE_FILE_ID, value).apply() }
+
     fun isDrawerShortcutAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false
         return when (drawerShortcutScope) {
@@ -824,5 +878,12 @@ class Prefs(context: Context) {
                 drawerShortcutDisabledPackages = disabledPackages
             }
         }
+    }
+
+    companion object {
+        const val BACKUP_STATUS_IDLE = "idle"
+        const val BACKUP_STATUS_RUNNING = "running"
+        const val BACKUP_STATUS_OK = "ok"
+        const val BACKUP_STATUS_ERROR = "error"
     }
 }

@@ -95,6 +95,15 @@ object AppConfigStore {
     private var mirroringPaused = false
 
     /**
+     * Separate from [mirroringPaused] on purpose. Several internal methods
+     * (`saveWorkflows`, `saveHabits`, `refreshFromFile`, …) set that flag true
+     * and unconditionally clear it in a `finally`; if an external pause shared
+     * it, any of them running inside a paused window would un-pause early. A
+     * counter keeps nesting honest, and the listener respects both.
+     */
+    private val externalPauseDepth = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
      * Snapshot Prefs into [AppConfig], creating the JSON file if missing.
      * No-op if no Root is selected.
      */
@@ -357,7 +366,7 @@ object AppConfigStore {
         val appContext = context.applicationContext
         val prefsFile = appContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
         val handler = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (mirroringPaused) return@OnSharedPreferenceChangeListener
+            if (mirroringPaused || externalPauseDepth.get() > 0) return@OnSharedPreferenceChangeListener
             if (key == null) return@OnSharedPreferenceChangeListener
             // Tracked schema key, or a rename event (rename stores label under
             // the package name as key — package names always contain a dot,
@@ -375,6 +384,32 @@ object AppConfigStore {
             .getSharedPreferences("com.vkpdeveloper.ftw", 0)
         prefsFile.unregisterOnSharedPreferenceChangeListener(handler)
         listener = null
+    }
+
+    /**
+     * Mute the mirror while something else writes Prefs and `config.json`
+     * together, and cancel any debounced snapshot already queued.
+     *
+     * Needed by the Drive restore, which writes `config.json` straight to the
+     * root and then bulk-imports Prefs. Every dotted key (app rename labels)
+     * passes the listener filter, so without this a restore would schedule
+     * dozens of mirror writes that race the file it just wrote. [stopMirroring]
+     * is not enough on its own — it unregisters the listener but leaves an
+     * already-scheduled [pendingWrite] to fire.
+     *
+     * Always pair with [resumeMirroring] in a `finally`.
+     *
+     * Scope: this suppresses the *listener*, i.e. mirrors triggered by Prefs
+     * changes. A direct [snapshotNow] call still writes — `SubscriptionStore`
+     * does that on its own scope — so a pause is not a hard lock on the file.
+     */
+    suspend fun pauseMirroring() {
+        externalPauseDepth.incrementAndGet()
+        cancelScheduledMirror()
+    }
+
+    fun resumeMirroring() {
+        externalPauseDepth.updateAndGet { current -> if (current > 0) current - 1 else 0 }
     }
 
     /** For UI feedback: returns true if a Root is set and config.json exists. */
