@@ -60,6 +60,14 @@ class DriveAuthorizer(context: Context) {
                     -> "That Google account is no longer available on this device. Connect again."
                     CommonStatusCodes.NETWORK_ERROR ->
                         "Couldn't reach Google. Check your connection and try again."
+                    // The build's package name + signing SHA-1 don't match an
+                    // Android OAuth client in the Cloud project. Play Services
+                    // identifies the app by that pair — there is no client-ID
+                    // string to pass — so this is always a registration problem,
+                    // and it is the most likely first-run failure on a new build.
+                    CommonStatusCodes.DEVELOPER_ERROR ->
+                        "This build isn't registered for Drive access. Check the OAuth client's " +
+                            "package name and signing SHA-1 in the Google Cloud console."
                     else -> "Google couldn't authorize Drive access (${error.statusCode})."
                 },
             )
