@@ -95,6 +95,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Its own task affinity, like ChatGptActivity: MainActivity returns to
+             the home screen whenever the user leaves it, which is right for a
+             launcher and wrong for a settings screen that opens system dialogs. -->
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=".settings"
+            android:theme="@style/SettingsTheme"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity
             android:name=".chatgpt.ChatGptActivity"
             android:exported="false"

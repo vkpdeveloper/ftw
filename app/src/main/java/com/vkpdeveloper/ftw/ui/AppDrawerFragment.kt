@@ -421,7 +421,7 @@ class AppDrawerFragment : Fragment() {
         if (prefs.firstHide) {
             prefs.firstHide = false
             viewModel.showDialog.postValue(Constants.Dialog.HIDDEN)
-            findNavController().navigate(R.id.action_appListFragment_to_settingsFragment2)
+            SettingsActivity.launch(requireContext())
         }
         viewModel.getAppList()
         viewModel.getHiddenApps()

@@ -16,135 +16,21 @@
             app:exitAnim="@anim/slide_out_top"
             app:popEnterAnim="@anim/slide_in_top"
             app:popExitAnim="@anim/fade_exit" />
-        <action
-            android:id="@+id/action_mainFragment_to_settingsFragment"
-            app:destination="@id/settingsFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
+        <!-- Settings is SettingsActivity now, not a destination here. -->
     </fragment>
 
     <fragment
         android:id="@+id/appListFragment"
         android:name="com.vkpdeveloper.ftw.ui.AppDrawerFragment"
-        android:label="app_list_fragment">
-        <action
-            android:id="@+id/action_appListFragment_to_settingsFragment2"
-            app:destination="@id/settingsFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right"
-            app:popUpTo="@+id/appListFragment"
-            app:popUpToInclusive="true" />
-    </fragment>
-    <fragment
-        android:id="@+id/settingsFragment"
-        android:name="com.vkpdeveloper.ftw.ui.SettingsFragment"
-        android:label="SettingsFragment">
-        <action
-            android:id="@+id/action_settingsFragment_to_appListFragment"
-            app:destination="@id/appListFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-        <action
-            android:id="@+id/action_settingsFragment_to_workflowListFragment"
-            app:destination="@id/workflowListFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-        <action
-            android:id="@+id/action_settingsFragment_to_habitsListFragment"
-            app:destination="@id/habitsListFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-        <action
-            android:id="@+id/action_settingsFragment_to_setupFragment"
-            app:destination="@id/setupFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-    </fragment>
-
+        android:label="app_list_fragment" />
+    <!-- setupFragment stays here as well as in settings_nav_graph: MainActivity
+         navigates straight to it for the onboarding spend-setup handoff. -->
     <fragment
         android:id="@+id/setupFragment"
         android:name="com.vkpdeveloper.ftw.ui.SetupFragment"
         android:label="SetupFragment">
         <argument
             android:name="mode"
-            android:defaultValue="@null"
-            app:argType="string"
-            app:nullable="true" />
-    </fragment>
-
-    <fragment
-        android:id="@+id/workflowListFragment"
-        android:name="com.vkpdeveloper.ftw.ui.WorkflowListFragment"
-        android:label="WorkflowListFragment">
-        <action
-            android:id="@+id/action_workflowListFragment_to_workflowEditorFragment"
-            app:destination="@id/workflowEditorFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-    </fragment>
-
-    <fragment
-        android:id="@+id/workflowEditorFragment"
-        android:name="com.vkpdeveloper.ftw.ui.WorkflowEditorFragment"
-        android:label="WorkflowEditorFragment">
-        <argument
-            android:name="workflowId"
-            android:defaultValue="@null"
-            app:argType="string"
-            app:nullable="true" />
-    </fragment>
-
-    <fragment
-        android:id="@+id/habitsListFragment"
-        android:name="com.vkpdeveloper.ftw.ui.HabitsListFragment"
-        android:label="HabitsListFragment">
-        <action
-            android:id="@+id/action_habitsListFragment_to_habitEditorFragment"
-            app:destination="@id/habitEditorFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-        <action
-            android:id="@+id/action_habitsListFragment_to_habitHistoryFragment"
-            app:destination="@id/habitHistoryFragment"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-    </fragment>
-
-    <fragment
-        android:id="@+id/habitEditorFragment"
-        android:name="com.vkpdeveloper.ftw.ui.HabitEditorFragment"
-        android:label="HabitEditorFragment">
-        <argument
-            android:name="habitId"
-            android:defaultValue="@null"
-            app:argType="string"
-            app:nullable="true" />
-    </fragment>
-
-    <fragment
-        android:id="@+id/habitHistoryFragment"
-        android:name="com.vkpdeveloper.ftw.ui.HabitHistoryFragment"
-        android:label="HabitHistoryFragment">
-        <argument
-            android:name="habitId"
             android:defaultValue="@null"
             app:argType="string"
             app:nullable="true" />

@@ -34,13 +34,27 @@ class DriveException(
 
     val isNotFound: Boolean get() = statusCode == 404
 
+    /** The Drive API isn't switched on for this Cloud project. */
+    val isApiDisabled: Boolean
+        get() = statusCode == 403 &&
+            (reason in setOf("accessNotConfigured", "forbidden", "SERVICE_DISABLED") ||
+                message.orEmpty().contains("has not been used in project", ignoreCase = true))
+
+    /** The token is missing the scope this call needs. */
+    val isInsufficientScope: Boolean
+        get() = statusCode == 403 && reason in setOf("insufficientPermissions", "insufficientFilePermissions")
+
     /** Copy suitable for showing in Settings. */
     fun userMessage(): String = when {
         isQuotaExceeded -> "Google Drive is full. Free up space and try again."
+        isApiDisabled -> "The Google Drive API isn't enabled for this app's project yet."
+        isInsufficientScope -> "FTW wasn't granted Drive access. Disconnect and connect again."
         isUnauthorized -> "Google Drive sign-in expired. Sign in again."
         isNotFound -> "That backup no longer exists in Drive."
         isRetryable -> "Google Drive is temporarily unavailable. We'll retry."
-        else -> "Google Drive returned an error ($statusCode)."
+        // Carry Google's own words: a bare status code tells nobody anything.
+        else -> message?.takeIf { it.isNotBlank() }?.let { "Google Drive: $it" }
+            ?: "Google Drive returned an error ($statusCode)."
     }
 
     companion object {
@@ -55,8 +69,13 @@ class DriveException(
                     ?.optJSONObject(0)
                     ?.optString("reason")
                     ?.takeIf(String::isNotBlank)
+                    // Newer-style envelope: {"error":{"status":"PERMISSION_DENIED"}}
+                    ?: error.optString("status").takeIf(String::isNotBlank)
                 error.optString("message").takeIf(String::isNotBlank) to reason
             }.getOrNull()
+            // Log the raw body: the parsed reason drives the user-facing copy,
+            // but only the full envelope explains an unmapped failure.
+            android.util.Log.w("DriveApi", "Drive HTTP $statusCode: ${body.orEmpty().take(600)}")
             return DriveException(
                 message = parsed?.first ?: "Drive request failed with HTTP $statusCode",
                 statusCode = statusCode,

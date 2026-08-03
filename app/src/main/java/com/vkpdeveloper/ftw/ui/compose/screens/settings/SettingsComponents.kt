@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
@@ -74,23 +76,34 @@ fun SettingsRow(
     onLongClick: (() -> Unit)? = null,
 ) {
     val privacyOn by LocalPrivacyMode.current
-    Box(
+    // A Row, not a Box: overlaying the two at opposite edges let a long value
+    // (an email address, say) draw straight over its own label. Here the label
+    // keeps its intrinsic width, the value takes the rest and ellipsizes.
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .padding(vertical = 8.dp)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         FtwText(
             text = label,
             style = FtwTheme.typography.textSmall,
-            modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp),
         )
+        Spacer(Modifier.width(12.dp))
         FtwText(
             text = value,
             style = FtwTheme.typography.textSmallBold,
             color = valueColor ?: FtwTheme.colors.primary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .align(Alignment.CenterEnd)
+                .weight(1f, fill = false)
                 .padding(end = 8.dp)
                 .privacyBlur(valueIsAmount && privacyOn),
         )

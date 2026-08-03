@@ -25,6 +25,12 @@ import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsScreen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 
+/**
+ * Settings, hosted by [SettingsActivity] rather than MainActivity — see that
+ * class for why. [MainViewModel] here is scoped to the settings activity, so it
+ * is a *different* instance from the home screen's; anything it changes travels
+ * through Prefs, and HomeFragment re-reads on resume.
+ */
 class SettingsFragment : Fragment() {
 
     private val viewModel: MainViewModel by activityViewModels()
@@ -90,7 +96,11 @@ class SettingsFragment : Fragment() {
     }
 
     override fun onDestroy() {
-        viewModel.checkForMessages.call()
+        // Ask MainActivity to run its seasonal-message check on the way back.
+        // This used to go through a shared MainViewModel; now that settings has
+        // its own activity (and so its own instance), the signal has to be an
+        // explicit flag MainActivity reads on resume.
+        Prefs(requireContext()).pendingMessageCheck = true
         super.onDestroy()
     }
 }

@@ -146,6 +146,7 @@ class Prefs(context: Context) {
     private val BACKUP_LAST_CONTENT_HASH = "BACKUP_LAST_CONTENT_HASH"
     private val BACKUP_LAST_DRIVE_FILE_ID = "BACKUP_LAST_DRIVE_FILE_ID"
     private val BACKUP_LAST_SUCCESS_DAY = "BACKUP_LAST_SUCCESS_DAY"
+    private val PENDING_MESSAGE_CHECK = "PENDING_MESSAGE_CHECK"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -863,6 +864,15 @@ class Prefs(context: Context) {
     var backupLastSuccessDay: Int
         get() = prefs.getInt(BACKUP_LAST_SUCCESS_DAY, 0)
         set(value) = prefs.edit { putInt(BACKUP_LAST_SUCCESS_DAY, value).apply() }
+
+    /**
+     * Set when the user leaves Settings, so MainActivity runs its seasonal
+     * message check on resume. Settings lives in its own activity and can no
+     * longer reach MainActivity's MainViewModel to signal it directly.
+     */
+    var pendingMessageCheck: Boolean
+        get() = prefs.getBoolean(PENDING_MESSAGE_CHECK, false)
+        set(value) = prefs.edit { putBoolean(PENDING_MESSAGE_CHECK, value).apply() }
 
     fun isDrawerShortcutAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false

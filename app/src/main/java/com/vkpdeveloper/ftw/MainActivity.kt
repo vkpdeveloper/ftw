@@ -224,6 +224,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Settings runs in its own activity now, so it flags this rather than
+        // signalling through a shared view model.
+        if (prefs.pendingMessageCheck) {
+            prefs.pendingMessageCheck = false
+            checkForMessages()
+        }
         restartLauncherOrCheckTheme()
         MoneyLogRepository(this).enqueueNightlyReconciliationIfNeeded()
         showPendingMoneyLogIfNeeded()

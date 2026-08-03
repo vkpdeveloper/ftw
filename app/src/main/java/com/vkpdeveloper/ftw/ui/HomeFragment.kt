@@ -39,13 +39,21 @@ class HomeFragment : Fragment() {
                         showAppList(flag, rename)
                     },
                     onNavigateToSettings = {
-                        runCatching {
-                            findNavController().navigate(R.id.action_mainFragment_to_settingsFragment)
-                        }
+                        runCatching { SettingsActivity.launch(requireContext()) }
                     },
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Settings now runs in its own activity, so it holds a different
+        // MainViewModel instance and its refreshHome / alignment signals can't
+        // reach this one. Everything it changes lands in Prefs, so re-read on
+        // the way back rather than trying to bridge two view models.
+        viewModel.refreshHome(true)
+        viewModel.isFtwDefault()
     }
 
     private fun showAppList(flag: Int, rename: Boolean) {
