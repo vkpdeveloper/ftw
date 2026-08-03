@@ -40,7 +40,7 @@ object BackupArchiver {
         // Settings.
         payloads[PrefsCodec.FILE_NAME] = PrefsCodec.export(context).toByteArray(Charsets.UTF_8)
 
-        // Habit streaks — the one thing that exists nowhere but the local DB.
+        // Habit check-ins — the one thing that exists nowhere but the local DB.
         val (habitsJson, habitCounts) = HabitsCodec.export(context)
         payloads[HabitsCodec.FILE_NAME] = habitsJson.toByteArray(Charsets.UTF_8)
 

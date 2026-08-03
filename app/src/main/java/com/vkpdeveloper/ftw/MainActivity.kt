@@ -293,7 +293,10 @@ class MainActivity : AppCompatActivity() {
         viewModel.setBackupWorker()
         MoneyLogScheduler.scheduleNightlyReconciliation(this)
         MonthlySpendReportScheduler.schedule(this)
-        com.vkpdeveloper.ftw.habits.HabitsRolloverWorker.schedule(this)
+        // Habits no longer run 21-day cycles, so there is no nightly rollover to
+        // materialise grace days or resets — cancel the periodic work older
+        // installs enqueued.
+        androidx.work.WorkManager.getInstance(this).cancelUniqueWork("habits-rollover")
         lifecycleScope.launch {
             val configChanged = if (AppConfigStore.configFileExists(this@MainActivity)) {
                 AppConfigStore.refreshIfChanged(this@MainActivity) != null

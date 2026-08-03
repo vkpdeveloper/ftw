@@ -98,7 +98,7 @@ fun HabitsListScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
         FtwText(
-            text = "max 5 active · 21-day cycle · 1 grace day",
+            text = "max 5 active · counts days done, never resets",
             style = FtwTheme.typography.textSmall,
             alpha = 0.6f,
             color = FtwTheme.colors.primaryTrans80,

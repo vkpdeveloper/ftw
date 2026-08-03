@@ -7,7 +7,6 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
-import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -18,31 +17,12 @@ import kotlinx.coroutines.flow.Flow
 // ── Entities ──────────────────────────────────────────────────────────────────
 
 /**
- * Per-habit runtime state. The user-facing definition lives in
- * `config.json`; this row tracks the moving parts of an active 21-day cycle.
+ * One row per (habit, day). The only stored habit state, and the source of
+ * truth for what happened: a row means the user marked that day done.
  *
- *  - [cycleStartDate]: yyyy-MM-dd of "day 1" of the current cycle. Lazily set
- *    to the date of the first TAPPED check-in. Advances to the day after a
- *    completed cycle, or the day after a hard reset.
- *  - [graceUsedInCycle]: true if the one-grace-day has already been consumed
- *    in the current cycle.
- *  - [lastEvaluatedDate]: yyyy-MM-dd of the last day the rollover algorithm
- *    has processed. Lets us idempotently skip past days we've already
- *    materialised graced check-ins or hard resets for.
- */
-@Entity(tableName = "habit_runtime")
-data class HabitRuntimeEntity(
-    @PrimaryKey val habitId: String,
-    val cycleStartDate: String?,
-    val graceUsedInCycle: Boolean,
-    val lastEvaluatedDate: String?,
-    val updatedAt: Long,
-)
-
-/**
- * One row per (habit, day). Source of truth for what happened. GRACED rows
- * are written by the rollover algorithm when a missed day is forgiven via
- * the one-per-cycle grace.
+ * [TYPE_GRACED] is a legacy value written by the old 21-day streak engine,
+ * which forgave one missed day per cycle. Nothing writes it any more and it
+ * doesn't count as a done day; rows are kept so old history stays intact.
  */
 @Entity(
     tableName = "habit_check_ins",
@@ -67,22 +47,6 @@ data class HabitCheckInEntity(
 
 @Dao
 interface HabitsDao {
-
-    // runtime
-    @Query("SELECT * FROM habit_runtime WHERE habitId = :id LIMIT 1")
-    suspend fun runtime(id: String): HabitRuntimeEntity?
-
-    @Query("SELECT * FROM habit_runtime")
-    suspend fun allRuntime(): List<HabitRuntimeEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertRuntime(row: HabitRuntimeEntity)
-
-    @Query("DELETE FROM habit_runtime WHERE habitId = :id")
-    suspend fun deleteRuntime(id: String)
-
-    @Query("DELETE FROM habit_runtime")
-    suspend fun deleteAllRuntime()
 
     // check-ins
     @Query("SELECT * FROM habit_check_ins WHERE habitId = :id ORDER BY date ASC")
@@ -123,8 +87,8 @@ interface HabitsDao {
 // ── Database ──────────────────────────────────────────────────────────────────
 
 @Database(
-    entities = [HabitRuntimeEntity::class, HabitCheckInEntity::class],
-    version = 2,
+    entities = [HabitCheckInEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class HabitsDatabase : RoomDatabase() {
@@ -140,13 +104,24 @@ abstract class HabitsDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Drops `habit_runtime`. Habits no longer run 21-day cycles with a
+         * grace day, so there is no derived state to carry: the done/elapsed
+         * tally is recomputed from `habit_check_ins` on every read.
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS habit_runtime")
+            }
+        }
+
         fun getInstance(context: Context): HabitsDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HabitsDatabase::class.java,
                     "habits.db",
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
     }
 }

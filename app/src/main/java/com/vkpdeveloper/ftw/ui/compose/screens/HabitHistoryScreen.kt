@@ -38,14 +38,13 @@ import java.util.Locale
 /**
  * State of one calendar day in the history grid.
  *
- *  - [DONE]    tapped check-in → filled, full strength
- *  - [GRACE]   forgiven miss → filled, dim (never rendered as a failure)
- *  - [MISSED]  scheduled day with no check-in, after tracking began → hollow
+ *  - [DONE]    marked done → filled, full strength
+ *  - [MISSED]  scheduled day never marked, after tracking began → hollow
  *  - [HOLIDAY] day the habit isn't scheduled → filled, highlighted vs. empty
  *  - [PENDING] today, not acted on yet → hollow, faint
  *  - [EMPTY]   no check-in possible (future / before start) → grayish, faintest
  */
-private enum class DayStatus { DONE, GRACE, MISSED, HOLIDAY, PENDING, EMPTY }
+private enum class DayStatus { DONE, MISSED, HOLIDAY, PENDING, EMPTY }
 
 private data class MonthGrid(
     val title: String,        // "june 2026"
@@ -57,7 +56,7 @@ private data class HistoryData(
     val name: String,
     val months: List<MonthGrid>, // reverse-chronological
     val doneCount: Int,
-    val graceCount: Int,
+    val elapsedCount: Int,       // scheduled days since tracking began, incl. today
     val missedCount: Int,
     val since: String?,          // earliest check-in date, or null
 )
@@ -191,9 +190,6 @@ private fun Dot(status: DayStatus) {
         DayStatus.DONE -> Box(
             modifier.background(color.copy(alpha = DOT_ALPHA_DONE), CircleShape),
         )
-        DayStatus.GRACE -> Box(
-            modifier.background(color.copy(alpha = DOT_ALPHA_GRACE), CircleShape),
-        )
         DayStatus.HOLIDAY -> Box(
             modifier.background(color.copy(alpha = DOT_ALPHA_HOLIDAY), CircleShape),
         )
@@ -237,51 +233,54 @@ private fun LegendEntry(status: DayStatus, label: String) {
 }
 
 private fun summaryLine(d: HistoryData): String {
-    val parts = mutableListOf("${d.doneCount} done")
-    if (d.graceCount > 0) parts += "${d.graceCount} grace"
+    val parts = mutableListOf("${d.doneCount} of ${d.elapsedCount} days done")
     if (d.missedCount > 0) parts += "${d.missedCount} missed"
     val tail = d.since?.let { " · since ${sinceLabel(it)}" } ?: ""
     return parts.joinToString(" · ") + tail
 }
 
 /**
- * Build one full-month dot grid per month, from the month of the first
- * check-in up to the current month, newest first. Every month renders all
- * of its days regardless of activity — nothing is ever cleared. Missed days
- * aren't stored as rows; they're the scheduled days with no check-in
- * strictly before today, after tracking began. Graced days are forgiven
- * misses and are never rendered as failures.
+ * Build one full-month dot grid per month, from the month tracking began up
+ * to the current month, newest first. Every month renders all of its days
+ * regardless of activity — nothing is ever cleared. Missed days aren't stored
+ * as rows; they're the scheduled days with no check-in, from
+ * [HabitDefinition.startDate] up to yesterday.
+ *
+ * Legacy GRACED rows (from the old 21-day cycle, which forgave one miss per
+ * cycle) aren't done days, so they render as misses.
  */
 private fun buildHistory(
     habit: HabitDefinition,
     checkIns: List<HabitCheckInEntity>,
 ): HistoryData {
-    if (checkIns.isEmpty()) {
+    val today = HabitDay.today()
+    if (today < habit.startDate) {
         return HistoryData(habit.name, emptyList(), 0, 0, 0, null)
     }
-    val today = HabitDay.today()
     val byDate = checkIns.associateBy { it.date }
-    val firstCheckIn = checkIns.first().date // ordered ascending
-    val trackedFrom = maxOf(habit.startDate, firstCheckIn.coerceAtMost(today))
-    val firstMonth = minOf(firstCheckIn, today).take(7)
+    // Anchor on startDate, not the first check-in: a habit started in March and
+    // first marked in May still owes March and April their missed days, and the
+    // tally has to match home's.
+    val firstMonth = minOf(habit.startDate, today).take(7)
 
+    // Tracking runs from startDate, not from the first check-in: a scheduled
+    // day the user never marked is a miss even if it came before they first
+    // opened the habit. That keeps this grid's tally equal to home's "n/m".
     fun statusOf(date: String): DayStatus {
         val ci = byDate[date]
         return when {
             ci?.type == HabitCheckInEntity.TYPE_TAPPED -> DayStatus.DONE
-            ci?.type == HabitCheckInEntity.TYPE_GRACED -> DayStatus.GRACE
             date > today || date < habit.startDate -> DayStatus.EMPTY
             !HabitDay.isScheduled(date, habit.daysOfWeek) -> DayStatus.HOLIDAY
             date == today -> DayStatus.PENDING
-            date < trackedFrom -> DayStatus.EMPTY
             else -> DayStatus.MISSED
         }
     }
 
     val months = ArrayList<MonthGrid>()
     var done = 0
-    var grace = 0
     var missed = 0
+    var pending = 0
     val cal = HabitDay.parseAtNoon(today.take(7) + "-01")
     var guard = 0
     while (guard++ < MAX_MONTHS) {
@@ -292,8 +291,8 @@ private fun buildHistory(
             val status = statusOf("%s-%02d".format(Locale.US, prefix, dayNum))
             when (status) {
                 DayStatus.DONE -> done++
-                DayStatus.GRACE -> grace++
                 DayStatus.MISSED -> missed++
+                DayStatus.PENDING -> pending++
                 else -> Unit
             }
             status
@@ -307,13 +306,15 @@ private fun buildHistory(
         cal.add(Calendar.MONTH, -1)
     }
 
+    // done + missed + today-if-scheduled: the scheduled days the habit has been
+    // alive for, matching the "n/m" tally home shows.
     return HistoryData(
         name = habit.name,
         months = months,
         doneCount = done,
-        graceCount = grace,
+        elapsedCount = done + missed + pending,
         missedCount = missed,
-        since = firstCheckIn,
+        since = habit.startDate,
     )
 }
 
@@ -322,7 +323,6 @@ private val DOT_SIZE = 9.dp
 private val DOT_STROKE = 1.5.dp
 
 private const val DOT_ALPHA_DONE = 0.9f
-private const val DOT_ALPHA_GRACE = 0.45f
 private const val DOT_ALPHA_MISSED = 0.55f
 private const val DOT_ALPHA_PENDING = 0.3f
 private const val DOT_ALPHA_HOLIDAY = 0.3f

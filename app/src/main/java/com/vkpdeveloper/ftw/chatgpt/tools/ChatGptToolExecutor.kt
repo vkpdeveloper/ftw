@@ -260,8 +260,8 @@ class ChatGptToolExecutor(context: Context) {
                     .put("days_of_week", JSONArray().apply { habit.daysOfWeek.sorted().forEach { put(it) } })
                     .putNullable("done_by", habit.doneBy)
                     .put("ask_how_it_went", habit.askHowItWent)
-                    .putNullable("streak_in_cycle", state?.streakInCycle)
-                    .putNullable("cycle_day", state?.cycleDay)
+                    .putNullable("days_done", state?.doneDays)
+                    .putNullable("days_elapsed", state?.elapsedDays)
                     .putNullable("done_today", state?.isDoneToday)
                     .putNullable("can_mark_today", state?.canTapToday))
             }

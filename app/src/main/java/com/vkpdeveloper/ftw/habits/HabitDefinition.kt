@@ -30,8 +30,8 @@ data class HabitDefinition(
      * days for backward compatibility — habits saved before this field
      * existed are treated as "every day".
      *
-     * Off-days are hidden from the home day-sentence, don't count toward
-     * the 21-day cycle, and don't consume the per-cycle grace.
+     * Off-days are hidden from the home day-sentence and count toward
+     * neither the "done" nor the "elapsed" tally.
      */
     val daysOfWeek: Set<Int> = ALL_DAYS,
     /**
@@ -66,7 +66,6 @@ data class HabitDefinition(
     companion object {
         const val MAX_ENABLED = 5
         const val RECOMMENDED_ENABLED = 3
-        const val CYCLE_LENGTH_DAYS = 21
 
         /** ISO weekday numbers for "every day". */
         val ALL_DAYS: Set<Int> = (1..7).toSet()

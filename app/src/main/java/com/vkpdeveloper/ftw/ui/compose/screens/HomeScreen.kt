@@ -1008,7 +1008,7 @@ fun HomeScreen(
 private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> Unit) {
     val alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING
     FtwText(
-        text = "${item.definition.name} ${item.display.streakInCycle}",
+        text = "${item.definition.name} ${item.display.doneDays}/${item.display.elapsedDays}",
         style = FtwTheme.typography.textSmall,
         alpha = alpha,
         maxLines = 1,
@@ -1028,16 +1028,15 @@ private val DOT_BORDER = 1.5.dp
 private const val DOT_FILLED = true
 private const val DOT_HOLLOW = false
 private const val DOT_ALPHA_DONE = 0.9f
-private const val DOT_ALPHA_GRACE = 0.45f
 private const val DOT_ALPHA_MISSED = 0.3f
 private const val DOT_ALPHA_PENDING = 0.5f
 private const val DOT_ALPHA_OFF = 0.2f
 
 /**
- * One habit row in the home "habits history" mode: the name + streak, then a
- * row of dots for this week (Monday→today). Filled dot = tapped (full alpha),
- * filled-dim = graced, hollow = missed, hollow-faint = today not yet tapped,
- * filled-faint = a non-scheduled (off) day.
+ * One habit row in the home "habits history" mode: the name + done/elapsed
+ * tally, then a row of dots for this week (Monday→today). Filled dot = done,
+ * hollow = missed, hollow-faint = today not yet marked, filled-faint = a
+ * non-scheduled (off) day.
  * Tap marks today done; long-press un-marks.
  */
 @Composable
@@ -1055,7 +1054,7 @@ private fun HabitHistoryRow(
         horizontalAlignment = horizontalAlignment,
     ) {
         FtwText(
-            text = "${item.definition.name} ${item.display.tappedInCycle}/${item.display.cycleDay}",
+            text = "${item.definition.name} ${item.display.doneDays}/${item.display.elapsedDays}",
             style = FtwTheme.typography.textMedium,
             alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING,
             maxLines = 1,
@@ -1066,7 +1065,6 @@ private fun HabitHistoryRow(
                 if (index > 0) Spacer(modifier = Modifier.width(6.dp))
                 val (filled, dotAlpha) = when (mark) {
                     HabitDayMark.DONE -> DOT_FILLED to DOT_ALPHA_DONE
-                    HabitDayMark.GRACE -> DOT_FILLED to DOT_ALPHA_GRACE
                     HabitDayMark.MISSED -> DOT_HOLLOW to DOT_ALPHA_MISSED
                     HabitDayMark.TODAY_PENDING -> DOT_HOLLOW to DOT_ALPHA_PENDING
                     HabitDayMark.OFF -> DOT_FILLED to DOT_ALPHA_OFF

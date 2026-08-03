@@ -28,12 +28,9 @@ import org.json.JSONObject
  *       "startDate": "2026-05-17",
  *       "enabled": true,
  *       "order": 0,
- *       "cycleStartDate": "2026-05-17",
- *       "graceUsedInCycle": false,
- *       "lastEvaluatedDate": "2026-05-19",
  *       "checkIns": [
  *         { "date": "2026-05-17", "type": "tapped", "createdAt": 1747… },
- *         { "date": "2026-05-18", "type": "graced", "createdAt": 1747… }
+ *         { "date": "2026-05-18", "type": "tapped", "createdAt": 1747… }
  *       ]
  *     }
  *   ]
@@ -79,14 +76,11 @@ class HabitsSyncWorker(
 
             val db = HabitsDatabase.getInstance(applicationContext)
             val dao = db.habitsDao()
-            val runtimeByHabit = dao.allRuntime().associateBy { it.habitId }
             val checkInsByHabit = dao.allCheckIns().groupBy { it.habitId }
 
             val habitsArray = JSONArray()
             for (def in HabitsRegistry.snapshot()) {
-                val rt = runtimeByHabit[def.id]
-                val ci = checkInsByHabit[def.id].orEmpty()
-                habitsArray.put(buildHabitJson(def, rt, ci))
+                habitsArray.put(buildHabitJson(def, checkInsByHabit[def.id].orEmpty()))
             }
 
             val payload = JSONObject()
@@ -112,7 +106,6 @@ class HabitsSyncWorker(
 
     private fun buildHabitJson(
         def: HabitDefinition,
-        runtime: HabitRuntimeEntity?,
         checkIns: List<HabitCheckInEntity>,
     ): JSONObject {
         val checkInArr = JSONArray()
@@ -134,9 +127,6 @@ class HabitsSyncWorker(
             .put("enabled", def.enabled)
             .put("order", def.order)
             .put("daysOfWeek", daysArr)
-            .put("cycleStartDate", runtime?.cycleStartDate ?: JSONObject.NULL)
-            .put("graceUsedInCycle", runtime?.graceUsedInCycle ?: false)
-            .put("lastEvaluatedDate", runtime?.lastEvaluatedDate ?: JSONObject.NULL)
             .put("checkIns", checkInArr)
     }
 

@@ -261,7 +261,7 @@ private fun SettingsMainMenu(
 
         MenuRow(
             title = "Habits",
-            subtitle = "Streaks & tracking",
+            subtitle = "Daily tracking",
             onClick = { onNavigateToHabits() },
         )
 

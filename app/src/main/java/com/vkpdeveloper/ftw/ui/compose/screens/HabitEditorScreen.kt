@@ -36,7 +36,6 @@ import com.vkpdeveloper.ftw.habits.HabitDay
 import com.vkpdeveloper.ftw.habits.HabitDefinition
 import com.vkpdeveloper.ftw.habits.HabitReminderScheduler
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
-import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -120,12 +119,9 @@ fun HabitEditorScreen(
                             scope.launch {
                                 val next = HabitsRegistry.snapshot().filterNot { it.id == existing.id }
                                 withContext(Dispatchers.IO) {
+                                    // Check-in rows are left in place: re-adding a
+                                    // habit with the same id restores its history.
                                     HabitsRegistry.replaceAll(context, next)
-                                    // Clear derived state while retaining check-in history.
-                                    runCatching {
-                                        HabitsRepository(context.applicationContext)
-                                            .clearHabitRuntime(existing.id)
-                                    }
                                     runCatching {
                                         HabitReminderScheduler.cancel(context, existing.id)
                                     }
@@ -425,17 +421,11 @@ private fun saveHabit(
     } else {
         current + next
     }
-    // Recompute derived cycle state under the new schedule while preserving
-    // the user's existing check-in history.
-    val scheduleChanged = existing != null && existing.daysOfWeek != daysOfWeek
+    // No derived state to rebuild after a schedule change — the done/elapsed
+    // tally is recomputed from the check-ins against the new schedule.
     kotlinx.coroutines.MainScope().launch {
         val ok = withContext(Dispatchers.IO) {
             val saved = HabitsRegistry.replaceAll(context, nextList)
-            if (saved && scheduleChanged) {
-                runCatching {
-                    HabitsRepository(context.applicationContext).resetRuntime(id)
-                }
-            }
             if (saved) {
                 runCatching { HabitReminderScheduler.schedule(context, next) }
             }

@@ -38,7 +38,7 @@ class HabitReminderReceiver : BroadcastReceiver() {
                     if (HabitDay.isScheduled(today, habit.daysOfWeek) && today >= habit.startDate) {
                         val display = HabitsRepository(app).evaluate(habitId, today)
                         if (display != null && !display.isDoneToday && display.canTapToday) {
-                            notify(app, habit, display.streakInCycle)
+                            notify(app, habit, display.doneDays)
                         }
                     }
                 }
@@ -49,7 +49,7 @@ class HabitReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun notify(context: Context, habit: HabitDefinition, streak: Int) {
+    private fun notify(context: Context, habit: HabitDefinition, doneDays: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -71,7 +71,7 @@ class HabitReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val (title, message) = personalizedCopy(habit.name, streak)
+        val (title, message) = personalizedCopy(habit.name, doneDays)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
@@ -92,21 +92,21 @@ class HabitReminderReceiver : BroadcastReceiver() {
      * A gentle, habit-specific nudge. Deterministic per (habit, day) so the
      * copy varies across days but never flickers within one.
      */
-    private fun personalizedCopy(name: String, streak: Int): Pair<String, String> {
+    private fun personalizedCopy(name: String, doneDays: Int): Pair<String, String> {
         val title = "done with \"$name\" today?"
         val variants = listOf(
-            "your \"$name\" time is here. a small step today keeps the chain alive.",
+            "your \"$name\" time is here. a small step today still counts.",
             "quick check-in — did \"$name\" happen today? there's still time.",
             "\"$name\" is waiting for you. tap it done once you've finished.",
             "no pressure — but today's \"$name\" isn't marked yet.",
         )
-        val streakLine = when {
-            streak >= 15 -> " you're $streak days into the cycle — so close."
-            streak >= 5 -> " $streak days strong this cycle."
+        val tallyLine = when {
+            doneDays >= 15 -> " $doneDays days done so far — add one more."
+            doneDays >= 5 -> " $doneDays days done so far."
             else -> ""
         }
         val idx = (name.hashCode() xor HabitDay.today().hashCode()).let { (it % variants.size + variants.size) % variants.size }
-        return title to variants[idx] + streakLine
+        return title to variants[idx] + tallyLine
     }
 
     private fun ensureChannel(context: Context, nm: NotificationManager) {
