@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.habits.HabitCheckInEntity
 import com.vkpdeveloper.ftw.habits.HabitDay
 import com.vkpdeveloper.ftw.habits.HabitDefinition
+import com.vkpdeveloper.ftw.habits.HabitProgress
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -243,8 +244,8 @@ private fun summaryLine(d: HistoryData): String {
  * Build one full-month dot grid per month, from the month tracking began up
  * to the current month, newest first. Every month renders all of its days
  * regardless of activity — nothing is ever cleared. Missed days aren't stored
- * as rows; they're the scheduled days with no check-in, from
- * [HabitDefinition.startDate] up to yesterday.
+ * as rows; they're the scheduled days with no check-in, from the first day
+ * marked done up to yesterday.
  *
  * Legacy GRACED rows (from the old 21-day cycle, which forgave one miss per
  * cycle) aren't done days, so they render as misses.
@@ -254,23 +255,19 @@ private fun buildHistory(
     checkIns: List<HabitCheckInEntity>,
 ): HistoryData {
     val today = HabitDay.today()
-    if (today < habit.startDate) {
-        return HistoryData(habit.name, emptyList(), 0, 0, 0, null)
-    }
+    // Anchored on the first day marked done, exactly like the home tally — see
+    // HabitProgress.firstDoneDate. Days before it were never really being
+    // tracked, so they're blank rather than a wall of misses.
+    val trackedFrom = HabitProgress.firstDoneDate(checkIns)
+        ?: return HistoryData(habit.name, emptyList(), 0, 0, 0, null)
     val byDate = checkIns.associateBy { it.date }
-    // Anchor on startDate, not the first check-in: a habit started in March and
-    // first marked in May still owes March and April their missed days, and the
-    // tally has to match home's.
-    val firstMonth = minOf(habit.startDate, today).take(7)
+    val firstMonth = trackedFrom.take(7)
 
-    // Tracking runs from startDate, not from the first check-in: a scheduled
-    // day the user never marked is a miss even if it came before they first
-    // opened the habit. That keeps this grid's tally equal to home's "n/m".
     fun statusOf(date: String): DayStatus {
         val ci = byDate[date]
         return when {
             ci?.type == HabitCheckInEntity.TYPE_TAPPED -> DayStatus.DONE
-            date > today || date < habit.startDate -> DayStatus.EMPTY
+            date > today || date < trackedFrom -> DayStatus.EMPTY
             !HabitDay.isScheduled(date, habit.daysOfWeek) -> DayStatus.HOLIDAY
             date == today -> DayStatus.PENDING
             else -> DayStatus.MISSED
@@ -314,7 +311,7 @@ private fun buildHistory(
         doneCount = done,
         elapsedCount = done + missed + pending,
         missedCount = missed,
-        since = habit.startDate,
+        since = trackedFrom,
     )
 }
 

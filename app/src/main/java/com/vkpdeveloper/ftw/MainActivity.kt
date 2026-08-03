@@ -308,6 +308,12 @@ class MainActivity : AppCompatActivity() {
             com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this@MainActivity)
             withContext(Dispatchers.IO) {
                 com.vkpdeveloper.ftw.habits.HabitsRegistry.reload(this@MainActivity)
+                // Pull each habit's startDate onto the day it was first marked
+                // done. Habits created long before the user got to them would
+                // otherwise count the intervening weeks as elapsed-but-missed.
+                runCatching {
+                    com.vkpdeveloper.ftw.habits.HabitsRepository(this@MainActivity).alignStartDates()
+                }
                 com.vkpdeveloper.ftw.habits.HabitReminderScheduler.scheduleAll(this@MainActivity)
             }
             if (configChanged) {

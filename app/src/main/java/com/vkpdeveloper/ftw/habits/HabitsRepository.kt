@@ -73,8 +73,39 @@ class HabitsRepository(private val context: Context) {
                 createdAt = now,
             )
         )
+        // A first-ever tap makes today the real beginning of the habit.
+        if (pre.elapsedDays == 0) alignStartDates()
         scheduleMirror()
         return evaluate(habitId, today)
+    }
+
+    /**
+     * Move each habit's [HabitDefinition.startDate] onto the first day it was
+     * actually marked done, and persist that to `config.json`.
+     *
+     * A habit is created with a startDate the user picks up front, but they
+     * may not get around to it for weeks. Left alone, that gap counts as
+     * elapsed-but-missed days forever and the tally reads (say) 22/78 for a
+     * habit three weeks old. Rewriting the stored date keeps `config.json`
+     * honest, so every reader — home, history, the mirror file, the ChatGPT
+     * tools — agrees on when the habit began without each deriving it.
+     *
+     * Idempotent and no-op when nothing differs, which is the usual case.
+     * Habits with no check-ins are left alone: their startDate is still a
+     * plan, not a record. Returns true if anything was rewritten.
+     */
+    suspend fun alignStartDates(): Boolean {
+        val habits = HabitsRegistry.snapshot()
+        if (habits.isEmpty()) return false
+        var changed = false
+        val next = habits.map { habit ->
+            val first = HabitProgress.firstDoneDate(dao.checkIns(habit.id)) ?: return@map habit
+            if (first == habit.startDate) return@map habit
+            changed = true
+            habit.copy(startDate = first)
+        }
+        if (!changed) return false
+        return HabitsRegistry.replaceAll(context, next)
     }
 
     /**
@@ -154,6 +185,9 @@ class HabitsRepository(private val context: Context) {
             }
             if (rows.isNotEmpty()) dao.upsertCheckIns(rows)
         }
+        // Imported rows can predate the stored startDate (another device, or a
+        // hand-edit) — re-anchor before anyone reads the tally.
+        alignStartDates()
         prefs.habitFileRootUri = rootUri
         prefs.habitFileLastModified = file.lastModified().coerceAtLeast(0L)
         return true

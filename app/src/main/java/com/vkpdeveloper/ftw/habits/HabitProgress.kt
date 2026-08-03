@@ -119,9 +119,9 @@ object HabitDay {
  * nothing else — the counters never reset.
  */
 data class HabitDisplayState(
-    /** Scheduled days marked done since [HabitDefinition.startDate]. Includes today when tapped. */
+    /** Scheduled days marked done since tracking began. Includes today when tapped. */
     val doneDays: Int,
-    /** Scheduled days elapsed since [HabitDefinition.startDate], including today. */
+    /** Scheduled days elapsed since tracking began, including today. */
     val elapsedDays: Int,
     val isDoneToday: Boolean,
     val canTapToday: Boolean,
@@ -134,9 +134,9 @@ data class HabitDisplayState(
  * no derived cycle state, so nothing here needs persisting.
  *
  * Counting rules:
- *  - Only days on or after [HabitDefinition.startDate] count, and only days
- *    matching [HabitDefinition.daysOfWeek] — off-days are invisible to both
- *    counters.
+ *  - Tracking begins on the first day the habit was marked done — see
+ *    [firstDoneDate]. Only days on or after that count, and only days matching
+ *    [HabitDefinition.daysOfWeek] — off-days are invisible to both counters.
  *  - "done" means a TAPPED check-in. Legacy GRACED rows written by the old
  *    streak engine are not done days; they simply don't count.
  *  - "elapsed" includes today, so a fresh scheduled day reads `3/4` until it's
@@ -144,43 +144,58 @@ data class HabitDisplayState(
  */
 object HabitProgress {
 
+    /**
+     * The day the tally starts: the first day the habit was marked done, or
+     * null when it never has been.
+     *
+     * [HabitsRepository.alignStartDates] writes this back to
+     * [HabitDefinition.startDate], so the two normally agree. It's still
+     * computed here rather than read from the definition because the rewrite
+     * is lazy — a habit whose startDate predates its first real check-in must
+     * read correctly on the very first render, before any realignment lands.
+     */
+    fun firstDoneDate(checkIns: List<HabitCheckInEntity>): String? =
+        checkIns
+            .filter { it.type == HabitCheckInEntity.TYPE_TAPPED }
+            .minOfOrNull { it.date }
+
     fun evaluate(
         habit: HabitDefinition,
         checkIns: List<HabitCheckInEntity>,
         today: String,
     ): HabitDisplayState {
-        // Habit hasn't begun yet — nothing elapsed, nothing tappable.
-        if (today < habit.startDate) {
-            return HabitDisplayState(
+        val sched = habit.daysOfWeek
+        val todayScheduled = HabitDay.isScheduled(today, sched)
+        val isDoneToday = checkIns.any {
+            it.date == today && it.type == HabitCheckInEntity.TYPE_TAPPED
+        }
+        val canTapToday = !isDoneToday && todayScheduled && today >= habit.startDate
+
+        // Never marked done → the tally hasn't started. Today is still tappable
+        // (that first tap is what starts it).
+        val from = firstDoneDate(checkIns)
+            ?: return HabitDisplayState(
                 doneDays = 0,
                 elapsedDays = 0,
                 isDoneToday = false,
-                canTapToday = false,
+                canTapToday = canTapToday,
             )
-        }
 
-        val sched = habit.daysOfWeek
-        val todayScheduled = HabitDay.isScheduled(today, sched)
-
-        val elapsed = HabitDay.scheduledDaysBetween(habit.startDate, today, sched) +
+        val elapsed = HabitDay.scheduledDaysBetween(from, today, sched) +
             (if (todayScheduled) 1 else 0)
 
         val done = checkIns.count { ci ->
             ci.type == HabitCheckInEntity.TYPE_TAPPED &&
-                ci.date >= habit.startDate &&
+                ci.date >= from &&
                 ci.date <= today &&
                 HabitDay.isScheduled(ci.date, sched)
-        }
-
-        val isDoneToday = checkIns.any {
-            it.date == today && it.type == HabitCheckInEntity.TYPE_TAPPED
         }
 
         return HabitDisplayState(
             doneDays = done,
             elapsedDays = elapsed,
             isDoneToday = isDoneToday,
-            canTapToday = !isDoneToday && todayScheduled,
+            canTapToday = canTapToday,
         )
     }
 }

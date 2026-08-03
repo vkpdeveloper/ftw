@@ -8,7 +8,8 @@ import org.junit.Test
 /**
  * The two numbers home prints. A habit is a lifetime tally — missing a day
  * costs that day and nothing else — so the regressions worth guarding are
- * "a reset crept back in" and "off-days leaked into a counter".
+ * "a reset crept back in", "off-days leaked into a counter", and "elapsed
+ * counted from the config startDate instead of the first real check-in".
  *
  * 2026-07-06 is a Monday; every date below is anchored to that week.
  */
@@ -104,15 +105,17 @@ class HabitProgressTest {
     }
 
     @Test
-    fun `check-ins before the start date do not count`() {
+    fun `a check-in earlier than the start date anchors the tally`() {
+        // Can happen before HabitsRepository.alignStartDates catches up, or
+        // from a hand-edited habit.json. The earliest done day wins either way.
         val habit = habit(startDate = "2026-07-06", days = everyDay)
         val state = HabitProgress.evaluate(
             habit,
             checkIns = listOf(tapped("2026-07-01"), tapped("2026-07-06")),
             today = "2026-07-06",
         )
-        assertEquals(1, state.doneDays)
-        assertEquals(1, state.elapsedDays)
+        assertEquals(2, state.doneDays)
+        assertEquals(6, state.elapsedDays) // 1 Jul → 6 Jul inclusive
     }
 
     @Test
@@ -122,6 +125,37 @@ class HabitProgressTest {
         assertEquals(0, state.doneDays)
         assertEquals(0, state.elapsedDays)
         assertFalse(state.canTapToday)
+    }
+
+    @Test
+    fun `elapsed runs from the first day marked done, not the config start date`() {
+        // The real case: habit created 18 May, first actually marked 9 July.
+        // Elapsed must be 26 (9 Jul → 3 Aug), not 78 (18 May → 3 Aug).
+        val habit = habit(startDate = "2026-05-18", days = everyDay)
+        val taps = (0 until 26).map { tapped(HabitDay.addDays("2026-07-09", it)) }
+        val state = HabitProgress.evaluate(habit, taps, today = "2026-08-03")
+        assertEquals(26, state.doneDays)
+        assertEquals(26, state.elapsedDays)
+    }
+
+    @Test
+    fun `an untouched habit shows nothing but is still tappable`() {
+        val habit = habit(startDate = "2026-05-18", days = everyDay)
+        val state = HabitProgress.evaluate(habit, checkIns = emptyList(), today = "2026-08-03")
+        assertEquals(0, state.doneDays)
+        assertEquals(0, state.elapsedDays)
+        assertTrue(state.canTapToday)
+    }
+
+    @Test
+    fun `firstDoneDate ignores graced rows`() {
+        val checkIns = listOf(
+            graced("2026-07-07"),   // legacy, not a real tap
+            tapped("2026-07-09"),
+            tapped("2026-07-10"),
+        )
+        assertEquals("2026-07-09", HabitProgress.firstDoneDate(checkIns))
+        assertEquals(null, HabitProgress.firstDoneDate(listOf(graced("2026-07-07"))))
     }
 
     private fun habit(startDate: String, days: Set<Int>) = HabitDefinition(
