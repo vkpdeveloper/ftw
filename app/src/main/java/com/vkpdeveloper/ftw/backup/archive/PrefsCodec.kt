@@ -109,6 +109,7 @@ object PrefsCodec {
         "BACKUP_LAST_ERROR",
         "BACKUP_LAST_CONTENT_HASH",
         "BACKUP_LAST_DRIVE_FILE_ID",
+        "BACKUP_LAST_SUCCESS_DAY",
     )
 
     private val DENY_PREFIXES = listOf("PERMISSION_ASKED_AT_", "TIP_LAST_SHOWN_")

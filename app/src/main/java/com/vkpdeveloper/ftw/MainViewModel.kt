@@ -346,5 +346,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setBackupWorker() {
         com.vkpdeveloper.ftw.backup.BackupWorker.schedule(appContext)
+        // A phone that was off or flat at 3am has no backup for today and would
+        // otherwise wait until tomorrow's slot. Catch it up now instead.
+        com.vkpdeveloper.ftw.backup.BackupWorker.catchUpIfMissed(appContext)
     }
 }

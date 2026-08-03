@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,7 +26,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.backup.BackupRepository
 import com.vkpdeveloper.ftw.backup.BackupWorker
@@ -58,6 +67,36 @@ fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
     var backups by remember { mutableStateOf<List<DriveFile>?>(null) }
     var pendingRestore by remember { mutableStateOf<DriveFile?>(null) }
     var statusLine by remember { mutableStateOf("") }
+
+    // Backups run in a worker, so watch its state rather than a local flag —
+    // this stays right if the user leaves the screen mid-upload and comes back.
+    // remember: getWorkInfosForUniqueWorkLiveData builds a fresh LiveData (and a
+    // fresh Room query) on every call, so an unremembered one would churn an
+    // observer on every recomposition.
+    val workManager = remember(context) { WorkManager.getInstance(context) }
+    val manualWork by remember(workManager) {
+        workManager.getWorkInfosForUniqueWorkLiveData(Constants.BACKUP_ONESHOT_NAME)
+    }.observeAsNullableState()
+    // Watch every chain, not just the manual one: the nightly and catch-up runs
+    // upload the same archive, and offering "Back up now" or a restore while one
+    // is in flight would have two workers reading and writing the same tree.
+    val scheduledWork by remember(workManager) {
+        workManager.getWorkInfosForUniqueWorkLiveData(Constants.BACKUP_WORKER_NAME)
+    }.observeAsNullableState()
+    val catchUpWork by remember(workManager) {
+        workManager.getWorkInfosForUniqueWorkLiveData(Constants.BACKUP_CATCHUP_NAME)
+    }.observeAsNullableState()
+
+    val isBackingUp = listOf(manualWork, scheduledWork, catchUpWork)
+        .any { infos -> infos?.any { it.state == WorkInfo.State.RUNNING } == true }
+
+    // Refresh the stats — and any error the worker recorded — once a run ends.
+    LaunchedEffect(isBackingUp) {
+        if (!isBackingUp) {
+            BackupController.sync(prefs)
+            statusLine = BackupController.lastError
+        }
+    }
 
     // Google's consent screen is a PendingIntent from Play Services, so its
     // result arrives here rather than through a browser redirect. A dismissed
@@ -194,28 +233,19 @@ fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
                 SectionDivider()
 
                 Cta(
-                    label = if (busy) "WORKING…" else "BACK UP NOW",
-                    enabled = !busy,
+                    label = if (isBackingUp) "BACKING UP…" else "BACK UP NOW",
+                    enabled = !busy && !isBackingUp,
                     onClick = {
-                        busy = true
-                        statusLine = "Backing up…"
-                        scope.launch {
-                            runCatching {
-                                // force: a manual tap should always produce an
-                                // upload, even when nothing changed.
-                                repository.backupNow(force = true) { percent ->
-                                    BackupController.setProgress(percent)
-                                    statusLine = "Uploading… $percent%"
-                                }
-                            }
-                                .onSuccess {
-                                    statusLine = ""
-                                    context.showToast("Backed up to Drive")
-                                }
-                                .onFailure { statusLine = errorText(it) }
-                            BackupController.sync(prefs)
-                            busy = false
-                        }
+                        // Handed to the worker rather than run in this scope:
+                        // rememberCoroutineScope dies when the user navigates
+                        // away, which would kill an upload mid-flight. The
+                        // worker also carries the progress notification.
+                        BackupWorker.runNow(context)
+                        statusLine = ""
+                        // "Started" would be a lie if one is already queued —
+                        // ExistingWorkPolicy.KEEP drops the duplicate.
+                        context.showToast("Backing up in the background")
+                        BackupController.sync(prefs)
                     },
                 )
 
@@ -223,7 +253,10 @@ fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
 
                 Cta(
                     label = "RESTORE FROM BACKUP",
-                    enabled = !busy,
+                    // Not while a backup runs: restore rewrites the same Prefs
+                    // and root files the archiver is reading, which would upload
+                    // a half-old, half-restored archive and cache its hash.
+                    enabled = !busy && !isBackingUp,
                     onClick = {
                         // Restore writes finance/config/log files into the FTW
                         // Root, and a persisted SAF grant does not survive a
@@ -360,6 +393,22 @@ private fun Cta(label: String, enabled: Boolean, onClick: () -> Unit) {
             .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
             .padding(vertical = 10.dp, horizontal = 8.dp),
     )
+}
+
+/**
+ * Observe a LiveData without pulling in compose-runtime-livedata. Same shape as
+ * the helper HomeScreen already uses, which is private to that file.
+ */
+@Composable
+private fun <T> LiveData<T>.observeAsNullableState(): State<T?> {
+    val state = remember { mutableStateOf(this.value) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(this, owner) {
+        val observer = Observer<T> { value -> state.value = value }
+        observe(owner, observer)
+        onDispose { removeObserver(observer) }
+    }
+    return state
 }
 
 @Composable

@@ -202,4 +202,15 @@
     <string name="budget_reminder_channel_description">Reminders to invest on your chosen day</string>
     <string name="budget_reminder_enabled">Investment reminder on</string>
     <string name="budget_reminder_disabled">Investment reminder off</string>
+
+    <string name="backup_progress_title">Backing up to Drive</string>
+    <string name="backup_progress_preparing">Gathering your data…</string>
+    <string name="backup_progress_uploading">Uploading… %1$d%%</string>
+    <string name="backup_progress_finishing">Tidying up…</string>
+    <string name="backup_progress_channel_name">Backup progress</string>
+    <string name="backup_progress_channel_description">Shown while a backup is uploading to Google Drive</string>
+    <string name="backup_failed_title">Backup didn\'t finish</string>
+    <string name="backup_failed_generic">Something went wrong. We\'ll try again later today.</string>
+    <string name="backup_alert_channel_name">Backup problems</string>
+    <string name="backup_alert_channel_description">Told only when a backup needs you to fix something</string>
 </resources>

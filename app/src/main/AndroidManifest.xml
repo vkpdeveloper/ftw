@@ -24,6 +24,10 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Keeps the Drive backup alive long enough to finish its upload, and is
+         what puts the progress notification on screen. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
@@ -183,6 +187,14 @@
         <receiver
             android:name=".agentic.triggers.TimeWorkflowScheduler$FireReceiver"
             android:exported="false" />
+
+        <!-- WorkManager runs the backup's foreground service on our behalf.
+             Android 14+ requires the type here to match the one passed in
+             ForegroundInfo, or setForeground() crashes. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
         <service
             android:name=".finance.MoneyLogOverlayService"

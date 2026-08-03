@@ -145,6 +145,7 @@ class Prefs(context: Context) {
     private val BACKUP_LAST_ERROR = "BACKUP_LAST_ERROR"
     private val BACKUP_LAST_CONTENT_HASH = "BACKUP_LAST_CONTENT_HASH"
     private val BACKUP_LAST_DRIVE_FILE_ID = "BACKUP_LAST_DRIVE_FILE_ID"
+    private val BACKUP_LAST_SUCCESS_DAY = "BACKUP_LAST_SUCCESS_DAY"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -853,6 +854,15 @@ class Prefs(context: Context) {
     var backupLastDriveFileId: String
         get() = prefs.getString(BACKUP_LAST_DRIVE_FILE_ID, "").orEmpty()
         set(value) = prefs.edit { putString(BACKUP_LAST_DRIVE_FILE_ID, value).apply() }
+
+    /**
+     * Day of the last successful backup, as `year * 1000 + dayOfYear`. Answers
+     * "has today been backed up?" so a device that was off or flat at 3am can
+     * catch up rather than waiting for tomorrow.
+     */
+    var backupLastSuccessDay: Int
+        get() = prefs.getInt(BACKUP_LAST_SUCCESS_DAY, 0)
+        set(value) = prefs.edit { putInt(BACKUP_LAST_SUCCESS_DAY, value).apply() }
 
     fun isDrawerShortcutAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false

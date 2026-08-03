@@ -93,21 +93,13 @@ object BackupController {
         dailyEnabled = enabled
     }
 
-    /**
-     * Optimistic local update while a backup runs. The worker writes progress
-     * into Prefs, but an in-process backup should repaint without waiting for the
-     * next [sync].
-     */
-    fun setProgress(percent: Int) {
-        status = Prefs.BACKUP_STATUS_RUNNING
-        progressPercent = percent
-    }
-
     /** Subtitle for the Settings menu row. */
     fun menuSubtitle(context: android.content.Context): String = when {
         !DriveBackupAvailability.isAvailable(context) -> "Needs Google Play services"
         accountEmail.isBlank() -> "Not connected"
-        status == Prefs.BACKUP_STATUS_RUNNING -> "Backing up… $progressPercent%"
+        // No percentage here: this is only re-read on resume, so a number would
+        // be stale the moment it appeared. The notification carries live progress.
+        status == Prefs.BACKUP_STATUS_RUNNING -> "Backing up…"
         status == Prefs.BACKUP_STATUS_ERROR -> "Last backup failed"
         lastBackupAt == 0L -> "Connected · never backed up"
         else -> "Last backup ${relativeTime(lastBackupAt)}"
