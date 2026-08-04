@@ -12,6 +12,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.WallpaperBlur
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatGptScreen
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatHistoryScreen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -33,6 +34,7 @@ class ChatGptActivity : AppCompatActivity() {
         applyLaunchIntent(intent)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        WallpaperBlur.install(this)
 
         setContent {
             FtwTheme {

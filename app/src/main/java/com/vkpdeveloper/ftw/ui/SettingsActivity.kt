@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.WallpaperBlur
 
 /**
  * Host for Settings and everything reachable from it.
@@ -41,6 +42,7 @@ class SettingsActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(Prefs(this).appTheme)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
+        WallpaperBlur.install(this)
     }
 
     companion object {
