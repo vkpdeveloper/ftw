@@ -359,7 +359,7 @@ const renderPrivacyPage = () =>
 
         <section>
           <h2 class="text-xl font-normal text-fg">Information processed on your device</h2>
-          <p class="mt-4">Depending on the features you enable, ftw may process installed-app information, app usage statistics, contacts, SMS transaction messages, notification content, clipboard entries, Health Connect step counts, alarms, battery state, Bluetooth state, and finance or habit records you enter. This information supports app search, screen-time summaries, contact actions, transaction detection, clipboard history, glance information, workflows, habits, and budgeting.</p>
+          <p class="mt-4">Depending on the features you enable, ftw may process installed-app information, app usage statistics, contacts, SMS transaction messages, notification content, clipboard entries, Health Connect step counts, alarms, battery state, and finance or habit records you enter. This information supports app search, screen-time summaries, contact actions, transaction detection, clipboard history, glance information, habits, and budgeting.</p>
           <p class="mt-4">These features are optional. Their data remains in local app storage or in the folder you select for ftw configuration and finance files. Android system settings can be used to revoke permissions at any time.</p>
         </section>
 
@@ -370,7 +370,7 @@ const renderPrivacyPage = () =>
 
         <section>
           <h2 class="text-xl font-normal text-fg">Permissions</h2>
-          <p class="mt-4">ftw requests permissions only when needed for a feature. Accessibility access powers optional conveniences: the double-tap-to-lock action, lock and screenshot system commands, and workflows triggered when an app opens; ftw observes only which app comes to the foreground and never reads or stores screen content. Notification access and SMS access support optional on-device transaction detection. Contacts access supports contact search and calling. Usage access supports screen-time information and local app ranking. Health Connect access reads step counts for the glance bar. Overlay, exact alarm, and battery-optimization permissions support reminders, workflows, and the transaction-entry overlay.</p>
+          <p class="mt-4">ftw requests permissions only when needed for a feature. Accessibility access powers optional conveniences: the double-tap-to-lock action, plus lock and screenshot system commands; ftw never reads or stores screen content. Notification access and SMS access support optional on-device transaction detection. Contacts access supports contact search and calling. Usage access supports screen-time information and local app ranking. Health Connect access reads step counts for the glance bar. Overlay, exact alarm, and battery-optimization permissions support reminders and the transaction-entry overlay.</p>
         </section>
 
         <section>
@@ -696,7 +696,7 @@ ftw is a quiet Android launcher that replaces the icon grid with a text home scr
 ## Core product behavior
 
 1. **Home:** 0–8 apps as plain text; clock/date; optional habit chips; screen time; glance strip (spend, steps, etc.).
-2. **Command bar:** Swipe up → type → launch. Matches apps, contacts, calculator, currency/time helpers, system commands, money log, workflows, and more.
+2. **Command bar:** Swipe up → type → launch. Matches apps, contacts, calculator, currency/time helpers, system commands, money log, and more.
 3. **Neural ranking:** On-device learning ranks what the user typically picks for a query; training data does not leave the phone.
 4. **Folder data model:** User picks a root folder; settings and life data mirror as JSON files the user can sync/backup.
 5. **Deep mode:** Focus session UI; blocks launching social apps; DND-style quieting; does not intercept phone calls.

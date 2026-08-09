@@ -32,8 +32,6 @@ Things only a launcher with accessibility + NLS can do well.
 
 Neural ranker + accessibility service make this realistic.
 
-- **Workflows** — chain "open Uber → set home → launch Spotify" on triggers (time, location, BT connect, charger plug).
-- **Tasker-lite scripting** via JSON config (config.json pattern already established).
 - **On-device LLM hook** — Gemini Nano / llama.cpp — for query → intent translation. Ranker features already exist; the LLM picks the intent and the ranker picks the target.
 
 ---
@@ -131,8 +129,7 @@ Noticed while scanning the tree:
 
 ---
 
-## Highest-Leverage Picks (if forced to pick 3)
+## Highest-Leverage Picks
 
 1. **Command palette** — biggest UX delta; all infra exists.
-2. **Workflows + modes** — turns the launcher into an ambient OS.
-3. **On-device LLM intent router** — moat vs every other launcher.
+2. **On-device LLM intent router** — moat vs every other launcher.

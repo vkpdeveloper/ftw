@@ -99,7 +99,7 @@
         \n\nNote: No app usage data is collected. Everything is processed on your device.</string>
     <string name="pro_message">ftw also has a pro version called Pro Launcher. It has extra features like weather, widgets, fonts, folders, AMOLED wallpapers, and so on.
         \n\nIt\'s also the best way to support the developers of ftw. Check it out!</string>
-    <string name="accessibility_service_description">ftw uses this service only for optional conveniences you turn on: double-tap to lock, lock/screenshot system commands from search, and workflows triggered when an app opens. It only notices which app comes to the foreground — it never reads your screen content, and nothing leaves your device.</string>
+    <string name="accessibility_service_description">ftw uses this service only for optional conveniences you turn on: double-tap to lock, plus lock and screenshot system commands from search. It never reads your screen content, and nothing leaves your device.</string>
     <string name="support_olauncher_for_free">Support ftw for free by using our Amazon affiliate link.</string>
     <string name="support_olauncher_message">Every time you buy something using our link, we get a small commission. Please save the link and use it whenever you shop online.\nThank you!</string>
     <string name="open">Open link</string>

@@ -13,22 +13,21 @@ Transition the FTW settings screen from a single long list of collapsible accord
 | **Layout Structure** | 9 collapsible accordions stacked in a single scrollable view. | A high-level menu page routing to dedicated sub-screens. |
 | **Navigation** | Local state toggle (`expanded` boolean) per accordion. | Compose-based state-driven routing with built-in Android `BackHandler` support. |
 | **Visual Previews** | None. Users must expand sections to see values. | Subtitle summaries under each menu row showing current config (e.g., "Dark Theme · Inter"). |
-| **Functional Depth** | Finance, Habits, and Workflows are crammed inside small accordion cards. | Dedicated full-screen surfaces for managing budgets, logs, and automations. |
+| **Functional Depth** | Finance and Habits are crammed inside small accordion cards. | Dedicated full-screen surfaces for managing budgets and logs. |
 | **Backing Config** | Persistent mirroring to `config.json` via `AppConfigStore`. | **Unchanged**. Pure app states stay in `Prefs`. |
 
 ---
 
 ## 2. High-Level Categorization & Hierarchy
 
-The settings menu will be split into 5 core sub-screens:
+The settings menu will be split into 4 core sub-screens:
 
 ```
 Settings Menu (Main)
  ├── 1. Personalization (Appearance & Layout)
  ├── 2. Gestures & Shortcuts
  ├── 3. Life OS (Spents, Budget, Habits, Subscriptions)
- ├── 4. Automations (Workflows Engine)
- └── 5. System & Sync (config.json, Language, About FTW)
+ └── 4. System & Sync (config.json, Language, About FTW)
 ```
 
 ### Sub-screen Details
@@ -47,10 +46,7 @@ Settings Menu (Main)
 * **Spents Config:** SMS parsing activation, money log overlays, data directory validation, and database re-indexing.
 * **Subscriptions:** Managing active recurring bills and alert cadences.
 
-#### 4. Automations
-* Navigates directly to the workflows list fragment / composer.
-
-#### 5. System & Sync
+#### 4. System & Sync
 * **Sync Status:** Direct file refresh (`config.json`), setting export/import.
 * **Preferences:** Application language selector, default launcher fallback configuration.
 * **About:** Version info, onboarding tips reset, and license notes.

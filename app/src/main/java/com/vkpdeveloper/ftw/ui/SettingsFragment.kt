@@ -66,9 +66,6 @@ class SettingsFragment : Fragment() {
                         viewModel = viewModel,
                         prefs = prefs,
                         notificationPermissionLauncher = notificationPermissionLauncher,
-                        onNavigateToWorkflows = {
-                            findNavController().navigate(R.id.action_settingsFragment_to_workflowListFragment)
-                        },
                         onNavigateToHabits = {
                             findNavController().navigate(R.id.action_settingsFragment_to_habitsListFragment)
                         },

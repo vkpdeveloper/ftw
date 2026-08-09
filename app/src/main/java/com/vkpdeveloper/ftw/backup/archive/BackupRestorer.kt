@@ -132,7 +132,7 @@ object BackupRestorer {
             }
 
             // Force-read the restored config.json into Prefs. Also reloads the
-            // workflow and habit registries, whose definitions live only there.
+            // habit registry, whose definitions live only there.
             runCatching { AppConfigStore.refresh(context) }
                 .onFailure { Log.w(TAG, "config.json refresh after restore failed", it) }
             runCatching { BudgetStore.refresh(context) }

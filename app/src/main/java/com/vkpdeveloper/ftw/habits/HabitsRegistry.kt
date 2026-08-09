@@ -14,9 +14,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * In-memory cache of [HabitDefinition]s loaded from `config.json`.
  *
- * Modeled exactly on `WorkflowRegistry`. The home screen and the Habits
- * settings page read from [snapshot] without any I/O on the hot path; writes
- * go through [replaceAll] which round-trips through [AppConfigStore.saveHabits].
+ * The home screen and the Habits settings page read from [snapshot] without
+ * any I/O on the hot path; writes go through [replaceAll] which round-trips
+ * through [AppConfigStore.saveHabits].
  *
  * The cache is rebuilt explicitly on:
  *  - app start (via [warmUp])

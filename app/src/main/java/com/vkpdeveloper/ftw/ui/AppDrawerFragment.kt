@@ -22,8 +22,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
-import com.vkpdeveloper.ftw.agentic.WorkflowEngine
-import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
 import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.data.AppModel
@@ -184,7 +182,6 @@ class AppDrawerFragment : Fragment() {
                         onDateMathClick = { copyToClipboard(it.result) },
                         onSystemCommandClick = ::onSystemCommandClick,
                         onAppActionClick = ::onAppActionClick,
-                        onWorkflowRunClick = ::onWorkflowRunClick,
                         onClipboardHistoryClick = { enterClipboardMode() },
                         onClipboardBackClick = { exitClipboardMode() },
                         onClipboardItemClick = ::onClipboardItemClick,
@@ -365,16 +362,6 @@ class AppDrawerFragment : Fragment() {
             findNavController().popBackStack(R.id.mainFragment, false)
         } else {
             requireContext().showToast("Unable to open ${action.subtitle}")
-        }
-    }
-
-    private fun onWorkflowRunClick(wfRun: SearchResult.WorkflowRun) {
-        val wf = WorkflowRegistry.byId(requireContext(), wfRun.workflowId)
-        if (wf != null) {
-            WorkflowEngine.run(requireContext(), wf)
-            findNavController().popBackStack(R.id.mainFragment, false)
-        } else {
-            requireContext().showToast("Workflow not found")
         }
     }
 
@@ -923,9 +910,6 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.AppAction -> DrawerItem.SmartResult(
                     type = SmartType.SETTINGS, query = query, displayText = searchResult.title
                 )
-                is SearchResult.WorkflowRun -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS, query = query, displayText = searchResult.title
-                )
                 is SearchResult.ClipboardHistory,
                 is SearchResult.ClipboardBack,
                 is SearchResult.ClipboardItem,
@@ -991,7 +975,6 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.DateMath -> "datemath:$expression"
         is SearchResult.SystemCommand -> "syscmd:$id"
         is SearchResult.AppAction -> "appaction:$packageName:$title"
-        is SearchResult.WorkflowRun -> "workflow:$workflowId"
         is SearchResult.ClipboardHistory -> "clipboard:history"
         is SearchResult.ClipboardBack -> "clipboard:back"
         is SearchResult.ClipboardItem -> "clipboard:item:$id"

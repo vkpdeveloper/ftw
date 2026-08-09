@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.os.Process
 import android.os.UserHandle
 import androidx.core.content.ContextCompat
-import com.vkpdeveloper.ftw.agentic.WorkflowRegistry
 import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
@@ -163,7 +162,6 @@ class AppDrawerState(
         val settingsResults = mutableListOf<SearchResult>()
         val systemCommandResults = mutableListOf<SearchResult.SystemCommand>()
         val appActionResults = mutableListOf<SearchResult.AppAction>()
-        val workflowResults = mutableListOf<SearchResult.WorkflowRun>()
 
         appsList.forEach { app ->
             if (shouldHideAppFromLauncherSearch(app)) return@forEach
@@ -227,29 +225,10 @@ class AppDrawerState(
                 systemCommandResults.addAll(SystemCommandHelper.search(context, query))
                 val installed = appsList.mapTo(mutableSetOf()) { it.appPackage }
                 appActionResults.addAll(AppActionHelper.search(context, query, installed))
-                WorkflowRegistry.snapshot()
-                    .asSequence()
-                    .filter { it.enabled }
-                    .mapNotNull { wf ->
-                        val score = SearchMatcher.matchScore(query, wf.name)
-                        if (score == 0) null else score to wf
-                    }
-                    .sortedByDescending { it.first }
-                    .take(4)
-                    .forEach { (_, wf) ->
-                        workflowResults.add(
-                            SearchResult.WorkflowRun(
-                                workflowId = wf.id,
-                                title = wf.name,
-                                subtitle = "Workflow · ${wf.actions.size} step${if (wf.actions.size == 1) "" else "s"}",
-                            )
-                        )
-                    }
             }
         }
 
         val allRankable = mutableListOf<SearchResult>()
-        allRankable.addAll(workflowResults)
         allRankable.addAll(appActionResults)
         allRankable.addAll(systemCommandResults)
         allRankable.addAll(appResults)
@@ -263,7 +242,6 @@ class AppDrawerState(
                 is SearchResult.Settings -> SearchMatcher.matchScore(query, sr.settingsLabel)
                 is SearchResult.SystemCommand -> SearchMatcher.matchScore(query, sr.title)
                 is SearchResult.AppAction -> SearchMatcher.matchScore(query, sr.title)
-                is SearchResult.WorkflowRun -> SearchMatcher.matchScore(query, sr.title)
                 else -> 0
             }
         }
@@ -477,11 +455,6 @@ class AppDrawerState(
         )
         is SearchResult.AppAction -> DrawerItem.SmartResult(
             type = SmartType.APP_ACTION,
-            query = _lastQuery.value,
-            displayText = sr.title
-        )
-        is SearchResult.WorkflowRun -> DrawerItem.SmartResult(
-            type = SmartType.WORKFLOW,
             query = _lastQuery.value,
             displayText = sr.title
         )
