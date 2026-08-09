@@ -46,6 +46,7 @@ object AppConfigStore {
     private val TRACKED_KEYS = setOf(
         // home
         "HOME_APPS_NUM",
+        "HOME_CONTENT",
         "HOME_ALIGNMENT",
         "HOME_BOTTOM_ALIGNMENT",
         "DATE_TIME_VISIBILITY",

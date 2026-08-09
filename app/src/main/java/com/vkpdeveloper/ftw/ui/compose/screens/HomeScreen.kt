@@ -97,6 +97,7 @@ import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.GlanceBar
 import com.vkpdeveloper.ftw.helper.GlancePart
 import com.vkpdeveloper.ftw.helper.HealthSteps
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
 import com.vkpdeveloper.ftw.helper.getUserHandleFromString
@@ -442,6 +443,7 @@ fun HomeScreen(
         } else {
             FtwGestures(
                 onClick = { viewModel.checkForMessages.call() },
+                onDoubleClick = { SystemCommandHelper.lockScreen(context) },
                 onLongClick = {
                     onNavigateToSettings()
                     viewModel.firstOpen(false)

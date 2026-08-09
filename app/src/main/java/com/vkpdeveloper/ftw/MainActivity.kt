@@ -160,23 +160,7 @@ class MainActivity : AppCompatActivity() {
         navController = this.findNavController(R.id.nav_host_fragment)
         viewModel = ViewModelProvider(this)[MainViewModel::class.java]
 
-        // Onboarding handoff: the finance page offered "set it up right
-        // after". Navigate once the nav host has laid out, and consume the
-        // extra so config changes / HOME redelivery don't re-navigate.
-        if (intent.getBooleanExtra(EXTRA_OPEN_SPEND_SETUP, false)) {
-            intent.removeExtra(EXTRA_OPEN_SPEND_SETUP)
-            binding.root.post {
-                runCatching {
-                    navController.navigate(
-                        R.id.setupFragment,
-                        androidx.core.os.bundleOf(
-                            com.vkpdeveloper.ftw.ui.SetupFragment.ARG_MODE to
-                                com.vkpdeveloper.ftw.ui.SetupFragment.MODE_SPEND,
-                        ),
-                    )
-                }
-            }
-        }
+        openSpendSetupIfRequested(intent)
 
         // Daily-wallpaper feature removed: turn it off for anyone who had it on
         // so the worker doesn't keep repainting wallpapers with no UI to stop it.
@@ -262,10 +246,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (openSpendSetupIfRequested(intent)) return
         // Setting FTW as default launcher redelivers a HOME intent here;
         // same guard keeps SetupFragment on screen.
         if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
-        super.onNewIntent(intent)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -316,9 +302,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 com.vkpdeveloper.ftw.habits.HabitReminderScheduler.scheduleAll(this@MainActivity)
             }
-            if (configChanged) {
-                viewModel.refreshHome.postValue(true)
-            }
+            if (configChanged) viewModel.refreshHome(true)
             moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
             val budgetChanged = com.vkpdeveloper.ftw.config.BudgetStore.refreshIfChanged(this@MainActivity)
             if (!budgetChanged) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
@@ -475,6 +459,28 @@ class MainActivity : AppCompatActivity() {
         binding.messageLayout.visibility = View.GONE
         if (binding.moneyLogLayout.visibility != View.VISIBLE && navController.currentDestination?.id != R.id.mainFragment)
             navController.popBackStack(R.id.mainFragment, false)
+    }
+
+    private fun openSpendSetupIfRequested(sourceIntent: Intent): Boolean {
+        if (!sourceIntent.getBooleanExtra(EXTRA_OPEN_SPEND_SETUP, false)) return false
+        sourceIntent.removeExtra(EXTRA_OPEN_SPEND_SETUP)
+        binding.root.post {
+            runCatching {
+                if (navController.currentDestination?.id != R.id.setupFragment) {
+                    navController.popBackStack(R.id.mainFragment, false)
+                    navController.navigate(
+                        R.id.setupFragment,
+                        androidx.core.os.bundleOf(
+                            com.vkpdeveloper.ftw.ui.SetupFragment.ARG_MODE to
+                                com.vkpdeveloper.ftw.ui.SetupFragment.MODE_SPEND,
+                        ),
+                    )
+                }
+            }.onFailure {
+                com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.end()
+            }
+        }
+        return true
     }
 
     private fun openLauncherChooser(resetFailed: Boolean) {

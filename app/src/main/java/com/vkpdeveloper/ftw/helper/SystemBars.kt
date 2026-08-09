@@ -12,23 +12,25 @@ import android.view.WindowInsetsController
  */
 @Suppress("DEPRECATION")
 fun Activity.hideStatusBar() {
+    val decorView = window.decorView
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         window.insetsController?.apply {
             hide(WindowInsets.Type.statusBars())
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
     } else {
-        window.decorView.systemUiVisibility =
+        decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_IMMERSIVE or View.SYSTEM_UI_FLAG_FULLSCREEN
     }
 }
 
 @Suppress("DEPRECATION")
 fun Activity.showStatusBar() {
+    val decorView = window.decorView
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         window.insetsController?.show(WindowInsets.Type.statusBars())
     } else {
-        window.decorView.systemUiVisibility =
+        decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
     }
 }

@@ -153,6 +153,9 @@ object SystemCommandHelper {
         false
     }
 
+    fun lockScreen(context: Context): Boolean =
+        dispatchGlobal(context, AccessibilityAction.LOCK)
+
     /** Convenience to know whether the dispatch leaves the launcher visually. */
     fun launchesExternalUi(id: String): Boolean = id in setOf(
         ID_RECENTS, ID_NOTIFICATIONS, ID_QUICK_SETTINGS, ID_POWER,

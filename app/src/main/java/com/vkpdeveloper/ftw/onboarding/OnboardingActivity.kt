@@ -303,6 +303,7 @@ class OnboardingActivity : AppCompatActivity() {
         if (prefs.firstOpenTime == 0L) {
             prefs.firstOpenTime = System.currentTimeMillis()
         }
+        if (wantsSpendSetup) PermissionFlowGuard.begin()
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

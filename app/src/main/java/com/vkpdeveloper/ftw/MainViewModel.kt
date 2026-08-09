@@ -42,7 +42,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = Prefs(appContext)
 
     val firstOpen = MutableLiveData<Boolean>()
-    val refreshHome = MutableLiveData<Boolean>()
+    val refreshHome = MutableLiveData<Long>(0L)
     val toggleDateTime = MutableLiveData<Unit>()
     val appList = MutableLiveData<List<AppModel>?>()
     val hiddenApps = MutableLiveData<List<AppModel>?>()
@@ -156,8 +156,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         firstOpen.postValue(value)
     }
 
-    fun refreshHome(appCountUpdated: Boolean) {
-        refreshHome.value = appCountUpdated
+    fun refreshHome(@Suppress("UNUSED_PARAMETER") appCountUpdated: Boolean) {
+        refreshHome.value = (refreshHome.value ?: 0L) + 1L
     }
 
     fun toggleDateTime() {
