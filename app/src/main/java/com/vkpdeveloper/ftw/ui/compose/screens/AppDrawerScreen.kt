@@ -110,12 +110,12 @@ fun AppDrawerScreen(
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
     onAskAiClick: (SearchResult.AskAi) -> Unit,
     onChatGptNewChatClick: () -> Unit,
+    onChatGptPromptClick: (SearchResult.ChatGptPrompt) -> Unit,
     onChatGptHistoryClick: () -> Unit,
     onAiBackClick: () -> Unit,
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
-    onWebSearchClick: (SearchResult.WebSearch) -> Unit,
     onPlayStoreSearchClick: (SearchResult.PlayStoreSearch) -> Unit,
     onPhoneCallClick: (SearchResult.PhoneCall) -> Unit,
     onWhatsAppClick: (SearchResult.WhatsApp) -> Unit,
@@ -423,12 +423,12 @@ fun AppDrawerScreen(
                                 onClipboardItemDelete = onClipboardItemDelete,
                                 onAskAiClick = onAskAiClick,
                                 onChatGptNewChatClick = onChatGptNewChatClick,
+                                onChatGptPromptClick = onChatGptPromptClick,
                                 onChatGptHistoryClick = onChatGptHistoryClick,
                                 onAiBackClick = onAiBackClick,
                                 onAiFileClick = onAiFileClick,
                                 onSubscriptionsClick = onSubscriptionsClick,
                                 onSubscriptionsBackClick = onSubscriptionsBackClick,
-                                onWebSearchClick = onWebSearchClick,
                                 onPlayStoreSearchClick = onPlayStoreSearchClick,
                                 onPhoneCallClick = onPhoneCallClick,
                                 onWhatsAppClick = onWhatsAppClick,
@@ -466,12 +466,12 @@ private fun ResultRow(
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
     onAskAiClick: (SearchResult.AskAi) -> Unit,
     onChatGptNewChatClick: () -> Unit,
+    onChatGptPromptClick: (SearchResult.ChatGptPrompt) -> Unit,
     onChatGptHistoryClick: () -> Unit,
     onAiBackClick: () -> Unit,
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
-    onWebSearchClick: (SearchResult.WebSearch) -> Unit,
     onPlayStoreSearchClick: (SearchResult.PlayStoreSearch) -> Unit,
     onPhoneCallClick: (SearchResult.PhoneCall) -> Unit,
     onWhatsAppClick: (SearchResult.WhatsApp) -> Unit,
@@ -579,6 +579,12 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = onChatGptNewChatClick,
         )
+        is SearchResult.ChatGptPrompt -> TwoLineRow(
+            title = "Start a chat",
+            subtitle = "ChatGPT · send this message",
+            appLabelGravity = appLabelGravity,
+            onClick = { onChatGptPromptClick(item) },
+        )
         is SearchResult.ChatGptHistory -> TwoLineRow(
             title = "History",
             subtitle = "ChatGPT · past conversations",
@@ -614,12 +620,6 @@ private fun ResultRow(
             subtitle = "${com.vkpdeveloper.ftw.finance.CurrencyController.selected.symbol}${item.amount.toLong()} · ${item.nextDue}",
             appLabelGravity = appLabelGravity,
             onClick = {},
-        )
-        is SearchResult.WebSearch -> TwoLineRow(
-            title = "Search web for '${item.query}'",
-            subtitle = "",
-            appLabelGravity = appLabelGravity,
-            onClick = { onWebSearchClick(item) },
         )
         is SearchResult.PlayStoreSearch -> TwoLineRow(
             title = "Search on Play Store",
@@ -684,13 +684,13 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.ClipboardItem -> "clipboard:item:${item.id}"
     is SearchResult.AskAi -> "ai:ask"
     is SearchResult.ChatGptNewChat -> "chatgpt:new"
+    is SearchResult.ChatGptPrompt -> "chatgpt:prompt:${item.query}"
     is SearchResult.ChatGptHistory -> "chatgpt:history"
     is SearchResult.AiBack -> "ai:back"
     is SearchResult.AiFileItem -> "ai:file:${item.fileLabel}"
     is SearchResult.SubscriptionsList -> "subs:list"
     is SearchResult.SubscriptionsBack -> "subs:back"
     is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
-    is SearchResult.WebSearch -> "websearch:${item.query}"
     is SearchResult.PlayStoreSearch -> "playstore:${item.query}"
     is SearchResult.PhoneCall -> "phonecall:${item.e164}"
     is SearchResult.WhatsApp -> "whatsapp:${item.e164}"

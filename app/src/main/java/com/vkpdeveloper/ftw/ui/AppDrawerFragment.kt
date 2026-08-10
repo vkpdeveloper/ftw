@@ -188,12 +188,12 @@ class AppDrawerFragment : Fragment() {
                         onClipboardItemDelete = ::onClipboardItemDelete,
                         onAskAiClick = { enterAiMode() },
                         onChatGptNewChatClick = ::openNewChatGpt,
+                        onChatGptPromptClick = { openChatGptPrompt(it.query) },
                         onChatGptHistoryClick = ::openChatGptHistory,
                         onAiBackClick = { exitAiMode() },
                         onAiFileClick = ::onAiFileClick,
                         onSubscriptionsClick = { enterSubscriptionsMode() },
                         onSubscriptionsBackClick = { exitSubscriptionsMode() },
-                        onWebSearchClick = { requireContext().openSearch(it.query) },
                         onPlayStoreSearchClick = { requireContext().searchOnPlayStore(it.query) },
                         onPhoneCallClick = { closeDrawerThenLaunch { makeCall(it.e164) } },
                         onWhatsAppClick = { openWhatsApp(it.e164) },
@@ -457,6 +457,10 @@ class AppDrawerFragment : Fragment() {
 
     private fun openNewChatGpt() {
         ChatGptActivity.launch(requireContext(), newChat = true)
+    }
+
+    private fun openChatGptPrompt(prompt: String) {
+        ChatGptActivity.launch(requireContext(), initialPrompt = prompt)
     }
 
     private fun openChatGptHistory() {
@@ -915,6 +919,7 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.ClipboardItem,
                 is SearchResult.AskAi,
                 is SearchResult.ChatGptNewChat,
+                is SearchResult.ChatGptPrompt,
                 is SearchResult.ChatGptHistory,
                 is SearchResult.AiBack,
                 is SearchResult.AiFileItem,
@@ -925,8 +930,7 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.WorkoutSuggestion,
                 is SearchResult.PlayStoreSearch,
                 is SearchResult.PhoneCall,
-                is SearchResult.WhatsApp,
-                is SearchResult.WebSearch -> null
+                is SearchResult.WhatsApp -> null
             }
         }
 
@@ -980,13 +984,13 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.ClipboardItem -> "clipboard:item:$id"
         is SearchResult.AskAi -> "ai:ask"
         is SearchResult.ChatGptNewChat -> "chatgpt:new"
+        is SearchResult.ChatGptPrompt -> "chatgpt:prompt:$query"
         is SearchResult.ChatGptHistory -> "chatgpt:history"
         is SearchResult.AiBack -> "ai:back"
         is SearchResult.AiFileItem -> "ai:file:$fileLabel"
         is SearchResult.SubscriptionsList -> "subs:list"
         is SearchResult.SubscriptionsBack -> "subs:back"
         is SearchResult.SubscriptionItem -> "subs:item:$name"
-        is SearchResult.WebSearch -> "websearch:$query"
         is SearchResult.PlayStoreSearch -> "playstore:$query"
         is SearchResult.PhoneCall -> "phonecall:$e164"
         is SearchResult.WhatsApp -> "whatsapp:$e164"

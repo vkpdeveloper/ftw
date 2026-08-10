@@ -265,6 +265,12 @@ class AppDrawerState(
             query.isNotBlank() &&
             matchesChatGptHistoryTrigger(query)
 
+        val chatGptPromptHit = flag == Constants.FLAG_LAUNCH_APP &&
+            prefs.chatGptEnabled &&
+            query.isNotBlank() &&
+            smartResults.isEmpty() &&
+            DrawerQueryClassifier.isConversationalPrompt(query)
+
         val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
             query.isNotBlank() &&
             subscriptionItems.isNotEmpty() &&
@@ -290,6 +296,9 @@ class AppDrawerState(
         if (chatGptHit) {
             results += SearchResult.ChatGptNewChat
         }
+        if (chatGptPromptHit) {
+            results += SearchResult.ChatGptPrompt(query.trim())
+        }
         if (chatGptHistoryHit) {
             results += SearchResult.ChatGptHistory
         }
@@ -313,31 +322,13 @@ class AppDrawerState(
             val offerPlayStore = flag == Constants.FLAG_LAUNCH_APP &&
                 appResults.isEmpty() &&
                 smartResults.isEmpty() &&
-                looksLikeAppName(trimmed)
+                DrawerQueryClassifier.looksLikeAppName(trimmed)
             if (offerPlayStore) {
                 results.add(SearchResult.PlayStoreSearch(trimmed))
-            }
-            if (results.isEmpty() || (results.size == 1 && offerPlayStore)) {
-                // Nothing actionable beyond the Play Store hint — add the
-                // generic web-search fallback too.
-                results.add(SearchResult.WebSearch(trimmed))
             }
         }
 
         return results
-    }
-
-    /**
-     * Heuristic for "this query could be an app the user wants to install":
-     * short-ish, contains letters, and isn't a leftover math/symbol expression.
-     */
-    private fun looksLikeAppName(query: String): Boolean {
-        if (query.length < 2 || query.length > 30) return false
-        if (query.none { it.isLetter() }) return false
-        // Reject expression-like queries (operators / lots of digits).
-        if (query.any { it in "+-*/=%^" }) return false
-        val digits = query.count { it.isDigit() }
-        return digits <= query.length / 2
     }
 
     private fun rankResults(

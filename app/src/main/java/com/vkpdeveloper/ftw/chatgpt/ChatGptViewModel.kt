@@ -34,6 +34,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -149,6 +151,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     val historyState: StateFlow<ChatHistoryUiState> = mutableHistoryState.asStateFlow()
 
     private var responseJob: Job? = null
+    private var launchPromptJob: Job? = null
     private var pendingRound: PendingRound? = null
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
 
@@ -465,7 +468,30 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         responseJob = viewModelScope.launch { runConversationRound(0) }
     }
 
+    fun startNewChat(prompt: String) {
+        val text = prompt.trim()
+        newChat()
+        closeHistory()
+        if (text.isEmpty()) return
+
+        mutableUiState.update { it.copy(input = text) }
+        if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
+            sendMessage()
+            return
+        }
+
+        launchPromptJob = viewModelScope.launch {
+            uiState.map { it.accountState }.first { it == ChatGptAccountState.READY }
+            if (mutableUiState.value.input == text && mutableUiState.value.messages.isEmpty()) {
+                sendMessage()
+            }
+            launchPromptJob = null
+        }
+    }
+
     fun newChat() {
+        launchPromptJob?.cancel()
+        launchPromptJob = null
         responseJob?.cancel()
         responseJob = null
         pendingRound = null
