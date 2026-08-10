@@ -136,6 +136,13 @@ sealed class SearchResult {
         override val label: String = "New Chat"
     }
 
+    /** Starts a clean ChatGPT conversation by immediately sending [query]. */
+    data class ChatGptPrompt(
+        val query: String,
+    ) : SearchResult() {
+        override val label: String = "Start a chat"
+    }
+
     /** Opens the ChatGPT conversation history. */
     object ChatGptHistory : SearchResult() {
         override val label: String = "History"
@@ -224,13 +231,6 @@ sealed class SearchResult {
         val display: String,
     ) : SearchResult() {
         override val label: String = "WhatsApp"
-    }
-
-    /** Shown when no results match — offers web search fallback. */
-    data class WebSearch(
-        val query: String,
-    ) : SearchResult() {
-        override val label: String = "Search web for '$query'"
     }
 
     /**

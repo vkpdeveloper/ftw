@@ -80,11 +80,14 @@ class ChatGptActivity : AppCompatActivity() {
     }
 
     private fun applyLaunchIntent(intent: Intent) {
-        if (intent.getBooleanExtra(EXTRA_NEW_CHAT, false)) viewModel.newChat()
+        val initialPrompt = intent.getStringExtra(EXTRA_INITIAL_PROMPT)
+        if (initialPrompt != null) viewModel.startNewChat(initialPrompt)
+        else if (intent.getBooleanExtra(EXTRA_NEW_CHAT, false)) viewModel.newChatFromHistory()
         if (intent.getBooleanExtra(EXTRA_OPEN_HISTORY, false)) viewModel.openHistory()
         // Consumed: a later resume of this same task must not replay them.
         intent.removeExtra(EXTRA_NEW_CHAT)
         intent.removeExtra(EXTRA_OPEN_HISTORY)
+        intent.removeExtra(EXTRA_INITIAL_PROMPT)
     }
 
     override fun onResume() {
@@ -93,15 +96,22 @@ class ChatGptActivity : AppCompatActivity() {
     }
 
     companion object {
-        fun launch(context: Context, newChat: Boolean = false, openHistory: Boolean = false) {
+        fun launch(
+            context: Context,
+            newChat: Boolean = false,
+            openHistory: Boolean = false,
+            initialPrompt: String? = null,
+        ) {
             val options = ActivityOptions.makeCustomAnimation(context, 0, 0)
             val intent = Intent(context, ChatGptActivity::class.java)
                 .putExtra(EXTRA_NEW_CHAT, newChat)
                 .putExtra(EXTRA_OPEN_HISTORY, openHistory)
+                .putExtra(EXTRA_INITIAL_PROMPT, initialPrompt)
             context.startActivity(intent, options.toBundle())
         }
 
         private const val EXTRA_NEW_CHAT = "new_chat"
         private const val EXTRA_OPEN_HISTORY = "open_history"
+        private const val EXTRA_INITIAL_PROMPT = "initial_prompt"
     }
 }
