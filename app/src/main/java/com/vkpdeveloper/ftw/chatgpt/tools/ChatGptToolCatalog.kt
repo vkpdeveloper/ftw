@@ -107,14 +107,13 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "remember_memory",
-            description = "Add or replace one user-approved long-term memory in memory.md. Use a stable lowercase snake_case key for the subject; the same key automatically replaces its previous question and answer. Only call after the user explicitly asks FTW to remember something. The app must obtain explicit user approval before writing.",
+            description = "Add or replace one user-requested long-term memory in memory.md. Use a stable lowercase snake_case key for the subject; the same key automatically replaces its previous question and answer. Only call after the user explicitly asks FTW to remember something; that request is the authorization to write it.",
             properties = linkedMapOf(
                 "key" to stringProperty("Stable lowercase snake_case subject key, such as preferred_name or coffee_preference.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
                     .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
                 "question" to stringProperty("A standalone question this memory answers.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
                 "answer" to stringProperty("The user's confirmed answer, written as a concise fact or preference.", maxLength = MemoryDocument.MAX_ANSWER_LENGTH),
             ),
-            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
         spec(
             name = "forget_memory",
