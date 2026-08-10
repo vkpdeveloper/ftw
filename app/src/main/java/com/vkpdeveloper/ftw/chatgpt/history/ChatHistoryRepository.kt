@@ -194,7 +194,7 @@ class ChatHistoryRepository(private val context: Context) {
         val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
         return ChatHistoryMeta(
             id = json.optString("id").ifBlank { entry.id },
-            title = json.optString("title").ifBlank { "Untitled" },
+            title = json.optString("title").ifBlank { "Untitled Chat" },
             updatedAt = json.optLong("updatedAt", entry.lastModified),
         )
     }
@@ -215,7 +215,7 @@ class ChatHistoryRepository(private val context: Context) {
         }
         return SearchDoc(
             id = json.optString("id").ifBlank { entry.id },
-            title = title.ifBlank { "Untitled" },
+            title = title.ifBlank { "Untitled Chat" },
             updatedAt = json.optLong("updatedAt", entry.lastModified),
             haystack = builder.toString().lowercase(),
         )

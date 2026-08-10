@@ -136,7 +136,7 @@ private fun ChatRow(chat: ChatHistoryMeta, onClick: () -> Unit) {
             .padding(vertical = 11.dp),
     ) {
         FtwText(
-            text = chat.title.ifBlank { "Untitled" },
+            text = chat.title.ifBlank { "Untitled Chat" },
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primary,
             maxLines = 1,
