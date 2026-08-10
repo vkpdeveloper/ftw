@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
@@ -83,7 +84,7 @@ fun ChatGptScreen(
     onCancel: () -> Unit,
     onApproveTool: () -> Unit,
     onDenyTool: () -> Unit,
-    onOpenHistory: () -> Unit,
+    onNewChat: () -> Unit,
     onOpenVerificationLink: () -> Unit,
 ) {
     var headerVisible by remember { mutableStateOf(true) }
@@ -107,23 +108,31 @@ fun ChatGptScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FtwText(
-                        text = "ChatGPT",
+                        text = chatHeaderTitle(state.chatTitle),
                         style = FtwTheme.typography.textSmallBold,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(4f)
+                            .padding(end = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (state.accountState == ChatGptAccountState.READY) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onNewChat,
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
                         FtwText(
-                            text = "history",
+                            text = "new",
                             style = FtwTheme.typography.textSmall,
                             color = FtwTheme.colors.primaryTrans50,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = onOpenHistory,
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            maxLines = 1,
                         )
                     }
                 }
@@ -152,6 +161,9 @@ fun ChatGptScreen(
         }
     }
 }
+
+internal fun chatHeaderTitle(title: String?): String =
+    title?.trim()?.takeIf(String::isNotEmpty) ?: "Untitled Chat"
 
 @Composable
 private fun ColumnScope.Conversation(

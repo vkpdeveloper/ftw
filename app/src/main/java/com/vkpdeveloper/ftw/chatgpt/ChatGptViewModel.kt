@@ -110,6 +110,7 @@ data class ChatHistoryUiState(
 
 data class ChatGptUiState(
     val accountState: ChatGptAccountState = ChatGptAccountState.DISABLED,
+    val chatTitle: String? = null,
     val accountLabel: String? = null,
     val planLabel: String? = null,
     val model: String = CodexModelsRepository.DEFAULT_MODEL,
@@ -458,6 +459,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         transcript += CodexInputItem.Message("user", text)
         mutableUiState.update {
             it.copy(
+                chatTitle = it.chatTitle ?: text.take(TITLE_MAX_LENGTH),
                 input = "",
                 isResponding = true,
                 responsePhase = ChatGptResponsePhase.WAITING,
@@ -505,6 +507,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         pinnedReasoning = null
         mutableUiState.update {
             it.copy(
+                chatTitle = null,
                 input = "",
                 messages = emptyList(),
                 isResponding = false,
@@ -599,7 +602,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         val createdAt = currentChatCreatedAt ?: System.currentTimeMillis().also { currentChatCreatedAt = it }
         val record = ChatHistoryRecord(
             id = id,
-            title = firstUser.take(TITLE_MAX_LENGTH),
+            title = state.chatTitle?.takeIf { it.isNotBlank() }?.take(TITLE_MAX_LENGTH)
+                ?: firstUser.take(TITLE_MAX_LENGTH),
             createdAt = createdAt,
             updatedAt = System.currentTimeMillis(),
             model = state.model,
@@ -697,6 +701,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         pinnedReasoning = record.reasoningEffort.takeIf { it.isNotBlank() } ?: "medium"
         mutableUiState.update {
             it.copy(
+                chatTitle = record.title.takeIf { title -> title.isNotBlank() },
                 input = "",
                 messages = record.messages,
                 isResponding = false,
