@@ -2,7 +2,7 @@
 
 A minimalist, ad-free Android launcher built for digital minimalism. Text-based home screen, gesture-driven navigation, no icons in the way of you and what you actually want to do.
 
-The whole UI is **Jetpack Compose**. Every setting persists to a single `config.json` file you can edit from a desktop or sync across devices. Beyond launching apps, FTW also tracks your spending, your habits, and runs trigger-action workflows.
+The whole UI is **Jetpack Compose**. Every setting persists to a single `config.json` file you can edit from a desktop or sync across devices. Beyond launching apps, FTW also tracks your spending and habits.
 
 ---
 
@@ -39,7 +39,6 @@ The drawer is a single search field that searches everything at once:
 - **Date math**: `today + 3 weeks`, `2026-01-15 + 90 days` → tap to copy
 - **System commands**: `torch`, `lock`, `screenshot`, `dnd on`, `wifi`, `bluetooth`, `internet`, `volume`, `power menu`, `recents`, `notifications`, `quick settings`, `home`, `back`
 - **App actions**: deep-actions exposed by individual apps (e.g. shortcuts)
-- **Workflow runs**: type a workflow name → run it instantly
 - **Settings**: `display`, `network`, `privacy`, etc. → jump straight to that settings page
 - **Clipboard history**: typing `clipboard` opens a clip browser; tap to copy
 - **Manual money log**: type `coffee 220` → records a 220 INR spend with the merchant `coffee`
@@ -65,14 +64,6 @@ A neural ranker learns which item you pick for which query and bumps it up next 
 - Tap a habit name on the home screen to mark today done
 - Streak count shown next to each habit
 - Reorder, edit name, edit start date, disable, delete
-
-### Workflows
-
-Trigger-action automations configured in Settings → System → Workflows.
-
-**Triggers:** manual (palette), time of day, charger connected/disconnected, headset plugged in/out, Bluetooth connected/disconnected, app launched, app closed, screen on/off, device unlocked, boot completed.
-
-**Actions:** launch app, open URL or deeplink, run a system command, delay, run another workflow (chaining), dial number, send SMS, show toast.
 
 ### Other
 
@@ -115,12 +106,11 @@ app/src/main/java/com/vkpdeveloper/ftw/
 │       ├── gesture/         # FtwGestures modifier
 │       ├── privacy/         # LocalPrivacyMode + Modifier.privacyBlur
 │       ├── dialogs/         # MessageDialog, MoneyLogDialog
-│       └── screens/         # Home, AppDrawer, Settings, Workflow, Habit screens
+│       └── screens/         # Home, AppDrawer, Settings, Habit screens
 ├── helper/                  # Utilities, system commands, accessibility service
 ├── config/                  # AppConfig + AppConfigStore (config.json mirror)
 ├── finance/                 # Money log, spents, budget, SMS parser
 ├── habits/                  # Habit registry, repository, rollover
-├── agentic/                 # Workflow registry, engine, triggers
 ├── ranker/                  # Neural app ranker (on-device training)
 ├── clipboard/               # Clipboard history watcher + DB
 └── listener/                # DeviceAdmin (legacy, only used pre-Android 9)

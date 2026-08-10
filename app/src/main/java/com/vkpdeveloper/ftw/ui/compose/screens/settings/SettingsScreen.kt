@@ -52,7 +52,6 @@ fun SettingsScreen(
     viewModel: MainViewModel,
     prefs: Prefs,
     notificationPermissionLauncher: ActivityResultLauncher<String>,
-    onNavigateToWorkflows: () -> Unit,
     onNavigateToHabits: () -> Unit,
     onNavigateToSetup: () -> Unit,
     onNavigateToSpendSetup: () -> Unit,
@@ -119,7 +118,6 @@ fun SettingsScreen(
                     prefs = prefs,
                     onNavigate = { currentScreen = it },
                     onNavigateToHabits = onNavigateToHabits,
-                    onNavigateToWorkflows = onNavigateToWorkflows,
                     onNavigateToSetup = onNavigateToSetup,
                 )
                 SettingsSubScreen.Personalization -> PersonalizationScreen(
@@ -169,7 +167,6 @@ private fun SettingsMainMenu(
     prefs: Prefs,
     onNavigate: (SettingsSubScreen) -> Unit,
     onNavigateToHabits: () -> Unit,
-    onNavigateToWorkflows: () -> Unit,
     onNavigateToSetup: () -> Unit,
 ) {
     // Dynamic subtitles
@@ -263,14 +260,6 @@ private fun SettingsMainMenu(
             title = "Habits",
             subtitle = "Daily tracking",
             onClick = { onNavigateToHabits() },
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        MenuRow(
-            title = "Automations",
-            subtitle = "Workflows engine",
-            onClick = { onNavigateToWorkflows() },
         )
 
         Spacer(Modifier.height(14.dp))

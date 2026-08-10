@@ -7,8 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
-import androidx.annotation.RequiresApi
-import com.vkpdeveloper.ftw.agentic.triggers.AppLaunchObserver
 
 class MyAccessibilityService : AccessibilityService() {
 
@@ -35,21 +33,7 @@ class MyAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    @RequiresApi(Build.VERSION_CODES.P)
-    override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        try {
-            // Foreground-app workflow triggers.
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                val pkg = event.packageName?.toString()
-                if (!pkg.isNullOrBlank() && pkg != "android" && pkg != "com.android.systemui") {
-                    AppLaunchObserver.onForegroundChanged(applicationContext, pkg)
-                }
-            }
-
-        } catch (e: Exception) {
-            return
-        }
-    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
 
     override fun onInterrupt() {}
 

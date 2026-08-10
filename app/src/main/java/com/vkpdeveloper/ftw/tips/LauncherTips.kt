@@ -65,12 +65,6 @@ object LauncherTips {
                     "They show up as a quiet line at the bottom of home.",
         ),
         LauncherTip(
-            id = "workflows",
-            title = "Automate routines",
-            body = "Workflows run actions on a schedule or trigger — like setting Do Not " +
-                    "Disturb at night. Build one in Settings → System → Workflows.",
-        ),
-        LauncherTip(
             id = "glance-bar",
             title = "Glance, don't doomscroll",
             body = "The bottom strip on home shows battery, alarm, today's spend, and " +

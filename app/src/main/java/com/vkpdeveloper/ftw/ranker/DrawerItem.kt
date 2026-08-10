@@ -31,4 +31,4 @@ sealed class DrawerItem {
     }
 }
 
-enum class SmartType { CALCULATOR, CURRENCY, TIMEZONE, SETTINGS, COMMAND, APP_ACTION, WORKFLOW }
+enum class SmartType { CALCULATOR, CURRENCY, TIMEZONE, SETTINGS, COMMAND, APP_ACTION }

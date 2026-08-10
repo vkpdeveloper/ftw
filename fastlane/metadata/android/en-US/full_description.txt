@@ -23,7 +23,6 @@
 <ul>
 <li>Track daily habits and streaks directly from the launcher</li>
 <li>Record spending, budgets, subscriptions, and recurring payments</li>
-<li>Create local trigger-action workflows for time, app launches, battery state, and more</li>
 <li>Keep user-facing configuration in a portable config.json file</li>
 </ul>
 

@@ -104,7 +104,6 @@ fun AppDrawerScreen(
     onDateMathClick: (SearchResult.DateMath) -> Unit,
     onSystemCommandClick: (SearchResult.SystemCommand) -> Unit,
     onAppActionClick: (SearchResult.AppAction) -> Unit,
-    onWorkflowRunClick: (SearchResult.WorkflowRun) -> Unit,
     onClipboardHistoryClick: (SearchResult.ClipboardHistory) -> Unit,
     onClipboardBackClick: () -> Unit,
     onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
@@ -418,7 +417,6 @@ fun AppDrawerScreen(
                                 onDateMathClick = onDateMathClick,
                                 onSystemCommandClick = onSystemCommandClick,
                                 onAppActionClick = onAppActionClick,
-                                onWorkflowRunClick = onWorkflowRunClick,
                                 onClipboardHistoryClick = onClipboardHistoryClick,
                                 onClipboardBackClick = onClipboardBackClick,
                                 onClipboardItemClick = onClipboardItemClick,
@@ -462,7 +460,6 @@ private fun ResultRow(
     onDateMathClick: (SearchResult.DateMath) -> Unit,
     onSystemCommandClick: (SearchResult.SystemCommand) -> Unit,
     onAppActionClick: (SearchResult.AppAction) -> Unit,
-    onWorkflowRunClick: (SearchResult.WorkflowRun) -> Unit,
     onClipboardHistoryClick: (SearchResult.ClipboardHistory) -> Unit,
     onClipboardBackClick: () -> Unit,
     onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
@@ -550,13 +547,6 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = { onAppActionClick(item) },
             iconRes = R.drawable.ic_arrow_up_right,
-        )
-        is SearchResult.WorkflowRun -> TwoLineRow(
-            title = item.title,
-            subtitle = item.subtitle,
-            appLabelGravity = appLabelGravity,
-            onClick = { onWorkflowRunClick(item) },
-            iconRes = R.drawable.ic_play,
         )
         is SearchResult.ClipboardHistory -> TwoLineRow(
             title = "Clipboard history",
@@ -689,7 +679,6 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
             "appaction:${item.source}:${item.packageName}:${item.title}"
         }
     }
-    is SearchResult.WorkflowRun -> "workflow:${item.workflowId}"
     is SearchResult.ClipboardHistory -> "clipboard:history"
     is SearchResult.ClipboardBack -> "clipboard:back"
     is SearchResult.ClipboardItem -> "clipboard:item:${item.id}"

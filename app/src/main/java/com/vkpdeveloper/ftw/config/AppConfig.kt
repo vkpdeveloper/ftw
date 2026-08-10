@@ -2,7 +2,6 @@ package com.vkpdeveloper.ftw.config
 
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
-import com.vkpdeveloper.ftw.agentic.WorkflowsConfig
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import org.json.JSONArray
@@ -32,7 +31,6 @@ data class AppConfig(
     val glanceBar: GlanceBarConfig = GlanceBarConfig(),
     val tips: TipsConfig = TipsConfig(),
     val chatGpt: ChatGptConfig = ChatGptConfig(),
-    val workflows: WorkflowsConfig = WorkflowsConfig(),
     val habits: HabitsConfig = HabitsConfig(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -48,7 +46,6 @@ data class AppConfig(
         .put("glanceBar", glanceBar.toJson())
         .put("tips", tips.toJson())
         .put("chatGpt", chatGpt.toJson())
-        .put("workflows", workflows.toJson())
         .put("habits", habits.toJson())
 
     companion object {
@@ -101,7 +98,6 @@ data class AppConfig(
                 glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
                 tips = TipsConfig.fromJson(json.optJSONObject("tips")),
                 chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
-                workflows = WorkflowsConfig.fromJson(json.optJSONArray("workflows")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
             )
         }

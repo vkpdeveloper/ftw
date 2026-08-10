@@ -12,13 +12,12 @@ A scan of `app/src/main/java/com/vkpdeveloper/ftw/` shows the LifeOS spine is al
 
 | Pillar | Already shipped | Backing code |
 | --- | --- | --- |
-| **Command palette** | Apps, contacts, calculator, currency, timezone, date-math, system commands, app actions/shortcuts, workflow runs, settings deeplinks, clipboard history, manual money log, web fallback | `data/SearchResult.kt`, `helper/SearchMatcher.kt`, `ranker/NeuralRanker.kt` |
+| **Command palette** | Apps, contacts, calculator, currency, timezone, date-math, system commands, app actions/shortcuts, settings deeplinks, clipboard history, manual money log, web fallback | `data/SearchResult.kt`, `helper/SearchMatcher.kt`, `ranker/NeuralRanker.kt` |
 | **On-device ranking** | MLP + transitions table, trains on-device, negative feedback | `ranker/` (`FeatureExtractor`, `NeuralRanker`, `RankerDatabase`) |
 | **Finance / Life-log pattern** | SMS parse → overlay → Room → weekly JSON files → nightly reconciliation | `finance/` (NLS, repo, scheduler, `spents/`) |
 | **Subscriptions** | Recurring charges, debit tracking, reminders | `finance/Subscription*.kt` |
 | **Budget** | Income, investment target, rent, fixed payments, "money left" | `config/BudgetStore.kt` |
 | **Habits** | 5 active, 21-day cycles, grace day, home day-sentence | `habits/` |
-| **Workflows / agentic** | Triggers (time, charger, headset, BT, app, screen, unlock, boot) + actions (launch, URL, command, delay, chain, dial, SMS, toast) | `agentic/` |
 | **Glance bar** | Battery, spend, alarm, steps (Health Connect) | `helper/GlanceBar.kt`, `helper/HealthSteps.kt` |
 | **AI hook** | Detects installed AI apps, "Ask AI" file-share mode | `ai/AiAppDetector.kt`, `AskAi` in `SearchResult.kt` |
 | **Clipboard** | History watcher + Room + drawer browser | `clipboard/` |
@@ -26,7 +25,7 @@ A scan of `app/src/main/java/com/vkpdeveloper/ftw/` shows the LifeOS spine is al
 | **Config as truth** | Everything user-facing mirrors to `config.json` | `config/AppConfig.kt`, `AppConfigStore.kt` |
 | **Server** | Bun service skeleton (`server/`) — mostly idle today | `server/` |
 
-The gap to a true LifeOS is not *more launcher* — it's **closing the loop**: capture more of life into the same file-backed log pattern, surface it glanceably, and let the agentic + ranker layers act on it.
+The gap to a true LifeOS is not *more launcher* — it's **closing the loop**: capture more of life into the same file-backed log pattern, surface it glanceably, and let the ranker adapt to it.
 
 ---
 
@@ -57,14 +56,14 @@ Each verb writes a timestamped line to its own weekly file (`<root>/logs/<kind>/
 **Why Tier 1:** one parser unlocks half of the `life-os-brainstorm` health/journal/learning list with zero new screens.
 
 ### 1.2 Today's agenda on home (calendar)
-Pull next 2–3 events from the device `CalendarContract` and render them on `HomeScreen` as a text line, same treatment as the habits day-sentence. Add `next event` to the glance bar (`GlanceBar.buildParts` already iterates an ordered key list — add an `"agenda"` key). New `GlanceBarConfig` field + `agenda` workflow trigger ("15 min before event X").
+Pull next 2–3 events from the device `CalendarContract` and render them on `HomeScreen` as a text line, same treatment as the habits day-sentence. Add `next event` to the glance bar (`GlanceBar.buildParts` already iterates an ordered key list — add an `"agenda"` key). New `GlanceBarConfig` field.
 
 **Why Tier 1:** calendar is the single biggest missing "ambient OS" signal; `GlanceBar` is built to extend.
 
 ### 1.3 Focus / Deep-work mode (modes system)
-A `mode` is a named config bundle: allowed-apps allowlist, drawer filter, ringer/DND, wallpaper. `focus 25` from the drawer starts a Pomodoro that flips DND on and soft-blocks apps outside the allowlist via the **existing accessibility service** (intercept launch → show "you're in focus" instead). Modes (`Work` / `Sleep` / `Travel`) can be triggered by the **existing workflow triggers** (time, charger, BT).
+A `mode` is a named config bundle: allowed-apps allowlist, drawer filter, ringer/DND, wallpaper. `focus 25` from the drawer starts a Pomodoro that flips DND on and soft-blocks apps outside the allowlist through the launcher's existing app-launch path.
 
-**Why Tier 1:** `DeepModeManager.kt` and `MyAccessibilityService.kt` already exist; this is wiring, not new platform work. Directly serves the screen-time-reduction mission.
+**Why Tier 1:** `DeepModeManager.kt` and the app-launch guard in `MainViewModel.kt` already exist; this is wiring, not new platform work. Directly serves the screen-time-reduction mission.
 
 ### 1.4 "Today's score" + streak board home surface
 A computed glance line summarizing the day from data FTW *already has*: habits done, screen time (Digital Wellbeing chip already on home), spend vs. budget, steps. One number or a compact streak board. New `homeContent` value (`"score"`) alongside the existing `"apps" / "habits" / "off"`.
@@ -97,7 +96,7 @@ Auto-generate a markdown summary (`<root>/reports/YYYY-MM-DD.md`) at day-end: ap
 ## Tier 3 — Bigger bets / moat
 
 ### 3.1 On-device LLM intent router
-The README + `FTW 2.0.md` call this the moat. Query → structured intent via Gemini Nano (on-device) or the opt-in `server/` `/api/intent` (Groq) fallback. The **ranker still picks the target**; the LLM only classifies fuzzy queries ("remind me to call mom at 6" → workflow create). New `server/` endpoints already sketched in `FTW 2.0.md` §10.
+The README + `FTW 2.0.md` call this the moat. Query → structured intent via Gemini Nano (on-device) or the opt-in `server/` `/api/intent` (Groq) fallback. The **ranker still picks the target**; the LLM only classifies fuzzy queries ("remind me to call mom at 6" → reminder intent). New `server/` endpoints already sketched in `FTW 2.0.md` §10.
 
 ### 3.2 Spaced-repetition / learning streaks
 `review` pulls today's cards from `<root>/cards/`, swipe-to-rate recall. Learning streaks reuse the habits cycle logic (`StreakCalculator`) but for skill-building. Pure files; SM-2 algorithm runs on-device.
@@ -107,9 +106,6 @@ Coarse context from Wi-Fi BSSID hash as a ranker feature *and* a mode trigger ("
 
 ### 3.4 E2E-encrypted multi-device sync
 The `server/` Bun service exists but is idle. First real job: sync `config.json` + ranker weights + logs across devices, encrypted client-side. Because everything is already files, a **web companion** to view spend/habits/logs from the synced folder is a small additional surface.
-
-### 3.5 Webhook / Tasker interop for workflows
-Workflow engine already has rich triggers/actions. Add an **inbound webhook trigger** (opt-in local listener or via `server/`) and intent round-trips with Tasker/MacroDroid — turns FTW into the automation hub on-device.
 
 ---
 

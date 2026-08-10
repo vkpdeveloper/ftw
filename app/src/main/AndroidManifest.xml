@@ -187,17 +187,13 @@
             android:exported="false" />
 
         <receiver
-            android:name=".agentic.triggers.BootReceiver"
+            android:name=".helper.BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
-
-        <receiver
-            android:name=".agentic.triggers.TimeWorkflowScheduler$FireReceiver"
-            android:exported="false" />
 
         <!-- WorkManager runs the backup's foreground service on our behalf.
              Android 14+ requires the type here to match the one passed in

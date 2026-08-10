@@ -59,14 +59,6 @@ Ideas for turning FTW into a "launcher as Life OS" — everything text-in/text-o
 - **Time spent today** — breakdown by category (work/personal/social) based on app usage
 - **Weekly time audit** — pie chart of where your hours went
 
-## Systems & Automation (workflow extensions)
-
-- **Location-based triggers** — arrive at gym → start workout timer, arrive home → enable relaxed mode
-- **Conditional workflows** — if screen time > 3h, block social apps
-- **Recurring workflows** — run every Monday at 9am
-- **Webhook triggers** — receive a push from IFTTT/Zapier/n8n to trigger a local workflow
-- **Tasker/MacroDroid interop** — send intents back and forth
-
 ## Data & Sync
 
 - **Daily data export** — auto-generate a daily JSON/markdown snapshot of all tracked data

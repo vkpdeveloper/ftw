@@ -157,7 +157,7 @@ class SetupFragment : Fragment() {
                             MessageDialog(
                                 MessageDialogState(
                                     title = "Accessibility access",
-                                    message = "FTW uses Android's Accessibility API only for features you turn on: double-tap to lock, lock and screenshot commands from search, and workflows that trigger when an app opens.\n\nIt only notices which app comes to the foreground. It never reads your screen content, collects nothing, and nothing leaves your device.\n\nOn the next screen, choose ftw and turn it on.",
+                                    message = "FTW uses Android's Accessibility API only for features you turn on: double-tap to lock, plus lock and screenshot commands from search.\n\nIt never reads your screen content, collects nothing, and nothing leaves your device.\n\nOn the next screen, choose ftw and turn it on.",
                                     actionLabel = "CONTINUE",
                                     onAction = { enableConfirmed(Capability.ACCESSIBILITY) },
                                     onDismiss = { showAccessibilityDisclosure.value = false },
