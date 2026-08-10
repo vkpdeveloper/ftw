@@ -1057,7 +1057,6 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             }
             "add_tasks" -> addTasksApprovalSummary(args)
             "update_task" -> updateTaskApprovalSummary(args)
-            "forget_memory" -> "Forget ${args.optString("key", "this memory")}"
             else -> "Run ${toolLabel(call.name)}"
         }
     }

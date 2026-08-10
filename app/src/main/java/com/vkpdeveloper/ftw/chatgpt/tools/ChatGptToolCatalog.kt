@@ -117,12 +117,11 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "forget_memory",
-            description = "Delete one approved long-term memory by the key returned by recall_memories. Only call when the user explicitly asks FTW to forget it. The app must obtain explicit user approval before writing.",
+            description = "Delete one long-term memory by the key returned by recall_memories. Only call when the user explicitly asks FTW to forget it; that request is the authorization to delete it.",
             properties = linkedMapOf(
                 "key" to stringProperty("Exact memory key to delete.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
                     .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
             ),
-            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
         spec(
             name = "list_tasks",
