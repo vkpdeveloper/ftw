@@ -180,18 +180,18 @@ The release APK lands at `app/build/outputs/apk/release/app-release.apk` if you 
 
 ### Automated APKs and tagged releases
 
-Every branch or tag push runs the `FTW APK` GitHub Actions workflow. It checks the Android app, builds an installable APK, and stores it as a workflow artifact for 14 days.
+Every branch or tag push runs the `FTW APK` GitHub Actions workflow. Branch pushes produce debug APKs for testing. Tag pushes produce minified, production-signed release APKs. Each APK is stored as a workflow artifact for 14 days.
 
-Tag pushes also create a GitHub release attached to that exact tag and upload the APK plus its SHA-256 checksum. Tags containing `nightly`, `alpha`, `beta`, `rc`, `canary`, `dev`, `snapshot`, or `preview` are published as prereleases in the matching channel. Plain semantic versions such as `v1.2.3` are stable releases and become the latest release. Unrecognized tag formats are safely treated as preview releases.
+Tag pushes also create a GitHub release attached to that exact tag and upload the APK plus its SHA-256 checksum. The app version name comes from the tag, and the version code is deterministically derived from the tagged commit timestamp. Tags containing `nightly`, `alpha`, `beta`, `rc`, `canary`, `dev`, `snapshot`, or `preview` are published as prereleases in the matching channel. Plain semantic versions such as `v1.2.3` are stable releases and become the latest release. Unrecognized tag formats are safely treated as preview releases.
 
-For production-signed APKs, configure all four repository Actions secrets:
+Tagged releases require all four repository Actions signing secrets:
 
-- `FTW_RELEASE_KEYSTORE_BASE64` — the release keystore encoded as a single-line Base64 value
+- `FTW_RELEASE_KEYSTORE_BASE64`: the release keystore encoded as Base64
 - `FTW_RELEASE_STORE_PASSWORD`
 - `FTW_RELEASE_KEY_ALIAS`
 - `FTW_RELEASE_KEY_PASSWORD`
 
-Until all four secrets exist, tagged releases still work but clearly contain a debug-signed APK so the workflow never creates or replaces the app's signing identity.
+`FTW_EXCHANGE_RATE_API_KEY` is optional and preserves exchange-rate updates in production builds. If any signing secret is absent, the tagged workflow stops before building or publishing. It never falls back to a debug APK.
 
 ### Set FTW as the default launcher
 

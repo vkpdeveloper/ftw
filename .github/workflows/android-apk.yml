@@ -15,9 +15,6 @@ jobs:
   build-apk:
     name: Build and verify APK
     runs-on: ubuntu-latest
-    outputs:
-      asset-name: ${{ steps.package.outputs.asset_name }}
-      build-type: ${{ steps.package.outputs.build_type }}
 
     steps:
       - name: Check out source
@@ -39,15 +36,7 @@ jobs:
       - name: Test release tag classification
         run: .github/scripts/test-release-metadata.sh
 
-      - name: Run unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
-
-      - name: Run Android lint
-        continue-on-error: true
-        run: ./gradlew --no-daemon :app:lintDebug
-
-      - name: Configure release signing
-        id: signing
+      - name: Validate release signing
         if: startsWith(github.ref, 'refs/tags/')
         env:
           FTW_RELEASE_KEYSTORE_BASE64: ${{ secrets.FTW_RELEASE_KEYSTORE_BASE64 }}
@@ -58,37 +47,72 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ -n "$FTW_RELEASE_KEYSTORE_BASE64" && \
-                -n "$FTW_RELEASE_STORE_PASSWORD" && \
-                -n "$FTW_RELEASE_KEY_ALIAS" && \
-                -n "$FTW_RELEASE_KEY_PASSWORD" ]]; then
-            keystore_path="$RUNNER_TEMP/ftw-release.jks"
-            printf '%s' "$FTW_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
-            {
-              printf 'storeFile=%s\n' "$keystore_path"
-              printf 'storePassword=%s\n' "$FTW_RELEASE_STORE_PASSWORD"
-              printf 'keyAlias=%s\n' "$FTW_RELEASE_KEY_ALIAS"
-              printf 'keyPassword=%s\n' "$FTW_RELEASE_KEY_PASSWORD"
-            } > key.properties
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::FTW release-signing secrets are incomplete; this tag will publish an installable debug-signed APK."
-            echo "signed=false" >> "$GITHUB_OUTPUT"
+          if [[ -z "$FTW_RELEASE_KEYSTORE_BASE64" || \
+                -z "$FTW_RELEASE_STORE_PASSWORD" || \
+                -z "$FTW_RELEASE_KEY_ALIAS" || \
+                -z "$FTW_RELEASE_KEY_PASSWORD" ]]; then
+            echo "::error::Tagged releases require all four FTW release-signing secrets. Refusing to publish a debug APK as a release."
+            exit 1
           fi
 
-      - name: Build APK
+      - name: Run unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Run Android lint
+        continue-on-error: true
+        run: ./gradlew --no-daemon :app:lintDebug
+
+      - name: Configure release signing
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          FTW_RELEASE_KEYSTORE_BASE64: ${{ secrets.FTW_RELEASE_KEYSTORE_BASE64 }}
+          FTW_RELEASE_STORE_PASSWORD: ${{ secrets.FTW_RELEASE_STORE_PASSWORD }}
+          FTW_RELEASE_KEY_ALIAS: ${{ secrets.FTW_RELEASE_KEY_ALIAS }}
+          FTW_RELEASE_KEY_PASSWORD: ${{ secrets.FTW_RELEASE_KEY_PASSWORD }}
+          FTW_EXCHANGE_RATE_API_KEY: ${{ secrets.FTW_EXCHANGE_RATE_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
 
-          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
-            ./gradlew --no-daemon :app:assembleRelease
+          keystore_path="$RUNNER_TEMP/ftw-release.jks"
+          printf '%s' "$FTW_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          {
+            printf 'storeFile=%s\n' "$keystore_path"
+            printf 'storePassword=%s\n' "$FTW_RELEASE_STORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$FTW_RELEASE_KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$FTW_RELEASE_KEY_PASSWORD"
+            printf 'exchangeRateApiKey=%s\n' "$FTW_EXCHANGE_RATE_API_KEY"
+          } > key.properties
+
+      - name: Build APK
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version_name="${GITHUB_REF_NAME#v}"
+            commit_epoch="$(git show -s --format=%ct HEAD)"
+            version_code=$((commit_epoch - 1577836800))
+
+            if ((version_code <= 0 || version_code > 2100000000)); then
+              echo "::error::Derived Android version code is outside the supported range: $version_code"
+              exit 1
+            fi
+
+            ./gradlew --no-daemon :app:assembleRelease \
+              -PftwVersionName="$version_name" \
+              -PftwVersionCode="$version_code"
+
+            echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+            echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
           else
             ./gradlew --no-daemon :app:assembleDebug
+            echo "version_name=development" >> "$GITHUB_OUTPUT"
+            echo "version_code=development" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Package APK
-        id: package
         shell: bash
         run: |
           set -euo pipefail
@@ -99,7 +123,7 @@ jobs:
             safe_ref="ref"
           fi
 
-          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             source_apk="app/build/outputs/apk/release/app-release.apk"
             build_type="release"
           else
@@ -114,9 +138,6 @@ jobs:
             cd dist
             sha256sum "$asset_name" > SHA256SUMS.txt
           )
-
-          echo "asset_name=$asset_name" >> "$GITHUB_OUTPUT"
-          echo "build_type=$build_type" >> "$GITHUB_OUTPUT"
 
       - name: Remove release signing material
         if: always() && startsWith(github.ref, 'refs/tags/')
@@ -158,8 +179,6 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSET_NAME: ${{ needs.build-apk.outputs.asset-name }}
-          BUILD_TYPE: ${{ needs.build-apk.outputs.build-type }}
           CHANNEL: ${{ steps.metadata.outputs.channel }}
           PRERELEASE: ${{ steps.metadata.outputs.prerelease }}
           RELEASE_TITLE: ${{ steps.metadata.outputs.title }}
@@ -167,16 +186,26 @@ jobs:
         run: |
           set -euo pipefail
 
+          shopt -s nullglob
+          apk_files=(dist/*.apk)
+          if [[ "${#apk_files[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one release APK, found ${#apk_files[@]}."
+            exit 1
+          fi
+          apk_path="${apk_files[0]}"
+          version_name="${GITHUB_REF_NAME#v}"
+
           release_notes="$(mktemp)"
           {
             printf 'Channel: **%s**\n\n' "$CHANNEL"
-            printf 'APK build type: **%s**\n\n' "$BUILD_TYPE"
+            printf 'APK build type: **release**\n\n'
+            printf 'App version: **%s**\n\n' "$version_name"
             printf "Source commit: \`%s\`\n" "$GITHUB_SHA"
           } > "$release_notes"
 
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" \
-              "dist/$ASSET_NAME" \
+              "$apk_path" \
               "dist/SHA256SUMS.txt" \
               --clobber
             exit 0
@@ -196,6 +225,6 @@ jobs:
           fi
 
           gh release create "$GITHUB_REF_NAME" \
-            "dist/$ASSET_NAME" \
+            "$apk_path" \
             "dist/SHA256SUMS.txt" \
             "${release_flags[@]}"

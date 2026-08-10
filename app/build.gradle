@@ -9,6 +9,9 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 }
 
+def configuredVersionCode = (project.findProperty('ftwVersionCode') ?: '3') as int
+def configuredVersionName = project.findProperty('ftwVersionName') ?: '0.0.3'
+
 android {
     compileSdk 35
 
@@ -36,8 +39,8 @@ android {
         applicationId "com.vkpdeveloper.ftw"
         minSdkVersion 24
         targetSdkVersion 35
-        versionCode 3
-        versionName "0.0.3"
+        versionCode configuredVersionCode
+        versionName configuredVersionName
 
         resourceConfigurations += ["en", "ar", "de", "es-rES", "es-rUS", "fr", "he", "hr", "hu", "in", "it", "ja", "pl", "pt-rBR", "ru-rRU", "sv", "tr", "uk", "zh"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
