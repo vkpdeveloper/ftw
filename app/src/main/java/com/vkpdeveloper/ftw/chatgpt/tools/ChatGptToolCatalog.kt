@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryDocument
 import com.vkpdeveloper.ftw.logs.QuickLogRepository
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TasksRepository
@@ -94,6 +95,32 @@ object ChatGptToolCatalog {
             properties = linkedMapOf(
                 "habit_id" to stringProperty("Habit id returned by list_habits.", maxLength = 100),
                 "limit" to integerProperty("Maximum check-ins to return.", minimum = 1, maximum = 100),
+            ),
+        ),
+        spec(
+            name = "recall_memories",
+            description = "Search the user's approved long-term memories in memory.md. Pass null to list the most recently updated memories.",
+            properties = linkedMapOf(
+                "query" to nullableStringProperty("Topic keywords to search for, or null to list recent memories.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
+                "limit" to integerProperty("Maximum memories to return.", minimum = 1, maximum = 20),
+            ),
+        ),
+        spec(
+            name = "remember_memory",
+            description = "Add or replace one user-requested long-term memory in memory.md. Use a stable lowercase snake_case key for the subject; the same key automatically replaces its previous question and answer. Only call after the user explicitly asks FTW to remember something; that request is the authorization to write it.",
+            properties = linkedMapOf(
+                "key" to stringProperty("Stable lowercase snake_case subject key, such as preferred_name or coffee_preference.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+                    .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
+                "question" to stringProperty("A standalone question this memory answers.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
+                "answer" to stringProperty("The user's confirmed answer, written as a concise fact or preference.", maxLength = MemoryDocument.MAX_ANSWER_LENGTH),
+            ),
+        ),
+        spec(
+            name = "forget_memory",
+            description = "Delete one long-term memory by the key returned by recall_memories. Only call when the user explicitly asks FTW to forget it; that request is the authorization to delete it.",
+            properties = linkedMapOf(
+                "key" to stringProperty("Exact memory key to delete.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+                    .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
             ),
         ),
         spec(

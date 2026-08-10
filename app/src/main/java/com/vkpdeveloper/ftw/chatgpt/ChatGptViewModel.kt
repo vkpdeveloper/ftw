@@ -16,6 +16,7 @@ import com.vkpdeveloper.ftw.chatgpt.auth.DeviceCodeSession
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRecord
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
@@ -166,6 +167,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private val responses = CodexResponsesRepository(authenticatedClient)
     private val tools = ChatGptToolExecutor(application)
     private val history = ChatHistoryRepository(application)
+    private val memories = MemoryRepository(application)
     private val transcript = mutableListOf<CodexInputItem>()
     private val mutableUiState = MutableStateFlow(stateFromPrefs())
     val uiState: StateFlow<ChatGptUiState> = mutableUiState.asStateFlow()
@@ -720,11 +722,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         titleJob = null
         viewModelScope.launch {
             val record = history.load(id) ?: return@launch
-            applyLoadedChat(record)
+            applyLoadedChat(record, memories.promptContext())
         }
     }
 
-    private fun applyLoadedChat(record: ChatHistoryRecord) {
+    private fun applyLoadedChat(record: ChatHistoryRecord, memoryContext: String) {
         responseJob = null
         pendingRound = null
         transcript.clear()
@@ -733,7 +735,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         currentChatCreatedAt = record.createdAt
         // Rebuild the exact prefix this chat was last sending. The cache key is
         // the chat id, so a resumed chat can still hit its own warm shard.
-        promptSnapshot = ChatGptSystemPrompt.restore(getApplication(), record.promptStampedAtMs)
+        promptSnapshot = ChatGptSystemPrompt.restore(
+            getApplication(),
+            record.promptStampedAtMs,
+            memoryContext,
+        )
         transcriptWindowStart = record.transcriptWindowStart.coerceIn(0, transcript.size)
         pinnedModel = record.model.takeIf { it.isNotBlank() } ?: prefs.chatGptModel
         pinnedReasoning = record.reasoningEffort.takeIf { it.isNotBlank() } ?: "medium"
@@ -885,7 +891,14 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             // Everything before `input` is the cacheable prefix: the pinned
             // instructions, then the tool schemas (a stable catalog), then the
             // unchanged head of the window.
-            val snapshot = ChatGptSystemPrompt.snapshot(getApplication(), promptSnapshot)
+            val now = System.currentTimeMillis()
+            val memoryContext = if (promptSnapshot?.isFreshAt(now) == true) "" else memories.promptContext()
+            val snapshot = ChatGptSystemPrompt.snapshot(
+                getApplication(),
+                promptSnapshot,
+                now,
+                memoryContext,
+            )
                 .also { promptSnapshot = it }
             transcriptWindowStart = CodexTranscriptWindow.nextStart(transcript, transcriptWindowStart)
             responses.stream(
@@ -1178,6 +1191,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         "list_subscriptions" -> "Reading subscriptions"
         "list_log_kinds", "read_logs" -> "Reading logs"
         "list_habits", "get_habit_history" -> "Reading habits"
+        "recall_memories" -> "Checking memory"
+        "remember_memory" -> "Updating memory"
+        "forget_memory" -> "Forgetting memory"
         "list_tasks" -> "Reading tasks"
         "add_tasks" -> "Adding tasks"
         "update_task" -> "Updating task"

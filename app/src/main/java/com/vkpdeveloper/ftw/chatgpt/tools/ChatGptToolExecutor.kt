@@ -1,6 +1,9 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
 import android.content.Context
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryDocument
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryStoreException
 import com.vkpdeveloper.ftw.data.BudgetData
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.SubscriptionStore
@@ -25,6 +28,7 @@ import java.util.Locale
 /** Executes only the allowlisted, structured tools in [ChatGptToolCatalog]. */
 class ChatGptToolExecutor(context: Context) {
     private val appContext = context.applicationContext
+    private val memories = MemoryRepository(appContext)
 
     suspend fun executeOutput(
         name: String,
@@ -65,6 +69,9 @@ class ChatGptToolExecutor(context: Context) {
                 "read_logs" -> readLogs(arguments)
                 "list_habits" -> listHabits(arguments)
                 "get_habit_history" -> getHabitHistory(arguments)
+                "recall_memories" -> recallMemories(arguments)
+                "remember_memory" -> rememberMemory(arguments)
+                "forget_memory" -> forgetMemory(arguments)
                 "list_tasks" -> listTasks(arguments)
                 "add_tasks" -> addTasks(arguments)
                 "update_task" -> updateTask(arguments)
@@ -74,6 +81,8 @@ class ChatGptToolExecutor(context: Context) {
             success(name, data)
         } catch (e: ToolInputException) {
             failure(name, e.code, e.message ?: "Invalid tool arguments.")
+        } catch (e: MemoryStoreException) {
+            failure(name, e.code, e.message ?: "The memory store could not complete.")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -288,6 +297,53 @@ class ChatGptToolExecutor(context: Context) {
                 }
             })
             .put("truncated", checkIns.size > limit)
+    }
+
+    private suspend fun recallMemories(args: JSONObject): JSONObject {
+        Input.requireOnlyKeys(args, "query", "limit")
+        val query = args.optionalString("query", maxLength = MemoryDocument.MAX_QUESTION_LENGTH)
+        val limit = args.requiredInt("limit", 1, 20)
+        val found = memories.recall(query, limit)
+        return JSONObject()
+            .put("count", found.size)
+            .put("memories", JSONArray().apply {
+                found.forEach { memory ->
+                    put(JSONObject()
+                        .put("key", memory.key)
+                        .put("question", memory.question)
+                        .put("answer", memory.answer)
+                        .put("updated_at_epoch_ms", memory.updatedAt))
+                }
+            })
+    }
+
+    private suspend fun rememberMemory(args: JSONObject): JSONObject {
+        Input.requireOnlyKeys(args, "key", "question", "answer")
+        val key = args.requiredString("key", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+        if (!MemoryDocument.isValidKey(key)) {
+            throw ToolInputException("invalid_memory_key", "Memory key must be lowercase snake_case.")
+        }
+        val question = args.requiredString("question", maxLength = MemoryDocument.MAX_QUESTION_LENGTH)
+        val answer = args.requiredString("answer", maxLength = MemoryDocument.MAX_ANSWER_LENGTH)
+        val mutation = memories.remember(key, question, answer)
+        return JSONObject()
+            .put("written", true)
+            .put("event", mutation.event.name.lowercase(Locale.US))
+            .put("key", mutation.entry.key)
+            .put("question", mutation.entry.question)
+            .put("answer", mutation.entry.answer)
+    }
+
+    private suspend fun forgetMemory(args: JSONObject): JSONObject {
+        Input.requireOnlyKeys(args, "key")
+        val key = args.requiredString("key", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+        if (!MemoryDocument.isValidKey(key)) {
+            throw ToolInputException("invalid_memory_key", "Memory key must be lowercase snake_case.")
+        }
+        if (!memories.forget(key)) {
+            throw ToolInputException("memory_not_found", "No memory with that key exists.")
+        }
+        return JSONObject().put("written", true).put("forgotten", true).put("key", key)
     }
 
     private suspend fun listTasks(args: JSONObject): JSONObject {
