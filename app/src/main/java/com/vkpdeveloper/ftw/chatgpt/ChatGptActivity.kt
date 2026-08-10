@@ -61,7 +61,7 @@ class ChatGptActivity : AppCompatActivity() {
                         onCancel = viewModel::cancelResponse,
                         onApproveTool = viewModel::approvePendingTool,
                         onDenyTool = viewModel::denyPendingTool,
-                        onOpenHistory = viewModel::openHistory,
+                        onNewChat = viewModel::newChat,
                         onOpenVerificationLink = viewModel::openVerificationLink,
                     )
                 }
