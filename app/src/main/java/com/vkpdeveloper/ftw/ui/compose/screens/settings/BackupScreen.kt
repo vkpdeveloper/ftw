@@ -4,7 +4,6 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -131,7 +130,6 @@ fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark)
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
     ) {

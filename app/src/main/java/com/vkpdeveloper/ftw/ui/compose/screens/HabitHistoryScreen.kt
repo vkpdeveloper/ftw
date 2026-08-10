@@ -77,7 +77,6 @@ fun HabitHistoryScreen(habitId: String?) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark)
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
     ) {
         val d = data

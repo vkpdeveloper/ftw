@@ -1,9 +1,10 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Night counterpart of the day SettingsTheme: whiteInverse is #000000. -->
-    <style name="SettingsTheme" parent="AppTheme">
-        <item name="android:windowShowWallpaper">false</item>
-        <item name="android:windowBackground">@color/whiteInverse</item>
+    <style name="WallpaperScreenTheme" parent="AppTheme">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
     </style>
 
     <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">

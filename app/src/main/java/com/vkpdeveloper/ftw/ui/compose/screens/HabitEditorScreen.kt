@@ -2,7 +2,6 @@ package com.vkpdeveloper.ftw.ui.compose.screens
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,7 +80,6 @@ fun HabitEditorScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark)
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
     ) {

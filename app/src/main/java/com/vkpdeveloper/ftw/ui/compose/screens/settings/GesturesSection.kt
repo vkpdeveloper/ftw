@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -47,7 +46,6 @@ fun GesturesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark)
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
     ) {

@@ -1,17 +1,11 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
 
-    <!--
-        Settings runs in its own activity, so it must not inherit the launcher's
-        see-through window: AppTheme draws the wallpaper and leaves the window
-        transparent, which is right behind a home screen and wrong behind a
-        settings list (the shade colours are deliberately ~25% opaque, so the
-        wallpaper reads straight through the text).
-    -->
-    <style name="SettingsTheme" parent="AppTheme">
-        <item name="android:windowShowWallpaper">false</item>
-        <!-- blackInverse is #FFFFFF: the *background* in light mode, since the
-             black/white names here refer to text. values-night overrides it. -->
-        <item name="android:windowBackground">@color/blackInverse</item>
+    <!-- Full-screen utility activities share one wallpaper and system-bar surface. -->
+    <style name="WallpaperScreenTheme" parent="AppTheme">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
     </style>
 
     <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">

@@ -84,8 +84,7 @@ fun SpendDetectionSetupScreen(
 
     Box(
         modifier = Modifier
-            .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark),
+            .fillMaxSize(),
     ) {
         Column(
             modifier = Modifier
