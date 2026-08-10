@@ -178,6 +178,21 @@ Or just use Gradle directly to install on whichever device is connected:
 
 The release APK lands at `app/build/outputs/apk/release/app-release.apk` if you want to sideload it elsewhere.
 
+### Automated APKs and tagged releases
+
+Every branch or tag push runs the `FTW APK` GitHub Actions workflow. It checks the Android app, builds an installable APK, and stores it as a workflow artifact for 14 days.
+
+Tag pushes also create a GitHub release attached to that exact tag and upload the APK plus its SHA-256 checksum. Tags containing `nightly`, `alpha`, `beta`, `rc`, `canary`, `dev`, `snapshot`, or `preview` are published as prereleases in the matching channel. Plain semantic versions such as `v1.2.3` are stable releases and become the latest release. Unrecognized tag formats are safely treated as preview releases.
+
+For production-signed APKs, configure all four repository Actions secrets:
+
+- `FTW_RELEASE_KEYSTORE_BASE64` — the release keystore encoded as a single-line Base64 value
+- `FTW_RELEASE_STORE_PASSWORD`
+- `FTW_RELEASE_KEY_ALIAS`
+- `FTW_RELEASE_KEY_PASSWORD`
+
+Until all four secrets exist, tagged releases still work but clearly contain a debug-signed APK so the workflow never creates or replaces the app's signing identity.
+
 ### Set FTW as the default launcher
 
 After installing, open the app once, then go to **Settings → Apps → Default apps → Home app** and pick FTW. Or run:
