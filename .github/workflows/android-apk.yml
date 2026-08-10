@@ -15,11 +15,6 @@ jobs:
   build-apk:
     name: Build and verify APK
     runs-on: ubuntu-latest
-    outputs:
-      asset-name: ${{ steps.package.outputs.asset_name }}
-      build-type: ${{ steps.package.outputs.build_type }}
-      version-code: ${{ steps.build.outputs.version_code }}
-      version-name: ${{ steps.build.outputs.version_name }}
 
     steps:
       - name: Check out source
@@ -118,7 +113,6 @@ jobs:
           fi
 
       - name: Package APK
-        id: package
         shell: bash
         run: |
           set -euo pipefail
@@ -144,9 +138,6 @@ jobs:
             cd dist
             sha256sum "$asset_name" > SHA256SUMS.txt
           )
-
-          echo "asset_name=$asset_name" >> "$GITHUB_OUTPUT"
-          echo "build_type=$build_type" >> "$GITHUB_OUTPUT"
 
       - name: Remove release signing material
         if: always() && startsWith(github.ref, 'refs/tags/')
@@ -188,10 +179,6 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSET_NAME: ${{ needs.build-apk.outputs.asset-name }}
-          BUILD_TYPE: ${{ needs.build-apk.outputs.build-type }}
-          VERSION_CODE: ${{ needs.build-apk.outputs.version-code }}
-          VERSION_NAME: ${{ needs.build-apk.outputs.version-name }}
           CHANNEL: ${{ steps.metadata.outputs.channel }}
           PRERELEASE: ${{ steps.metadata.outputs.prerelease }}
           RELEASE_TITLE: ${{ steps.metadata.outputs.title }}
@@ -199,17 +186,26 @@ jobs:
         run: |
           set -euo pipefail
 
+          shopt -s nullglob
+          apk_files=(dist/*.apk)
+          if [[ "${#apk_files[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one release APK, found ${#apk_files[@]}."
+            exit 1
+          fi
+          apk_path="${apk_files[0]}"
+          version_name="${GITHUB_REF_NAME#v}"
+
           release_notes="$(mktemp)"
           {
             printf 'Channel: **%s**\n\n' "$CHANNEL"
-            printf 'APK build type: **%s**\n\n' "$BUILD_TYPE"
-            printf "App version: **%s** (\`%s\`)\n\n" "$VERSION_NAME" "$VERSION_CODE"
+            printf 'APK build type: **release**\n\n'
+            printf 'App version: **%s**\n\n' "$version_name"
             printf "Source commit: \`%s\`\n" "$GITHUB_SHA"
           } > "$release_notes"
 
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" \
-              "dist/$ASSET_NAME" \
+              "$apk_path" \
               "dist/SHA256SUMS.txt" \
               --clobber
             exit 0
@@ -229,6 +225,6 @@ jobs:
           fi
 
           gh release create "$GITHUB_REF_NAME" \
-            "dist/$ASSET_NAME" \
+            "$apk_path" \
             "dist/SHA256SUMS.txt" \
             "${release_flags[@]}"
