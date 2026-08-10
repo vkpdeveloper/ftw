@@ -1,6 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,7 +31,6 @@ fun PersonalizationScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark)
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
     ) {

@@ -41,8 +41,8 @@ class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         AppCompatDelegate.setDefaultNightMode(Prefs(this).appTheme)
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_settings)
         WallpaperBlur.install(this)
+        setContentView(R.layout.activity_settings)
     }
 
     companion object {

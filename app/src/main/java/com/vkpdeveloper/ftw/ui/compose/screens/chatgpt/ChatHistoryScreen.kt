@@ -53,7 +53,6 @@ fun ChatHistoryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FtwTheme.colors.primaryShadeDark)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
