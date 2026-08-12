@@ -29,6 +29,7 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexUsageRepository
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -964,14 +965,15 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         }
         val call = calls.first()
         val spec = ChatGptToolCatalog.find(call.name)
-        if (spec?.requiresApproval == true) {
+        val callArguments = runCatching { JSONObject(call.arguments) }.getOrNull()
+        if (spec?.requiresApprovalFor(callArguments) == true) {
             pendingRound = PendingRound(call, calls.drop(1), nextRound)
             mutableUiState.update {
                 it.copy(
                     isResponding = false,
                     responsePhase = null,
                     pendingApproval = PendingToolApprovalUi(call.name, approvalSummary(call)),
-                    statusMessage = "Review this write before FTW runs it",
+                    statusMessage = "Review this before FTW runs it",
                 )
             }
             return
@@ -1152,9 +1154,41 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             }
             "add_tasks" -> addTasksApprovalSummary(args)
             "update_task" -> updateTaskApprovalSummary(args)
+            "mark_habit" -> when (args.optString("action")) {
+                "unmark" -> "Unmark today for a habit"
+                else -> "Mark today done for a habit"
+            }
+            "manage_subscription" -> manageSubscriptionApprovalSummary(args)
+            "set_deep_mode" -> if (args.optBoolean("active")) {
+                "Start deep mode: Do Not Disturb on, social apps blocked"
+            } else {
+                "End the running deep mode session"
+            }
+            "run_system_command" -> when (args.optString("command")) {
+                "lock" -> "Lock the screen"
+                "screenshot" -> "Take a screenshot"
+                else -> "Run ${toolLabel(call.name)}"
+            }
             else -> "Run ${toolLabel(call.name)}"
         }
     }
+
+    private fun manageSubscriptionApprovalSummary(args: JSONObject): String {
+        val name = args.optString("name").takeIf(String::isNotBlank)?.take(60)
+        return when (args.optString("action")) {
+            "add" -> {
+                val amount = args.optDouble("amount", 0.0)
+                if (name != null && amount > 0.0) "Add subscription: $name, ${formatAmount(amount)}"
+                else "Add a subscription"
+            }
+            "delete" -> "Delete a subscription"
+            "record_debit" -> "Record a subscription debit"
+            else -> "Update a subscription"
+        }
+    }
+
+    private fun formatAmount(amount: Double): String =
+        CurrencyController.format(prefs, amount, decimals = 2)
 
     private fun addTasksApprovalSummary(args: JSONObject): String {
         val tasks = args.optJSONArray("tasks")
@@ -1189,8 +1223,21 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         "list_transactions" -> "Reading transactions"
         "get_budget_overview" -> "Reading budget"
         "list_subscriptions" -> "Reading subscriptions"
+        "get_spend_breakdown" -> "Breaking down spend"
+        "get_monthly_report" -> "Building the monthly report"
+        "manage_subscription" -> "Updating subscriptions"
         "list_log_kinds", "read_logs" -> "Reading logs"
+        "parse_quick_log" -> "Parsing a log entry"
         "list_habits", "get_habit_history" -> "Reading habits"
+        "mark_habit" -> "Updating a habit"
+        "get_screen_time" -> "Reading screen time"
+        "get_app_usage_patterns" -> "Reading app usage"
+        "list_installed_apps" -> "Reading installed apps"
+        "run_system_command" -> "Running a system command"
+        "set_deep_mode" -> "Updating deep mode"
+        "get_deep_work_history" -> "Reading deep work sessions"
+        "get_device_glance" -> "Checking the device"
+        "get_steps" -> "Reading steps"
         "recall_memories" -> "Checking memory"
         "remember_memory" -> "Updating memory"
         "forget_memory" -> "Forgetting memory"

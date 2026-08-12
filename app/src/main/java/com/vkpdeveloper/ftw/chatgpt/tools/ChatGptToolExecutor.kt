@@ -21,14 +21,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
 
 /** Executes only the allowlisted, structured tools in [ChatGptToolCatalog]. */
 class ChatGptToolExecutor(context: Context) {
     private val appContext = context.applicationContext
     private val memories = MemoryRepository(appContext)
+    private val launcher = LauncherTools(appContext)
+    private val records = RecordTools(appContext)
 
     suspend fun executeOutput(
         name: String,
@@ -50,11 +50,11 @@ class ChatGptToolExecutor(context: Context) {
     ): JSONObject = withContext(Dispatchers.IO) {
         val spec = ChatGptToolCatalog.find(name)
             ?: return@withContext failure(name, "unknown_tool", "This tool is not available.")
-        if (spec.requiresApproval && !userApproved) {
+        if (spec.requiresApprovalFor(arguments) && !userApproved) {
             return@withContext failure(
                 name,
                 "approval_required",
-                "Explicit user approval is required before this write can run.",
+                "Explicit user approval is required before this action can run.",
                 retryable = true,
             )
         }
@@ -65,10 +65,23 @@ class ChatGptToolExecutor(context: Context) {
                 "list_transactions" -> listTransactions(arguments)
                 "get_budget_overview" -> getBudgetOverview(arguments)
                 "list_subscriptions" -> listSubscriptions(arguments)
+                "get_spend_breakdown" -> records.getSpendBreakdown(arguments)
+                "get_monthly_report" -> records.getMonthlyReport(arguments)
+                "manage_subscription" -> records.manageSubscription(arguments)
                 "list_log_kinds" -> listLogKinds(arguments)
                 "read_logs" -> readLogs(arguments)
+                "parse_quick_log" -> records.parseQuickLog(arguments)
                 "list_habits" -> listHabits(arguments)
                 "get_habit_history" -> getHabitHistory(arguments)
+                "mark_habit" -> records.markHabit(arguments)
+                "get_screen_time" -> launcher.getScreenTime(arguments)
+                "get_app_usage_patterns" -> launcher.getAppUsagePatterns(arguments)
+                "list_installed_apps" -> launcher.listInstalledApps(arguments)
+                "run_system_command" -> launcher.runSystemCommand(arguments)
+                "set_deep_mode" -> launcher.setDeepMode(arguments)
+                "get_deep_work_history" -> launcher.getDeepWorkHistory(arguments)
+                "get_device_glance" -> launcher.getDeviceGlance(arguments)
+                "get_steps" -> launcher.getSteps(arguments)
                 "recall_memories" -> recallMemories(arguments)
                 "remember_memory" -> rememberMemory(arguments)
                 "forget_memory" -> forgetMemory(arguments)
@@ -91,8 +104,8 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun getSpendSummary(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "start_date", "end_date")
-        val range = Input.dateRange(args.requiredString("start_date"), args.requiredString("end_date"))
+        ToolInput.requireOnlyKeys(args, "start_date", "end_date")
+        val range = ToolInput.dateRange(args.requiredString("start_date"), args.requiredString("end_date"))
         requireFinanceRoot()
         SpentsRepository(appContext).syncAll()
         val dao = SpentsDatabase.getInstance(appContext).spentsDao()
@@ -121,8 +134,8 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun listTransactions(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "start_date", "end_date", "category", "merchant", "limit", "cursor")
-        val range = Input.dateRange(args.requiredString("start_date"), args.requiredString("end_date"))
+        ToolInput.requireOnlyKeys(args, "start_date", "end_date", "category", "merchant", "limit", "cursor")
+        val range = ToolInput.dateRange(args.requiredString("start_date"), args.requiredString("end_date"))
         val category = args.optionalString("category", maxLength = 80).orEmpty()
         val merchant = args.optionalString("merchant", maxLength = 80).orEmpty()
         val limit = args.requiredInt("limit", 1, MAX_TRANSACTION_ROWS)
@@ -165,7 +178,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private fun getBudgetOverview(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args)
+        ToolInput.requireOnlyKeys(args)
         val prefs = Prefs(appContext)
         val fixed = BudgetData.fixedPaymentsFromJson(prefs.budgetFixedPaymentsJson).take(MAX_BUDGET_ROWS)
         val activeSubscriptions = SubscriptionStore.read(appContext).filter { !it.deleted }
@@ -190,7 +203,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private fun listSubscriptions(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "include_deleted", "limit")
+        ToolInput.requireOnlyKeys(args, "include_deleted", "limit")
         val includeDeleted = args.requiredBoolean("include_deleted")
         val limit = args.requiredInt("limit", 1, MAX_SUBSCRIPTION_ROWS)
         val filtered = SubscriptionStore.read(appContext).filter { includeDeleted || !it.deleted }
@@ -210,7 +223,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private fun listLogKinds(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args)
+        ToolInput.requireOnlyKeys(args)
         val repo = QuickLogRepository(appContext)
         if (!repo.hasRoot()) throw ToolInputException("root_not_configured", "Set the FTW Root before reading logs.")
         val available = repo.logKinds().filter { it in QuickLogRepository.SUPPORTED_KINDS }.toSet()
@@ -222,14 +235,14 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private fun readLogs(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "kind", "start_date", "end_date", "limit")
+        ToolInput.requireOnlyKeys(args, "kind", "start_date", "end_date", "limit")
         val kind = args.requiredString("kind", maxLength = 20)
         if (kind !in QuickLogRepository.SUPPORTED_KINDS) {
             throw ToolInputException("invalid_kind", "Unsupported log kind.")
         }
         val start = args.optionalString("start_date", maxLength = 10)
         val end = args.optionalString("end_date", maxLength = 10)
-        Input.optionalDateRange(start, end)
+        ToolInput.optionalDateRange(start, end)
         val limit = args.requiredInt("limit", 1, MAX_LOG_ROWS)
         val repo = QuickLogRepository(appContext)
         if (!repo.hasRoot()) throw ToolInputException("root_not_configured", "Set the FTW Root before reading logs.")
@@ -253,7 +266,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun listHabits(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "include_disabled")
+        ToolInput.requireOnlyKeys(args, "include_disabled")
         val includeDisabled = args.requiredBoolean("include_disabled")
         HabitsRegistry.reload(appContext)
         val definitions = HabitsRegistry.snapshot().filter { includeDisabled || it.enabled }.take(MAX_HABIT_ROWS)
@@ -278,7 +291,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun getHabitHistory(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "habit_id", "limit")
+        ToolInput.requireOnlyKeys(args, "habit_id", "limit")
         val habitId = args.requiredString("habit_id", maxLength = 100)
         val limit = args.requiredInt("limit", 1, MAX_HABIT_HISTORY_ROWS)
         HabitsRegistry.reload(appContext)
@@ -300,7 +313,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun recallMemories(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "query", "limit")
+        ToolInput.requireOnlyKeys(args, "query", "limit")
         val query = args.optionalString("query", maxLength = MemoryDocument.MAX_QUESTION_LENGTH)
         val limit = args.requiredInt("limit", 1, 20)
         val found = memories.recall(query, limit)
@@ -318,7 +331,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun rememberMemory(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "key", "question", "answer")
+        ToolInput.requireOnlyKeys(args, "key", "question", "answer")
         val key = args.requiredString("key", maxLength = MemoryDocument.MAX_KEY_LENGTH)
         if (!MemoryDocument.isValidKey(key)) {
             throw ToolInputException("invalid_memory_key", "Memory key must be lowercase snake_case.")
@@ -335,7 +348,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun forgetMemory(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "key")
+        ToolInput.requireOnlyKeys(args, "key")
         val key = args.requiredString("key", maxLength = MemoryDocument.MAX_KEY_LENGTH)
         if (!MemoryDocument.isValidKey(key)) {
             throw ToolInputException("invalid_memory_key", "Memory key must be lowercase snake_case.")
@@ -347,7 +360,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun listTasks(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "date")
+        ToolInput.requireOnlyKeys(args, "date")
         val date = taskDate(args)
         val repo = TasksRepository(appContext)
         val tasks = if (date == TaskDay.today()) repo.todayTasks() else repo.tasksOn(date)
@@ -368,7 +381,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun addTasks(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "tasks", "date")
+        ToolInput.requireOnlyKeys(args, "tasks", "date")
         val texts = args.requiredStringArray(
             key = "tasks",
             min = 1,
@@ -413,7 +426,7 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private suspend fun updateTask(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "task_id", "action", "text", "date")
+        ToolInput.requireOnlyKeys(args, "task_id", "action", "text", "date")
         val taskId = args.requiredString("task_id", maxLength = 100)
         val action = args.requiredString("action", maxLength = 20)
         val text = args.optionalString("text", maxLength = TaskItem.MAX_TEXT_LENGTH)
@@ -442,12 +455,12 @@ class ChatGptToolExecutor(context: Context) {
     /** Tasks are app-internal, so only the date needs validating here. */
     private fun taskDate(args: JSONObject): String {
         val requested = args.optionalString("date", maxLength = 10) ?: return TaskDay.today()
-        Input.optionalDateRange(requested, null)
+        ToolInput.optionalDateRange(requested, null)
         return requested
     }
 
     private fun appendLog(args: JSONObject): JSONObject {
-        Input.requireOnlyKeys(args, "kind", "value", "note", "exercise")
+        ToolInput.requireOnlyKeys(args, "kind", "value", "note", "exercise")
         val kind = args.requiredString("kind", maxLength = 20)
         if (kind !in QuickLogRepository.SUPPORTED_KINDS) {
             throw ToolInputException("invalid_kind", "Unsupported log kind.")
@@ -537,7 +550,6 @@ class ChatGptToolExecutor(context: Context) {
             .put("retryable", retryable))
 
     companion object {
-        private const val MAX_DATE_RANGE_DAYS = 366
         private const val MAX_BREAKDOWN_ROWS = 10
         private const val MAX_TRANSACTION_ROWS = 50
         private const val MAX_TRANSACTION_CURSOR = 10_000
@@ -549,128 +561,4 @@ class ChatGptToolExecutor(context: Context) {
         private const val MAX_HABIT_NOTE_LENGTH = 1_000
         private const val MAX_TASK_ROWS = 100
     }
-
-    private object Input {
-        private val dateRegex = Regex("^\\d{4}-\\d{2}-\\d{2}$")
-
-        fun requireOnlyKeys(args: JSONObject, vararg allowed: String) {
-            val allowedSet = allowed.toSet()
-            val unknown = args.keys().asSequence().firstOrNull { it !in allowedSet }
-            if (unknown != null) throw ToolInputException("unknown_argument", "Unknown argument: $unknown")
-            val missing = allowed.firstOrNull { !args.has(it) }
-            if (missing != null) throw ToolInputException("missing_argument", "Missing argument: $missing")
-        }
-
-        fun dateRange(start: String, end: String): DateRange {
-            val startCalendar = parseDate(start)
-            val endCalendar = parseDate(end)
-            if (startCalendar.after(endCalendar)) {
-                throw ToolInputException("invalid_date_range", "start_date must not be after end_date.")
-            }
-            val cursor = startCalendar.clone() as Calendar
-            var days = 0
-            while (cursor.before(endCalendar) && days <= MAX_DATE_RANGE_DAYS) {
-                cursor.add(Calendar.DAY_OF_MONTH, 1)
-                days++
-            }
-            if (days > MAX_DATE_RANGE_DAYS) {
-                throw ToolInputException("date_range_too_large", "Date ranges are limited to $MAX_DATE_RANGE_DAYS days.")
-            }
-            return DateRange(start, end)
-        }
-
-        fun optionalDateRange(start: String?, end: String?) {
-            start?.let { parseDate(it) }
-            end?.let { parseDate(it) }
-            if (start != null && end != null) dateRange(start, end)
-        }
-
-        private fun parseDate(value: String): Calendar {
-            if (!dateRegex.matches(value)) throw ToolInputException("invalid_date", "Dates must use YYYY-MM-DD.")
-            val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
-            val parsed = runCatching { format.parse(value) }.getOrNull()
-                ?: throw ToolInputException("invalid_date", "Invalid calendar date: $value")
-            return Calendar.getInstance().apply { time = parsed }
-        }
-    }
-
-    private data class DateRange(val start: String, val end: String)
 }
-
-private class ToolInputException(val code: String, message: String) : IllegalArgumentException(message)
-
-private fun JSONObject.requiredString(key: String, maxLength: Int = 120): String {
-    val value = opt(key)
-    if (value !is String) throw ToolInputException("invalid_argument", "$key must be a string.")
-    val trimmed = value.trim()
-    if (trimmed.isEmpty() || trimmed.length > maxLength) {
-        throw ToolInputException("invalid_argument", "$key has an invalid length.")
-    }
-    return trimmed
-}
-
-private fun JSONObject.optionalString(key: String, maxLength: Int): String? {
-    val value = opt(key)
-    if (value == null || value == JSONObject.NULL) return null
-    if (value !is String) throw ToolInputException("invalid_argument", "$key must be a string or null.")
-    val trimmed = value.trim()
-    if (trimmed.length > maxLength) throw ToolInputException("invalid_argument", "$key is too long.")
-    return trimmed.takeIf { it.isNotEmpty() }
-}
-
-private fun JSONObject.requiredStringArray(key: String, min: Int, max: Int, maxLength: Int): List<String> {
-    val value = opt(key)
-    if (value !is JSONArray) throw ToolInputException("invalid_argument", "$key must be an array of strings.")
-    val items = (0 until value.length()).map { index ->
-        val item = value.opt(index)
-        if (item !is String) throw ToolInputException("invalid_argument", "$key must contain only strings.")
-        val trimmed = item.trim()
-        if (trimmed.length > maxLength) throw ToolInputException("invalid_argument", "$key has an entry that is too long.")
-        trimmed
-    }.filter { it.isNotEmpty() }
-    if (items.size !in min..max) {
-        throw ToolInputException("invalid_argument", "$key must hold between $min and $max entries.")
-    }
-    return items
-}
-
-private fun JSONObject.requiredInt(key: String, min: Int, max: Int): Int {
-    val value = opt(key)
-    if (value !is Number || value.toDouble() % 1.0 != 0.0) {
-        throw ToolInputException("invalid_argument", "$key must be a whole number.")
-    }
-    val number = value.toLong()
-    if (number !in min.toLong()..max.toLong()) {
-        throw ToolInputException("invalid_argument", "$key must be between $min and $max.")
-    }
-    return number.toInt()
-}
-
-private fun JSONObject.requiredBoolean(key: String): Boolean {
-    val value = opt(key)
-    if (value !is Boolean) throw ToolInputException("invalid_argument", "$key must be true or false.")
-    return value
-}
-
-private fun JSONObject.optionalFiniteDouble(key: String): Double? {
-    val value = opt(key)
-    if (value == null || value == JSONObject.NULL) return null
-    if (value !is Number) throw ToolInputException("invalid_argument", "$key must be a number or null.")
-    val number = value.toDouble()
-    if (!number.isFinite()) throw ToolInputException("invalid_argument", "$key must be finite.")
-    return number
-}
-
-private fun String.safeText(maxLength: Int): String = replace(Regex("[\\u0000-\\u001F]"), " ").trim().take(maxLength)
-
-private fun String.maskedLastFour(): String {
-    val suffix = filter { it.isLetterOrDigit() }.takeLast(4)
-    return if (suffix.isBlank()) "" else "****$suffix"
-}
-
-private fun JSONObject.putIfNotBlank(key: String, value: String): JSONObject {
-    if (value.isNotBlank()) put(key, value)
-    return this
-}
-
-private fun JSONObject.putNullable(key: String, value: Any?): JSONObject = put(key, value ?: JSONObject.NULL)

@@ -643,11 +643,15 @@ class Prefs(context: Context) {
         prefs.edit { putInt("open_count_$packageName", getAppOpenCount(packageName) + 1) }
 
     fun getTimeBucketAffinity(packageName: String, bucket: Int): Float {
-        val count = prefs.getInt("tb_${bucket}_$packageName", 0)
+        val count = getTimeBucketOpenCount(packageName, bucket)
         if (count == 0) return 0f
-        val maxBucket = (0..3).maxOf { prefs.getInt("tb_${it}_$packageName", 0) }
+        val maxBucket = (0..3).maxOf { getTimeBucketOpenCount(packageName, it) }
         return if (maxBucket == 0) 0f else count.toFloat() / maxBucket
     }
+
+    /** Raw opens of [packageName] recorded in the six-hour [bucket] (0 = 00:00–05:59). */
+    fun getTimeBucketOpenCount(packageName: String, bucket: Int): Int =
+        prefs.getInt("tb_${bucket}_$packageName", 0)
 
     fun recordTimeBucketOpen(packageName: String, bucket: Int) =
         prefs.edit { putInt("tb_${bucket}_$packageName", prefs.getInt("tb_${bucket}_$packageName", 0) + 1) }

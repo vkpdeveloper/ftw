@@ -29,24 +29,25 @@ object SystemCommandHelper {
     const val BROADCAST_ACTION = "com.vkpdeveloper.ftw.PERFORM_GLOBAL_ACTION"
     const val EXTRA_GLOBAL_ACTION = "global_action"
 
-    // Stable ids — used for click dispatch and ranking.
-    private const val ID_LOCK = "lock"
-    private const val ID_SCREENSHOT = "screenshot"
-    private const val ID_POWER = "power_menu"
-    private const val ID_RECENTS = "recents"
-    private const val ID_NOTIFICATIONS = "notifications"
-    private const val ID_QUICK_SETTINGS = "quick_settings"
-    private const val ID_HOME = "home"
-    private const val ID_BACK = "back"
-    private const val ID_TORCH = "torch_toggle"
-    private const val ID_DND_ON = "dnd_on"
-    private const val ID_DND_OFF = "dnd_off"
-    private const val ID_WIFI_PANEL = "wifi_panel"
-    private const val ID_BT_PANEL = "bluetooth_panel"
-    private const val ID_INTERNET_PANEL = "internet_panel"
-    private const val ID_VOLUME_PANEL = "volume_panel"
-    private const val ID_DEEP_MODE_ON = "deep_mode_on"
-    private const val ID_DEEP_MODE_OFF = "deep_mode_off"
+    // Stable ids — used for click dispatch, ranking, and the ChatGPT tool
+    // allowlist, so they are part of this object's API.
+    const val ID_LOCK = "lock"
+    const val ID_SCREENSHOT = "screenshot"
+    const val ID_POWER = "power_menu"
+    const val ID_RECENTS = "recents"
+    const val ID_NOTIFICATIONS = "notifications"
+    const val ID_QUICK_SETTINGS = "quick_settings"
+    const val ID_HOME = "home"
+    const val ID_BACK = "back"
+    const val ID_TORCH = "torch_toggle"
+    const val ID_DND_ON = "dnd_on"
+    const val ID_DND_OFF = "dnd_off"
+    const val ID_WIFI_PANEL = "wifi_panel"
+    const val ID_BT_PANEL = "bluetooth_panel"
+    const val ID_INTERNET_PANEL = "internet_panel"
+    const val ID_VOLUME_PANEL = "volume_panel"
+    const val ID_DEEP_MODE_ON = "deep_mode_on"
+    const val ID_DEEP_MODE_OFF = "deep_mode_off"
 
     private data class Spec(
         val id: String,

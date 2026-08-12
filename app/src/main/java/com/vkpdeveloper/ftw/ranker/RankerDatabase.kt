@@ -71,6 +71,10 @@ interface TransitionDao {
         ON CONFLICT(previousItem, nextItem) DO UPDATE SET count = count + 1
     """)
     suspend fun upsert(prev: String, next: String)
+
+    /** Strongest app-to-app chains overall, for the usage-patterns tool. */
+    @Query("SELECT * FROM transitions WHERE count >= :minCount ORDER BY count DESC LIMIT :limit")
+    suspend fun topTransitions(minCount: Int, limit: Int): List<TransitionRecord>
 }
 
 @Dao

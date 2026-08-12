@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryDocument
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.logs.QuickLogRepository
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TasksRepository
@@ -10,6 +11,13 @@ import org.json.JSONObject
 enum class ToolApprovalPolicy {
     AUTOMATIC,
     REQUIRE_USER_APPROVAL,
+
+    /**
+     * Approval depends on the arguments: the tool covers both reversible and
+     * consequential actions, so [ChatGptToolSpec.requiresApprovalFor] decides
+     * per call.
+     */
+    DEPENDS_ON_ARGUMENTS,
 }
 
 data class ChatGptToolSpec(
@@ -20,11 +28,26 @@ data class ChatGptToolSpec(
     val requiresApproval: Boolean
         get() = approvalPolicy == ToolApprovalPolicy.REQUIRE_USER_APPROVAL
 
+    /**
+     * Whether this specific call needs the user to confirm. Arguments that fail
+     * to parse are treated as needing approval: the executor will reject them
+     * anyway, and guessing "safe" on unreadable input is the wrong default.
+     */
+    fun requiresApprovalFor(arguments: JSONObject?): Boolean = when (approvalPolicy) {
+        ToolApprovalPolicy.AUTOMATIC -> false
+        ToolApprovalPolicy.REQUIRE_USER_APPROVAL -> true
+        ToolApprovalPolicy.DEPENDS_ON_ARGUMENTS -> {
+            val command = arguments?.optString("command").orEmpty()
+            command.isBlank() || ChatGptToolCatalog.systemCommandRequiresApproval(command)
+        }
+    }
+
     fun metadataJson(): JSONObject = JSONObject()
         .put("name", name)
         .put("approval_policy", when (approvalPolicy) {
             ToolApprovalPolicy.AUTOMATIC -> "automatic"
             ToolApprovalPolicy.REQUIRE_USER_APPROVAL -> "require_user_approval"
+            ToolApprovalPolicy.DEPENDS_ON_ARGUMENTS -> "depends_on_arguments"
         })
 }
 
@@ -32,6 +55,35 @@ data class ChatGptToolSpec(
 object ChatGptToolCatalog {
     /** A day holds eight tasks, so no single call can usefully carry more. */
     const val MAX_TASKS_PER_CALL = TasksRepository.MAX_TASKS_PER_DAY
+
+    /**
+     * System commands the model may run, a deliberate subset of the ids the
+     * drawer dispatches. `home` and `back` are omitted because a chat that
+     * navigates itself away is confusing rather than useful, and the deep-mode
+     * ids are omitted because [set_deep_mode] owns that transition.
+     */
+    val SYSTEM_COMMANDS: List<String> = listOf(
+        SystemCommandHelper.ID_TORCH,
+        SystemCommandHelper.ID_DND_ON,
+        SystemCommandHelper.ID_DND_OFF,
+        SystemCommandHelper.ID_LOCK,
+        SystemCommandHelper.ID_SCREENSHOT,
+        SystemCommandHelper.ID_RECENTS,
+        SystemCommandHelper.ID_NOTIFICATIONS,
+        SystemCommandHelper.ID_QUICK_SETTINGS,
+        SystemCommandHelper.ID_WIFI_PANEL,
+        SystemCommandHelper.ID_BT_PANEL,
+        SystemCommandHelper.ID_INTERNET_PANEL,
+        SystemCommandHelper.ID_VOLUME_PANEL,
+    )
+
+    /** Commands that change device state visibly enough to need a confirmation. */
+    private val APPROVED_SYSTEM_COMMANDS: Set<String> = setOf(
+        SystemCommandHelper.ID_LOCK,
+        SystemCommandHelper.ID_SCREENSHOT,
+    )
+
+    fun systemCommandRequiresApproval(command: String): Boolean = command in APPROVED_SYSTEM_COMMANDS
 
     val specs: List<ChatGptToolSpec> = listOf(
         spec(
@@ -68,6 +120,36 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
+            name = "get_spend_breakdown",
+            description = "Total the user's locally recorded spending grouped by merchant or category over a date range. Prefer this over paging list_transactions when the question is about where money went.",
+            properties = linkedMapOf(
+                "start_date" to dateProperty("First date to include, formatted YYYY-MM-DD."),
+                "end_date" to dateProperty("Last date to include, formatted YYYY-MM-DD."),
+                "group_by" to enumProperty("How to group the totals.", RecordTools.GROUP_BY_VALUES),
+                "limit" to integerProperty("Maximum groups to return.", minimum = 1, maximum = 25),
+            ),
+        ),
+        spec(
+            name = "get_monthly_report",
+            description = "Generate and read FTW's own monthly spend report for one month. Returns the same markdown narrative and figures the app writes to the user's report file.",
+            properties = linkedMapOf(
+                "month" to nullableStringProperty("Month formatted YYYY-MM, or null for the previous complete month.", maxLength = 7)
+                    .put("pattern", "^\\d{4}-\\d{2}$"),
+            ),
+        ),
+        spec(
+            name = "manage_subscription",
+            description = "Add a subscription, delete one, or record a debit against one. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "action" to enumProperty("What to do.", RecordTools.SUBSCRIPTION_ACTIONS),
+                "subscription_id" to nullableStringProperty("Subscription id returned by list_subscriptions; required for delete and record_debit.", maxLength = 40),
+                "name" to nullableStringProperty("Subscription name; required for add. An existing subscription with the same name is updated instead of duplicated.", maxLength = 120),
+                "amount" to nullableNumberProperty("Recurring amount; required for add."),
+                "debit_day" to nullableIntegerProperty("Day of the month the payment leaves the account, 1 to 31; required for add.", minimum = 1, maximum = 31),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
             name = "list_log_kinds",
             description = "List the supported local quick-log kinds and which kinds currently have entries.",
             properties = linkedMapOf(),
@@ -95,6 +177,82 @@ object ChatGptToolCatalog {
             properties = linkedMapOf(
                 "habit_id" to stringProperty("Habit id returned by list_habits.", maxLength = 100),
                 "limit" to integerProperty("Maximum check-ins to return.", minimum = 1, maximum = 100),
+            ),
+        ),
+        spec(
+            name = "get_screen_time",
+            description = "Read per-app foreground time from the system event log for a date range. Needs Android usage access; the tool reports when that grant is missing. The event log usually retains about ten days.",
+            properties = linkedMapOf(
+                "start_date" to dateProperty("First date to include, formatted YYYY-MM-DD."),
+                "end_date" to dateProperty("Last date to include, formatted YYYY-MM-DD."),
+                "limit" to integerProperty("Maximum apps to return, ordered by time used.", minimum = 1, maximum = 30),
+            ),
+        ),
+        spec(
+            name = "get_app_usage_patterns",
+            description = "Read how the user launches apps from FTW: open counts, which six-hour part of the day each app belongs to, apps never opened from FTW, and the strongest app-to-app chains. Counts only launches dispatched by FTW itself.",
+            properties = linkedMapOf(
+                "limit" to integerProperty("Maximum apps to return, ordered by open count.", minimum = 1, maximum = 30),
+            ),
+        ),
+        spec(
+            name = "list_installed_apps",
+            description = "List installed apps FTW can see, with their labels, user-defined aliases, hidden state, work-profile flag, and FTW open count.",
+            properties = linkedMapOf(
+                "query" to nullableStringProperty("Name, alias, or acronym to match, or null for every app.", maxLength = 80),
+                "include_hidden" to booleanProperty("Whether apps the user hid from the drawer should be included."),
+                "limit" to integerProperty("Maximum apps to return.", minimum = 1, maximum = 50),
+            ),
+        ),
+        spec(
+            name = "run_system_command",
+            description = "Run one of FTW's existing system commands. Locking the screen and taking a screenshot require explicit user approval; the rest run directly. Some commands need accessibility or notification-policy access, and the tool reports when a grant is missing.",
+            properties = linkedMapOf(
+                "command" to enumProperty("Command to run.", SYSTEM_COMMANDS),
+            ),
+            approvalPolicy = ToolApprovalPolicy.DEPENDS_ON_ARGUMENTS,
+        ),
+        spec(
+            name = "set_deep_mode",
+            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "active" to booleanProperty("True to start a focus block, false to end the running one."),
+                "description" to nullableStringProperty("What the block was for; recorded when ending a session and ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
+            name = "get_deep_work_history",
+            description = "Read recorded deep work sessions with their durations and descriptions, plus whether a block is running right now.",
+            properties = linkedMapOf(
+                "limit" to integerProperty("Maximum sessions to return, most recent first.", minimum = 1, maximum = 50),
+            ),
+        ),
+        spec(
+            name = "get_device_glance",
+            description = "Read the launcher's at-a-glance state in one call: battery, charging, next alarm, today's steps, today's spend, today's screen time, and whether deep mode is running. Fields the device cannot supply are omitted.",
+            properties = linkedMapOf(),
+        ),
+        spec(
+            name = "get_steps",
+            description = "Read today's step count from Health Connect. FTW reads today only; earlier days are not available.",
+            properties = linkedMapOf(),
+        ),
+        spec(
+            name = "mark_habit",
+            description = "Mark today done or undone for one habit id returned by list_habits, with an optional note about how it went. Off-days and days before the habit started cannot be marked. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "habit_id" to stringProperty("Habit id returned by list_habits.", maxLength = 100),
+                "action" to enumProperty("What to do.", RecordTools.HABIT_ACTIONS),
+                "note" to nullableStringProperty("Short note about how it went; only valid with mark.", maxLength = RecordTools.MAX_HABIT_NOTE_LENGTH),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
+            name = "parse_quick_log",
+            description = "Parse free text into a structured quick-log entry using FTW's own grammar, without writing anything. Use before append_log so the entry matches ones captured from the drawer, including workout set numbering.",
+            properties = linkedMapOf(
+                "text" to stringProperty("Text in FTW quick-log grammar, such as 'weight 72.4', 'did 12 bench press, 60kg', or 'journal shipped the release'.", maxLength = RecordTools.MAX_QUICK_LOG_TEXT_LENGTH),
             ),
         ),
         spec(
@@ -240,6 +398,12 @@ object ChatGptToolCatalog {
 
     private fun integerProperty(description: String, minimum: Int, maximum: Int): JSONObject = JSONObject()
         .put("type", "integer")
+        .put("description", description)
+        .put("minimum", minimum)
+        .put("maximum", maximum)
+
+    private fun nullableIntegerProperty(description: String, minimum: Int, maximum: Int): JSONObject = JSONObject()
+        .put("type", JSONArray().put("integer").put("null"))
         .put("description", description)
         .put("minimum", minimum)
         .put("maximum", maximum)

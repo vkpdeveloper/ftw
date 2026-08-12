@@ -134,4 +134,7 @@ dependencies {
     debugImplementation libs.compose.ui.tooling
 
     testImplementation libs.junit
+    // The android.jar on the unit-test classpath stubs org.json, so tools that
+    // build JSON need a real implementation to be testable off-device.
+    testImplementation 'org.json:json:20240303'
 }
