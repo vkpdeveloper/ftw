@@ -66,9 +66,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptResponsePhase
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.chatgpt.DeviceAuthUi
+import com.vkpdeveloper.ftw.chatgpt.MeetYourBotStage
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
@@ -86,6 +88,9 @@ fun ChatGptScreen(
     onDenyTool: () -> Unit,
     onNewChat: () -> Unit,
     onOpenVerificationLink: () -> Unit,
+    onKeepBotName: () -> Unit,
+    onSelectPersona: (ChatGptPersonaPreset) -> Unit,
+    onSkipMeetYourBotStep: () -> Unit,
 ) {
     var headerVisible by remember { mutableStateOf(true) }
     Column(
@@ -108,7 +113,8 @@ fun ChatGptScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FtwText(
-                        text = chatHeaderTitle(state.chatTitle),
+                        text = state.meetYourBotStage?.let { "Meet ${state.persona.botName}" }
+                            ?: chatHeaderTitle(state.chatTitle),
                         style = FtwTheme.typography.textSmallBold,
                         modifier = Modifier
                             .weight(4f)
@@ -148,6 +154,9 @@ fun ChatGptScreen(
                 onCancel = onCancel,
                 onApproveTool = onApproveTool,
                 onDenyTool = onDenyTool,
+                onKeepBotName = onKeepBotName,
+                onSelectPersona = onSelectPersona,
+                onSkipMeetYourBotStep = onSkipMeetYourBotStep,
                 onHeaderVisibilityChange = { headerVisible = it },
             )
 
@@ -173,6 +182,9 @@ private fun ColumnScope.Conversation(
     onCancel: () -> Unit,
     onApproveTool: () -> Unit,
     onDenyTool: () -> Unit,
+    onKeepBotName: () -> Unit,
+    onSelectPersona: (ChatGptPersonaPreset) -> Unit,
+    onSkipMeetYourBotStep: () -> Unit,
     onHeaderVisibilityChange: (Boolean) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -230,11 +242,11 @@ private fun ColumnScope.Conversation(
             items(state.messages, key = { it.id }) { message ->
                 when (message.role) {
                     ChatGptMessageUi.Role.TOOL -> ToolMessage(message)
-                    else -> ConversationMessage(message)
+                    else -> ConversationMessage(message, state.persona.botName)
                 }
             }
             state.responsePhase?.let { phase ->
-                item(key = "response-phase") { ResponsePhase(phase) }
+                item(key = "response-phase") { ResponsePhase(phase, state.persona.botName) }
             }
         }
     }
@@ -256,21 +268,68 @@ private fun ColumnScope.Conversation(
         )
         Spacer(Modifier.height(8.dp))
     }
-    MessageComposer(
-        value = state.input,
-        isResponding = state.isResponding,
-        onValueChange = onInputChange,
-        onSend = onSend,
-        onCancel = onCancel,
-    )
+    when (state.meetYourBotStage) {
+        MeetYourBotStage.VOICE -> PersonaChoices(
+            selected = state.previewedPersona,
+            enabled = !state.isResponding,
+            onSelect = onSelectPersona,
+            onSkip = onSkipMeetYourBotStep,
+        )
+        MeetYourBotStage.BOT_NAME -> {
+            OnboardingActions(
+                primary = "Keep ${state.persona.botName}" to onKeepBotName,
+                secondary = "Skip setup" to onSkipMeetYourBotStep,
+            )
+            Spacer(Modifier.height(8.dp))
+            MessageComposer(
+                value = state.input,
+                placeholder = "Name your bot",
+                isResponding = state.isResponding,
+                onValueChange = onInputChange,
+                onSend = onSend,
+                onCancel = onCancel,
+            )
+        }
+        MeetYourBotStage.USER_NAME -> {
+            OnboardingActions(
+                primary = "Skip" to onSkipMeetYourBotStep,
+                secondary = null,
+            )
+            Spacer(Modifier.height(8.dp))
+            MessageComposer(
+                value = state.input,
+                placeholder = "Your name",
+                isResponding = state.isResponding,
+                onValueChange = onInputChange,
+                onSend = onSend,
+                onCancel = onCancel,
+            )
+        }
+        MeetYourBotStage.INTRO,
+        MeetYourBotStage.HANDOFF,
+        -> if (!state.isResponding) {
+            OnboardingActions(
+                primary = "Skip setup" to onSkipMeetYourBotStep,
+                secondary = null,
+            )
+        }
+        null -> MessageComposer(
+            value = state.input,
+            placeholder = "Message ${state.persona.botName}",
+            isResponding = state.isResponding,
+            onValueChange = onInputChange,
+            onSend = onSend,
+            onCancel = onCancel,
+        )
+    }
 }
 
 @Composable
-private fun ConversationMessage(message: ChatGptMessageUi) {
+private fun ConversationMessage(message: ChatGptMessageUi, botName: String) {
     val isUser = message.role == ChatGptMessageUi.Role.USER
     Column(modifier = Modifier.fillMaxWidth()) {
         FtwText(
-            text = if (isUser) "you" else "ftw",
+            text = if (isUser) "you" else botName.lowercase(),
             style = FtwTheme.typography.textSmallBold.copy(
                 fontSize = FtwTheme.typography.textSmall.fontSize * 0.76f,
             ),
@@ -286,7 +345,7 @@ private fun ConversationMessage(message: ChatGptMessageUi) {
 }
 
 @Composable
-private fun ResponsePhase(phase: ChatGptResponsePhase) {
+private fun ResponsePhase(phase: ChatGptResponsePhase, botName: String) {
     var dotCount by remember(phase) { mutableIntStateOf(0) }
     LaunchedEffect(phase) {
         while (true) {
@@ -296,7 +355,7 @@ private fun ResponsePhase(phase: ChatGptResponsePhase) {
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         FtwText(
-            text = "ftw",
+            text = botName.lowercase(),
             style = FtwTheme.typography.textSmallBold.copy(
                 fontSize = FtwTheme.typography.textSmall.fontSize * 0.76f,
             ),
@@ -381,8 +440,60 @@ private fun ShimmerText(text: String, style: TextStyle) {
 }
 
 @Composable
+private fun PersonaChoices(
+    selected: ChatGptPersonaPreset?,
+    enabled: Boolean,
+    onSelect: (ChatGptPersonaPreset) -> Unit,
+    onSkip: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChatGptPersonaPreset.liveChoices.chunked(2).forEach { presets ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                presets.forEach { preset ->
+                    val isSelected = preset == selected
+                    FtwText(
+                        text = preset.label,
+                        style = FtwTheme.typography.textSmallBold,
+                        color = if (isSelected) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans80,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (isSelected) FtwTheme.colors.primaryShadeDark
+                                else FtwTheme.colors.primaryShade,
+                            )
+                            .clickable(enabled = enabled) { onSelect(preset) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            selected?.let { preset ->
+                ChatAction("Keep ${preset.label}") { if (enabled) onSelect(preset) }
+            }
+            ChatAction("Skip setup") { if (enabled) onSkip() }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingActions(
+    primary: Pair<String, () -> Unit>,
+    secondary: Pair<String, () -> Unit>?,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChatAction(primary.first, primary.second)
+        secondary?.let { ChatAction(it.first, it.second) }
+    }
+}
+
+@Composable
 private fun MessageComposer(
     value: String,
+    placeholder: String,
     isResponding: Boolean,
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -434,7 +545,7 @@ private fun MessageComposer(
                     decorationBox = { innerTextField ->
                         if (fieldValue.text.isEmpty()) {
                             FtwText(
-                                text = "Message ChatGPT",
+                                text = placeholder,
                                 style = FtwTheme.typography.textSmall,
                                 color = FtwTheme.colors.primaryTrans50,
                             )

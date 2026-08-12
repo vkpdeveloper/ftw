@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
@@ -147,6 +148,9 @@ data class ChatGptUiState(
     val usageWindowLabel: String? = null,
     val secondaryUsageRemainingPercent: Int? = null,
     val secondaryUsageWindowLabel: String? = null,
+    val persona: ChatGptPersona = ChatGptPersona(),
+    val meetYourBotStage: MeetYourBotStage? = null,
+    val previewedPersona: ChatGptPersonaPreset? = null,
     val input: String = "",
     val messages: List<ChatGptMessageUi> = emptyList(),
     val isResponding: Boolean = false,
@@ -181,6 +185,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private var titleJob: Job? = null
     private var pendingRound: PendingRound? = null
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
+    private val assistantBuffers = mutableMapOf<String, StringBuilder>()
+    private var meetYourBotRequested = false
+    private var pendingPromptAfterOnboarding: String? = null
+    private var personaBeforeMeet: ChatGptPersona? = null
 
     /**
      * Identity of the active chat. Minted before the first request (not at the
@@ -210,6 +218,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
      */
     private var pinnedModel: String? = null
     private var pinnedReasoning: String? = null
+    private var pinnedPersona: ChatGptPersona = ChatGptPersona.fromPrefs(prefs)
     private val isPinnedSession: Boolean get() = pinnedModel != null
 
     private var historyOffset = 0
@@ -227,6 +236,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshLocalSettings() {
         val enabled = prefs.chatGptEnabled
+        if (currentChatId == null && transcript.isEmpty() && mutableUiState.value.meetYourBotStage == null) {
+            pinnedPersona = ChatGptPersona.fromPrefs(prefs)
+        }
         mutableUiState.update {
             it.copy(
                 accountState = when {
@@ -237,6 +249,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 model = pinnedModel ?: prefs.chatGptModel,
                 modelLabel = humanizeModelId(pinnedModel ?: prefs.chatGptModel),
                 reasoningEffort = pinnedReasoning ?: prefs.chatGptReasoningEffort,
+                persona = pinnedPersona,
             )
         }
         if (!enabled) {
@@ -245,6 +258,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             titleJob = null
         } else if (mutableUiState.value.accountState == ChatGptAccountState.SIGNED_OUT) {
             restoreSession()
+        } else {
+            maybeStartMeetYourBot()
         }
     }
 
@@ -317,6 +332,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             // signal that they can stop waiting and come back.
             showToast("ChatGPT account connected")
             refreshRemoteMetadata()
+            maybeStartMeetYourBot()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -418,6 +434,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             // and drag the user back into a flow they just abandoned.
             clearPendingAuth()
             transcript.clear()
+            assistantBuffers.clear()
+            pendingPromptAfterOnboarding = null
+            meetYourBotRequested = false
+            personaBeforeMeet = null
             pendingRound = null
             currentChatId = null
             currentChatCreatedAt = null
@@ -425,6 +445,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             transcriptWindowStart = 0
             pinnedModel = null
             pinnedReasoning = null
+            pinnedPersona = ChatGptPersona.fromPrefs(prefs)
             mutableUiState.value = stateFromPrefs().copy(
                 accountState = if (prefs.chatGptEnabled) {
                     ChatGptAccountState.SIGNED_OUT
@@ -489,10 +510,20 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             mutableUiState.value.isResponding || pendingRound != null
         ) return
 
-        val firstUserMessage = mutableUiState.value.messages
-            .firstOrNull { it.role == ChatGptMessageUi.Role.USER }
-            ?.text
-            ?: text
+        when (mutableUiState.value.meetYourBotStage) {
+            MeetYourBotStage.BOT_NAME -> {
+                submitBotName(text)
+                return
+            }
+            MeetYourBotStage.USER_NAME -> {
+                submitUserName(text)
+                return
+            }
+            null -> Unit
+            else -> return
+        }
+
+        val firstUserMessage = text
         val shouldGenerateTitle = mutableUiState.value.chatTitle.isNullOrBlank() && titleJob == null
         transcript += CodexInputItem.Message("user", text)
         mutableUiState.update {
@@ -508,11 +539,194 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         responseJob = viewModelScope.launch { runConversationRound(0) }
     }
 
+    fun requestMeetYourBot() {
+        meetYourBotRequested = true
+        prefs.chatGptPersonaOnboardingDone = false
+        if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
+            startMeetYourBot()
+        }
+    }
+
+    private fun maybeStartMeetYourBot() {
+        val state = mutableUiState.value
+        if (state.accountState != ChatGptAccountState.READY || state.isResponding ||
+            state.meetYourBotStage != null || state.messages.isNotEmpty()
+        ) return
+        if (meetYourBotRequested || !prefs.chatGptPersonaOnboardingDone) startMeetYourBot()
+    }
+
+    private fun startMeetYourBot() {
+        if (mutableUiState.value.accountState != ChatGptAccountState.READY) return
+        newChat()
+        val persona = ChatGptPersona.fromPrefs(prefs)
+        personaBeforeMeet = persona
+        pinnedPersona = persona
+        promptSnapshot = null
+        mutableUiState.update {
+            it.copy(
+                persona = persona,
+                meetYourBotStage = MeetYourBotStage.INTRO,
+                previewedPersona = null,
+            )
+        }
+        requestOnboardingResponse("Begin the live Meet Your Bot introduction.")
+    }
+
+    private fun requestOnboardingResponse(
+        event: String,
+        stateAlreadyMarkedResponding: Boolean = false,
+    ) {
+        transcript += CodexInputItem.Message(
+            "user",
+            "<ftw_onboarding_event>$event</ftw_onboarding_event>",
+        )
+        if (!stateAlreadyMarkedResponding) {
+            mutableUiState.update {
+                it.copy(
+                    isResponding = true,
+                    responsePhase = ChatGptResponsePhase.WAITING,
+                    statusMessage = null,
+                )
+            }
+        }
+        responseJob = viewModelScope.launch { runConversationRound(0) }
+    }
+
+    fun keepCurrentBotName() {
+        if (mutableUiState.value.meetYourBotStage == MeetYourBotStage.BOT_NAME) {
+            submitBotName(mutableUiState.value.persona.botName)
+        }
+    }
+
+    fun selectMeetYourBotPersona(preset: ChatGptPersonaPreset) {
+        val state = mutableUiState.value
+        if (state.meetYourBotStage != MeetYourBotStage.VOICE || state.isResponding) return
+        val updated = state.persona.copy(preset = preset).normalized()
+        pinnedPersona = updated
+        promptSnapshot = null
+
+        if (state.previewedPersona == preset) {
+            persistPersona(updated)
+            personaBeforeMeet = updated
+            mutableUiState.update {
+                it.copy(
+                    persona = updated,
+                    meetYourBotStage = MeetYourBotStage.USER_NAME,
+                    previewedPersona = preset,
+                )
+            }
+            requestOnboardingResponse("The user locked the ${preset.label} voice. Ask what to call them.")
+        } else {
+            mutableUiState.update { it.copy(persona = updated, previewedPersona = preset) }
+            requestOnboardingResponse("The user just switched you to ${preset.label}. React briefly in that voice.")
+        }
+    }
+
+    fun skipMeetYourBotStep() {
+        val state = mutableUiState.value
+        if (state.isResponding) return
+        when (state.meetYourBotStage) {
+            MeetYourBotStage.BOT_NAME -> keepCurrentBotName()
+            MeetYourBotStage.VOICE -> {
+                val original = personaBeforeMeet ?: state.persona
+                pinnedPersona = original
+                mutableUiState.update { it.copy(persona = original) }
+                finishMeetYourBot(userName = original.userName)
+            }
+            MeetYourBotStage.USER_NAME -> finishMeetYourBot(userName = "")
+            MeetYourBotStage.INTRO -> finishMeetYourBot(userName = state.persona.userName)
+            MeetYourBotStage.HANDOFF -> completeMeetYourBotTurn(MeetYourBotStage.HANDOFF)
+            else -> Unit
+        }
+    }
+
+    private fun submitBotName(rawName: String) {
+        val state = mutableUiState.value
+        if (state.meetYourBotStage != MeetYourBotStage.BOT_NAME || state.isResponding) return
+        val name = rawName.trim().take(ChatGptPersona.MAX_BOT_NAME_LENGTH)
+            .ifBlank { ChatGptPersona.DEFAULT_BOT_NAME }
+        val updated = state.persona.copy(botName = name).normalized()
+        persistPersona(updated)
+        personaBeforeMeet = updated
+        pinnedPersona = updated
+        promptSnapshot = null
+        transcript += CodexInputItem.Message("user", name)
+        mutableUiState.update {
+            it.copy(
+                input = "",
+                persona = updated,
+                meetYourBotStage = MeetYourBotStage.VOICE,
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+                messages = it.messages + ChatGptMessageUi(
+                    UUID.randomUUID().toString(),
+                    ChatGptMessageUi.Role.USER,
+                    name,
+                ),
+            )
+        }
+        responseJob = viewModelScope.launch { runConversationRound(0) }
+    }
+
+    private fun submitUserName(rawName: String) {
+        val state = mutableUiState.value
+        if (state.meetYourBotStage != MeetYourBotStage.USER_NAME || state.isResponding) return
+        val name = rawName.trim().take(ChatGptPersona.MAX_USER_NAME_LENGTH)
+        transcript += CodexInputItem.Message("user", name)
+        mutableUiState.update {
+            it.copy(
+                input = "",
+                messages = it.messages + ChatGptMessageUi(
+                    UUID.randomUUID().toString(),
+                    ChatGptMessageUi.Role.USER,
+                    name,
+                ),
+            )
+        }
+        finishMeetYourBot(name)
+    }
+
+    private fun finishMeetYourBot(userName: String) {
+        val updated = mutableUiState.value.persona.copy(userName = userName).normalized()
+        persistPersona(updated)
+        prefs.chatGptPersonaOnboardingDone = true
+        meetYourBotRequested = false
+        personaBeforeMeet = null
+        pinnedPersona = updated
+        promptSnapshot = null
+        mutableUiState.update {
+            it.copy(
+                persona = updated,
+                meetYourBotStage = MeetYourBotStage.HANDOFF,
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+            )
+        }
+        requestOnboardingResponse(
+            if (userName.isBlank()) "The user skipped their name. Give the first normal greeting."
+            else "The user's name is $userName. Give the first normal greeting.",
+            stateAlreadyMarkedResponding = true,
+        )
+    }
+
+    private fun persistPersona(persona: ChatGptPersona) {
+        prefs.chatGptBotName = persona.botName
+        prefs.chatGptPersonaPreset = persona.preset.id
+        prefs.chatGptCustomPersona = persona.customInstructions
+        prefs.chatGptUserName = persona.userName
+    }
+
     fun startNewChat(prompt: String) {
         val text = prompt.trim()
         newChat()
         closeHistory()
         if (text.isEmpty()) return
+
+        if (!prefs.chatGptPersonaOnboardingDone) {
+            pendingPromptAfterOnboarding = text
+            if (mutableUiState.value.accountState == ChatGptAccountState.READY) startMeetYourBot()
+            return
+        }
 
         mutableUiState.update { it.copy(input = text) }
         if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
@@ -537,6 +751,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         titleJob?.cancel()
         titleJob = null
         pendingRound = null
+        assistantBuffers.clear()
         transcript.clear()
         currentChatId = null
         currentChatCreatedAt = null
@@ -545,6 +760,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         transcriptWindowStart = 0
         pinnedModel = null
         pinnedReasoning = null
+        pinnedPersona = ChatGptPersona.fromPrefs(prefs)
         mutableUiState.update {
             it.copy(
                 chatTitle = null,
@@ -554,6 +770,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 responsePhase = null,
                 pendingApproval = null,
                 statusMessage = null,
+                persona = pinnedPersona,
+                meetYourBotStage = null,
+                previewedPersona = null,
                 // Unpin back to the current Prefs defaults for a brand-new chat.
                 model = prefs.chatGptModel,
                 modelLabel = humanizeModelId(prefs.chatGptModel),
@@ -647,6 +866,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             updatedAt = System.currentTimeMillis(),
             model = state.model,
             reasoningEffort = state.reasoningEffort,
+            persona = state.persona,
             // Store the FULL transcript, not the truncated send window.
             transcript = transcript.toList(),
             messages = state.messages.map { it.copy(isStreaming = false, isCollapsing = false) },
@@ -734,12 +954,14 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         transcript.addAll(record.transcript)
         currentChatId = record.id
         currentChatCreatedAt = record.createdAt
+        pinnedPersona = record.persona.normalized()
         // Rebuild the exact prefix this chat was last sending. The cache key is
         // the chat id, so a resumed chat can still hit its own warm shard.
         promptSnapshot = ChatGptSystemPrompt.restore(
             getApplication(),
             record.promptStampedAtMs,
             memoryContext,
+            pinnedPersona,
         )
         transcriptWindowStart = record.transcriptWindowStart.coerceIn(0, transcript.size)
         pinnedModel = record.model.takeIf { it.isNotBlank() } ?: prefs.chatGptModel
@@ -757,6 +979,9 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 modelLabel = humanizeModelId(pinnedModel!!),
                 reasoningEffort = pinnedReasoning!!,
                 availableReasoningEfforts = reasoningEfforts(pinnedModel!!),
+                persona = pinnedPersona,
+                meetYourBotStage = null,
+                previewedPersona = null,
             )
         }
         closeHistory()
@@ -826,6 +1051,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             refreshRemoteMetadata()
+            maybeStartMeetYourBot()
         }
     }
 
@@ -881,6 +1107,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         }
         val toolCalls = mutableListOf<PendingCall>()
         var assistantMessageId: String? = null
+        val meetStage = mutableUiState.value.meetYourBotStage
         mutableUiState.update { state ->
             if (state.isResponding && state.responsePhase == null) {
                 state.copy(responsePhase = ChatGptResponsePhase.WAITING)
@@ -899,6 +1126,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 promptSnapshot,
                 now,
                 memoryContext,
+                pinnedPersona,
+                meetStage,
             )
                 .also { promptSnapshot = it }
             transcriptWindowStart = CodexTranscriptWindow.nextStart(transcript, transcriptWindowStart)
@@ -907,7 +1136,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     model = mutableUiState.value.model,
                     instructions = snapshot.text,
                     input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
-                    toolDefinitions = ChatGptToolCatalog.responsesApiDefinitions(),
+                    toolDefinitions = if (meetStage == null) {
+                        ChatGptToolCatalog.responsesApiDefinitions()
+                    } else {
+                        JSONArray()
+                    },
                     reasoningEffort = mutableUiState.value.reasoningEffort,
                     promptCacheKey = cacheKey(),
                 ),
@@ -940,21 +1173,41 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     is CodexStreamEvent.Completed -> logCacheUsage(event)
                 }
             }
-            assistantMessageId?.let(::finishAssistantMessage)
+            assistantMessageId?.let { finishAssistantMessage(it) }
             if (toolCalls.isEmpty()) {
                 mutableUiState.update {
                     it.copy(isResponding = false, responsePhase = null, statusMessage = null)
                 }
+                completeMeetYourBotTurn(meetStage)
                 persistCurrentChat()
-                refreshRemoteMetadata()
+                if (meetStage == null) refreshRemoteMetadata()
             } else {
                 processToolCalls(toolCalls, round + 1)
             }
         } catch (_: CancellationException) {
-            assistantMessageId?.let(::finishAssistantMessage)
+            assistantMessageId?.let { finishAssistantMessage(it) }
         } catch (error: Throwable) {
-            assistantMessageId?.let(::finishAssistantMessage)
+            assistantMessageId?.let { finishAssistantMessage(it) }
             handleConversationError(error)
+        }
+    }
+
+    private fun completeMeetYourBotTurn(stage: MeetYourBotStage?) {
+        when (stage) {
+            MeetYourBotStage.INTRO -> {
+                promptSnapshot = null
+                mutableUiState.update { it.copy(meetYourBotStage = MeetYourBotStage.BOT_NAME) }
+            }
+            MeetYourBotStage.HANDOFF -> {
+                promptSnapshot = null
+                mutableUiState.update { it.copy(meetYourBotStage = null, previewedPersona = null) }
+                pendingPromptAfterOnboarding?.takeIf(String::isNotBlank)?.let { pending ->
+                    pendingPromptAfterOnboarding = null
+                    mutableUiState.update { it.copy(input = pending) }
+                    sendMessage()
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -993,6 +1246,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
 
     private fun beginAssistantMessage(): String {
         val id = UUID.randomUUID().toString()
+        assistantBuffers[id] = StringBuilder()
         mutableUiState.update {
             it.copy(messages = it.messages + ChatGptMessageUi(id, ChatGptMessageUi.Role.ASSISTANT, "", true))
         }
@@ -1000,18 +1254,46 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun appendAssistantText(id: String, delta: String) {
+        val rendered = assistantBuffers.getOrPut(id, ::StringBuilder)
+            .append(delta)
+            .toString()
+            .replace(CHAT_GPT_BUBBLE_DELIMITER, "\n\n")
         mutableUiState.update {
             it.copy(messages = it.messages.map { message ->
-                if (message.id == id) message.copy(text = message.text + delta) else message
+                if (message.id == id) message.copy(text = rendered) else message
             })
         }
     }
 
-    private fun finishAssistantMessage(id: String) {
-        mutableUiState.update {
-            it.copy(messages = it.messages.map { message ->
-                if (message.id == id) message.copy(isStreaming = false) else message
+    private suspend fun finishAssistantMessage(id: String) {
+        val raw = assistantBuffers.remove(id)?.toString()
+        val original = mutableUiState.value.messages.firstOrNull { it.id == id } ?: return
+        val bubbles = splitPersonaBubbles(raw ?: original.text).ifEmpty { listOf("") }
+        mutableUiState.update { state ->
+            state.copy(messages = state.messages.map { message ->
+                if (message.id == id) original.copy(text = bubbles.first(), isStreaming = false) else message
             })
+        }
+        bubbles.drop(1).forEachIndexed { index, text ->
+            delay(BUBBLE_DELAY_MS)
+            mutableUiState.update { state ->
+                val previousId = if (index == 0) id else "$id:$index"
+                val insertAt = state.messages.indexOfFirst { it.id == previousId } + 1
+                if (insertAt <= 0) return@update state
+                val bubbleIndex = index + 1
+                state.copy(
+                    messages = state.messages.toMutableList().apply {
+                        add(
+                            insertAt,
+                            original.copy(
+                                id = "$id:$bubbleIndex",
+                                text = text,
+                                isStreaming = false,
+                            ),
+                        )
+                    },
+                )
+            }
         }
     }
 
@@ -1289,6 +1571,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         model = prefs.chatGptModel,
         modelLabel = humanizeModelId(prefs.chatGptModel),
         reasoningEffort = prefs.chatGptReasoningEffort,
+        persona = ChatGptPersona.fromPrefs(prefs),
     )
 
     private data class PendingCall(val callId: String, val name: String, val arguments: String)
@@ -1300,6 +1583,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         const val MAX_INPUT_LENGTH = 12_000
         const val MAX_TOOL_ROUNDS = 8
         const val TOOL_COLLAPSE_MS = 450L
+        const val BUBBLE_DELAY_MS = 180L
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
         const val CHAT_TITLE_PROMPT_CACHE_KEY = "ftw-chat-title"
         const val CHAT_TITLE_INSTRUCTIONS =

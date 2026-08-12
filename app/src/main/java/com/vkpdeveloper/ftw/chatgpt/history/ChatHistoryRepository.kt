@@ -6,6 +6,7 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,7 @@ data class ChatHistoryRecord(
     val updatedAt: Long,
     val model: String,
     val reasoningEffort: String,
+    val persona: ChatGptPersona = ChatGptPersona(),
     val transcript: List<CodexInputItem>,
     val messages: List<ChatGptMessageUi>,
     /**
@@ -253,6 +255,7 @@ class ChatHistoryRepository(private val context: Context) {
             updatedAt = json.optLong("updatedAt"),
             model = json.optString("model"),
             reasoningEffort = json.optString("reasoningEffort").ifBlank { "medium" },
+            persona = ChatGptPersona.fromJson(json.optJSONObject("persona")),
             transcript = transcript,
             messages = messages,
             promptStampedAtMs = json.optLong("promptStampedAtMs", 0),
@@ -300,6 +303,7 @@ class ChatHistoryRepository(private val context: Context) {
             .put("updatedAt", updatedAt)
             .put("model", model)
             .put("reasoningEffort", reasoningEffort)
+            .put("persona", persona.toJson())
             .put("promptStampedAtMs", promptStampedAtMs)
             .put("transcriptWindowStart", transcriptWindowStart)
             .put("transcript", transcriptArr)
