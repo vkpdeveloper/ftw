@@ -73,6 +73,10 @@ object AppConfigStore {
         "CHAT_GPT_ENABLED",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
+        "CHAT_GPT_BOT_NAME",
+        "CHAT_GPT_PERSONA_PRESET",
+        "CHAT_GPT_CUSTOM_PERSONA",
+        "CHAT_GPT_USER_NAME",
         // glance bar
         "GLANCE_SHOW_BATTERY",
         "GLANCE_SHOW_SPEND",
@@ -435,6 +439,10 @@ object AppConfigStore {
             enabled = prefs.chatGptEnabled,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
+            botName = prefs.chatGptBotName,
+            personaPreset = prefs.chatGptPersonaPreset,
+            customPersona = prefs.chatGptCustomPersona,
+            userName = prefs.chatGptUserName,
         ),
     )
 
@@ -541,6 +549,10 @@ object AppConfigStore {
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
+        prefs.chatGptBotName = config.chatGpt.botName
+        prefs.chatGptPersonaPreset = config.chatGpt.personaPreset
+        prefs.chatGptCustomPersona = config.chatGpt.customPersona
+        prefs.chatGptUserName = config.chatGpt.userName
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue

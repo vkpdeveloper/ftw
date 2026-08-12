@@ -1,0 +1,29 @@
+package com.vkpdeveloper.ftw.config
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ChatGptConfigTest {
+    @Test
+    fun `persona settings round trip through config json`() {
+        val original = ChatGptConfig(
+            enabled = true,
+            model = "gpt-5.6-sol",
+            reasoningEffort = "high",
+            botName = "Chotu",
+            personaPreset = "deadpan",
+            customPersona = "talk like my flatmate",
+            userName = "Vaibhav",
+        )
+
+        assertEquals(original, ChatGptConfig.fromJson(JSONObject(original.toJson().toString())))
+    }
+
+    @Test
+    fun `unknown preset falls back to ponshi`() {
+        val parsed = ChatGptConfig.fromJson(JSONObject().put("personaPreset", "future-mode"))
+
+        assertEquals("ponshi", parsed.personaPreset)
+    }
+}

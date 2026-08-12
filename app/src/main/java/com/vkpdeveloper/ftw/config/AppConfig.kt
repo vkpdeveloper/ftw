@@ -108,11 +108,19 @@ data class ChatGptConfig(
     val enabled: Boolean = false,
     val model: String = "gpt-5.6-terra",
     val reasoningEffort: String = "medium",
+    val botName: String = "Ponshi",
+    val personaPreset: String = "ponshi",
+    val customPersona: String = "",
+    val userName: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
         .put("model", model)
         .put("reasoningEffort", reasoningEffort)
+        .put("botName", botName)
+        .put("personaPreset", personaPreset)
+        .put("customPersona", customPersona)
+        .put("userName", userName)
 
     companion object {
         fun fromJson(json: JSONObject?): ChatGptConfig {
@@ -128,6 +136,17 @@ data class ChatGptConfig(
                     "xhigh" -> "xhigh"
                     else -> "medium"
                 },
+                botName = json.optString("botName", "Ponshi").trim().take(40).ifBlank { "Ponshi" },
+                personaPreset = json.optString("personaPreset", "ponshi").lowercase()
+                    .takeIf {
+                        it in setOf(
+                            "ponshi", "bestie", "deadpan", "warm", "pragmatic",
+                            "unhinged", "professional", "custom",
+                        )
+                    }
+                    ?: "ponshi",
+                customPersona = json.optString("customPersona").trim().take(500),
+                userName = json.optString("userName").trim().take(60),
             )
         }
     }

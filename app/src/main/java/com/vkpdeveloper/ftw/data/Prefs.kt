@@ -135,6 +135,11 @@ class Prefs(context: Context) {
     private val CHAT_GPT_MODEL = "CHAT_GPT_MODEL"
     private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
     private val CHAT_GPT_PENDING_AUTH = "CHAT_GPT_PENDING_AUTH"
+    private val CHAT_GPT_BOT_NAME = "CHAT_GPT_BOT_NAME"
+    private val CHAT_GPT_PERSONA_PRESET = "CHAT_GPT_PERSONA_PRESET"
+    private val CHAT_GPT_CUSTOM_PERSONA = "CHAT_GPT_CUSTOM_PERSONA"
+    private val CHAT_GPT_USER_NAME = "CHAT_GPT_USER_NAME"
+    private val CHAT_GPT_PERSONA_ONBOARDING_DONE = "CHAT_GPT_PERSONA_ONBOARDING_DONE"
 
     private val DRIVE_ACCOUNT_EMAIL = "DRIVE_ACCOUNT_EMAIL"
     private val BACKUP_DAILY_ENABLED = "BACKUP_DAILY_ENABLED"
@@ -815,6 +820,28 @@ class Prefs(context: Context) {
     var chatGptPendingAuth: String
         get() = prefs.getString(CHAT_GPT_PENDING_AUTH, "").orEmpty()
         set(value) = prefs.edit { putString(CHAT_GPT_PENDING_AUTH, value).apply() }
+
+    var chatGptBotName: String
+        get() = prefs.getString(CHAT_GPT_BOT_NAME, "Ponshi").orEmpty().trim().take(40).ifBlank { "Ponshi" }
+        set(value) = prefs.edit {
+            putString(CHAT_GPT_BOT_NAME, value.trim().take(40).ifBlank { "Ponshi" }).apply()
+        }
+
+    var chatGptPersonaPreset: String
+        get() = prefs.getString(CHAT_GPT_PERSONA_PRESET, "ponshi").orEmpty().lowercase()
+        set(value) = prefs.edit { putString(CHAT_GPT_PERSONA_PRESET, value.lowercase()).apply() }
+
+    var chatGptCustomPersona: String
+        get() = prefs.getString(CHAT_GPT_CUSTOM_PERSONA, "").orEmpty().trim().take(500)
+        set(value) = prefs.edit { putString(CHAT_GPT_CUSTOM_PERSONA, value.trim().take(500)).apply() }
+
+    var chatGptUserName: String
+        get() = prefs.getString(CHAT_GPT_USER_NAME, "").orEmpty().trim().take(60)
+        set(value) = prefs.edit { putString(CHAT_GPT_USER_NAME, value.trim().take(60)).apply() }
+
+    var chatGptPersonaOnboardingDone: Boolean
+        get() = prefs.getBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, false)
+        set(value) = prefs.edit { putBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, value).apply() }
 
     // ── Google Drive backup ──────────────────────────────────────────────────
     // All of these are device-local state and are deny-listed by PrefsCodec:

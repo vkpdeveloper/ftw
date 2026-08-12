@@ -47,10 +47,12 @@ object ChatGptSystemPrompt {
         existing: ChatGptPromptSnapshot?,
         nowEpochMs: Long = System.currentTimeMillis(),
         memoryContext: String = "",
+        persona: ChatGptPersona = ChatGptPersona.fromPrefs(Prefs(context)),
+        meetYourBotStage: MeetYourBotStage? = null,
     ): ChatGptPromptSnapshot {
         existing?.takeIf { it.isFreshAt(nowEpochMs) }?.let { return it }
         return ChatGptPromptSnapshot(
-            text = text(context, nowEpochMs, memoryContext),
+            text = text(context, nowEpochMs, memoryContext, persona, meetYourBotStage),
             renderedAtMs = nowEpochMs,
             localDate = localDate(nowEpochMs),
         )
@@ -63,10 +65,15 @@ object ChatGptSystemPrompt {
      * FTW root since, the text legitimately differs and that chat pays for one
      * cold prefix.
      */
-    fun restore(context: Context, stampedAtMs: Long, memoryContext: String = ""): ChatGptPromptSnapshot? {
+    fun restore(
+        context: Context,
+        stampedAtMs: Long,
+        memoryContext: String = "",
+        persona: ChatGptPersona = ChatGptPersona.fromPrefs(Prefs(context)),
+    ): ChatGptPromptSnapshot? {
         if (stampedAtMs <= 0) return null
         return ChatGptPromptSnapshot(
-            text = text(context, stampedAtMs, memoryContext),
+            text = text(context, stampedAtMs, memoryContext, persona),
             renderedAtMs = stampedAtMs,
             localDate = localDate(stampedAtMs),
         )
@@ -76,6 +83,8 @@ object ChatGptSystemPrompt {
         context: Context,
         nowEpochMs: Long = System.currentTimeMillis(),
         memoryContext: String = "",
+        persona: ChatGptPersona = ChatGptPersona.fromPrefs(Prefs(context)),
+        meetYourBotStage: MeetYourBotStage? = null,
     ): String {
         val timeZone = TimeZone.getDefault()
         val localDateTime = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.getDefault()).apply {
@@ -89,8 +98,16 @@ object ChatGptSystemPrompt {
         val uses24Hour = android.text.format.DateFormat.is24HourFormat(context)
         val financeConfigured = prefs.moneyLogDirectoryUri.isNotBlank()
         val savedMemories = memoryContext.ifBlank { "(No saved memories yet.)" }
+        val personaBlock = ChatGptPersonaPrompt.render(persona)
+        val onboardingBlock = meetYourBotStage
+            ?.let { ChatGptPersonaPrompt.conductor(it, persona) }
+            .orEmpty()
         return """
-        You are ChatGPT inside FTW, a private, minimalist Android launcher.
+        You are the AI assistant inside FTW, a private, minimalist Android launcher.
+
+        $personaBlock
+
+        $onboardingBlock
 
         User context:
         - Local date, and the time this conversation was last stamped: $localDateTime (the date is exact; the clock time may be up to an hour behind, so avoid stating the current time to the minute)
