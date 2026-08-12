@@ -75,6 +75,24 @@ sealed interface CodexStreamEvent {
     data class Failed(val code: String?, val message: String) : CodexStreamEvent
 }
 
+class CodexResponseException(
+    message: String,
+    val retryable: Boolean,
+) : IOException(message)
+
+internal fun isRetryableResponseFailure(code: String?, message: String): Boolean {
+    val normalizedCode = code.orEmpty().lowercase()
+    val normalizedMessage = message.lowercase()
+    return normalizedCode.contains("overload") ||
+        normalizedCode.contains("rate_limit") ||
+        normalizedCode.contains("timeout") ||
+        normalizedCode.contains("server_error") ||
+        normalizedMessage.contains("overload") ||
+        normalizedMessage.contains("try again") ||
+        normalizedMessage.contains("temporarily unavailable") ||
+        normalizedMessage.contains("timed out")
+}
+
 class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticatedClient) {
     private val sessionId = UUID.randomUUID().toString()
 
@@ -91,7 +109,11 @@ class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticat
                 val message = runCatching {
                     JSONObject(response.requireBodyText()).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty()
-                throw IOException(message.ifBlank { "ChatGPT request failed (${response.code})" })
+                val errorMessage = message.ifBlank { "ChatGPT request failed (${response.code})" }
+                throw CodexResponseException(
+                    message = errorMessage,
+                    retryable = response.code == 408 || response.code == 429 || response.code >= 500,
+                )
             }
             val source = response.body?.source() ?: throw IOException("ChatGPT returned an empty response")
             var completed = false

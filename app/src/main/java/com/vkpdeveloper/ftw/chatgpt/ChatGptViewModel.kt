@@ -21,11 +21,13 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.chatgpt.network.CodexTranscriptWindow
 import com.vkpdeveloper.ftw.chatgpt.network.CodexUsageRepository
+import com.vkpdeveloper.ftw.chatgpt.network.isRetryableResponseFailure
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.data.Prefs
@@ -1100,13 +1102,14 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun runConversationRound(round: Int) {
+    private suspend fun runConversationRound(round: Int, retryAttempt: Int = 0) {
         if (round >= MAX_TOOL_ROUNDS) {
             finishWithError("ChatGPT used too many tool steps")
             return
         }
         val toolCalls = mutableListOf<PendingCall>()
         var assistantMessageId: String? = null
+        val transcriptSizeBeforeRound = transcript.size
         val meetStage = mutableUiState.value.meetYourBotStage
         mutableUiState.update { state ->
             if (state.isResponding && state.responsePhase == null) {
@@ -1166,7 +1169,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                         )
                         toolCalls += PendingCall(event.callId, event.name, event.arguments)
                     }
-                    is CodexStreamEvent.Failed -> throw IOException(event.message)
+                    is CodexStreamEvent.Failed -> throw CodexResponseException(
+                        message = event.message,
+                        retryable = isRetryableResponseFailure(event.code, event.message),
+                    )
                     is CodexStreamEvent.ReasoningDelta -> mutableUiState.update {
                         it.copy(responsePhase = ChatGptResponsePhase.THINKING)
                     }
@@ -1187,8 +1193,22 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         } catch (_: CancellationException) {
             assistantMessageId?.let { finishAssistantMessage(it) }
         } catch (error: Throwable) {
-            assistantMessageId?.let { finishAssistantMessage(it) }
-            handleConversationError(error)
+            if (error.isRetryableConversationFailure() && retryAttempt < MAX_RESPONSE_RETRIES) {
+                assistantMessageId?.let(::discardAssistantMessage)
+                while (transcript.size > transcriptSizeBeforeRound) transcript.removeAt(transcript.lastIndex)
+                val nextAttempt = retryAttempt + 1
+                mutableUiState.update {
+                    it.copy(
+                        responsePhase = ChatGptResponsePhase.WAITING,
+                        statusMessage = "Retrying $nextAttempt/$MAX_RESPONSE_RETRIES…",
+                    )
+                }
+                delay(RETRY_DELAYS_MS[retryAttempt])
+                runConversationRound(round, nextAttempt)
+            } else {
+                assistantMessageId?.let { finishAssistantMessage(it) }
+                handleConversationError(error)
+            }
         }
     }
 
@@ -1254,46 +1274,50 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun appendAssistantText(id: String, delta: String) {
-        val rendered = assistantBuffers.getOrPut(id, ::StringBuilder)
+        val bubbles = assistantBuffers.getOrPut(id, ::StringBuilder)
             .append(delta)
             .toString()
-            .replace(CHAT_GPT_BUBBLE_DELIMITER, "\n\n")
-        mutableUiState.update {
-            it.copy(messages = it.messages.map { message ->
-                if (message.id == id) message.copy(text = rendered) else message
+            .let(::streamPersonaBubbles)
+        updateAssistantBubbles(id, bubbles, isStreaming = true)
+    }
+
+    private fun discardAssistantMessage(id: String) {
+        assistantBuffers.remove(id)
+        mutableUiState.update { state ->
+            state.copy(messages = state.messages.filterNot { message ->
+                message.id == id || message.id.startsWith("$id:")
             })
         }
     }
 
     private suspend fun finishAssistantMessage(id: String) {
         val raw = assistantBuffers.remove(id)?.toString()
-        val original = mutableUiState.value.messages.firstOrNull { it.id == id } ?: return
-        val bubbles = splitPersonaBubbles(raw ?: original.text).ifEmpty { listOf("") }
+        val currentText = mutableUiState.value.messages
+            .firstOrNull { it.id == id }
+            ?.text
+            .orEmpty()
+        val bubbles = splitPersonaBubbles(raw ?: currentText).ifEmpty { listOf("") }
+        updateAssistantBubbles(id, bubbles, isStreaming = false)
+    }
+
+    private fun updateAssistantBubbles(id: String, bubbles: List<String>, isStreaming: Boolean) {
         mutableUiState.update { state ->
-            state.copy(messages = state.messages.map { message ->
-                if (message.id == id) original.copy(text = bubbles.first(), isStreaming = false) else message
-            })
-        }
-        bubbles.drop(1).forEachIndexed { index, text ->
-            delay(BUBBLE_DELAY_MS)
-            mutableUiState.update { state ->
-                val previousId = if (index == 0) id else "$id:$index"
-                val insertAt = state.messages.indexOfFirst { it.id == previousId } + 1
-                if (insertAt <= 0) return@update state
-                val bubbleIndex = index + 1
-                state.copy(
-                    messages = state.messages.toMutableList().apply {
-                        add(
-                            insertAt,
-                            original.copy(
-                                id = "$id:$bubbleIndex",
-                                text = text,
-                                isStreaming = false,
-                            ),
-                        )
-                    },
+            val isBubble: (ChatGptMessageUi) -> Boolean = { message ->
+                message.id == id || message.id.startsWith("$id:")
+            }
+            val insertAt = state.messages.indexOfFirst(isBubble)
+            if (insertAt < 0) return@update state
+            val template = state.messages.first(isBubble)
+            val replacements = bubbles.mapIndexed { index, text ->
+                template.copy(
+                    id = if (index == 0) id else "$id:$index",
+                    text = text,
+                    isStreaming = isStreaming && index == bubbles.lastIndex,
                 )
             }
+            val remaining = state.messages.filterNot(isBubble).toMutableList()
+            remaining.addAll(insertAt, replacements)
+            state.copy(messages = remaining)
         }
     }
 
@@ -1566,6 +1590,12 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private fun safeError(error: Throwable, fallback: String): String =
         error.message?.takeIf(String::isNotBlank)?.take(180) ?: fallback
 
+    private fun Throwable.isRetryableConversationFailure(): Boolean = when (this) {
+        is CodexResponseException -> retryable
+        is IOException -> true
+        else -> false
+    }
+
     private fun stateFromPrefs(): ChatGptUiState = ChatGptUiState(
         accountState = if (prefs.chatGptEnabled) ChatGptAccountState.SIGNED_OUT else ChatGptAccountState.DISABLED,
         model = prefs.chatGptModel,
@@ -1583,7 +1613,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         const val MAX_INPUT_LENGTH = 12_000
         const val MAX_TOOL_ROUNDS = 8
         const val TOOL_COLLAPSE_MS = 450L
-        const val BUBBLE_DELAY_MS = 180L
+        const val MAX_RESPONSE_RETRIES = 3
+        val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
         const val CHAT_TITLE_PROMPT_CACHE_KEY = "ftw-chat-title"
         const val CHAT_TITLE_INSTRUCTIONS =
