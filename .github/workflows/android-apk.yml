@@ -9,17 +9,23 @@ permissions:
 
 concurrency:
   group: ftw-apk-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build-apk:
     name: Build and verify APK
     runs-on: ubuntu-latest
+    outputs:
+      is_release: ${{ steps.version.outputs.is_release }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      version_name: ${{ steps.version.outputs.version_name }}
 
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Java 17
@@ -36,8 +42,70 @@ jobs:
       - name: Test release tag classification
         run: .github/scripts/test-release-metadata.sh
 
+      - name: Test automatic version bumping
+        run: .github/scripts/test-next-release-tag.sh
+
+      - name: Determine build version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          is_release=false
+          release_tag=""
+          version_name="development"
+          version_code="development"
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            is_release=true
+            release_tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            is_release=true
+
+            existing_tag="$(
+              git tag --points-at "$GITHUB_SHA" |
+                grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' |
+                sort -V |
+                tail -n 1 || true
+            )"
+
+            if [[ -n "$existing_tag" ]]; then
+              release_tag="$existing_tag"
+            else
+              latest_tag="$(
+                gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null ||
+                  printf 'v0.0.0'
+              )"
+              release_tag="$(.github/scripts/next-release-tag.sh "$latest_tag")"
+
+              while git rev-parse --verify --quiet "refs/tags/$release_tag" >/dev/null; do
+                release_tag="$(.github/scripts/next-release-tag.sh "$release_tag")"
+              done
+            fi
+          fi
+
+          if [[ "$is_release" == "true" ]]; then
+            version_name="${release_tag#v}"
+            commit_epoch="$(git show -s --format=%ct "$GITHUB_SHA")"
+            version_code=$((commit_epoch - 1577836800))
+
+            if ((version_code <= 0 || version_code > 2100000000)); then
+              echo "::error::Derived Android version code is outside the supported range: $version_code"
+              exit 1
+            fi
+          fi
+
+          {
+            printf 'is_release=%s\n' "$is_release"
+            printf 'release_tag=%s\n' "$release_tag"
+            printf 'version_name=%s\n' "$version_name"
+            printf 'version_code=%s\n' "$version_code"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Validate release signing
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.version.outputs.is_release == 'true'
         env:
           FTW_RELEASE_KEYSTORE_BASE64: ${{ secrets.FTW_RELEASE_KEYSTORE_BASE64 }}
           FTW_RELEASE_STORE_PASSWORD: ${{ secrets.FTW_RELEASE_STORE_PASSWORD }}
@@ -51,7 +119,7 @@ jobs:
                 -z "$FTW_RELEASE_STORE_PASSWORD" || \
                 -z "$FTW_RELEASE_KEY_ALIAS" || \
                 -z "$FTW_RELEASE_KEY_PASSWORD" ]]; then
-            echo "::error::Tagged releases require all four FTW release-signing secrets. Refusing to publish a debug APK as a release."
+            echo "::error::Production releases require all four FTW release-signing secrets. Refusing to publish a debug APK as a release."
             exit 1
           fi
 
@@ -63,7 +131,7 @@ jobs:
         run: ./gradlew --no-daemon :app:lintDebug
 
       - name: Configure release signing
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.version.outputs.is_release == 'true'
         env:
           FTW_RELEASE_KEYSTORE_BASE64: ${{ secrets.FTW_RELEASE_KEYSTORE_BASE64 }}
           FTW_RELEASE_STORE_PASSWORD: ${{ secrets.FTW_RELEASE_STORE_PASSWORD }}
@@ -85,45 +153,41 @@ jobs:
           } > key.properties
 
       - name: Build APK
-        id: build
+        env:
+          IS_RELEASE: ${{ steps.version.outputs.is_release }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
         shell: bash
         run: |
           set -euo pipefail
 
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            version_name="${GITHUB_REF_NAME#v}"
-            commit_epoch="$(git show -s --format=%ct HEAD)"
-            version_code=$((commit_epoch - 1577836800))
-
-            if ((version_code <= 0 || version_code > 2100000000)); then
-              echo "::error::Derived Android version code is outside the supported range: $version_code"
-              exit 1
-            fi
-
+          if [[ "$IS_RELEASE" == "true" ]]; then
             ./gradlew --no-daemon :app:assembleRelease \
-              -PftwVersionName="$version_name" \
-              -PftwVersionCode="$version_code"
-
-            echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
-            echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+              -PftwVersionName="$VERSION_NAME" \
+              -PftwVersionCode="$VERSION_CODE"
           else
             ./gradlew --no-daemon :app:assembleDebug
-            echo "version_name=development" >> "$GITHUB_OUTPUT"
-            echo "version_code=development" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Package APK
+        env:
+          IS_RELEASE: ${{ steps.version.outputs.is_release }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
 
           short_sha="${GITHUB_SHA:0:7}"
-          safe_ref="$(printf '%s' "$GITHUB_REF_NAME" | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+//; s/-+$//')"
+          artifact_ref="$GITHUB_REF_NAME"
+          if [[ "$IS_RELEASE" == "true" ]]; then
+            artifact_ref="$RELEASE_TAG"
+          fi
+          safe_ref="$(printf '%s' "$artifact_ref" | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+//; s/-+$//')"
           if [[ -z "$safe_ref" ]]; then
             safe_ref="ref"
           fi
 
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ "$IS_RELEASE" == "true" ]]; then
             source_apk="app/build/outputs/apk/release/app-release.apk"
             build_type="release"
           else
@@ -140,7 +204,7 @@ jobs:
           )
 
       - name: Remove release signing material
-        if: always() && startsWith(github.ref, 'refs/tags/')
+        if: always() && steps.version.outputs.is_release == 'true'
         run: rm -f key.properties "$RUNNER_TEMP/ftw-release.jks"
 
       - name: Upload APK artifact
@@ -153,8 +217,8 @@ jobs:
           retention-days: 14
 
   publish-release:
-    name: Publish tagged release
-    if: startsWith(github.ref, 'refs/tags/')
+    name: Publish release
+    if: needs.build-apk.outputs.is_release == 'true'
     needs: build-apk
     runs-on: ubuntu-latest
     permissions:
@@ -164,11 +228,14 @@ jobs:
       - name: Check out tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Classify release tag
         id: metadata
-        run: .github/scripts/release-metadata.sh "$GITHUB_REF_NAME"
+        env:
+          RELEASE_TAG: ${{ needs.build-apk.outputs.release_tag }}
+        run: .github/scripts/release-metadata.sh "$RELEASE_TAG"
 
       - name: Download APK artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -181,7 +248,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ steps.metadata.outputs.channel }}
           PRERELEASE: ${{ steps.metadata.outputs.prerelease }}
+          RELEASE_TAG: ${{ needs.build-apk.outputs.release_tag }}
           RELEASE_TITLE: ${{ steps.metadata.outputs.title }}
+          VERSION_NAME: ${{ needs.build-apk.outputs.version_name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -193,18 +262,17 @@ jobs:
             exit 1
           fi
           apk_path="${apk_files[0]}"
-          version_name="${GITHUB_REF_NAME#v}"
 
           release_notes="$(mktemp)"
           {
             printf 'Channel: **%s**\n\n' "$CHANNEL"
             printf 'APK build type: **release**\n\n'
-            printf 'App version: **%s**\n\n' "$version_name"
+            printf 'App version: **%s**\n\n' "$VERSION_NAME"
             printf "Source commit: \`%s\`\n" "$GITHUB_SHA"
           } > "$release_notes"
 
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" \
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
               "$apk_path" \
               "dist/SHA256SUMS.txt" \
               --clobber
@@ -212,11 +280,21 @@ jobs:
           fi
 
           release_flags=(
-            --verify-tag
             --title "$RELEASE_TITLE"
             --generate-notes
             --notes-file "$release_notes"
           )
+
+          if git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" >/dev/null; then
+            tag_commit="$(git rev-list -n 1 "$RELEASE_TAG")"
+            if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::Release tag $RELEASE_TAG already points to $tag_commit instead of $GITHUB_SHA."
+              exit 1
+            fi
+            release_flags+=(--verify-tag)
+          else
+            release_flags+=(--target "$GITHUB_SHA")
+          fi
 
           if [[ "$PRERELEASE" == "true" ]]; then
             release_flags+=(--prerelease --latest=false)
@@ -224,7 +302,7 @@ jobs:
             release_flags+=(--latest)
           fi
 
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" \
             "$apk_path" \
             "dist/SHA256SUMS.txt" \
             "${release_flags[@]}"
