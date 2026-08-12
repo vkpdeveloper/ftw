@@ -97,7 +97,6 @@ import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.GlanceBar
 import com.vkpdeveloper.ftw.helper.GlancePart
 import com.vkpdeveloper.ftw.helper.HealthSteps
-import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
 import com.vkpdeveloper.ftw.helper.getUserHandleFromString
@@ -133,6 +132,7 @@ fun HomeScreen(
     viewModel: MainViewModel,
     onNavigateToAppDrawer: (flag: Int, rename: Boolean) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onDoubleTapToLock: () -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
@@ -443,7 +443,7 @@ fun HomeScreen(
         } else {
             FtwGestures(
                 onClick = { viewModel.checkForMessages.call() },
-                onDoubleClick = { SystemCommandHelper.lockScreen(context) },
+                onDoubleClick = onDoubleTapToLock,
                 onLongClick = {
                     onNavigateToSettings()
                     viewModel.firstOpen(false)

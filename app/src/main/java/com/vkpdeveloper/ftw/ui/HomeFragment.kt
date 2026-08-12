@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui
 
+import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -13,6 +14,9 @@ import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
+import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.ui.compose.screens.HomeScreen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 
@@ -41,6 +45,7 @@ class HomeFragment : Fragment() {
                     onNavigateToSettings = {
                         runCatching { SettingsActivity.launch(requireContext()) }
                     },
+                    onDoubleTapToLock = ::lockOnDoubleTapIfEnabled,
                 )
             }
         }
@@ -54,6 +59,19 @@ class HomeFragment : Fragment() {
         // the way back rather than trying to bridge two view models.
         viewModel.refreshHome(true)
         viewModel.isFtwDefault()
+    }
+
+    private fun lockOnDoubleTapIfEnabled() {
+        val context = context ?: return
+        if (!isResumed || !requireActivity().hasWindowFocus()) return
+        if (findNavController().currentDestination?.id != R.id.mainFragment) return
+
+        val enabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            isAccessServiceEnabled(context)
+        } else {
+            Prefs(context).lockModeOn
+        }
+        if (enabled) SystemCommandHelper.lockScreen(context)
     }
 
     private fun showAppList(flag: Int, rename: Boolean) {
