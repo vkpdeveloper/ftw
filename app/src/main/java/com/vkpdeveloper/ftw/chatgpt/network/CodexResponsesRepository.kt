@@ -109,13 +109,13 @@ class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticat
                 val message = runCatching {
                     JSONObject(response.requireBodyText()).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty()
-                val errorMessage = message.ifBlank { "ChatGPT request failed (${response.code})" }
+                val errorMessage = message.ifBlank { "AI request failed (${response.code})" }
                 throw CodexResponseException(
                     message = errorMessage,
                     retryable = response.code == 408 || response.code == 429 || response.code >= 500,
                 )
             }
-            val source = response.body?.source() ?: throw IOException("ChatGPT returned an empty response")
+            val source = response.body?.source() ?: throw IOException("AI returned an empty response")
             var completed = false
             val dataLines = mutableListOf<String>()
             while (!source.exhausted()) {
@@ -137,7 +137,7 @@ class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticat
                     dataLines += line.removePrefix("data:").trimStart()
                 }
             }
-            if (!completed) throw IOException("ChatGPT stream ended before completion")
+            if (!completed) throw IOException("AI stream ended before completion")
         }
     }.flowOn(Dispatchers.IO)
 
@@ -212,7 +212,7 @@ internal object CodexSseParser {
         return CodexStreamEvent.Failed(
             code = error?.optString("code")?.takeIf(String::isNotBlank),
             message = error?.optString("message")?.takeIf(String::isNotBlank)
-                ?: "ChatGPT could not complete the response",
+                ?: "AI could not complete the response",
         )
     }
 }

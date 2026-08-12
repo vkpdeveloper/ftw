@@ -160,7 +160,7 @@ fun ChatGptScreen(
                 onHeaderVisibilityChange = { headerVisible = it },
             )
 
-            ChatGptAccountState.DISABLED -> CenteredState("Enable ChatGPT from Settings to start a conversation")
+            ChatGptAccountState.DISABLED -> CenteredState("Enable AI from Settings to start a conversation")
             ChatGptAccountState.CONNECTING -> state.deviceAuth?.let { auth ->
                 DeviceAuthState(auth = auth, onOpenLink = onOpenVerificationLink)
             } ?: CenteredState(state.statusMessage ?: "Waiting for sign in")
@@ -612,7 +612,7 @@ private fun SignedOutState(message: String?, onConnect: () -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
-        ChatAction("Sign in with ChatGPT", onConnect)
+        ChatAction("Connect your ChatGPT Account", onConnect)
     }
 }
 

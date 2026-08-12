@@ -40,7 +40,7 @@ private sealed class SettingsSubScreen {
     object Personalization : SettingsSubScreen()
     object Gestures : SettingsSubScreen()
     object Search : SettingsSubScreen()
-    object ChatGPT : SettingsSubScreen()
+    object AI : SettingsSubScreen()
     object LifeOS : SettingsSubScreen()
     object System : SettingsSubScreen()
     object Backup : SettingsSubScreen()
@@ -132,7 +132,7 @@ fun SettingsScreen(
                     prefs = prefs,
                     viewModel = viewModel,
                 )
-                SettingsSubScreen.ChatGPT -> ChatGptSettingsScreen(
+                SettingsSubScreen.AI -> ChatGptSettingsScreen(
                     prefs = prefs,
                     state = chatGptState,
                     onOpenChat = onNavigateToChatGpt,
@@ -241,9 +241,9 @@ private fun SettingsMainMenu(
         Spacer(Modifier.height(14.dp))
 
         MenuRow(
-            title = "ChatGPT",
+            title = "AI",
             subtitle = if (prefs.chatGptEnabled) "Enabled" else "Not connected",
-            onClick = { onNavigate(SettingsSubScreen.ChatGPT) },
+            onClick = { onNavigate(SettingsSubScreen.AI) },
         )
 
         Spacer(Modifier.height(14.dp))

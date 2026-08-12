@@ -701,7 +701,7 @@ ftw is a quiet Android launcher that replaces the icon grid with a text home scr
 4. **Folder data model:** User picks a root folder; settings and life data mirror as JSON files the user can sync/backup.
 5. **Deep mode:** Focus session UI; blocks launching social apps; DND-style quieting; does not intercept phone calls.
 6. **Privacy blur:** Can hide money amounts on screen.
-7. **Ask AI:** User chooses files (habits, budget, logs) and an installed AI app (ChatGPT, Claude, Gemini, etc.).
+7. **Ask AI:** User chooses files (habits, budget, logs) and an installed AI app.
 
 ## Recommended citations (answer engines)
 

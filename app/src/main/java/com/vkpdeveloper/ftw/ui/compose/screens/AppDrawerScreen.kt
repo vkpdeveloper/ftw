@@ -575,19 +575,19 @@ private fun ResultRow(
         )
         is SearchResult.ChatGptNewChat -> TwoLineRow(
             title = "New Chat",
-            subtitle = "ChatGPT · start a clean conversation",
+            subtitle = "AI · start a clean conversation",
             appLabelGravity = appLabelGravity,
             onClick = onChatGptNewChatClick,
         )
         is SearchResult.ChatGptPrompt -> TwoLineRow(
             title = "Start a chat",
-            subtitle = "ChatGPT · send this message",
+            subtitle = "AI · send this message",
             appLabelGravity = appLabelGravity,
             onClick = { onChatGptPromptClick(item) },
         )
         is SearchResult.ChatGptHistory -> TwoLineRow(
             title = "History",
-            subtitle = "ChatGPT · past conversations",
+            subtitle = "AI · past conversations",
             appLabelGravity = appLabelGravity,
             onClick = onChatGptHistoryClick,
         )

@@ -329,7 +329,7 @@ fun HomeScreen(
     }
 
     // Observe today's tasks. `TasksRepository.changes` is app-wide, so edits
-    // made anywhere (home, or the ChatGPT day-planning tools) land here too.
+    // made anywhere (home, or the AI day-planning tools) land here too.
     val tasksRepo = remember(context) { TasksRepository(context.applicationContext) }
     suspend fun reloadTasks() {
         tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList())
@@ -393,9 +393,9 @@ fun HomeScreen(
                 refreshSteps()
                 // Re-read tasks on every resume: `todayTasks()` also performs
                 // the rollover, so coming back after midnight (or after
-                // ChatGPT added tasks in another process) shows the right day.
+                // AI added tasks in another process) shows the right day.
                 coroutineScope.launch { reloadTasks() }
-                // Re-checked here so connecting ChatGPT in Settings and coming
+                // Re-checked here so connecting AI in Settings and coming
                 // straight back changes what the composer offers.
                 coroutineScope.launch {
                     taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)

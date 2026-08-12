@@ -40,7 +40,7 @@ object TaskInputClassifier {
     const val MANY_SEGMENTS = 3
 
     /**
-     * @param aiAvailable whether the ChatGPT integration is connected and usable.
+     * @param aiAvailable whether the AI integration is connected and usable.
      *   When false the plan never contains [TaskInputPlan.AiSplit], so the
      *   composer behaves exactly as it did before this feature.
      */

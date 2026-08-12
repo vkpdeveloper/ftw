@@ -62,10 +62,10 @@ fun ChatGptSettingsScreen(
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
     ) {
-        HiddenSubScreenTitleSpace("ChatGPT")
+        HiddenSubScreenTitleSpace("AI")
 
         AccordionSection(
-            title = "ChatGPT",
+            title = "AI",
             expanded = expanded,
             onToggle = { expanded = !expanded },
         ) {
@@ -223,7 +223,7 @@ fun ChatGptSettingsScreen(
                             showReasoningSelector = false
                             // Signing out turns the integration off too. Leaving
                             // it "On" with no account reads as still working, and
-                            // every ChatGPT-backed surface would keep offering
+                            // every AI-backed surface would keep offering
                             // itself only to fail at the point of use.
                             enabled = false
                             prefs.chatGptEnabled = false

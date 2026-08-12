@@ -87,7 +87,7 @@ class HabitsRepository(private val context: Context) {
      * may not get around to it for weeks. Left alone, that gap counts as
      * elapsed-but-missed days forever and the tally reads (say) 22/78 for a
      * habit three weeks old. Rewriting the stored date keeps `config.json`
-     * honest, so every reader — home, history, the mirror file, the ChatGPT
+     * honest, so every reader — home, history, the mirror file, the AI
      * tools — agrees on when the habit began without each deriving it.
      *
      * Idempotent and no-op when nothing differs, which is the usual case.
