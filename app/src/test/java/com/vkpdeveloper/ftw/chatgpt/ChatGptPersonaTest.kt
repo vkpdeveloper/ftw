@@ -120,6 +120,46 @@ class ChatGptPersonaTest {
     }
 
     @Test
+    fun `natural voice requests select the last named voice`() {
+        assertEquals(
+            ChatGptPersonaPreset.UNHINGED,
+            parseChatGptVoiceChoice("Change it to unhinge").preset,
+        )
+        assertEquals(
+            ChatGptPersonaPreset.PROFESSIONAL,
+            parseChatGptVoiceChoice("make it formal").preset,
+        )
+        assertEquals(
+            ChatGptPersonaPreset.PRAGMATIC,
+            parseChatGptVoiceChoice("less warm, more pragmatic").preset,
+        )
+        assertTrue(isChatGptVoiceChangeRequest("I want an unhinged voice"))
+        assertFalse(isChatGptVoiceChangeRequest("Call me Bestie"))
+    }
+
+    @Test
+    fun `written voice descriptions become custom directions`() {
+        val request = "talk like my older sister"
+        val choice = parseChatGptVoiceChoice(request)
+
+        assertEquals(ChatGptPersonaPreset.CUSTOM, choice.preset)
+        assertEquals(request, choice.customInstructions)
+        assertTrue(isChatGptVoiceChangeRequest(request))
+        assertTrue(hasSpecificChatGptVoiceDirection(request))
+    }
+
+    @Test
+    fun `vague change requests reopen choices without consuming a user name`() {
+        val request = "I don't like this, I want to change the personality"
+
+        assertTrue(isChatGptVoiceChangeRequest(request))
+        assertFalse(hasSpecificChatGptVoiceDirection(request))
+        assertTrue(isChatGptVoiceChangeRequest("I want a different voice"))
+        assertFalse(isChatGptVoiceChangeRequest("My name is Vivian"))
+        assertFalse(isChatGptVoiceChangeRequest("Call me Voice"))
+    }
+
+    @Test
     fun `onboarding conductor stays live and tool free at every stage`() {
         MeetYourBotStage.entries.forEach { stage ->
             val conductor = ChatGptPersonaPrompt.conductor(stage, ChatGptPersona(botName = "Momo"))
@@ -127,5 +167,8 @@ class ChatGptPersonaTest {
             assertTrue(conductor.contains("Momo") || stage != MeetYourBotStage.INTRO)
             assertTrue(conductor.contains("Do not use tools") || conductor.contains("do not use tools"))
         }
+        val voice = ChatGptPersonaPrompt.conductor(MeetYourBotStage.VOICE, ChatGptPersona())
+        assertTrue(voice.contains("not a preview"))
+        assertFalse(voice.contains("tap the same voice again"))
     }
 }

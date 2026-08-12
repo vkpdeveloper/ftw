@@ -78,6 +78,112 @@ enum class MeetYourBotStage {
     HANDOFF,
 }
 
+internal data class ChatGptVoiceChoice(
+    val preset: ChatGptPersonaPreset,
+    val customInstructions: String = "",
+)
+
+internal fun parseChatGptVoiceChoice(text: String): ChatGptVoiceChoice {
+    val normalized = normalizeVoiceText(text)
+    val padded = " $normalized "
+    val preset = VOICE_ALIASES.mapNotNull { alias ->
+        val index = padded.lastIndexOf(" ${alias.phrase} ")
+        if (index >= 0) index to alias.preset else null
+    }.maxByOrNull { it.first }?.second
+
+    return if (preset != null) {
+        ChatGptVoiceChoice(preset)
+    } else {
+        ChatGptVoiceChoice(
+            preset = ChatGptPersonaPreset.CUSTOM,
+            customInstructions = text.trim().take(ChatGptPersona.MAX_CUSTOM_LENGTH),
+        )
+    }
+}
+
+internal fun isChatGptVoiceChangeRequest(text: String): Boolean {
+    val normalized = normalizeVoiceText(text)
+    if (normalized.isBlank()) return false
+    val words = normalized.split(' ')
+    val mentionsUserName = words.any { it in USER_NAME_WORDS }
+    val hasPresetChoice = parseChatGptVoiceChoice(text).preset != ChatGptPersonaPreset.CUSTOM
+    val hasShortPresetChoice = words.size <= 2 && hasPresetChoice && !mentionsUserName
+    val hasNaturalPresetChoice = hasPresetChoice && !mentionsUserName &&
+        words.any { it in VOICE_SELECTION_WORDS }
+    val padded = " $normalized "
+    val hasVoiceChangeCue = !mentionsUserName && VOICE_CHANGE_CUES.any { cue -> padded.contains(" $cue ") }
+    return hasShortPresetChoice || hasNaturalPresetChoice || hasVoiceChangeCue
+}
+
+internal fun hasSpecificChatGptVoiceDirection(text: String): Boolean {
+    if (parseChatGptVoiceChoice(text).preset != ChatGptPersonaPreset.CUSTOM) return true
+    return normalizeVoiceText(text)
+        .split(' ')
+        .any { word -> word.isNotBlank() && word !in GENERIC_VOICE_REQUEST_WORDS }
+}
+
+private fun normalizeVoiceText(text: String): String = text
+    .lowercase()
+    .replace(Regex("[^a-z0-9]+"), " ")
+    .trim()
+    .replace(Regex("\\s+"), " ")
+
+private data class VoiceAlias(
+    val phrase: String,
+    val preset: ChatGptPersonaPreset,
+)
+
+private val VOICE_ALIASES = listOf(
+    VoiceAlias("ponshi", ChatGptPersonaPreset.PONSHI),
+    VoiceAlias("default", ChatGptPersonaPreset.PONSHI),
+    VoiceAlias("bestie", ChatGptPersonaPreset.BESTIE),
+    VoiceAlias("close friend", ChatGptPersonaPreset.BESTIE),
+    VoiceAlias("deadpan", ChatGptPersonaPreset.DEADPAN),
+    VoiceAlias("dry", ChatGptPersonaPreset.DEADPAN),
+    VoiceAlias("sarcastic", ChatGptPersonaPreset.DEADPAN),
+    VoiceAlias("warm", ChatGptPersonaPreset.WARM),
+    VoiceAlias("supportive", ChatGptPersonaPreset.WARM),
+    VoiceAlias("gentle", ChatGptPersonaPreset.WARM),
+    VoiceAlias("pragmatic", ChatGptPersonaPreset.PRAGMATIC),
+    VoiceAlias("practical", ChatGptPersonaPreset.PRAGMATIC),
+    VoiceAlias("direct", ChatGptPersonaPreset.PRAGMATIC),
+    VoiceAlias("unhinged", ChatGptPersonaPreset.UNHINGED),
+    VoiceAlias("unhinge", ChatGptPersonaPreset.UNHINGED),
+    VoiceAlias("chaotic", ChatGptPersonaPreset.UNHINGED),
+    VoiceAlias("chaos", ChatGptPersonaPreset.UNHINGED),
+    VoiceAlias("professional", ChatGptPersonaPreset.PROFESSIONAL),
+    VoiceAlias("formal", ChatGptPersonaPreset.PROFESSIONAL),
+)
+
+private val VOICE_CHANGE_CUES = listOf(
+    "change",
+    "switch",
+    "another voice",
+    "different voice",
+    "voice",
+    "tone",
+    "personality",
+    "talk like",
+    "speak like",
+    "sound like",
+    "make it",
+    "make you",
+    "try",
+)
+
+private val VOICE_SELECTION_WORDS = setOf(
+    "change", "choose", "make", "prefer", "sound", "switch", "tone", "try", "use", "voice", "want",
+)
+
+private val USER_NAME_WORDS = setOf("call", "called", "name")
+
+private val GENERIC_VOICE_REQUEST_WORDS = setOf(
+    "a", "an", "and", "another", "be", "can", "change", "could", "different", "do", "don", "else",
+    "i", "it", "like", "make", "me", "more", "my", "new", "no", "not", "of", "ok", "okay", "personality",
+    "please", "sound", "speak", "style", "switch", "t", "talk", "that", "the", "this", "to", "tone", "try",
+    "use", "voice", "want", "would", "you", "your",
+)
+
 fun splitPersonaBubbles(text: String): List<String> {
     val parts = text.split(CHAT_GPT_BUBBLE_DELIMITER)
         .map(String::trim)
@@ -146,7 +252,7 @@ object ChatGptPersonaPrompt {
         """.trimIndent()
 
         MeetYourBotStage.VOICE -> """
-            Meet Your Bot is active. The user is trying voice presets live. React briefly in the currently active voice. If they just changed your voice, make the switch itself feel alive. They will tap the same voice again to lock it. Do not explain the preset, list its traits, or mention prompts. Do not use tools.
+            Meet Your Bot is active. The user is choosing your voice. One tap or one clear written direction is a final choice, not a preview that needs a second confirmation. If they ask for a different voice without saying which one, briefly invite them to tap an option or describe what they want. Do not explain presets, list their traits, mention prompts, or keep asking them to confirm a clear choice. Do not use tools.
         """.trimIndent()
 
         MeetYourBotStage.USER_NAME -> """
