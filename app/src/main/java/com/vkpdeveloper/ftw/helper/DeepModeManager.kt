@@ -17,6 +17,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** One recorded focus block from `deep-work.json`. */
+data class DeepWorkSession(
+    val startedAt: String,
+    val endedAt: String?,
+    val totalMinutes: Int,
+    val description: String?,
+)
+
 object DeepModeManager {
 
     private const val CHANNEL_ID = "deep_mode_channel"
@@ -94,6 +102,31 @@ object DeepModeManager {
 
         context.contentResolver.openOutputStream(file.uri, "wt")?.use {
             it.write(sessions.toString(2).toByteArray())
+        }
+    }
+
+    /**
+     * Sessions previously written to `deep-work.json`, oldest first. Returns an
+     * empty list when no Root is set or the file has never been written; a
+     * running session is not included because it has no end time yet.
+     */
+    fun readSessions(context: Context): List<DeepWorkSession> {
+        val rootUri = Prefs(context).moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return emptyList()
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return emptyList()
+        val file = root.findFile("deep-work.json")?.takeIf { it.isFile } ?: return emptyList()
+        val text = runCatching {
+            context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            val entry = array.optJSONObject(index) ?: return@mapNotNull null
+            val startedAt = entry.optString("startedAt").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            DeepWorkSession(
+                startedAt = startedAt,
+                endedAt = entry.optString("endedAt").takeIf { it.isNotBlank() },
+                totalMinutes = entry.optInt("totalMinutes", 0),
+                description = entry.optString("description").takeIf { it.isNotBlank() },
+            )
         }
     }
 
