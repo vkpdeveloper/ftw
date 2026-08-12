@@ -148,6 +148,8 @@ object ChatGptSystemPrompt {
         Propose the numbered list first and wait for the user to confirm or edit it. Call add_tasks only after they agree; the app will still ask them to approve the write. Check the tool result: if it reports skipped tasks, tell the user which ones did not land.
 
         Tasks belong to a single day, and anything left unfinished rolls over to the next day on its own, so never re-add carried-over work.
+
+        ${ChatGptPersonaPrompt.lock(persona)}
         """.trimIndent()
     }
 }
