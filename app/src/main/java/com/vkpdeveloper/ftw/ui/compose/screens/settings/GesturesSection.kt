@@ -24,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.ai.AiAppDetector
@@ -91,18 +93,20 @@ fun GesturesSection(
             )
         )
     }
-    var lockText by remember {
-        mutableStateOf(
-            context.getString(
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    if (isAccessServiceEnabled(context)) R.string.on else R.string.off
-                } else {
-                    if (prefs.lockModeOn) R.string.on else R.string.off
-                }
-            )
-        )
-    }
+    var accessibilityEnabled by remember { mutableStateOf(isAccessServiceEnabled(context)) }
     var showAccessibilityOverlay by remember { mutableStateOf(false) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        accessibilityEnabled = isAccessServiceEnabled(context)
+    }
+
+    val lockText = context.getString(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (accessibilityEnabled) R.string.on else R.string.off
+        } else {
+            if (prefs.lockModeOn) R.string.on else R.string.off
+        }
+    )
 
     AccordionSection(
         title = context.getString(R.string.gestures),
@@ -149,21 +153,15 @@ fun GesturesSection(
                 .combinedClickable(
                     onClick = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            showAccessibilityOverlay = true
-                            if (prefs.lockModeOn) {
-                                prefs.lockModeOn = false
+                            if (accessibilityEnabled) {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            } else {
+                                showAccessibilityOverlay = true
                             }
                         } else {
                             // Pre-P: toggle admin
                             prefs.lockModeOn = !prefs.lockModeOn
                         }
-                        lockText = context.getString(
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                if (isAccessServiceEnabled(context)) R.string.on else R.string.off
-                            } else {
-                                if (prefs.lockModeOn) R.string.on else R.string.off
-                            }
-                        )
                     },
                     onLongClick = {
                         context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -192,9 +190,6 @@ fun GesturesSection(
                 showAccessibilityOverlay = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                lockText = context.getString(
-                    if (isAccessServiceEnabled(context)) R.string.on else R.string.off
-                )
             },
         )
     }
@@ -242,7 +237,7 @@ fun AccessibilityOverlay(
                         .padding(vertical = 4.dp, horizontal = 20.dp),
                 )
                 FtwText(
-                    text = if (isAccessServiceEnabled(context)) context.getString(R.string.disable) else context.getString(R.string.enable),
+                    text = context.getString(R.string.enable),
                     style = FtwTheme.typography.textSmallBold,
                     modifier = Modifier
                         .clickable { onEnable() }

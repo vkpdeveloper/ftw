@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw.onboarding
 import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,8 +12,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.MyAccessibilityService
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
+import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 
 /**
@@ -55,7 +54,7 @@ object PermissionStatus {
         Capability.CONTACTS -> isPermissionGranted(context, Manifest.permission.READ_CONTACTS)
         Capability.CALL_PHONE -> isPermissionGranted(context, Manifest.permission.CALL_PHONE)
         Capability.USAGE_STATS -> isUsageStatsGranted(context)
-        Capability.ACCESSIBILITY -> isAccessibilityEnabled(context)
+        Capability.ACCESSIBILITY -> isAccessServiceEnabled(context)
         Capability.POST_NOTIFICATIONS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 isPermissionGranted(context, Manifest.permission.POST_NOTIFICATIONS)
@@ -84,14 +83,6 @@ object PermissionStatus {
     fun isUsageStatsGranted(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
         return runCatching { context.appUsagePermissionGranted() }.getOrDefault(false)
-    }
-
-    fun isAccessibilityEnabled(context: Context): Boolean {
-        val enabled = Settings.Secure.getString(
-            context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val expected = ComponentName(context, MyAccessibilityService::class.java).flattenToString()
-        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
     }
 
     private fun isPermissionGranted(context: Context, permission: String): Boolean =
