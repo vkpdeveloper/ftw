@@ -24,7 +24,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Drive REST v3, hand-rolled over OkHttp — matching how the ChatGPT integration
+ * Drive REST v3, hand-rolled over OkHttp — matching how the AI integration
  * talks to its backend, and avoiding a GMS dependency plus the ProGuard keep
  * rules a reflective JSON mapper would need under `minifyEnabled true`.
  *

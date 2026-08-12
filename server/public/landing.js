@@ -126,7 +126,7 @@ const PHONE_SCENES = [
     query: "ask ai",
     results: [
       { title: "Ask AI", hint: "share files you choose", top: true },
-      { title: "ChatGPT", hint: "installed app" },
+      { title: "AI app", hint: "installed app" },
       { title: "Claude", hint: "installed app" },
       { title: "Gemini", hint: "installed app" },
       { title: "Perplexity", hint: "or whatever you use" },
@@ -267,7 +267,7 @@ function initPhoneDemo() {
         renderList(
           [
             { title: "Ask AI", top: true, hint: "share files you choose" },
-            { title: "ChatGPT", hint: "installed app" },
+            { title: "AI app", hint: "installed app" },
             { title: "Claude", hint: "installed app" },
           ],
           false,

@@ -29,7 +29,7 @@ object SystemCommandHelper {
     const val BROADCAST_ACTION = "com.vkpdeveloper.ftw.PERFORM_GLOBAL_ACTION"
     const val EXTRA_GLOBAL_ACTION = "global_action"
 
-    // Stable ids — used for click dispatch, ranking, and the ChatGPT tool
+    // Stable ids — used for click dispatch, ranking, and the AI tool
     // allowlist, so they are part of this object's API.
     const val ID_LOCK = "lock"
     const val ID_SCREENSHOT = "screenshot"

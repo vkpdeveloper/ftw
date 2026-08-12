@@ -97,7 +97,7 @@ data class CategoryAccountSum(
     @ColumnInfo(name = "total") val total: Double,
 )
 
-/** Redacted aggregate used by the optional ChatGPT finance tools. */
+/** Redacted aggregate used by the optional AI finance tools. */
 data class SpendSummaryTotals(
     @ColumnInfo(name = "spendTotal") val spendTotal: Double,
     @ColumnInfo(name = "investmentTotal") val investmentTotal: Double,
@@ -110,7 +110,7 @@ data class SpendSummaryTotals(
 /**
  * Deliberately excludes transaction hashes, account ids, bank references, and
  * the raw source message. This is the only transaction shape exposed to the
- * optional ChatGPT integration.
+ * optional AI integration.
  */
 data class RedactedSpentTransaction(
     val day: String,

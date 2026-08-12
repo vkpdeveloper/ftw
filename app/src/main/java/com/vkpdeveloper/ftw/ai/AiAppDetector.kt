@@ -8,7 +8,7 @@ data class AiApp(val packageName: String, val label: String)
 object AiAppDetector {
 
     private val KNOWN_APPS = listOf(
-        "com.openai.chatgpt" to "ChatGPT",
+        "com.openai.chatgpt" to "OpenAI",
         "com.anthropic.claude" to "Claude",
         "com.google.android.apps.bard" to "Gemini",
         "ai.perplexity.app.android" to "Perplexity",

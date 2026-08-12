@@ -267,14 +267,14 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
 
     fun connect() {
         if (!prefs.chatGptEnabled) {
-            mutableUiState.update { it.copy(statusMessage = "Enable ChatGPT in Settings first") }
+            mutableUiState.update { it.copy(statusMessage = "Enable AI in Settings first") }
             return
         }
         if (mutableUiState.value.accountState == ChatGptAccountState.CONNECTING) return
         responseJob?.cancel()
         responseJob = viewModelScope.launch {
             mutableUiState.update {
-                it.copy(accountState = ChatGptAccountState.CONNECTING, statusMessage = "Starting secure sign in…")
+                it.copy(accountState = ChatGptAccountState.CONNECTING, statusMessage = "Connecting your ChatGPT account…")
             }
             val session = try {
                 auth.startLogin()
@@ -285,7 +285,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         accountState = ChatGptAccountState.ERROR,
                         deviceAuth = null,
-                        statusMessage = safeError(error, "ChatGPT sign in did not finish"),
+                        statusMessage = safeError(error, "ChatGPT account connection did not finish"),
                     )
                 }
                 return@launch
@@ -343,7 +343,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     accountState = ChatGptAccountState.ERROR,
                     deviceAuth = null,
-                    statusMessage = safeError(error, "ChatGPT sign in did not finish"),
+                    statusMessage = safeError(error, "ChatGPT account connection did not finish"),
                 )
             }
         } finally {
@@ -1104,7 +1104,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun runConversationRound(round: Int, retryAttempt: Int = 0) {
         if (round >= MAX_TOOL_ROUNDS) {
-            finishWithError("ChatGPT used too many tool steps")
+            finishWithError("AI used too many tool steps")
             return
         }
         val toolCalls = mutableListOf<PendingCall>()
@@ -1404,11 +1404,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     usageWindowLabel = null,
                     secondaryUsageRemainingPercent = null,
                     secondaryUsageWindowLabel = null,
-                    statusMessage = "Your ChatGPT session expired. Sign in again.",
+                    statusMessage = "Your ChatGPT account connection expired. Connect again.",
                 )
             }
         } else {
-            finishWithError(safeError(error, "ChatGPT could not complete the response"))
+            finishWithError(safeError(error, "AI could not complete the response"))
         }
     }
 

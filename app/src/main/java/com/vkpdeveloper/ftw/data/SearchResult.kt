@@ -131,19 +131,19 @@ sealed class SearchResult {
         override val label: String = "Ask AI"
     }
 
-    /** Opens a clean ChatGPT conversation. */
+    /** Opens a clean AI conversation. */
     object ChatGptNewChat : SearchResult() {
         override val label: String = "New Chat"
     }
 
-    /** Starts a clean ChatGPT conversation by immediately sending [query]. */
+    /** Starts a clean AI conversation by immediately sending [query]. */
     data class ChatGptPrompt(
         val query: String,
     ) : SearchResult() {
         override val label: String = "Start a chat"
     }
 
-    /** Opens the ChatGPT conversation history. */
+    /** Opens the AI conversation history. */
     object ChatGptHistory : SearchResult() {
         override val label: String = "History"
     }

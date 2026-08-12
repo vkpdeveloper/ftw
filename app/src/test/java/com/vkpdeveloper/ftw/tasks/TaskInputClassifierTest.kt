@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * The classifier decides whether typing into the home composer costs a network
  * round trip, so the cheap cases are the ones worth pinning down: a short task
- * must never reach the model, and nothing may reach it while ChatGPT is off.
+ * must never reach the model, and nothing may reach it while AI is off.
  */
 class TaskInputClassifierTest {
 

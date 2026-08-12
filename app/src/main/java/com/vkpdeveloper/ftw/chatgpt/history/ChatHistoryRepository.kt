@@ -56,7 +56,7 @@ data class ChatHistoryRecord(
 )
 
 /**
- * Persists ChatGPT conversations as one `{uuid}.json` file per chat under
+ * Persists AI conversations as one `{uuid}.json` file per chat under
  * `<SAF root>/ai/`, reusing the same user-selected root the money log uses
  * ([Prefs.moneyLogDirectoryUri]). If no root is configured, history is silently
  * disabled — chat still works, nothing persists.

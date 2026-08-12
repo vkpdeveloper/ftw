@@ -42,7 +42,7 @@ class TasksRepository(context: Context) {
         date: String = TaskDay.today(),
     ): TaskItem? = addAll(listOf(text), date).firstOrNull()
 
-    /** Bulk insert, used by the ChatGPT day-planning flow. */
+    /** Bulk insert, used by the AI day-planning flow. */
     suspend fun addAll(
         texts: List<String>,
         date: String = TaskDay.today(),

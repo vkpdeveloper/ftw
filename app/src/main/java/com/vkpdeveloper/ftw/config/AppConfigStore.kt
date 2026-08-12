@@ -69,7 +69,7 @@ object AppConfigStore {
         "DRAWER_SHORTCUT_SCOPE",
         "DRAWER_SHORTCUT_DISABLED_PACKAGES",
         "DRAWER_SHORTCUT_ENABLED_PACKAGES",
-        // ChatGPT
+        // AI
         "CHAT_GPT_ENABLED",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
@@ -545,7 +545,7 @@ object AppConfigStore {
         prefs.glanceItemOrder = config.glanceBar.itemOrder.joinToString(",")
         // Tips
         prefs.tipsEnabled = config.tips.enabled
-        // ChatGPT
+        // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort

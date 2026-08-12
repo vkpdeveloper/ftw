@@ -86,7 +86,7 @@ private val TASK_SIZE_STEP = 1.sp
  * The outer [Column] mirrors the habits-history block exactly (same padding,
  * arrangement and alignment) so switching home content doesn't shift the page.
  *
- * @param aiAvailable whether ChatGPT is connected. Only changes the composer's
+ * @param aiAvailable whether AI is connected. Only changes the composer's
  *   placeholder — the routing decision itself is [TaskInputClassifier]'s.
  * @param planning true while a description is being turned into tasks.
  */
