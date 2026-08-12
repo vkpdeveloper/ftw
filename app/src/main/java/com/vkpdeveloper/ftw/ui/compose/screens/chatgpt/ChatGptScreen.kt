@@ -113,8 +113,10 @@ fun ChatGptScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FtwText(
-                        text = state.meetYourBotStage?.let { "Meet ${state.persona.botName}" }
-                            ?: chatHeaderTitle(state.chatTitle),
+                        text = chatHeaderTitle(
+                            title = state.chatTitle,
+                            meetYourBot = state.meetYourBotStage != null,
+                        ),
                         style = FtwTheme.typography.textSmallBold,
                         modifier = Modifier
                             .weight(4f)
@@ -171,8 +173,9 @@ fun ChatGptScreen(
     }
 }
 
-internal fun chatHeaderTitle(title: String?): String =
-    title?.trim()?.takeIf(String::isNotEmpty) ?: "Untitled Chat"
+internal fun chatHeaderTitle(title: String?, meetYourBot: Boolean = false): String =
+    if (meetYourBot) "Meet your bot"
+    else title?.trim()?.takeIf(String::isNotEmpty) ?: "Untitled Chat"
 
 @Composable
 private fun ColumnScope.Conversation(
@@ -269,12 +272,22 @@ private fun ColumnScope.Conversation(
         Spacer(Modifier.height(8.dp))
     }
     when (state.meetYourBotStage) {
-        MeetYourBotStage.VOICE -> PersonaChoices(
-            selected = state.previewedPersona,
-            enabled = !state.isResponding,
-            onSelect = onSelectPersona,
-            onSkip = onSkipMeetYourBotStep,
-        )
+        MeetYourBotStage.VOICE -> {
+            PersonaChoices(
+                enabled = !state.isResponding,
+                onSelect = onSelectPersona,
+                onSkip = onSkipMeetYourBotStep,
+            )
+            Spacer(Modifier.height(8.dp))
+            MessageComposer(
+                value = state.input,
+                placeholder = "Choose or describe a voice",
+                isResponding = state.isResponding,
+                onValueChange = onInputChange,
+                onSend = onSend,
+                onCancel = onCancel,
+            )
+        }
         MeetYourBotStage.BOT_NAME -> {
             OnboardingActions(
                 primary = "Keep ${state.persona.botName}" to onKeepBotName,
@@ -441,7 +454,6 @@ private fun ShimmerText(text: String, style: TextStyle) {
 
 @Composable
 private fun PersonaChoices(
-    selected: ChatGptPersonaPreset?,
     enabled: Boolean,
     onSelect: (ChatGptPersonaPreset) -> Unit,
     onSkip: () -> Unit,
@@ -453,29 +465,20 @@ private fun PersonaChoices(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 presets.forEach { preset ->
-                    val isSelected = preset == selected
                     FtwText(
                         text = preset.label,
                         style = FtwTheme.typography.textSmallBold,
-                        color = if (isSelected) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans80,
+                        color = FtwTheme.colors.primaryTrans80,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (isSelected) FtwTheme.colors.primaryShadeDark
-                                else FtwTheme.colors.primaryShade,
-                            )
+                            .background(FtwTheme.colors.primaryShade)
                             .clickable(enabled = enabled) { onSelect(preset) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            selected?.let { preset ->
-                ChatAction("Keep ${preset.label}") { if (enabled) onSelect(preset) }
-            }
-            ChatAction("Skip setup") { if (enabled) onSkip() }
-        }
+        ChatAction("Skip setup") { if (enabled) onSkip() }
     }
 }
 
