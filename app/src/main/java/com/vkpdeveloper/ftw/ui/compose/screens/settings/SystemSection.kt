@@ -2,6 +2,8 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.app.Activity
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,7 @@ import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -69,7 +72,15 @@ fun SystemSection(
     val scope = rememberCoroutineScope()
     val privacyMode = LocalPrivacyMode.current
     var moneyLogStatus by remember {
-        mutableStateOf(if (prefs.moneyLogDirectoryUri.isBlank()) "Select" else "Selected")
+        mutableStateOf(if (FtwRoot.isCustom(context)) "Custom" else "Internal")
+    }
+    // The picker is a translucent proxy activity that finishes without a
+    // result, so watch for it finishing rather than for a lifecycle event:
+    // this screen stays visible underneath and its ON_RESUME never re-fires.
+    val rootPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        moneyLogStatus = if (FtwRoot.isCustom(context)) "Custom" else "Internal"
     }
     var privacyStatus by remember {
         mutableStateOf(context.getString(if (prefs.privacyMode) R.string.on else R.string.off))
@@ -81,11 +92,12 @@ fun SystemSection(
     AccordionSection(title = "System", expanded = expanded, onToggle = onToggle) {
         // Setup hub moved to a top-level row in the settings main menu.
 
-        // Root (money log directory)
+        // Root. Internal app storage until the user points it at a folder of
+        // their own; the picker activity does the move.
         Box(
             modifier = Modifier.fillMaxWidth()
                 .clickable {
-                    context.startActivity(
+                    rootPicker.launch(
                         Intent(context, com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity::class.java)
                     )
                 }
@@ -99,14 +111,10 @@ fun SystemSection(
         Box(
             modifier = Modifier.fillMaxWidth()
                 .clickable {
-                    if (prefs.moneyLogDirectoryUri.isBlank()) {
-                        context.showToast("Set root first")
-                        return@clickable
-                    }
                     scope.launch {
                         val config = AppConfigStore.refresh(context)
                         if (config == null) {
-                            context.showToast("config.json not found — set Root then try again")
+                            context.showToast("config.json not found")
                             return@launch
                         }
                         context.showToast("Config reloaded")
@@ -125,10 +133,6 @@ fun SystemSection(
         Box(
             modifier = Modifier.fillMaxWidth()
                 .clickable {
-                    if (prefs.moneyLogDirectoryUri.isBlank()) {
-                        context.showToast("Set root first")
-                        return@clickable
-                    }
                     scope.launch {
                         AppConfigStore.refresh(context)
                         val ok = com.vkpdeveloper.ftw.habits.HabitsRepository(context).importFromDisk()

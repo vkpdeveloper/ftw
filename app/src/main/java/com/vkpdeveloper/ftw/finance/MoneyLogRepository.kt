@@ -1,7 +1,6 @@
 package com.vkpdeveloper.ftw.finance
 
 import android.content.Context
-import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -9,6 +8,7 @@ import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -41,9 +41,7 @@ class MoneyLogRepository(private val context: Context) {
 
     fun firstPending(): PendingMoneyTransaction? = pendingTransactions().firstOrNull()
 
-    fun ensureFinanceDirectory(rootUri: Uri): Result<Unit> = runCatching {
-        financeDirectory(rootUri)
-    }
+    fun ensureFinanceDirectory(): Result<Unit> = runCatching { financeDirectory() }
 
     fun finalizePending(
         pending: PendingMoneyTransaction,
@@ -52,13 +50,11 @@ class MoneyLogRepository(private val context: Context) {
         accountId: String,
         remark: String,
     ): Result<Unit> = runCatching {
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-            ?: error("Select a money log folder in Settings first")
-        val financeDir = financeDirectory(Uri.parse(rootUri))
+        val financeDir = financeDirectory()
 
         val week = weekRange(pending.smsReceivedAt)
         val fileName = "${week.first}_${week.second}.json"
-        val file = financeDir.findFile(fileName) ?: financeDir.createFile("application/json", fileName)
+        val file = FtwRoot.createFile(financeDir, "application/json", fileName)
             ?: error("Could not create $fileName")
 
         val existingText = context.contentResolver.openInputStream(file.uri)
@@ -108,16 +104,12 @@ class MoneyLogRepository(private val context: Context) {
         return true
     }
 
-    private fun financeDirectory(rootUri: Uri): DocumentFile {
-        val root = DocumentFile.fromTreeUri(context, rootUri)
-            ?: error("Could not open selected money log folder")
-        if (!root.canWrite()) {
-            error("Selected folder is not writable")
-        }
+    private fun financeDirectory(): DocumentFile {
+        val root = FtwRoot.dir(context) ?: error("Could not open the FTW Root")
         val existing = root.findFile("finance")
         if (existing != null) {
             if (!existing.isDirectory) {
-                error("Selected folder already has a non-folder item named finance")
+                error("The root already has a non-folder item named finance")
             }
             return existing
         }

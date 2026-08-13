@@ -3,7 +3,7 @@ package com.vkpdeveloper.ftw.logs
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
-import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
@@ -17,11 +17,10 @@ import kotlin.concurrent.withLock
 /**
  * Appends typed log entries to weekly JSONL files under
  * `<root>/logs/<kind>/YYYY-Www.jsonl`, reusing the same file-as-truth root the
- * money log uses ([Prefs.moneyLogDirectoryUri]). Mirrors the
+ * money log uses ([FtwRoot]). Mirrors the
  * `MoneyLogRepository` write shape: one flat, greppable, user-owned file.
  */
 class QuickLogRepository(private val context: Context) {
-    private val prefs = Prefs(context)
     private val isoDateTime = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).apply {
         timeZone = TimeZone.getDefault()
     }
@@ -34,7 +33,7 @@ class QuickLogRepository(private val context: Context) {
         timeZone = TimeZone.getDefault()
     }
 
-    fun hasRoot(): Boolean = prefs.moneyLogDirectoryUri.isNotBlank()
+    fun hasRoot(): Boolean = FtwRoot.dir(context) != null
 
     /** Distinct log kinds that have at least one file, sorted. */
     fun logKinds(): List<String> {
@@ -64,11 +63,8 @@ class QuickLogRepository(private val context: Context) {
     private fun isLogFile(name: String?): Boolean =
         name != null && (name.contains(".jsonl") || name.endsWith(".json"))
 
-    private fun logsDir(): DocumentFile? {
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return null
-        return root.findFile("logs")?.takeIf { it.isDirectory }
-    }
+    private fun logsDir(): DocumentFile? =
+        FtwRoot.dir(context)?.findFile("logs")?.takeIf { it.isDirectory }
 
     /** "2026-W22" → "25 May – 31 May". */
     private fun weekRangeLabel(week: String): String? {
@@ -95,13 +91,11 @@ class QuickLogRepository(private val context: Context) {
     }
 
     private fun appendLocked(entry: QuickLogEntry, now: Long): Int? {
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-            ?: error("Select a log folder in Settings first")
-        if (entry.kind == "workout") return appendWorkout(Uri.parse(rootUri), entry, now)
-        val kindDir = kindDirectory(Uri.parse(rootUri), entry.kind)
+        if (entry.kind == "workout") return appendWorkout(entry, now)
+        val kindDir = kindDirectory(entry.kind)
 
         val fileName = "${weekFormat.format(Date(now))}.jsonl"
-        val file = kindDir.findFile(fileName) ?: kindDir.createFile("application/octet-stream", fileName)
+        val file = FtwRoot.createFile(kindDir, "application/octet-stream", fileName)
             ?: error("Could not create $fileName")
 
         val line = JSONObject()
@@ -176,11 +170,11 @@ class QuickLogRepository(private val context: Context) {
      * `logs/workout/YYYY-Www.json`. The set number auto-increments per
      * exercise per day.
      */
-    private fun appendWorkout(rootUri: Uri, entry: QuickLogEntry, now: Long): Int {
+    private fun appendWorkout(entry: QuickLogEntry, now: Long): Int {
         val exercise = entry.exercise ?: error("Missing exercise")
-        val kindDir = kindDirectory(rootUri, "workout")
+        val kindDir = kindDirectory("workout")
         val fileName = "${weekFormat.format(Date(now))}.json"
-        val file = kindDir.findFile(fileName) ?: kindDir.createFile("application/octet-stream", fileName)
+        val file = FtwRoot.createFile(kindDir, "application/octet-stream", fileName)
             ?: error("Could not create $fileName")
 
         val existingText = context.contentResolver.openInputStream(file.uri)
@@ -213,12 +207,8 @@ class QuickLogRepository(private val context: Context) {
         return setNumber
     }
 
-    private fun kindDirectory(rootUri: Uri, kind: String): DocumentFile {
-        val root = DocumentFile.fromTreeUri(context, rootUri)
-            ?: error("Could not open selected log folder")
-        if (!root.canWrite()) error("Selected folder is not writable")
-        val logs = root.findFile("logs")?.takeIf { it.isDirectory }
-            ?: root.createDirectory("logs")
+    private fun kindDirectory(kind: String): DocumentFile {
+        val logs = FtwRoot.subDirectory(context, "logs")
             ?: error("Could not create logs folder")
         return logs.findFile(kind)?.takeIf { it.isDirectory }
             ?: logs.createDirectory(kind)

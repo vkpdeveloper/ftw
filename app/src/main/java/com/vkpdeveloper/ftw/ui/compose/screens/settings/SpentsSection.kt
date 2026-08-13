@@ -40,6 +40,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -54,7 +55,6 @@ import kotlin.math.roundToLong
 private const val SPENTS_BREAKDOWN_LIMIT = 5
 
 private val SPENTS_CAPABILITIES = listOf(
-    com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.FINANCE_FOLDER,
     com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.SMS,
     com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.OVERLAY,
     com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.NOTIFICATION_LISTENER,
@@ -87,12 +87,10 @@ fun SpentsSection(
 
     // Kickoff sync
     LaunchedEffect(Unit) {
-        if (prefs.moneyLogDirectoryUri.isNotBlank()) {
-            val request = OneTimeWorkRequestBuilder<SpentsSyncWorker>().build()
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                "SPENTS_SYNC_KICKOFF", ExistingWorkPolicy.KEEP, request
-            )
-        }
+        val request = OneTimeWorkRequestBuilder<SpentsSyncWorker>().build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "SPENTS_SYNC_KICKOFF", ExistingWorkPolicy.KEEP, request
+        )
     }
 
     // Earliest data point on record — bounds how far back the user can page.
@@ -244,20 +242,16 @@ fun SpentsSection(
             label = "Generate last month report",
             value = "Run",
             onClick = {
-                if (prefs.moneyLogDirectoryUri.isBlank()) {
-                    context.showToast("Set root first")
-                } else {
-                    coroutineScope.launch {
-                        context.showToast("Generating report…")
-                        val result = withContext(Dispatchers.IO) {
-                            MonthlySpendReportGenerator(context).generatePreviousMonth()
-                        }
-                        if (result == null) {
-                            context.showToast("Report generation failed")
-                        } else {
-                            MonthlySpendReportReceiver.showReportNotification(context, result)
-                            context.showToast("Generated ${result.fileName}")
-                        }
+                coroutineScope.launch {
+                    context.showToast("Generating report…")
+                    val result = withContext(Dispatchers.IO) {
+                        MonthlySpendReportGenerator(context).generatePreviousMonth()
+                    }
+                    if (result == null) {
+                        context.showToast("Report generation failed")
+                    } else {
+                        MonthlySpendReportReceiver.showReportNotification(context, result)
+                        context.showToast("Generated ${result.fileName}")
                     }
                 }
             },
@@ -270,19 +264,18 @@ fun SpentsSection(
                 label = "Ask AI",
                 value = range.label,
                 onClick = {
-                    val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-                    if (rootUri == null) { context.showToast("Set root first"); return@SettingsRow }
-                    val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, android.net.Uri.parse(rootUri))
-                    val financeDir = root?.findFile("finance")
+                    val financeDir = FtwRoot.readableDir(context)?.findFile("finance")
                     val fileName = "${range.start}_${range.end}.json"
                     val file = financeDir?.findFile(fileName)
                     if (file == null) { context.showToast("$fileName not found"); return@SettingsRow }
+                    val shareUri = FtwRoot.shareUri(context, file)
+                    if (shareUri == null) { context.showToast("Could not open $fileName"); return@SettingsRow }
                     val apps = com.vkpdeveloper.ftw.ai.AiAppDetector.installedAiApps
                     if (apps.isEmpty()) { context.showToast("No AI apps found"); return@SettingsRow }
                     if (apps.size == 1) {
-                        launchAiAppFromSettings(context, apps.first(), file.uri)
+                        launchAiAppFromSettings(context, apps.first(), shareUri)
                     } else {
-                        pendingAiUri = file.uri
+                        pendingAiUri = shareUri
                         showAiPicker = true
                     }
                 },
@@ -300,12 +293,8 @@ fun SpentsSection(
                 label = "Rebuild database",
                 value = "Run",
                 onClick = {
-                    if (prefs.moneyLogDirectoryUri.isBlank()) {
-                        context.showToast("Set root first")
-                    } else {
-                        viewModel.rebuildSpentsDatabase()
-                        context.showToast("Rebuilding…")
-                    }
+                    viewModel.rebuildSpentsDatabase()
+                    context.showToast("Rebuilding…")
                 },
             )
         }

@@ -2,11 +2,11 @@ package com.vkpdeveloper.ftw.config
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.SubscriptionStore
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -83,7 +83,7 @@ object BudgetStore {
         val financeDir = financeDir(context, prefs) ?: return@withContext false
         val file = financeDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
         val lastModified = file.lastModified().coerceAtLeast(0L)
-        if (prefs.budgetFileRootUri == prefs.moneyLogDirectoryUri && prefs.budgetFileLastModified == lastModified) {
+        if (prefs.budgetFileRootUri == FtwRoot.uriString(context) && prefs.budgetFileLastModified == lastModified) {
             return@withContext false
         }
         refresh(context)
@@ -110,7 +110,7 @@ object BudgetStore {
         mirroringPaused = true
         try {
             applyToPrefs(prefs, snapshot)
-            updateRefreshMarker(prefs, file)
+            updateRefreshMarker(context, prefs, file)
         } finally {
             mirroringPaused = false
         }
@@ -200,27 +200,21 @@ object BudgetStore {
         prefs: Prefs,
     ) {
         val existing = financeDir.findFile(FILE_NAME)
-        val target = existing ?: financeDir.createFile("application/json", FILE_NAME)
+        val target = existing ?: FtwRoot.createFile(financeDir, "application/json", FILE_NAME)
             ?: error("Could not create $FILE_NAME")
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(snapshot.toJson().toString(2).toByteArray())
         } ?: error("Could not write $FILE_NAME")
-        updateRefreshMarker(prefs, target)
+        updateRefreshMarker(context, prefs, target)
     }
 
-    private fun updateRefreshMarker(prefs: Prefs, file: DocumentFile) {
-        prefs.budgetFileRootUri = prefs.moneyLogDirectoryUri
+    private fun updateRefreshMarker(context: Context, prefs: Prefs, file: DocumentFile) {
+        prefs.budgetFileRootUri = FtwRoot.uriString(context)
         prefs.budgetFileLastModified = file.lastModified().coerceAtLeast(0L)
     }
 
-    private fun financeDir(context: Context, prefs: Prefs): DocumentFile? {
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return null
-        if (!root.canWrite()) return null
-        val existing = root.findFile(FINANCE_DIR)
-        if (existing != null && existing.isDirectory) return existing
-        return root.createDirectory(FINANCE_DIR)
-    }
+    private fun financeDir(context: Context, prefs: Prefs): DocumentFile? =
+        FtwRoot.subDirectory(context, FINANCE_DIR)
 }
 
 private data class BudgetSnapshot(

@@ -10,6 +10,7 @@ import com.vkpdeveloper.ftw.finance.spents.CategorySum
 import com.vkpdeveloper.ftw.finance.spents.MerchantSum
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.finance.spents.SpentsRepository
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -173,19 +174,14 @@ class MonthlySpendReportGenerator(private val context: Context) {
     }
 
     private fun writeReport(month: ReportMonth, markdown: String): DocumentFile? {
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return null
-        if (!root.canWrite()) return null
-        val financeDir = root.findFile("finance")?.takeIf { it.isDirectory }
-            ?: root.createDirectory("finance")
-            ?: return null
+        val financeDir = FtwRoot.subDirectory(context, "finance") ?: return null
         val reportsDir = financeDir.findFile("reports")?.takeIf { it.isDirectory }
             ?: financeDir.createDirectory("reports")
             ?: return null
         val fileName = reportFileName(month)
         val existing = reportsDir.findFile(fileName)
         if (existing != null && !existing.isFile) return null
-        val file = existing ?: reportsDir.createFile("text/markdown", fileName) ?: return null
+        val file = existing ?: FtwRoot.createFile(reportsDir, "text/markdown", fileName) ?: return null
         context.contentResolver.openOutputStream(file.uri, "wt")?.use {
             it.write(markdown.toByteArray())
         } ?: return null

@@ -4,13 +4,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
-import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -80,12 +79,10 @@ object DeepModeManager {
 
     fun recordSession(context: Context, startedAt: Long, endedAt: Long, description: String) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return
-        if (!root.canWrite()) return
+        val root = FtwRoot.dir(context) ?: return
 
         val fileName = "deep-work.json"
-        val file = root.findFile(fileName) ?: root.createFile("application/json", fileName) ?: return
+        val file = FtwRoot.createFile(root, "application/json", fileName) ?: return
 
         val existingText = context.contentResolver.openInputStream(file.uri)
             ?.bufferedReader()?.use { it.readText() }?.takeIf { it.isNotBlank() }
@@ -111,8 +108,7 @@ object DeepModeManager {
      * running session is not included because it has no end time yet.
      */
     fun readSessions(context: Context): List<DeepWorkSession> {
-        val rootUri = Prefs(context).moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return emptyList()
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return emptyList()
+        val root = FtwRoot.readableDir(context) ?: return emptyList()
         val file = root.findFile("deep-work.json")?.takeIf { it.isFile } ?: return emptyList()
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }

@@ -32,6 +32,7 @@ import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 
@@ -198,10 +199,11 @@ private fun SettingsMainMenu(
 
     val financeSub = if (prefs.budgetIncome > 0) "Budget set · Spents active" else "Spents & Budget"
 
-    val systemSub = if (prefs.moneyLogDirectoryUri.isNotBlank()) "Root set · Synced" else "Setup root"
-
     // Live capability count for the Setup hub row.
     val context = androidx.compose.ui.platform.LocalContext.current
+
+    val systemSub = if (FtwRoot.isCustom(context)) "Root synced to your folder" else "Root in app storage"
+
     val setupCaps = com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.entries
     val setupOn = setupCaps.count {
         com.vkpdeveloper.ftw.onboarding.PermissionStatus.isGranted(context, prefs, it)

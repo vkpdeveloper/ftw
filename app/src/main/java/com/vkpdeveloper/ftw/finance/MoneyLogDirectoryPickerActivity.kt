@@ -1,17 +1,11 @@
 package com.vkpdeveloper.ftw.finance
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import com.vkpdeveloper.ftw.config.AppConfigStore
-import com.vkpdeveloper.ftw.config.BudgetStore
-import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
-import kotlinx.coroutines.launch
-import androidx.lifecycle.lifecycleScope
+import com.vkpdeveloper.ftw.storage.CustomRootAdopter
 
 /**
  * Standalone (launchMode=standard) activity that launches SAF
@@ -33,27 +27,16 @@ class MoneyLogDirectoryPickerActivity : ComponentActivity() {
             finish()
             return@registerForActivityResult
         }
-        try {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            contentResolver.takePersistableUriPermission(uri, flags)
-        } catch (e: SecurityException) {
-            Log.e(TAG, "takePersistableUriPermission failed", e)
-            showToast("Permission denied for that folder: ${e.message}")
-            finish()
-            return@registerForActivityResult
-        } catch (e: Exception) {
-            Log.e(TAG, "takePersistableUriPermission other ex", e)
-            showToast("Could not persist permission: ${e.message}")
-            finish()
-            return@registerForActivityResult
-        }
-        MoneyLogRepository(this).ensureFinanceDirectory(uri)
-            .onSuccess { onFolderReady(uri) }
-            .onFailure {
-                Log.e(TAG, "ensureFinanceDirectory failed", it)
-                Prefs(this).moneyLogDirectoryUri = ""
-                showToast(it.message ?: "Could not set root")
+        when (val outcome = CustomRootAdopter.adopt(this, uri)) {
+            is CustomRootAdopter.Outcome.Adopted -> {
+                showToast(CustomRootAdopter.summary(outcome))
+                CustomRootAdopter.syncStores(this)
             }
+            is CustomRootAdopter.Outcome.Failed -> {
+                Log.e(TAG, "adopt failed: ${outcome.message}")
+                showToast(outcome.message)
+            }
+        }
         finish()
     }
 
@@ -71,20 +54,6 @@ class MoneyLogDirectoryPickerActivity : ComponentActivity() {
         }
     }
 
-    private fun onFolderReady(uri: Uri) {
-        Prefs(this).moneyLogDirectoryUri = uri.toString()
-        showToast("Root set")
-        val appCtx = applicationContext
-        lifecycleScope.launch {
-            if (AppConfigStore.configFileExists(appCtx)) {
-                AppConfigStore.refreshIfChanged(appCtx)
-            } else {
-                AppConfigStore.ensureExists(appCtx)
-            }
-            val pulled = BudgetStore.refreshIfChanged(appCtx)
-            if (!pulled) BudgetStore.ensureExists(appCtx)
-        }
-    }
 
     companion object {
         private const val TAG = "FTW-ROOT"

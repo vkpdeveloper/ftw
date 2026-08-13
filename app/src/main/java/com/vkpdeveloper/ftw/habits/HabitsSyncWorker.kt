@@ -1,11 +1,10 @@
 package com.vkpdeveloper.ftw.habits
 
 import android.content.Context
-import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,11 +48,8 @@ class HabitsSyncWorker(
     override suspend fun doWork(): Result {
         return try {
             val prefs = Prefs(applicationContext)
-            val rootUriRaw = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-                ?: return Result.success()
-            val root = DocumentFile.fromTreeUri(applicationContext, Uri.parse(rootUriRaw))
-                ?: return Result.success()
-            if (!root.canWrite()) return Result.success()
+            val rootUriRaw = FtwRoot.uriString(applicationContext)
+            val root = FtwRoot.dir(applicationContext) ?: return Result.success()
 
             val existing = root.findFile(FILE_NAME)?.takeIf { it.isFile }
             if (existing != null) {
@@ -89,7 +85,7 @@ class HabitsSyncWorker(
                 .put("habits", habitsArray)
 
             val target = existing
-                ?: root.createFile("application/json", FILE_NAME)
+                ?: FtwRoot.createFile(root, "application/json", FILE_NAME)
                 ?: return Result.retry()
 
             applicationContext.contentResolver.openOutputStream(target.uri, "wt")?.use {

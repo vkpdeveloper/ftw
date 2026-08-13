@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -193,12 +194,8 @@ class SpentsRepository(private val context: Context) {
     }
 
     private fun financeDirectoryOrNull(): DocumentFile? {
-        val rootUriRaw = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUriRaw)) ?: return null
-        if (!root.canRead()) return null
-        val finance = root.findFile("finance") ?: return null
-        if (!finance.isDirectory) return null
-        return finance
+        val root = FtwRoot.readableDir(context) ?: return null
+        return root.findFile("finance")?.takeIf { it.isDirectory }
     }
 
     private fun readFileBytes(uri: Uri): ByteArray? = runCatching {

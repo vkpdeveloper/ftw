@@ -256,13 +256,6 @@ fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
                     // a half-old, half-restored archive and cache its hash.
                     enabled = !busy && !isBackingUp,
                     onClick = {
-                        // Restore writes finance/config/log files into the FTW
-                        // Root, and a persisted SAF grant does not survive a
-                        // reinstall — so there has to be a live one first.
-                        if (prefs.moneyLogDirectoryUri.isBlank()) {
-                            statusLine = "Pick your FTW folder in Settings → System first."
-                            return@Cta
-                        }
                         busy = true
                         statusLine = "Looking for backups…"
                         scope.launch {

@@ -15,6 +15,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
+import com.vkpdeveloper.ftw.storage.FtwRoot
 
 /**
  * Single source of truth for "is this capability turned on?" checks and
@@ -46,7 +47,7 @@ object PermissionStatus {
 
     fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
         Capability.DEFAULT_LAUNCHER -> context.isDefaultLauncher()
-        Capability.FINANCE_FOLDER -> prefs.moneyLogDirectoryUri.isNotBlank()
+        Capability.FINANCE_FOLDER -> FtwRoot.isCustom(context)
         Capability.SMS -> isSmsGranted(context)
         Capability.OVERLAY -> isOverlayGranted(context)
         Capability.NOTIFICATION_LISTENER -> isNotificationListenerEnabled(context)

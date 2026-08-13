@@ -68,10 +68,15 @@ private val SETUP_GROUPS = listOf(
                 "Set FTW as home app",
                 "FTW only takes over the home button when it's your default home app.",
             ),
+        ),
+    ),
+    SetupGroup(
+        title = "Sync",
+        items = listOf(
             SetupItem(
                 Capability.FINANCE_FOLDER,
-                "Pick a sync folder",
-                "Where config.json and money-log files live. Sync it via Syncthing, Dropbox, or anything that watches a folder.",
+                "Move your files to a folder you pick",
+                "FTW keeps config.json, spends and logs in its own storage. Point it at a folder instead to sync them with Syncthing, Dropbox, or anything else that watches one.",
             ),
         ),
     ),

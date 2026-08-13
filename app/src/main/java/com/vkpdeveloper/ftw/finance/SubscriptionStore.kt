@@ -1,10 +1,9 @@
 package com.vkpdeveloper.ftw.finance
 
 import android.content.Context
-import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.config.BudgetStore
-import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -122,21 +121,14 @@ object SubscriptionStore {
     private fun writeFile(context: Context, content: String) {
         val financeDir = financeDir(context) ?: return
         val existing = financeDir.findFile(FILE_NAME)
-        val target = existing ?: financeDir.createFile("application/json", FILE_NAME) ?: return
+        val target = existing ?: FtwRoot.createFile(financeDir, "application/json", FILE_NAME) ?: return
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(content.toByteArray())
         }
     }
 
-    private fun financeDir(context: Context): DocumentFile? {
-        val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return null
-        if (!root.canWrite()) return null
-        val existing = root.findFile(FINANCE_DIR)
-        if (existing != null && existing.isDirectory) return existing
-        return root.createDirectory(FINANCE_DIR)
-    }
+    private fun financeDir(context: Context): DocumentFile? =
+        FtwRoot.subDirectory(context, FINANCE_DIR)
 
     private fun syncBudget(context: Context) {
         CoroutineScope(Dispatchers.IO).launch { runCatching { BudgetStore.snapshotNow(context) } }

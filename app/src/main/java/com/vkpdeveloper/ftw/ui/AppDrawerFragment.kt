@@ -28,6 +28,7 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.chatgpt.ChatGptActivity
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
@@ -500,19 +501,17 @@ class AppDrawerFragment : Fragment() {
             return
         }
         val context = requireContext()
-        val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-        if (rootUri == null) { context.showToast("Set root first"); return }
-        val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, Uri.parse(rootUri))
-        var doc = root
+        var doc = FtwRoot.readableDir(context)
         for (segment in item.path) { doc = doc?.findFile(segment) }
         if (doc == null) { context.showToast("${item.path.last()} not found"); return }
+        val shareUri = FtwRoot.shareUri(context, doc)
+        if (shareUri == null) { context.showToast("Could not open ${item.path.last()}"); return }
 
         val apps = com.vkpdeveloper.ftw.ai.AiAppDetector.installedAiApps
         if (apps.size == 1) {
-            launchAiApp(apps.first(), doc.uri)
+            launchAiApp(apps.first(), shareUri)
         } else {
-            pendingAiUri = doc.uri
+            pendingAiUri = shareUri
             showAiPicker = true
         }
     }

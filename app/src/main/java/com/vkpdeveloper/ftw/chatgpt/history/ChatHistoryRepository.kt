@@ -9,6 +9,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -57,25 +58,25 @@ data class ChatHistoryRecord(
 
 /**
  * Persists AI conversations as one `{uuid}.json` file per chat under
- * `<SAF root>/ai/`, reusing the same user-selected root the money log uses
- * ([Prefs.moneyLogDirectoryUri]). If no root is configured, history is silently
- * disabled — chat still works, nothing persists.
+ * `<root>/ai/`, reusing the same root the money log uses ([FtwRoot]). If the
+ * root is unreachable, history is silently disabled: chat still works, nothing
+ * persists.
  *
- * SAF DocumentFile IO is slow, so listing uses a single bulk children query
- * (name + lastModified) to order by recency without touching file contents, and
- * only the visible page's files are read+parsed for their titles. Parsed
- * metadata and per-chat search text are cached for the session so re-opening
- * history and re-running searches are cheap.
+ * SAF DocumentFile IO is slow, so listing a custom root uses a single bulk
+ * children query (name + lastModified) to order by recency without touching
+ * file contents; the internal root lists straight off the filesystem. Only the
+ * visible page's files are read+parsed for their titles. Parsed metadata and
+ * per-chat search text are cached for the session so re-opening history and
+ * re-running searches are cheap.
  */
 class ChatHistoryRepository(private val context: Context) {
-    private val prefs = Prefs(context)
 
     private val cacheLock = Any()
     @Volatile private var fileIndex: List<FileEntry>? = null
     private val metaCache = ConcurrentHashMap<String, ChatHistoryMeta>()
     private val searchCache = ConcurrentHashMap<String, SearchDoc>()
 
-    fun hasRoot(): Boolean = prefs.moneyLogDirectoryUri.isNotBlank()
+    fun hasRoot(): Boolean = FtwRoot.dir(context) != null
 
     /** Persist (create or overwrite) a chat. Failures are swallowed (logged). */
     suspend fun save(record: ChatHistoryRecord): Boolean = withContext(Dispatchers.IO) {
@@ -83,7 +84,7 @@ class ChatHistoryRepository(private val context: Context) {
             val dir = aiDirForWrite() ?: return@withContext false
             val name = "${record.id}.json"
             val file = dir.findFile(name)?.takeIf { it.isFile }
-                ?: dir.createFile("application/json", name)
+                ?: FtwRoot.createFile(dir, "application/json", name)
                 ?: return@withContext false
             val payload = record.toJson().toString()
             context.contentResolver.openOutputStream(file.uri, "wt")?.use {
@@ -153,8 +154,20 @@ class ChatHistoryRepository(private val context: Context) {
 
     /** Single bulk children query → (id, uri, lastModified), newest first. */
     private fun listFilesSorted(): List<FileEntry> {
-        val rootUriString = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return emptyList()
         val dir = aiDirForRead() ?: return emptyList()
+        // The bulk query below is a SAF-tree API. The internal root is plain
+        // files, where listFiles() is already cheap.
+        val rootUriString = Prefs(context).moneyLogDirectoryUri.takeIf { it.isNotBlank() }
+            ?: return dir.listFiles()
+                .filter { it.isFile && it.name?.endsWith(".json") == true }
+                .map { file ->
+                    FileEntry(
+                        id = file.name.orEmpty().removeSuffix(".json"),
+                        uri = file.uri,
+                        lastModified = file.lastModified().coerceAtLeast(0L),
+                    )
+                }
+                .sortedByDescending { it.lastModified }
         val treeUri = Uri.parse(rootUriString)
         val childrenUri = runCatching {
             DocumentsContract.buildChildDocumentsUriUsingTree(
@@ -268,18 +281,10 @@ class ChatHistoryRepository(private val context: Context) {
         context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
     }.getOrNull()
 
-    private fun aiDirForRead(): DocumentFile? {
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return null
-        return root.findFile(DIR_NAME)?.takeIf { it.isDirectory }
-    }
+    private fun aiDirForRead(): DocumentFile? =
+        FtwRoot.readableDir(context)?.findFile(DIR_NAME)?.takeIf { it.isDirectory }
 
-    private fun aiDirForWrite(): DocumentFile? {
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return null
-        if (!root.canWrite()) return null
-        return root.findFile(DIR_NAME)?.takeIf { it.isDirectory } ?: root.createDirectory(DIR_NAME)
-    }
+    private fun aiDirForWrite(): DocumentFile? = FtwRoot.subDirectory(context, DIR_NAME)
 
     private fun ChatHistoryRecord.toJson(): JSONObject {
         val transcriptArr = JSONArray()

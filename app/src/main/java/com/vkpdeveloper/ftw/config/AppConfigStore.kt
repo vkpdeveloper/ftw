@@ -2,12 +2,12 @@ package com.vkpdeveloper.ftw.config
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,12 +108,12 @@ object AppConfigStore {
 
     /**
      * Snapshot Prefs into [AppConfig], creating the JSON file if missing.
-     * No-op if no Root is selected.
+     * Writes to whichever root [FtwRoot] resolves to.
      */
     suspend fun ensureExists(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext false
         migrateLegacyLocation(context, rootDir)
         // Always snapshot — if the file already exists, mergeWithExisting in
         // writeConfigFile preserves user-edited categories/merchantCategories
@@ -126,8 +126,8 @@ object AppConfigStore {
     /** Force-overwrite `config.json` with the current Prefs values. */
     suspend fun snapshotNow(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext false
         val existing = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
         if (existing != null && hasExternalChanges(prefs, rootUri, existing)) {
             return@withContext refreshFromFile(context, prefs, rootUri, existing, cancelScheduledMirror = false) != null
@@ -138,8 +138,8 @@ object AppConfigStore {
 
     suspend fun refreshIfChanged(context: Context): AppConfig? = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext null
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext null
         migrateLegacyLocation(context, rootDir)
         val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
         if (!hasExternalChanges(prefs, rootUri, file)) {
@@ -158,8 +158,8 @@ object AppConfigStore {
      */
     suspend fun refresh(context: Context): AppConfig? = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext null
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext null
         migrateLegacyLocation(context, rootDir)
         val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
         refreshFromFile(context, prefs, rootUri, file)
@@ -171,8 +171,8 @@ object AppConfigStore {
      */
     suspend fun loadHabitsOnly(context: Context): HabitsConfig = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext HabitsConfig()
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext HabitsConfig()
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext HabitsConfig()
         val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext HabitsConfig()
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
@@ -188,8 +188,8 @@ object AppConfigStore {
      */
     suspend fun saveHabits(context: Context, config: HabitsConfig): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext false
 
         pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
         mirroringPaused = true
@@ -219,9 +219,8 @@ object AppConfigStore {
     /** Read just the categories list, falling back to defaults. */
     suspend fun loadCategories(context: Context): List<String> = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-            ?: return@withContext AppConfig.DEFAULT_CATEGORIES
-        val rootDir = rootDirectory(context, Uri.parse(rootUri))
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context)
             ?: return@withContext AppConfig.DEFAULT_CATEGORIES
         migrateLegacyLocation(context, rootDir)
         val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
@@ -242,8 +241,8 @@ object AppConfigStore {
         val key = merchant.trim().lowercase()
         if (key.isBlank()) return@withContext null
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext null
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext null
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext null
         val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
@@ -259,8 +258,8 @@ object AppConfigStore {
     /**
      * Persist a merchant→category mapping into `config.json`. Patches only the
      * `merchantCategories` object; all other keys are preserved verbatim, even
-     * if they aren't part of the [AppConfig] schema. No-op if no Root is set
-     * or the merchant string is blank.
+     * if they aren't part of the [AppConfig] schema. No-op if the merchant
+     * string is blank.
      */
     suspend fun saveMerchantCategory(
         context: Context,
@@ -270,8 +269,8 @@ object AppConfigStore {
         val key = merchant.trim().lowercase()
         if (key.isBlank() || category.isBlank()) return@withContext false
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext false
 
         // Make sure any in-flight pref mirror finishes before we patch on disk,
         // and pause the listener so this write isn't immediately stomped by a
@@ -367,8 +366,8 @@ object AppConfigStore {
     /** For UI feedback: returns true if a Root is set and config.json exists. */
     suspend fun configFileExists(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return@withContext false
-        val rootDir = rootDirectory(context, Uri.parse(rootUri)) ?: return@withContext false
+        val rootUri = FtwRoot.uriString(context)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext false
         val file = rootDir.findFile(FILE_NAME) ?: return@withContext false
         file.isFile
     }
@@ -575,7 +574,7 @@ object AppConfigStore {
         // If a file is on disk we want to preserve its categories list (the
         // user may have customised it) unless we are explicitly resetting.
         val merged = mergeWithExisting(context, existing, config)
-        val target = existing ?: rootDir.createFile("application/json", FILE_NAME)
+        val target = existing ?: FtwRoot.createFile(rootDir, "application/json", FILE_NAME)
             ?: error("Could not create $FILE_NAME")
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(merged.toJson().toString(2).toByteArray())
@@ -674,11 +673,6 @@ object AppConfigStore {
         )
     }
 
-    private fun rootDirectory(context: Context, rootUri: Uri): DocumentFile? {
-        val root = DocumentFile.fromTreeUri(context, rootUri) ?: return null
-        if (!root.canWrite()) return null
-        return root
-    }
 
     private fun installedPackages(context: Context): Set<String> = runCatching {
         context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
@@ -697,7 +691,7 @@ object AppConfigStore {
         runCatching {
             val bytes = context.contentResolver.openInputStream(legacy.uri)?.use { it.readBytes() }
                 ?: return@runCatching
-            val target = rootDir.createFile("application/json", FILE_NAME)
+            val target = FtwRoot.createFile(rootDir, "application/json", FILE_NAME)
                 ?: return@runCatching
             context.contentResolver.openOutputStream(target.uri, "wt")?.use { it.write(bytes) }
             legacy.delete()
