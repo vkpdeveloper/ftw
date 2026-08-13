@@ -21,7 +21,16 @@ class ChatGptPersonaTest {
             assertTrue(prompt.contains("not a checklist packed into a sentence"))
             assertTrue(prompt.contains("do not help accelerate it"))
             assertTrue(prompt.contains("technical answers"))
+            assertTrue(prompt.contains("Never use an em dash"))
         }
+    }
+
+    @Test
+    fun `em dash ban is repeated in the final voice lock`() {
+        val lock = ChatGptPersonaPrompt.lock(ChatGptPersona())
+
+        assertTrue(lock.contains("Em dashes and en dashes are banned"))
+        assertTrue(lock.contains("no exceptions"))
     }
 
     @Test

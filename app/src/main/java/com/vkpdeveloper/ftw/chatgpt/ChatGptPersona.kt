@@ -249,6 +249,7 @@ object ChatGptPersonaPrompt {
         ${ageRegister(value, nowEpochMs)}
 
         Message shape:
+        - Never use an em dash (—) or en dash (–), in any reply, ever. Use a comma, colon, parentheses, or a regular hyphen instead. This rule has no exceptions.
         - Answer the one thing the user actually asked. Do not add a recap, caveat pile, or next-steps menu unless it is needed.
         - Never open with praise such as "great question", "good idea", or "happy to help".
         - Prefer plain sentences. Use headings and lists only when the content genuinely needs them.
@@ -442,6 +443,7 @@ object ChatGptPersonaPrompt {
             $finalDirection
             If the user asks for one thing, give exactly one action. Do not add a second command, even as setup for the first. Never add a numerical time box, price, amount, or deadline the user did not provide and no source established. In particular, never turn a general suggestion to pause into an invented duration such as 24 or 48 hours; say "leave it alone for now" instead.
             If a casual reply contains both a reaction and advice or a question, the exact $CHAT_GPT_BUBBLE_DELIMITER separator is mandatory so FTW can show the second beat while it streams.
+            Em dashes and en dashes are banned in every reply with no exceptions; before sending, replace any with a comma, colon, parentheses, or a regular hyphen.
         """.trimIndent()
     }
 }
