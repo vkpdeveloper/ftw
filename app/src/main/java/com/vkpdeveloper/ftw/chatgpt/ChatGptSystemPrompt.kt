@@ -151,7 +151,7 @@ object ChatGptSystemPrompt {
 
         Tasks belong to a single day, and anything left unfinished rolls over to the next day on its own, so never re-add carried-over work.
 
-        ${ChatGptPersonaPrompt.lock(persona)}
+        ${ChatGptPersonaPrompt.lock(persona, nowEpochMs)}
         """.trimIndent()
     }
 }

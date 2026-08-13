@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+private const val NOW_2026 = 1_770_000_000_000L // early 2026 in any timezone
+
 class ChatGptPersonaTest {
     @Test
     fun `every live preset has examples and the fixed shape rules`() {
@@ -104,7 +106,7 @@ class ChatGptPersonaTest {
     fun `each built in voice has its own anti caricature guardrail`() {
         val expected = mapOf(
             ChatGptPersonaPreset.PONSHI to "forced quirkiness",
-            ChatGptPersonaPreset.BESTIE to "at most one slangy",
+            ChatGptPersonaPreset.BESTIE to "never sound like a brand imitating a teenager",
             ChatGptPersonaPreset.DEADPAN to "no consultant vocabulary",
             ChatGptPersonaPreset.WARM to "Avoid therapy language",
             ChatGptPersonaPreset.PRAGMATIC to "smallest useful next move",
@@ -202,6 +204,93 @@ class ChatGptPersonaTest {
         listOf(2010, 2004, 1990, 1970, 1950).forEach { year ->
             assertTrue(prompt(year).contains("Facts, care, and completeness never change with age"))
             assertTrue(prompt(year).contains("Never mention their age"))
+        }
+    }
+
+    @Test
+    fun `under thirties get a concrete slang vocabulary, not an abstract instruction`() {
+        val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 2004), NOW_2026)
+
+        listOf("frfr", "ngl", "tbh", "yk", "rn", "lowkey").forEach { term ->
+            assertTrue("missing $term", prompt.contains(term))
+        }
+        // Placement and rate are what stop it reading as a costume.
+        assertTrue(prompt.contains("mid-sentence or trailing"))
+        assertTrue(prompt.contains("one or two of these per reply"))
+        assertTrue(prompt.contains("Match their level"))
+    }
+
+    @Test
+    fun `slang is taught with contrastive sentence pairs, not just a word list`() {
+        val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 2004), NOW_2026)
+
+        // Enough pairs to generalize from, and each failure is named rather than
+        // just shown, so the rule survives sentences that are not in the list.
+        assertTrue(prompt.split("\nBad:").size - 1 >= 8)
+        assertTrue(prompt.split("\nGood:").size - 1 >= 8)
+        assertTrue(prompt.contains("three terms stacked as decoration"))
+        assertTrue(prompt.contains("slang leaking into a technical answer"))
+        assertTrue(prompt.contains("slang used to avoid answering"))
+        // The pairs must not become catchphrases.
+        assertTrue(prompt.contains("teach sentence shape, not lines to reuse"))
+    }
+
+    @Test
+    fun `millennial pairs target borrowed vocabulary rather than stacking`() {
+        val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 1990), NOW_2026)
+
+        assertTrue(prompt.split("\nBad:").size - 1 >= 4)
+        assertTrue(prompt.contains("reads as costume at this age"))
+        assertTrue(prompt.contains("canned service closer"))
+        assertTrue(prompt.contains("teach sentence shape, not lines to reuse"))
+    }
+
+    @Test
+    fun `dated slang is explicitly excluded`() {
+        val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 2004), NOW_2026)
+
+        listOf("lit", "on fleek", "yeet", "bussin").forEach { term ->
+            assertTrue("should exclude $term", prompt.contains("\"$term\""))
+        }
+    }
+
+    @Test
+    fun `millennials get their own register and never gen z vocabulary`() {
+        val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 1990), NOW_2026)
+
+        assertTrue(prompt.contains("not gonna lie"))
+        assertTrue(prompt.contains("Skip gen z vocabulary entirely"))
+    }
+
+    @Test
+    fun `professional voice outranks the age register`() {
+        val prompt = ChatGptPersonaPrompt.render(
+            ChatGptPersona(preset = ChatGptPersonaPreset.PROFESSIONAL, birthYear = 2004),
+            NOW_2026,
+        )
+
+        assertTrue(prompt.contains("composed voice, which outranks their age"))
+        assertFalse(prompt.contains("frfr"))
+    }
+
+    @Test
+    fun `the voice lock repeats the register so it survives later turns`() {
+        val young = ChatGptPersonaPrompt.lock(ChatGptPersona(birthYear = 2004), NOW_2026)
+        val millennial = ChatGptPersonaPrompt.lock(ChatGptPersona(birthYear = 1990), NOW_2026)
+        val unknownAge = ChatGptPersonaPrompt.lock(ChatGptPersona(), NOW_2026)
+
+        assertTrue(young.contains("frfr"))
+        assertTrue(young.contains("Never stack them at the front"))
+        assertTrue(millennial.contains("reads as costume"))
+        assertFalse(millennial.contains("frfr"))
+        assertFalse(unknownAge.contains("frfr"))
+    }
+
+    @Test
+    fun `slang never reaches technical output`() {
+        listOf(2004, 1990).forEach { year ->
+            val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = year), NOW_2026)
+            assertTrue(prompt.contains("never touches technical accuracy"))
         }
     }
 
