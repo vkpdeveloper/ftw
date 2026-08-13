@@ -139,6 +139,7 @@ class Prefs(context: Context) {
     private val CHAT_GPT_PERSONA_PRESET = "CHAT_GPT_PERSONA_PRESET"
     private val CHAT_GPT_CUSTOM_PERSONA = "CHAT_GPT_CUSTOM_PERSONA"
     private val CHAT_GPT_USER_NAME = "CHAT_GPT_USER_NAME"
+    private val CHAT_GPT_USER_BIRTH_YEAR = "CHAT_GPT_USER_BIRTH_YEAR"
     private val CHAT_GPT_PERSONA_ONBOARDING_DONE = "CHAT_GPT_PERSONA_ONBOARDING_DONE"
 
     private val DRIVE_ACCOUNT_EMAIL = "DRIVE_ACCOUNT_EMAIL"
@@ -838,6 +839,13 @@ class Prefs(context: Context) {
     var chatGptUserName: String
         get() = prefs.getString(CHAT_GPT_USER_NAME, "").orEmpty().trim().take(60)
         set(value) = prefs.edit { putString(CHAT_GPT_USER_NAME, value.trim().take(60)).apply() }
+
+    /** Four-digit birth year the user gave during Meet Your Bot; 0 means unknown or skipped. */
+    var chatGptUserBirthYear: Int
+        get() = prefs.getInt(CHAT_GPT_USER_BIRTH_YEAR, 0).takeIf { it in 1900..2100 } ?: 0
+        set(value) = prefs.edit {
+            putInt(CHAT_GPT_USER_BIRTH_YEAR, value.takeIf { it in 1900..2100 } ?: 0).apply()
+        }
 
     var chatGptPersonaOnboardingDone: Boolean
         get() = prefs.getBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, false)

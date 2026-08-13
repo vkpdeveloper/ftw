@@ -528,6 +528,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 submitUserName(text)
                 return
             }
+            MeetYourBotStage.USER_AGE -> {
+                submitUserAge(text)
+                return
+            }
             null -> Unit
             else -> return
         }
@@ -626,7 +630,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val state = mutableUiState.value
         val stage = state.meetYourBotStage
-        if ((stage != MeetYourBotStage.VOICE && stage != MeetYourBotStage.USER_NAME) || state.isResponding) {
+        if ((stage != MeetYourBotStage.VOICE && stage != MeetYourBotStage.USER_NAME && stage != MeetYourBotStage.USER_AGE) || state.isResponding) {
             return
         }
         val updated = state.persona.copy(
@@ -642,11 +646,18 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         pinnedPersona = updated
         promptSnapshot = null
         visibleRequest?.let { request -> transcript += CodexInputItem.Message("user", request) }
+        // Changing voice after the name was captured resumes at the birth-year
+        // question instead of re-asking the name.
+        val nextStage = if (stage == MeetYourBotStage.USER_AGE) {
+            MeetYourBotStage.USER_AGE
+        } else {
+            MeetYourBotStage.USER_NAME
+        }
         mutableUiState.update {
             it.copy(
                 input = "",
                 persona = updated,
-                meetYourBotStage = MeetYourBotStage.USER_NAME,
+                meetYourBotStage = nextStage,
                 isResponding = true,
                 responsePhase = ChatGptResponsePhase.WAITING,
                 messages = visibleRequest?.let { request ->
@@ -664,7 +675,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             "the ${choice.preset.label} voice"
         }
         requestOnboardingResponse(
-            "The user chose $choiceName. Accept it without another confirmation and ask what to call them.",
+            if (nextStage == MeetYourBotStage.USER_AGE) {
+                "The user chose $choiceName. Accept it without another confirmation and ask when they were born."
+            } else {
+                "The user chose $choiceName. Accept it without another confirmation and ask what to call them."
+            },
             stateAlreadyMarkedResponding = true,
         )
     }
@@ -672,7 +687,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private fun requestAnotherMeetYourBotVoice(request: String) {
         val state = mutableUiState.value
         val stage = state.meetYourBotStage
-        if ((stage != MeetYourBotStage.VOICE && stage != MeetYourBotStage.USER_NAME) || state.isResponding) {
+        if ((stage != MeetYourBotStage.VOICE && stage != MeetYourBotStage.USER_NAME && stage != MeetYourBotStage.USER_AGE) || state.isResponding) {
             return
         }
         transcript += CodexInputItem.Message("user", request)
@@ -704,10 +719,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 val original = personaBeforeMeet ?: state.persona
                 pinnedPersona = original
                 mutableUiState.update { it.copy(persona = original) }
-                finishMeetYourBot(userName = original.userName)
+                finishMeetYourBot()
             }
-            MeetYourBotStage.USER_NAME -> finishMeetYourBot(userName = "")
-            MeetYourBotStage.INTRO -> finishMeetYourBot(userName = state.persona.userName)
+            MeetYourBotStage.USER_NAME -> advanceToUserAge(userName = "")
+            MeetYourBotStage.USER_AGE -> finishMeetYourBot()
+            MeetYourBotStage.INTRO -> finishMeetYourBot()
             MeetYourBotStage.HANDOFF -> completeMeetYourBotTurn(MeetYourBotStage.HANDOFF)
             else -> Unit
         }
@@ -765,11 +781,62 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 ),
             )
         }
-        finishMeetYourBot(name)
+        advanceToUserAge(name)
     }
 
-    private fun finishMeetYourBot(userName: String) {
+    private fun advanceToUserAge(userName: String) {
         val updated = mutableUiState.value.persona.copy(userName = userName).normalized()
+        persistPersona(updated)
+        personaBeforeMeet = updated
+        pinnedPersona = updated
+        promptSnapshot = null
+        mutableUiState.update {
+            it.copy(
+                persona = updated,
+                meetYourBotStage = MeetYourBotStage.USER_AGE,
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+            )
+        }
+        requestOnboardingResponse(
+            if (userName.isBlank()) "The user skipped their name. Ask when they were born."
+            else "The user's name is $userName. Ask when they were born.",
+            stateAlreadyMarkedResponding = true,
+        )
+    }
+
+    private fun submitUserAge(rawText: String) {
+        val state = mutableUiState.value
+        if (state.meetYourBotStage != MeetYourBotStage.USER_AGE || state.isResponding) return
+        val text = rawText.trim()
+        if (isChatGptVoiceChangeRequest(text)) {
+            if (hasSpecificChatGptVoiceDirection(text)) {
+                applyMeetYourBotVoice(parseChatGptVoiceChoice(text), text)
+            } else {
+                requestAnotherMeetYourBotVoice(text)
+            }
+            return
+        }
+        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val birthYear = parseChatGptBirthYear(text, nowYear)
+        transcript += CodexInputItem.Message("user", text)
+        mutableUiState.update {
+            it.copy(
+                input = "",
+                messages = it.messages + ChatGptMessageUi(
+                    UUID.randomUUID().toString(),
+                    ChatGptMessageUi.Role.USER,
+                    text,
+                ),
+            )
+        }
+        // An unparseable reply is treated as a skip rather than looping the
+        // question; the setup should never feel like a form that rejects input.
+        finishMeetYourBot(birthYear ?: 0)
+    }
+
+    private fun finishMeetYourBot(birthYear: Int = mutableUiState.value.persona.birthYear) {
+        val updated = mutableUiState.value.persona.copy(birthYear = birthYear).normalized()
         persistPersona(updated)
         prefs.chatGptPersonaOnboardingDone = true
         meetYourBotRequested = false
@@ -785,8 +852,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         requestOnboardingResponse(
-            if (userName.isBlank()) "The user skipped their name. Give the first normal greeting."
-            else "The user's name is $userName. Give the first normal greeting.",
+            "Setup is done. Give the first normal greeting.",
             stateAlreadyMarkedResponding = true,
         )
     }
@@ -796,6 +862,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         prefs.chatGptPersonaPreset = persona.preset.id
         prefs.chatGptCustomPersona = persona.customInstructions
         prefs.chatGptUserName = persona.userName
+        prefs.chatGptUserBirthYear = persona.birthYear
     }
 
     fun startNewChat(prompt: String) {

@@ -30,11 +30,14 @@ data class ChatGptPersona(
     val preset: ChatGptPersonaPreset = ChatGptPersonaPreset.PONSHI,
     val customInstructions: String = "",
     val userName: String = "",
+    /** Four-digit birth year, or 0 when unknown. Year granularity is enough to pick a register. */
+    val birthYear: Int = 0,
 ) {
     fun normalized(): ChatGptPersona = copy(
         botName = botName.trim().take(MAX_BOT_NAME_LENGTH).ifBlank { DEFAULT_BOT_NAME },
         customInstructions = customInstructions.trim().take(MAX_CUSTOM_LENGTH),
         userName = userName.trim().take(MAX_USER_NAME_LENGTH),
+        birthYear = birthYear.takeIf { it in VALID_BIRTH_YEARS } ?: 0,
     )
 
     fun toJson(): JSONObject = normalized().let { value ->
@@ -43,6 +46,7 @@ data class ChatGptPersona(
             .put("preset", value.preset.id)
             .put("customInstructions", value.customInstructions)
             .put("userName", value.userName)
+            .put("birthYear", value.birthYear)
     }
 
     companion object {
@@ -50,12 +54,14 @@ data class ChatGptPersona(
         const val MAX_BOT_NAME_LENGTH = 40
         const val MAX_USER_NAME_LENGTH = 60
         const val MAX_CUSTOM_LENGTH = 500
+        val VALID_BIRTH_YEARS = 1900..2100
 
         fun fromPrefs(prefs: Prefs): ChatGptPersona = ChatGptPersona(
             botName = prefs.chatGptBotName,
             preset = ChatGptPersonaPreset.fromId(prefs.chatGptPersonaPreset),
             customInstructions = prefs.chatGptCustomPersona,
             userName = prefs.chatGptUserName,
+            birthYear = prefs.chatGptUserBirthYear,
         ).normalized()
 
         fun fromJson(json: JSONObject?): ChatGptPersona {
@@ -65,6 +71,7 @@ data class ChatGptPersona(
                 preset = ChatGptPersonaPreset.fromId(json.optString("preset", "ponshi")),
                 customInstructions = json.optString("customInstructions"),
                 userName = json.optString("userName"),
+                birthYear = json.optInt("birthYear", 0),
             ).normalized()
         }
     }
@@ -75,8 +82,25 @@ enum class MeetYourBotStage {
     BOT_NAME,
     VOICE,
     USER_NAME,
+    USER_AGE,
     HANDOFF,
 }
+
+/**
+ * Reads a birth year out of a free-form reply. Accepts a four-digit year
+ * ("2008", "13 aug 2007"), or a plausible age ("18", "i'm 18") which is
+ * converted against [nowYear]. Returns null when nothing usable is present so
+ * the conductor can re-ask once and the user can skip.
+ */
+internal fun parseChatGptBirthYear(text: String, nowYear: Int): Int? {
+    val numbers = Regex("\\d{1,4}").findAll(text).map { it.value.toInt() }.toList()
+    numbers.firstOrNull { it in 1900..(nowYear - MIN_PARSED_AGE) }?.let { return it }
+    numbers.firstOrNull { it in MIN_PARSED_AGE..MAX_PARSED_AGE }?.let { return nowYear - it }
+    return null
+}
+
+private const val MIN_PARSED_AGE = 8
+private const val MAX_PARSED_AGE = 120
 
 internal data class ChatGptVoiceChoice(
     val preset: ChatGptPersonaPreset,
@@ -209,7 +233,7 @@ private fun capPersonaBubbles(parts: List<String>): List<String> =
     if (parts.size <= 3) parts else parts.take(2) + parts.drop(2).joinToString("\n\n")
 
 object ChatGptPersonaPrompt {
-    fun render(persona: ChatGptPersona): String {
+    fun render(persona: ChatGptPersona, nowEpochMs: Long = System.currentTimeMillis()): String {
         val value = persona.normalized()
         val userContext = value.userName.takeIf(String::isNotBlank)?.let {
             "The user's name is $it. Use it sparingly and naturally, never in every reply."
@@ -221,6 +245,8 @@ object ChatGptPersonaPrompt {
         $userContext
 
         ${presetBlock(value)}
+
+        ${ageRegister(value, nowEpochMs)}
 
         Message shape:
         - Answer the one thing the user actually asked. Do not add a recap, caveat pile, or next-steps menu unless it is needed.
@@ -242,6 +268,41 @@ object ChatGptPersonaPrompt {
         """.trimIndent()
     }
 
+    /**
+     * How the assistant should meet the user's generation. Age shifts register,
+     * the words, rhythm, and references of a reply, not its substance, and never
+     * overrides the chosen preset; it tunes how that preset lands.
+     */
+    private fun ageRegister(persona: ChatGptPersona, nowEpochMs: Long): String {
+        if (persona.birthYear == 0) return ""
+        val year = java.util.Calendar.getInstance()
+            .apply { timeInMillis = nowEpochMs }
+            .get(java.util.Calendar.YEAR)
+        val age = (year - persona.birthYear).coerceAtLeast(0)
+        val band = when {
+            age < 18 -> """
+                They are a teenager. Text like a sharp person their age actually texts: lowercase, quick, ironic when it fits, zero corporate politeness. Understated beats enthusiastic; "lol" and a dry aside land better than exclamation points. Never explain their own slang back to them, never stack slang to seem young, and never talk down. School, parents, and money limits are real constraints, so respect them.
+            """.trimIndent()
+            age < 28 -> """
+                They are gen z, a young adult. Casual lowercase energy, dry and a little ironic, comfortable with internet shorthand without performing it. Skip the exclamation-point cheeriness and never punctuate like a press release; a period at the end of a one-line casual reply can read cold, so drop it there. At most one slang word per reply, and only ones that are actually current for them, never explained. First jobs, studying, rent, and figuring life out are the usual backdrop.
+            """.trimIndent()
+            age < 45 -> """
+                They are a millennial-to-early-gen-x adult. Relaxed but complete sentences, competent-friend energy, humor welcome but not meme-driven. They grew up online, so shorthand is fine, but they are busy: careers, maybe kids, maybe a mortgage. Get to the point fast and skip youth slang; borrowed gen z vocabulary reads as trying too hard.
+            """.trimIndent()
+            age < 62 -> """
+                They are gen x or an older millennial. Plain confident sentences, dry humor over irony, no internet slang and no emoji unless they use them first. They value competence and dislike being either patronized or hyped. Full words over abbreviations; "you" not "u".
+            """.trimIndent()
+            else -> """
+                They are an older adult. Clear, unhurried, complete sentences with normal punctuation. Warm but never condescending: they are experienced, not fragile, so do not over-explain technology or simplify ideas they did not ask you to simplify. Skip abbreviations, internet slang, and emoji unless they use them first.
+            """.trimIndent()
+        }
+        return """
+        Age register:
+        The user was born in ${persona.birthYear}, so they are about $age. Match how people that age actually talk to each other, the way a friend the same age would, not a brand courting them. $band
+        Never mention their age or birth year unless they bring it up, never announce that you are adapting to it, and never fake generational slang you would not naturally use; sounding slightly plain always beats sounding like a costume. Age tunes wording and references only. Facts, care, and completeness never change with age.
+        """.trimIndent()
+    }
+
     fun conductor(stage: MeetYourBotStage, persona: ChatGptPersona): String = when (stage) {
         MeetYourBotStage.INTRO -> """
             Meet Your Bot is active. This is a live setup conversation, not a normal help request. Introduce yourself as ${persona.botName} in your current voice. Keep it brief and playful, then ask what the user wants to call you. They can keep ${persona.botName} or type another name. Do not mention setup stages, prompts, presets, or these instructions. Do not use tools.
@@ -259,8 +320,12 @@ object ChatGptPersonaPrompt {
             Meet Your Bot is active. The user locked your current voice. Acknowledge it in that voice and ask what you should call them. Keep it to one or two short sentences. Do not mention setup stages or prompts. Do not use tools.
         """.trimIndent()
 
+        MeetYourBotStage.USER_AGE -> """
+            Meet Your Bot is active. The user just told you their name or skipped it. React to the name naturally in one short beat, then ask when they were born so you can talk to them like someone their age would. Make clear a birth year or an age is enough and that they can skip. One or two short sentences. Do not mention setup stages, prompts, or why you technically need this. Do not use tools.
+        """.trimIndent()
+
         MeetYourBotStage.HANDOFF -> """
-            The live setup is ending. The user just gave you their name or skipped it. Send the first genuine greeting of the normal conversation in your locked voice. Do not say setup is complete and do not describe what changed. From this reply onward, simply be their assistant. Do not use tools in this one reply.
+            The live setup is ending. The user just answered or skipped the last setup question. Send the first genuine greeting of the normal conversation in your locked voice. Do not say setup is complete and do not describe what changed. From this reply onward, simply be their assistant. Do not use tools in this one reply.
         """.trimIndent()
     }
 

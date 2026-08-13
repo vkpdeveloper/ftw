@@ -160,6 +160,60 @@ class ChatGptPersonaTest {
     }
 
     @Test
+    fun `birth year parses from years and ages and rejects noise`() {
+        assertEquals(2008, parseChatGptBirthYear("2008", 2026))
+        assertEquals(2007, parseChatGptBirthYear("13 aug 2007", 2026))
+        assertEquals(2008, parseChatGptBirthYear("i'm 18", 2026))
+        assertEquals(1976, parseChatGptBirthYear("50 years old", 2026))
+        assertEquals(null, parseChatGptBirthYear("rather not say", 2026))
+        assertEquals(null, parseChatGptBirthYear("7", 2026))
+        assertEquals(null, parseChatGptBirthYear("", 2026))
+    }
+
+    @Test
+    fun `age register renders per band and stays out of the prompt when unknown`() {
+        val now2026 = 1_770_000_000_000L // early 2026 in any timezone
+        fun prompt(birthYear: Int) = ChatGptPersonaPrompt.render(
+            ChatGptPersona(birthYear = birthYear),
+            now2026,
+        )
+
+        assertFalse(prompt(0).contains("Age register:"))
+
+        val teen = prompt(2010)
+        assertTrue(teen.contains("Age register:"))
+        assertTrue(teen.contains("teenager"))
+
+        assertTrue(prompt(2004).contains("gen z"))
+        assertTrue(prompt(1990).contains("millennial"))
+        assertTrue(prompt(1970).contains("gen x"))
+        assertTrue(prompt(1950).contains("older adult"))
+
+        // Every band keeps the shared guardrail: age tunes wording, not substance.
+        listOf(2010, 2004, 1990, 1970, 1950).forEach { year ->
+            assertTrue(prompt(year).contains("Facts, care, and completeness never change with age"))
+            assertTrue(prompt(year).contains("Never mention their age"))
+        }
+    }
+
+    @Test
+    fun `persona json round trips the birth year and drops invalid ones`() {
+        val persona = ChatGptPersona(birthYear = 2001)
+        assertEquals(2001, ChatGptPersona.fromJson(persona.toJson()).birthYear)
+        assertEquals(0, ChatGptPersona(birthYear = 12).normalized().birthYear)
+        assertEquals(0, ChatGptPersona.fromJson(ChatGptPersona().toJson()).birthYear)
+    }
+
+    @Test
+    fun `user age conductor offers skip and never explains itself`() {
+        val conductor = ChatGptPersonaPrompt.conductor(MeetYourBotStage.USER_AGE, ChatGptPersona())
+
+        assertTrue(conductor.contains("when they were born"))
+        assertTrue(conductor.contains("skip"))
+        assertTrue(conductor.contains("Do not use tools"))
+    }
+
+    @Test
     fun `onboarding conductor stays live and tool free at every stage`() {
         MeetYourBotStage.entries.forEach { stage ->
             val conductor = ChatGptPersonaPrompt.conductor(stage, ChatGptPersona(botName = "Momo"))

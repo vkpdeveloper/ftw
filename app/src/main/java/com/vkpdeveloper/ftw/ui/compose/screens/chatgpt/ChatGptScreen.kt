@@ -318,6 +318,21 @@ private fun ColumnScope.Conversation(
                 onCancel = onCancel,
             )
         }
+        MeetYourBotStage.USER_AGE -> {
+            OnboardingActions(
+                primary = "Skip" to onSkipMeetYourBotStep,
+                secondary = null,
+            )
+            Spacer(Modifier.height(8.dp))
+            MessageComposer(
+                value = state.input,
+                placeholder = "Birth year or age",
+                isResponding = state.isResponding,
+                onValueChange = onInputChange,
+                onSend = onSend,
+                onCancel = onCancel,
+            )
+        }
         MeetYourBotStage.INTRO,
         MeetYourBotStage.HANDOFF,
         -> if (!state.isResponding) {
