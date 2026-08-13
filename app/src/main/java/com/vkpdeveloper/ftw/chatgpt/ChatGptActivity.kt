@@ -66,6 +66,9 @@ class ChatGptActivity : AppCompatActivity() {
                         onKeepBotName = viewModel::keepCurrentBotName,
                         onSelectPersona = viewModel::selectMeetYourBotPersona,
                         onSkipMeetYourBotStep = viewModel::skipMeetYourBotStep,
+                        onRetry = viewModel::retryLastMessage,
+                        onRenameChat = viewModel::renameChat,
+                        onStarterSelected = viewModel::sendStarter,
                     )
                 }
             }
