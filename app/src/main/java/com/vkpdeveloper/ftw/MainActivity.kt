@@ -50,6 +50,7 @@ import com.vkpdeveloper.ftw.helper.PerfLog
 import com.vkpdeveloper.ftw.helper.rateApp
 import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.storage.CustomRootAdopter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -500,36 +501,16 @@ class MainActivity : AppCompatActivity() {
     private fun showPendingMoneyLogIfNeeded() {
         if (binding.moneyLogLayout.visibility == View.VISIBLE) return
         val pending = MoneyLogRepository(this).firstPending() ?: return
-        if (prefs.moneyLogDirectoryUri.isNotBlank() && canShowMoneyLogOverlay()) {
+        if (canShowMoneyLogOverlay()) {
             startService(Intent(this, com.vkpdeveloper.ftw.finance.MoneyLogOverlayService::class.java))
             return
         }
-        if (prefs.moneyLogDirectoryUri.isBlank()) {
-            showMoneyLogDirectoryRequiredDialog()
-        } else {
-            showMoneyLogDialog(pending)
-        }
+        showMoneyLogDialog(pending)
     }
 
     private fun canShowMoneyLogOverlay(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
 
-    private fun showMoneyLogDirectoryRequiredDialog() {
-        activePendingMoneyTransaction = null
-        binding.moneyLogTitle.text = "Money log folder"
-        binding.moneyLogDetected.text =
-            "Select a folder once. FTW will create a finance folder inside it and save weekly JSON files there."
-        binding.moneyLogAmountLabel.visibility = View.GONE
-        binding.moneyLogAmount.visibility = View.GONE
-        binding.moneyLogCategoryLabel.visibility = View.GONE
-        binding.moneyLogCategory.visibility = View.GONE
-        binding.moneyLogAccountLabel.visibility = View.GONE
-        binding.moneyLogAccount.visibility = View.GONE
-        binding.moneyLogRemarkLabel.visibility = View.GONE
-        binding.moneyLogRemark.visibility = View.GONE
-        binding.moneyLogAction.text = "Select"
-        binding.moneyLogLayout.visibility = View.VISIBLE
-    }
 
     private fun showMoneyLogDialog(pending: PendingMoneyTransaction) {
         activePendingMoneyTransaction = pending
@@ -559,11 +540,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveActiveMoneyLog() {
-        val pending = activePendingMoneyTransaction
-        if (pending == null) {
-            openMoneyLogDirectoryPicker()
-            return
-        }
+        val pending = activePendingMoneyTransaction ?: return
 
         val amount = binding.moneyLogAmount.text.toString().trim().toDoubleOrNull()
         val accountId = binding.moneyLogAccount.text.toString().trim()
@@ -640,26 +617,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleRootFolderResult(uri: Uri?) {
         if (uri == null) return  // user cancelled
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        try {
-            contentResolver.takePersistableUriPermission(uri, flags)
-        } catch (e: SecurityException) {
-            prefs.moneyLogDirectoryUri = ""
-            showToast("Permission denied for that folder")
-            return
-        }
-        MoneyLogRepository(this).ensureFinanceDirectory(uri)
-            .onSuccess {
-                prefs.moneyLogDirectoryUri = uri.toString()
+        when (val outcome = CustomRootAdopter.adopt(this, uri)) {
+            is CustomRootAdopter.Outcome.Adopted -> {
+                showToast(CustomRootAdopter.summary(outcome))
+                CustomRootAdopter.syncStores(this)
                 binding.moneyLogLayout.visibility = View.GONE
                 activePendingMoneyTransaction = null
-                showPendingMoneyLogIfNeeded()
             }
-            .onFailure {
-                prefs.moneyLogDirectoryUri = ""
-                showToast(it.message ?: "Could not create finance folder")
-                showPendingMoneyLogIfNeeded()
-            }
+            is CustomRootAdopter.Outcome.Failed -> showToast(outcome.message)
+        }
+        showPendingMoneyLogIfNeeded()
     }
 
     private fun checkTheme() {

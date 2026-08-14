@@ -15,6 +15,7 @@ import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
 import com.vkpdeveloper.ftw.ranker.RankerDatabase
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
@@ -284,7 +285,7 @@ internal class LauncherTools(private val context: Context) {
             .putNullable("next_alarm_epoch_ms", nextAlarmMillis())
             .put("deep_mode_active", DeepModeManager.isActive(context))
 
-        if (prefs.moneyLogDirectoryUri.isNotBlank()) {
+        if (FtwRoot.dir(context) != null) {
             val today = ToolInput.today()
             runCatching {
                 SpentsRepository(context).syncAll()

@@ -1,9 +1,8 @@
 package com.vkpdeveloper.ftw.chatgpt.memory
 
 import android.content.Context
-import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
-import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,7 +15,6 @@ class MemoryStoreException(val code: String, message: String) : IllegalStateExce
 /** Owns bounded reads and full-document rewrites of `<FTW Root>/memory.md`. */
 class MemoryRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val prefs = Prefs(appContext)
 
     suspend fun promptContext(): String = withContext(Dispatchers.IO) {
         try {
@@ -88,26 +86,20 @@ class MemoryRepository(context: Context) {
         if (!root.canWrite()) throw MemoryStoreException("root_not_writable", "The FTW Root is not writable.")
         val file = root.findFile(FILE_NAME)?.also {
             if (!it.isFile) throw MemoryStoreException("memory_unavailable", "$FILE_NAME is not a file.")
-        } ?: root.createFile(MIME_TYPE, FILE_NAME)
+        } ?: FtwRoot.createFile(root, MIME_TYPE, FILE_NAME)
             ?: throw MemoryStoreException("memory_write_failed", "$FILE_NAME could not be created.")
         val payload = MemoryDocument.render(entries).toByteArray(Charsets.UTF_8)
         appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(payload) }
             ?: throw MemoryStoreException("memory_write_failed", "$FILE_NAME could not be written.")
     }
 
-    private fun rootDirectory(requireRoot: Boolean): DocumentFile? {
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-        if (rootUri == null) {
-            if (requireRoot) throw MemoryStoreException("root_not_configured", "Set the FTW Root before using memory.")
-            return null
-        }
-        return DocumentFile.fromTreeUri(appContext, Uri.parse(rootUri))
+    private fun rootDirectory(requireRoot: Boolean): DocumentFile? =
+        FtwRoot.dir(appContext)
             ?: if (requireRoot) {
                 throw MemoryStoreException("root_unavailable", "The FTW Root could not be opened.")
             } else {
                 null
             }
-    }
 
     private companion object {
         const val FILE_NAME = "memory.md"

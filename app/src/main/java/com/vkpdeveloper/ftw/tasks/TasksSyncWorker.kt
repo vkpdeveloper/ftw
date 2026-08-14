@@ -1,11 +1,9 @@
 package com.vkpdeveloper.ftw.tasks
 
 import android.content.Context
-import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 
 /**
  * Mirrors the per-day files under `filesDir/tasks` into `<root>/tasks` so the user owns a
@@ -22,15 +20,7 @@ class TasksSyncWorker(
 
     override suspend fun doWork(): Result {
         return try {
-            val prefs = Prefs(applicationContext)
-            val rootUriRaw = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-                ?: return Result.success()
-            val root = DocumentFile.fromTreeUri(applicationContext, Uri.parse(rootUriRaw))
-                ?: return Result.success()
-            if (!root.canWrite()) return Result.success()
-
-            val tasksDir = root.findFile(TasksStore.DIR_NAME)?.takeIf { it.isDirectory }
-                ?: root.createDirectory(TasksStore.DIR_NAME)
+            val tasksDir = FtwRoot.subDirectory(applicationContext, TasksStore.DIR_NAME)
                 ?: return Result.retry()
 
             for (date in TasksStore.dates(applicationContext).take(MAX_MIRRORED_DAYS)) {
@@ -38,7 +28,7 @@ class TasksSyncWorker(
                 if (!local.exists()) continue
                 val name = "$date.json"
                 val target = tasksDir.findFile(name)?.takeIf { it.isFile }
-                    ?: tasksDir.createFile("application/json", name)
+                    ?: FtwRoot.createFile(tasksDir, "application/json", name)
                     ?: continue
                 applicationContext.contentResolver.openOutputStream(target.uri, "wt")?.use {
                     it.write(local.readBytes())

@@ -40,13 +40,12 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
  * Settings → Finance → Spents.
  *
  * Unlike the flat [SetupScreen] hub, this walks the user through the
- * five capabilities spend detection depends on in dependency order, so
+ * four capabilities spend detection depends on in dependency order, so
  * they grant them one by one with context for each. The hosting
  * [com.vkpdeveloper.ftw.ui.SetupFragment] wires [onEnable] to the same
  * ActivityResult launchers the hub uses.
  */
 private val SPEND_STEPS = listOf(
-    Capability.FINANCE_FOLDER,
     Capability.SMS,
     Capability.NOTIFICATION_LISTENER,
     Capability.OVERLAY,
@@ -158,7 +157,6 @@ fun SpendDetectionSetupScreen(
 }
 
 private fun stepTitle(capability: Capability): String = when (capability) {
-    Capability.FINANCE_FOLDER -> "Pick a sync folder."
     Capability.SMS -> "Read bank SMS."
     Capability.NOTIFICATION_LISTENER -> "Read bank notifications."
     Capability.OVERLAY -> "Show the categoriser anywhere."
@@ -167,8 +165,6 @@ private fun stepTitle(capability: Capability): String = when (capability) {
 }
 
 private fun stepDescription(capability: Capability): String = when (capability) {
-    Capability.FINANCE_FOLDER ->
-        "Detected spends are written to weekly files in this folder, so you own the data. Without it there's nowhere to save them."
     Capability.SMS ->
         "When a bank or wallet SMS arrives, FTW reads the amount and merchant and pops up a one-tap categoriser."
     Capability.NOTIFICATION_LISTENER ->

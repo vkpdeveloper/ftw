@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.chatgpt
 import android.content.Context
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.CurrencyController
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -96,7 +97,7 @@ object ChatGptSystemPrompt {
         val prefs = Prefs(context)
         val currency = CurrencyController.resolve(prefs)
         val uses24Hour = android.text.format.DateFormat.is24HourFormat(context)
-        val financeConfigured = prefs.moneyLogDirectoryUri.isNotBlank()
+        val financeConfigured = FtwRoot.dir(context) != null
         val savedMemories = memoryContext.ifBlank { "(No saved memories yet.)" }
         val personaBlock = ChatGptPersonaPrompt.render(persona, nowEpochMs)
         val onboardingBlock = meetYourBotStage

@@ -1,12 +1,11 @@
 package com.vkpdeveloper.ftw.habits
 
 import android.content.Context
-import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -143,9 +142,9 @@ class HabitsRepository(private val context: Context) {
      */
     suspend fun hasExternalChanges(): Boolean {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return false
+        val rootUri = FtwRoot.uriString(context)
         if (prefs.habitFileRootUri.isBlank()) return false
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return false
+        val root = FtwRoot.dir(context) ?: return false
         val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return false
         val mtime = file.lastModified().coerceAtLeast(0L)
         return prefs.habitFileRootUri != rootUri || prefs.habitFileLastModified != mtime
@@ -155,12 +154,12 @@ class HabitsRepository(private val context: Context) {
      * Reverse of [scheduleMirror]: read `<root>/habit.json` and load its
      * check-ins into Room verbatim, so a hand-edited (or synced) file becomes
      * the source of truth. Existing rows for known habits are replaced.
-     * Returns false if no Root / file is unavailable.
+     * Returns false if the file is unavailable.
      */
     suspend fun importFromDisk(): Boolean {
         val prefs = Prefs(context)
-        val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return false
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri)) ?: return false
+        val rootUri = FtwRoot.uriString(context)
+        val root = FtwRoot.dir(context) ?: return false
         val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return false
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }

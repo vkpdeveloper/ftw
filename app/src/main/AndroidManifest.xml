@@ -131,6 +131,19 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Hands files from the internal FTW Root to other apps (ACTION_SEND
+             to an AI app). A custom SAF root already yields content:// Uris and
+             does not go through here. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <activity
             android:name=".onboarding.OnboardingActivity"
             android:exported="false"

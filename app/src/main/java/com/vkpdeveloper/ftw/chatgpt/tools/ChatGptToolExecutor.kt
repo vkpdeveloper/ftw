@@ -13,6 +13,7 @@ import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.logs.QuickLogEntry
 import com.vkpdeveloper.ftw.logs.QuickLogRepository
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.tasks.TaskDay
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TasksRepository
@@ -520,8 +521,8 @@ class ChatGptToolExecutor(context: Context) {
     }
 
     private fun requireFinanceRoot() {
-        if (Prefs(appContext).moneyLogDirectoryUri.isBlank()) {
-            throw ToolInputException("root_not_configured", "Set the FTW Root before reading finance data.")
+        if (FtwRoot.dir(appContext) == null) {
+            throw ToolInputException("root_unavailable", "The FTW Root could not be opened.")
         }
     }
 

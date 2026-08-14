@@ -1,7 +1,6 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
 import android.content.Context
-import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportGenerator
 import com.vkpdeveloper.ftw.finance.SubscriptionStore
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
@@ -9,6 +8,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsRepository
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.logs.QuickLogParser
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -250,8 +250,8 @@ internal class RecordTools(private val context: Context) {
     }.getOrNull()
 
     private fun requireFinanceRoot() {
-        if (Prefs(context).moneyLogDirectoryUri.isBlank()) {
-            throw ToolInputException("root_not_configured", "Set the FTW Root before reading finance data.")
+        if (FtwRoot.dir(context) == null) {
+            throw ToolInputException("root_unavailable", "The FTW Root could not be opened.")
         }
     }
 

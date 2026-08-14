@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the internal FTW Root is shared. Files there are handed to AI apps
+     via ACTION_SEND, which cannot accept a file:// Uri. -->
+<paths>
+    <files-path
+        name="ftw-root"
+        path="ftw-root/" />
+</paths>

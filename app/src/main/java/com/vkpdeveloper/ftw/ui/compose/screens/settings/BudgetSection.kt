@@ -42,6 +42,7 @@ import com.vkpdeveloper.ftw.finance.SubscriptionStore
 import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -529,11 +530,10 @@ fun BudgetSection(
         Box(
             modifier = Modifier.fillMaxWidth()
                 .clickable {
-                    val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-                    if (rootUri == null) { context.showToast("Set root first"); return@clickable }
-                    val root = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, android.net.Uri.parse(rootUri))
-                    val file = root?.findFile("finance")?.findFile("budget.json")
+                    val file = FtwRoot.readableDir(context)?.findFile("finance")?.findFile("budget.json")
                     if (file == null) { context.showToast("budget.json not found"); return@clickable }
+                    val shareUri = FtwRoot.shareUri(context, file)
+                    if (shareUri == null) { context.showToast("Could not open budget.json"); return@clickable }
                     val apps = com.vkpdeveloper.ftw.ai.AiAppDetector.installedAiApps
                     if (apps.isEmpty()) { context.showToast("No AI apps found"); return@clickable }
                     if (apps.size == 1) {

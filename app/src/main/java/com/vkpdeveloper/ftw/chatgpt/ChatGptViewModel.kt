@@ -33,6 +33,7 @@ import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -1967,7 +1968,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     )
 
     private fun currentStarters(): List<String> = chatStarters(
-        hasMoneyLog = prefs.moneyLogDirectoryUri.isNotBlank(),
+        hasMoneyLog = FtwRoot.dir(getApplication()) != null,
         hasBudget = prefs.budgetIncome > 0.0,
         hasHabits = prefs.habitFileRootUri.isNotBlank(),
     )

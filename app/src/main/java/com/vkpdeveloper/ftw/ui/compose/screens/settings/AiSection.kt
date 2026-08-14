@@ -22,6 +22,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
@@ -58,17 +59,16 @@ fun AiSection(
                         .clip(RoundedCornerShape(6.dp))
                         .background(FtwTheme.colors.primaryShadeDark)
                         .clickable {
-                            val rootUri = prefs.moneyLogDirectoryUri.takeIf { it.isNotBlank() }
-                            if (rootUri == null) { context.showToast("Set root first"); return@clickable }
-                            val root = DocumentFile.fromTreeUri(context, Uri.parse(rootUri))
-                            var doc = root
+                            var doc = FtwRoot.readableDir(context)
                             for (segment in aiFile.path) { doc = doc?.findFile(segment) }
                             if (doc == null) { context.showToast("${aiFile.path.last()} not found"); return@clickable }
+                            val shareUri = FtwRoot.shareUri(context, doc)
+                            if (shareUri == null) { context.showToast("Could not open ${aiFile.path.last()}"); return@clickable }
                             val apps = AiAppDetector.installedAiApps
                             if (apps.size == 1) {
-                                launchAiAppFromSettings(context, apps.first(), doc.uri)
+                                launchAiAppFromSettings(context, apps.first(), shareUri)
                             } else {
-                                pendingUri = doc.uri
+                                pendingUri = shareUri
                                 showAppPicker = true
                             }
                         }

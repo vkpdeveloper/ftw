@@ -1,10 +1,9 @@
 package com.vkpdeveloper.ftw.backup.archive
 
 import android.content.Context
-import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
-import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.storage.FtwRoot
 import org.json.JSONObject
 
 /**
@@ -52,15 +51,9 @@ object SafTreeCodec {
         val transactions: Int,
     )
 
-    fun rootDirectory(context: Context): DocumentFile? {
-        val uri = Prefs(context).moneyLogDirectoryUri.takeIf { it.isNotBlank() } ?: return null
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(uri)) ?: return null
-        // Matches AppConfigStore.rootDirectory: an unwritable root is unusable,
-        // which is the state a persisted SAF grant lands in after a reinstall.
-        return root.takeIf { it.canWrite() }
-    }
+    fun rootDirectory(context: Context): DocumentFile? = FtwRoot.dir(context)
 
-    /** Read the whole tree. Empty when no root is set — a valid, settings-only backup. */
+    /** Read the whole tree. Empty when the root is unreachable. */
     fun export(context: Context): List<Entry> {
         val root = rootDirectory(context) ?: return emptyList()
         val collected = mutableListOf<Entry>()
@@ -98,9 +91,8 @@ object SafTreeCodec {
 
     /**
      * Write entries back into the root, creating intermediate directories as
-     * needed. Requires a writable root — callers must have completed the folder
-     * step first, which is why the onboarding restore page sits *after* the
-     * folder picker.
+     * needed. The root always exists (internal storage by default), so a
+     * restore no longer has to wait on a folder picker.
      */
     fun import(context: Context, entries: List<Entry>): Int {
         val root = rootDirectory(context) ?: return 0
@@ -117,7 +109,8 @@ object SafTreeCodec {
 
             val ok = runCatching {
                 val existing = parent.findFile(fileName)?.takeIf { it.isFile }
-                val target = existing ?: parent.createFile(mimeFor(fileName), fileName) ?: return@runCatching false
+                val target = existing ?: FtwRoot.createFile(parent, mimeFor(fileName), fileName)
+                    ?: return@runCatching false
                 // "wt" truncates: without it a shorter payload leaves trailing
                 // bytes from the previous, longer file and the JSON won't parse.
                 context.contentResolver.openOutputStream(target.uri, "wt")?.use { it.write(entry.bytes) }
