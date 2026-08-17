@@ -310,7 +310,7 @@ private fun HiddenAppModal(
             ) {
                 FtwText(
                     text = title,
-                    style = FtwTheme.typography.textLarge,
+                    style = FtwTheme.typography.textSmall,
                     color = FtwTheme.colors.primary,
                 )
                 if (supportingText != null) {
