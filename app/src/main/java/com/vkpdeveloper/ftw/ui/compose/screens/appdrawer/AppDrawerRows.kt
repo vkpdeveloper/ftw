@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
 
 import android.view.Gravity
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +40,7 @@ fun AppRow(
     appLabelGravity: Int,
     isOtherProfile: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxWidth()) {
@@ -52,7 +53,10 @@ fun AppRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .then(
+                    if (onLongClick == null) Modifier.clickable(onClick = onClick)
+                    else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                )
                 .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
         )
         if (isOtherProfile) {

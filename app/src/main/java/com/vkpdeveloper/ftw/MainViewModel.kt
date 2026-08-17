@@ -30,6 +30,8 @@ import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
+import com.vkpdeveloper.ftw.hiddenapps.HiddenAppOpenGate
+import com.vkpdeveloper.ftw.hiddenapps.HiddenAppOpenJournal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,9 +71,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             Constants.FLAG_HIDDEN_APPS -> {
-                prefs.incrementAppOpenCount(appModel.appPackage)
-                prefs.recordTimeBucketOpen(appModel.appPackage, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) / 6)
-                launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
+                // Hidden apps can only be opened through the deliberate flow in
+                // Settings. Keeping this branch inert prevents legacy hidden-list
+                // navigation from bypassing the name, reason, journal, and timer.
+                appContext.showToast("Use Settings > System > Hidden apps")
             }
 
             Constants.FLAG_SET_HOME_APP_1 -> {
@@ -152,6 +155,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openHiddenApp(appModel: AppModel, typedName: String, reason: String): Boolean {
+        if (!HiddenAppOpenGate.canOpen(appModel.appLabel, typedName, reason)) return false
+        val opened = launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
+        if (opened) {
+            HiddenAppOpenJournal.recordOpened(appContext, appModel, reason)
+        }
+        return opened
+    }
+
     fun firstOpen(value: Boolean) {
         firstOpen.postValue(value)
     }
@@ -164,10 +176,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         toggleDateTime.postValue(Unit)
     }
 
-    private fun launchApp(packageName: String, activityClassName: String?, userHandle: UserHandle) {
+    private fun launchApp(packageName: String, activityClassName: String?, userHandle: UserHandle): Boolean {
         if (DeepModeManager.isActive(appContext) && DeepModeManager.isBlockedApp(packageName)) {
-            appContext.showToast("Blocked — deep mode is active")
-            return
+            appContext.showToast("Blocked: deep mode is active")
+            return false
         }
         val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
         val activityInfo = launcher.getActivityList(packageName, userHandle)
@@ -177,7 +189,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (activityInfo.size) {
                 0 -> {
                     appContext.showToast(appContext.getString(R.string.app_not_found))
-                    return
+                    return false
                 }
 
                 1 -> ComponentName(packageName, activityInfo[0].name)
@@ -187,16 +199,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ComponentName(packageName, activityClassName)
         }
 
-        try {
+        return try {
             launcher.startMainActivity(component, userHandle, null, null)
+            true
         } catch (e: SecurityException) {
             try {
                 launcher.startMainActivity(component, android.os.Process.myUserHandle(), null, null)
+                true
             } catch (e: Exception) {
                 appContext.showToast(appContext.getString(R.string.unable_to_open_app))
+                false
             }
         } catch (e: Exception) {
             appContext.showToast(appContext.getString(R.string.unable_to_open_app))
+            false
         }
     }
 

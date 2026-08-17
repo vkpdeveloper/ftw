@@ -56,7 +56,7 @@ object LauncherTips {
             id = "hide-apps",
             title = "Hide the noise",
             body = "Long-press an app in the drawer and pick Hide to remove it from " +
-                    "the list. Manage hidden apps from Settings → Home.",
+                    "the list. Open hidden apps from Settings → System → Hidden apps.",
         ),
         LauncherTip(
             id = "habits",
