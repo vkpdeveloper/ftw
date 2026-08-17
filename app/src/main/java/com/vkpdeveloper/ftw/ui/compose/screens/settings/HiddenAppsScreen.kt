@@ -208,8 +208,7 @@ private fun HiddenAppNameDialog(
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     HiddenAppModal(
-        title = "Type it exactly",
-        supportingText = "Type ${app.appLabel} exactly as shown.",
+        title = "Type ${app.appLabel} exactly",
         onDismissRequest = onDismiss,
     ) {
         SimpleTextField(
@@ -220,12 +219,6 @@ private fun HiddenAppNameDialog(
             imeAction = ImeAction.Done,
             onImeAction = { if (matches) onContinue() },
             focusRequester = focusRequester,
-        )
-        Spacer(Modifier.height(10.dp))
-        FtwText(
-            text = "Uppercase, lowercase, and every space must match.",
-            style = FtwTheme.typography.textSmall,
-            color = FtwTheme.colors.primaryTrans50,
         )
         Spacer(Modifier.height(16.dp))
         HiddenAppDialogActions(
@@ -253,27 +246,20 @@ private fun HiddenAppReasonDialog(
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     HiddenAppModal(
-        title = "Why, exactly?",
-        supportingText = "Why do you want to open ${app.appLabel}?",
+        title = "Why open ${app.appLabel}?",
         onDismissRequest = onBack,
     ) {
         SimpleTextField(
             value = reason,
             onValueChange = onReasonChange,
-            placeholder = "Explain yourself",
+            placeholder = "Your reason",
             capitalization = KeyboardCapitalization.Sentences,
             singleLine = false,
             focusRequester = focusRequester,
         )
         Spacer(Modifier.height(10.dp))
         FtwText(
-            text = "$wordCount / ${HiddenAppOpenGate.MIN_REASON_WORDS} words. At least ${HiddenAppOpenGate.MIN_REASON_CHARACTERS} characters.",
-            style = FtwTheme.typography.textSmall,
-            color = FtwTheme.colors.primaryTrans50,
-        )
-        Spacer(Modifier.height(8.dp))
-        FtwText(
-            text = "Yes, this is deliberately inconvenient.",
+            text = "$wordCount/${HiddenAppOpenGate.MIN_REASON_WORDS} words",
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primaryTrans50,
         )
@@ -281,7 +267,7 @@ private fun HiddenAppReasonDialog(
         HiddenAppDialogActions(
             secondaryText = "Back",
             onSecondary = onBack,
-            primaryText = "I still want it",
+            primaryText = "Continue",
             primaryEnabled = valid,
             onPrimary = {
                 keyboardController?.hide()
@@ -294,7 +280,7 @@ private fun HiddenAppReasonDialog(
 @Composable
 private fun HiddenAppModal(
     title: String,
-    supportingText: String,
+    supportingText: String? = null,
     onDismissRequest: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -327,13 +313,15 @@ private fun HiddenAppModal(
                     style = FtwTheme.typography.textLarge,
                     color = FtwTheme.colors.primary,
                 )
-                Spacer(Modifier.height(4.dp))
-                FtwText(
-                    text = supportingText,
-                    style = FtwTheme.typography.textSmall,
-                    color = FtwTheme.colors.primary,
-                    alpha = 0.6f,
-                )
+                if (supportingText != null) {
+                    Spacer(Modifier.height(4.dp))
+                    FtwText(
+                        text = supportingText,
+                        style = FtwTheme.typography.textSmall,
+                        color = FtwTheme.colors.primary,
+                        alpha = 0.6f,
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
                 content()
             }
@@ -363,7 +351,7 @@ private fun HiddenAppCountdownDialog(
     val progress = (5 - secondsRemaining) / 5f
     HiddenAppModal(
         title = app.appLabel,
-        supportingText = "It will stay hidden.",
+        supportingText = "Stays hidden.",
         onDismissRequest = onCancel,
     ) {
         Box(
