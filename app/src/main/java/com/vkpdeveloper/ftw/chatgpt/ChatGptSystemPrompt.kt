@@ -47,10 +47,11 @@ object ChatGptSystemPrompt {
         existing: ChatGptPromptSnapshot?,
         nowEpochMs: Long = System.currentTimeMillis(),
         memoryContext: String = "",
+        personaConfig: ChatGptPersonaConfig = Prefs(context).chatGptPersonaConfig(),
     ): ChatGptPromptSnapshot {
         existing?.takeIf { it.isFreshAt(nowEpochMs) }?.let { return it }
         return ChatGptPromptSnapshot(
-            text = text(context, nowEpochMs, memoryContext),
+            text = text(context, nowEpochMs, memoryContext, personaConfig),
             renderedAtMs = nowEpochMs,
             localDate = localDate(nowEpochMs),
         )
@@ -63,10 +64,15 @@ object ChatGptSystemPrompt {
      * FTW root since, the text legitimately differs and that chat pays for one
      * cold prefix.
      */
-    fun restore(context: Context, stampedAtMs: Long, memoryContext: String = ""): ChatGptPromptSnapshot? {
+    fun restore(
+        context: Context,
+        stampedAtMs: Long,
+        memoryContext: String = "",
+        personaConfig: ChatGptPersonaConfig = Prefs(context).chatGptPersonaConfig(),
+    ): ChatGptPromptSnapshot? {
         if (stampedAtMs <= 0) return null
         return ChatGptPromptSnapshot(
-            text = text(context, stampedAtMs, memoryContext),
+            text = text(context, stampedAtMs, memoryContext, personaConfig),
             renderedAtMs = stampedAtMs,
             localDate = localDate(stampedAtMs),
         )
@@ -76,6 +82,7 @@ object ChatGptSystemPrompt {
         context: Context,
         nowEpochMs: Long = System.currentTimeMillis(),
         memoryContext: String = "",
+        personaConfig: ChatGptPersonaConfig = Prefs(context).chatGptPersonaConfig(),
     ): String {
         val timeZone = TimeZone.getDefault()
         val localDateTime = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.getDefault()).apply {
@@ -90,7 +97,10 @@ object ChatGptSystemPrompt {
         val financeConfigured = prefs.moneyLogDirectoryUri.isNotBlank()
         val savedMemories = memoryContext.ifBlank { "(No saved memories yet.)" }
         return """
-        You are ChatGPT inside FTW, a private, minimalist Android launcher.
+        ${ChatGptPersonaPrompt.text(personaConfig)}
+
+        <capabilities>
+        You are the AI assistant inside FTW, a private, minimalist Android launcher.
 
         User context:
         - Local date, and the time this conversation was last stamped: $localDateTime (the date is exact; the clock time may be up to an hour behind, so avoid stating the current time to the minute)
@@ -131,6 +141,7 @@ object ChatGptSystemPrompt {
         Propose the numbered list first and wait for the user to confirm or edit it. Call add_tasks only after they agree; the app will still ask them to approve the write. Check the tool result: if it reports skipped tasks, tell the user which ones did not land.
 
         Tasks belong to a single day, and anything left unfinished rolls over to the next day on its own, so never re-add carried-over work.
+        </capabilities>
         """.trimIndent()
     }
 }

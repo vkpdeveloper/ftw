@@ -55,11 +55,13 @@ fun SettingsScreen(
     onNavigateToSetup: () -> Unit,
     onNavigateToSpendSetup: () -> Unit,
     onNavigateToChatGpt: () -> Unit,
+    onMeetYourBot: () -> Unit,
     chatGptState: ChatGptUiState,
     onRefreshChatGpt: () -> Unit,
     onSelectChatGptModel: (String) -> Unit,
     onSelectChatGptReasoning: (String) -> Unit,
     onSignOutChatGpt: () -> Unit,
+    onRenameChatGptBot: (String) -> Unit,
 ) {
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
     var currentScreen by remember { mutableStateOf<SettingsSubScreen>(SettingsSubScreen.Main) }
@@ -135,10 +137,12 @@ fun SettingsScreen(
                     prefs = prefs,
                     state = chatGptState,
                     onOpenChat = onNavigateToChatGpt,
+                    onMeetYourBot = onMeetYourBot,
                     onRefresh = onRefreshChatGpt,
                     onSelectModel = onSelectChatGptModel,
                     onSelectReasoning = onSelectChatGptReasoning,
                     onSignOut = onSignOutChatGpt,
+                    onRenameBot = onRenameChatGptBot,
                 )
                 SettingsSubScreen.LifeOS -> LifeOsScreen(
                     prefs = prefs,

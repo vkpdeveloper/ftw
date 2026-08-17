@@ -81,11 +81,15 @@ class SettingsFragment : Fragment() {
                         onNavigateToChatGpt = {
                             ChatGptActivity.launch(requireContext())
                         },
+                        onMeetYourBot = {
+                            ChatGptActivity.launch(requireContext(), meetYourBot = true)
+                        },
                         chatGptState = chatGptState,
                         onRefreshChatGpt = chatGptViewModel::refreshLocalSettings,
                         onSelectChatGptModel = chatGptViewModel::selectModel,
                         onSelectChatGptReasoning = chatGptViewModel::selectReasoning,
                         onSignOutChatGpt = chatGptViewModel::disconnect,
+                        onRenameChatGptBot = chatGptViewModel::renameBot,
                     )
                 }
             }

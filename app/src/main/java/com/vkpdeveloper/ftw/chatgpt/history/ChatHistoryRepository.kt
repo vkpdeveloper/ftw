@@ -6,6 +6,8 @@ import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaConfig
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,7 @@ data class ChatHistoryRecord(
     val updatedAt: Long,
     val model: String,
     val reasoningEffort: String,
+    val persona: ChatGptPersonaConfig? = null,
     val transcript: List<CodexInputItem>,
     val messages: List<ChatGptMessageUi>,
     /**
@@ -243,6 +246,7 @@ class ChatHistoryRepository(private val context: Context) {
                 toolName = obj.optString("toolName").takeIf { it.isNotBlank() },
                 toolStatus = obj.optString("toolStatus").takeIf { it.isNotBlank() }
                     ?.let { runCatching { ChatGptMessageUi.ToolStatus.valueOf(it) }.getOrNull() },
+                isSetup = obj.optBoolean("isSetup", false),
             )
         }
 
@@ -253,6 +257,7 @@ class ChatHistoryRepository(private val context: Context) {
             updatedAt = json.optLong("updatedAt"),
             model = json.optString("model"),
             reasoningEffort = json.optString("reasoningEffort").ifBlank { "medium" },
+            persona = json.optJSONObject("persona")?.let(::parsePersona),
             transcript = transcript,
             messages = messages,
             promptStampedAtMs = json.optLong("promptStampedAtMs", 0),
@@ -290,6 +295,7 @@ class ChatHistoryRepository(private val context: Context) {
                     .apply {
                         message.toolName?.let { put("toolName", it) }
                         message.toolStatus?.let { put("toolStatus", it.name) }
+                        if (message.isSetup) put("isSetup", true)
                     },
             )
         }
@@ -300,11 +306,25 @@ class ChatHistoryRepository(private val context: Context) {
             .put("updatedAt", updatedAt)
             .put("model", model)
             .put("reasoningEffort", reasoningEffort)
+            .apply { persona?.let { put("persona", personaToJson(it)) } }
             .put("promptStampedAtMs", promptStampedAtMs)
             .put("transcriptWindowStart", transcriptWindowStart)
             .put("transcript", transcriptArr)
             .put("messages", messagesArr)
     }
+
+    private fun personaToJson(persona: ChatGptPersonaConfig): JSONObject = JSONObject()
+        .put("botName", persona.botName)
+        .put("preset", persona.preset.value)
+        .put("customVoice", persona.customVoice)
+        .put("userName", persona.userName)
+
+    private fun parsePersona(json: JSONObject): ChatGptPersonaConfig = ChatGptPersonaConfig(
+        botName = json.optString("botName", "Ponshi").ifBlank { "Ponshi" },
+        preset = ChatGptPersonaPreset.from(json.optString("preset", "ponshi")),
+        customVoice = json.optString("customVoice", ""),
+        userName = json.optString("userName", ""),
+    )
 
     private fun ChatHistoryRecord.toSearchDoc(): SearchDoc {
         val builder = StringBuilder(title)

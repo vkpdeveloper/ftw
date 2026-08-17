@@ -63,6 +63,8 @@ class ChatGptActivity : AppCompatActivity() {
                         onDenyTool = viewModel::denyPendingTool,
                         onNewChat = viewModel::newChat,
                         onOpenVerificationLink = viewModel::openVerificationLink,
+                        onSelectPersona = viewModel::selectPersonaForOnboarding,
+                        onSkipPersonaStep = viewModel::skipPersonaOnboardingStep,
                     )
                 }
             }
@@ -82,6 +84,7 @@ class ChatGptActivity : AppCompatActivity() {
     }
 
     private fun applyLaunchIntent(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_MEET_YOUR_BOT, false)) viewModel.startPersonaOnboarding()
         val initialPrompt = intent.getStringExtra(EXTRA_INITIAL_PROMPT)
         if (initialPrompt != null) viewModel.startNewChat(initialPrompt)
         else if (intent.getBooleanExtra(EXTRA_NEW_CHAT, false)) viewModel.newChatFromHistory()
@@ -90,6 +93,7 @@ class ChatGptActivity : AppCompatActivity() {
         intent.removeExtra(EXTRA_NEW_CHAT)
         intent.removeExtra(EXTRA_OPEN_HISTORY)
         intent.removeExtra(EXTRA_INITIAL_PROMPT)
+        intent.removeExtra(EXTRA_MEET_YOUR_BOT)
     }
 
     override fun onResume() {
@@ -103,17 +107,20 @@ class ChatGptActivity : AppCompatActivity() {
             newChat: Boolean = false,
             openHistory: Boolean = false,
             initialPrompt: String? = null,
+            meetYourBot: Boolean = false,
         ) {
             val options = ActivityOptions.makeCustomAnimation(context, 0, 0)
             val intent = Intent(context, ChatGptActivity::class.java)
                 .putExtra(EXTRA_NEW_CHAT, newChat)
                 .putExtra(EXTRA_OPEN_HISTORY, openHistory)
                 .putExtra(EXTRA_INITIAL_PROMPT, initialPrompt)
+                .putExtra(EXTRA_MEET_YOUR_BOT, meetYourBot)
             context.startActivity(intent, options.toBundle())
         }
 
         private const val EXTRA_NEW_CHAT = "new_chat"
         private const val EXTRA_OPEN_HISTORY = "open_history"
         private const val EXTRA_INITIAL_PROMPT = "initial_prompt"
+        private const val EXTRA_MEET_YOUR_BOT = "meet_your_bot"
     }
 }

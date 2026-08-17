@@ -134,6 +134,11 @@ class Prefs(context: Context) {
     private val CHAT_GPT_ENABLED = "CHAT_GPT_ENABLED"
     private val CHAT_GPT_MODEL = "CHAT_GPT_MODEL"
     private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
+    private val CHAT_GPT_BOT_NAME = "CHAT_GPT_BOT_NAME"
+    private val CHAT_GPT_PERSONA_PRESET = "CHAT_GPT_PERSONA_PRESET"
+    private val CHAT_GPT_CUSTOM_PERSONA = "CHAT_GPT_CUSTOM_PERSONA"
+    private val CHAT_GPT_USER_NAME = "CHAT_GPT_USER_NAME"
+    private val CHAT_GPT_PERSONA_ONBOARDING_COMPLETE = "CHAT_GPT_PERSONA_ONBOARDING_COMPLETE"
     private val CHAT_GPT_PENDING_AUTH = "CHAT_GPT_PENDING_AUTH"
 
     private val DRIVE_ACCOUNT_EMAIL = "DRIVE_ACCOUNT_EMAIL"
@@ -807,6 +812,39 @@ class Prefs(context: Context) {
             ).apply()
         }
 
+    var chatGptBotName: String
+        get() = prefs.getString(CHAT_GPT_BOT_NAME, "Ponshi").orEmpty()
+            .trim()
+            .ifBlank { "Ponshi" }
+        set(value) = prefs.edit {
+            putString(CHAT_GPT_BOT_NAME, value.trim().take(32).ifBlank { "Ponshi" }).apply()
+        }
+
+    var chatGptPersonaPreset: String
+        get() = prefs.getString(CHAT_GPT_PERSONA_PRESET, "ponshi").orEmpty()
+            .lowercase()
+            .takeIf { it in CHAT_GPT_PERSONA_PRESETS }
+            ?: "ponshi"
+        set(value) = prefs.edit {
+            putString(
+                CHAT_GPT_PERSONA_PRESET,
+                value.lowercase().takeIf { it in CHAT_GPT_PERSONA_PRESETS } ?: "ponshi",
+            ).apply()
+        }
+
+    var chatGptCustomPersona: String
+        get() = prefs.getString(CHAT_GPT_CUSTOM_PERSONA, "").orEmpty()
+        set(value) = prefs.edit { putString(CHAT_GPT_CUSTOM_PERSONA, value.trim().take(240)).apply() }
+
+    var chatGptUserName: String
+        get() = prefs.getString(CHAT_GPT_USER_NAME, "").orEmpty().trim()
+        set(value) = prefs.edit { putString(CHAT_GPT_USER_NAME, value.trim().take(32)).apply() }
+
+    /** Device-local progress, not user-facing configuration. */
+    var chatGptPersonaOnboardingComplete: Boolean
+        get() = prefs.getBoolean(CHAT_GPT_PERSONA_ONBOARDING_COMPLETE, false)
+        set(value) = prefs.edit { putBoolean(CHAT_GPT_PERSONA_ONBOARDING_COMPLETE, value).apply() }
+
     /**
      * The in-flight device-code sign-in, as JSON, or blank when none. Persisted
      * so leaving FTW for the browser — or the process being killed while the
@@ -905,6 +943,16 @@ class Prefs(context: Context) {
     }
 
     companion object {
+        private val CHAT_GPT_PERSONA_PRESETS = setOf(
+            "ponshi",
+            "bestie",
+            "deadpan",
+            "warm",
+            "pragmatic",
+            "unhinged",
+            "professional",
+            "custom",
+        )
         const val BACKUP_STATUS_IDLE = "idle"
         const val BACKUP_STATUS_RUNNING = "running"
         const val BACKUP_STATUS_OK = "ok"
