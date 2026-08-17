@@ -1,22 +1,24 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.os.Process
-import android.view.Gravity
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,11 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -64,17 +69,15 @@ fun HiddenAppsScreen(
     var reason by remember { mutableStateOf("") }
     var openFailed by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = stage != HiddenAppOpenStage.APPS) {
-        stage = when (stage) {
-            HiddenAppOpenStage.APPS -> HiddenAppOpenStage.APPS
-            HiddenAppOpenStage.NAME -> HiddenAppOpenStage.APPS
-            HiddenAppOpenStage.REASON -> HiddenAppOpenStage.NAME
-            HiddenAppOpenStage.COUNTDOWN -> HiddenAppOpenStage.REASON
-        }
+    val closeDialog = {
+        selectedApp = null
+        typedName = ""
+        reason = ""
+        stage = HiddenAppOpenStage.APPS
     }
 
-    when (stage) {
-        HiddenAppOpenStage.APPS -> HiddenAppsList(
+    Box(modifier = Modifier.fillMaxSize()) {
+        HiddenAppsList(
             apps = apps,
             appLabelGravity = appLabelGravity,
             openFailed = openFailed,
@@ -87,37 +90,34 @@ fun HiddenAppsScreen(
             },
         )
 
-        HiddenAppOpenStage.NAME -> selectedApp?.let { app ->
-            HiddenAppNameCheck(
-                app = app,
-                typedName = typedName,
-                onTypedNameChange = { typedName = it },
-                onContinue = { stage = HiddenAppOpenStage.REASON },
-            )
-        }
-
-        HiddenAppOpenStage.REASON -> selectedApp?.let { app ->
-            HiddenAppReasonCheck(
-                app = app,
-                reason = reason,
-                onReasonChange = { reason = it },
-                onContinue = { stage = HiddenAppOpenStage.COUNTDOWN },
-            )
-        }
-
-        HiddenAppOpenStage.COUNTDOWN -> selectedApp?.let { app ->
-            HiddenAppCountdown(
-                app = app,
-                appLabelGravity = appLabelGravity,
-                onFinished = {
-                    val opened = onOpenApp(app, typedName, reason)
-                    openFailed = !opened
-                    selectedApp = null
-                    typedName = ""
-                    reason = ""
-                    stage = HiddenAppOpenStage.APPS
-                },
-            )
+        val app = selectedApp
+        if (app != null) {
+            when (stage) {
+                HiddenAppOpenStage.APPS -> Unit
+                HiddenAppOpenStage.NAME -> HiddenAppNameDialog(
+                    app = app,
+                    typedName = typedName,
+                    onTypedNameChange = { typedName = it },
+                    onDismiss = closeDialog,
+                    onContinue = { stage = HiddenAppOpenStage.REASON },
+                )
+                HiddenAppOpenStage.REASON -> HiddenAppReasonDialog(
+                    app = app,
+                    reason = reason,
+                    onReasonChange = { reason = it },
+                    onBack = { stage = HiddenAppOpenStage.NAME },
+                    onContinue = { stage = HiddenAppOpenStage.COUNTDOWN },
+                )
+                HiddenAppOpenStage.COUNTDOWN -> HiddenAppCountdownDialog(
+                    app = app,
+                    onCancel = { stage = HiddenAppOpenStage.REASON },
+                    onFinished = {
+                        val opened = onOpenApp(app, typedName, reason)
+                        openFailed = !opened
+                        closeDialog()
+                    },
+                )
+            }
         }
     }
 }
@@ -196,19 +196,21 @@ private fun HiddenAppsList(
 }
 
 @Composable
-private fun HiddenAppNameCheck(
+private fun HiddenAppNameDialog(
     app: AppModel,
     typedName: String,
     onTypedNameChange: (String) -> Unit,
+    onDismiss: () -> Unit,
     onContinue: () -> Unit,
 ) {
     val matches = HiddenAppOpenGate.nameMatches(typedName, app.appLabel)
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    RitualQuestion(
+    HiddenAppModal(
         title = "Type it exactly",
-        prompt = "Type ${app.appLabel} exactly as shown.",
+        supportingText = "Type ${app.appLabel} exactly as shown.",
+        onDismissRequest = onDismiss,
     ) {
         SimpleTextField(
             value = typedName,
@@ -225,26 +227,35 @@ private fun HiddenAppNameCheck(
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primaryTrans50,
         )
-        Spacer(Modifier.height(28.dp))
-        RitualAction(text = "NEXT", enabled = matches, onClick = onContinue)
+        Spacer(Modifier.height(16.dp))
+        HiddenAppDialogActions(
+            secondaryText = "Cancel",
+            onSecondary = onDismiss,
+            primaryText = "Next",
+            primaryEnabled = matches,
+            onPrimary = onContinue,
+        )
     }
 }
 
 @Composable
-private fun HiddenAppReasonCheck(
+private fun HiddenAppReasonDialog(
     app: AppModel,
     reason: String,
     onReasonChange: (String) -> Unit,
+    onBack: () -> Unit,
     onContinue: () -> Unit,
 ) {
     val wordCount = HiddenAppOpenGate.reasonWordCount(reason)
     val valid = HiddenAppOpenGate.reasonIsLongEnough(reason)
     val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    RitualQuestion(
+    HiddenAppModal(
         title = "Why, exactly?",
-        prompt = "Why do you want to open ${app.appLabel}?",
+        supportingText = "Why do you want to open ${app.appLabel}?",
+        onDismissRequest = onBack,
     ) {
         SimpleTextField(
             value = reason,
@@ -266,35 +277,74 @@ private fun HiddenAppReasonCheck(
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primaryTrans50,
         )
-        Spacer(Modifier.height(28.dp))
-        RitualAction(text = "I STILL WANT IT", enabled = valid, onClick = onContinue)
+        Spacer(Modifier.height(16.dp))
+        HiddenAppDialogActions(
+            secondaryText = "Back",
+            onSecondary = onBack,
+            primaryText = "I still want it",
+            primaryEnabled = valid,
+            onPrimary = {
+                keyboardController?.hide()
+                onContinue()
+            },
+        )
     }
 }
 
 @Composable
-private fun RitualQuestion(
+private fun HiddenAppModal(
     title: String,
-    prompt: String,
+    supportingText: String,
+    onDismissRequest: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+        ),
     ) {
-        FtwText(text = title, style = FtwTheme.typography.textLarge)
-        Spacer(Modifier.height(40.dp))
-        FtwText(text = prompt, style = FtwTheme.typography.textLarge)
-        Spacer(Modifier.height(18.dp))
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(FtwTheme.colors.dialogShade)
+                .imePadding()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(FtwTheme.colors.primaryInverse)
+                    .padding(24.dp),
+            ) {
+                FtwText(
+                    text = title,
+                    style = FtwTheme.typography.textLarge,
+                    color = FtwTheme.colors.primary,
+                )
+                Spacer(Modifier.height(4.dp))
+                FtwText(
+                    text = supportingText,
+                    style = FtwTheme.typography.textSmall,
+                    color = FtwTheme.colors.primary,
+                    alpha = 0.6f,
+                )
+                Spacer(Modifier.height(16.dp))
+                content()
+            }
+        }
     }
 }
 
 @Composable
-private fun HiddenAppCountdown(
+private fun HiddenAppCountdownDialog(
     app: AppModel,
-    appLabelGravity: Int,
+    onCancel: () -> Unit,
     onFinished: () -> Unit,
 ) {
     var secondsRemaining by remember { mutableIntStateOf(5) }
@@ -311,27 +361,16 @@ private fun HiddenAppCountdown(
     }
 
     val progress = (5 - secondsRemaining) / 5f
-    val alignment = gravityToAlignment(appLabelGravity)
-    val textAlign = gravityToTextAlign(appLabelGravity)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 20.dp, end = 20.dp, top = 88.dp, bottom = 28.dp),
+    HiddenAppModal(
+        title = app.appLabel,
+        supportingText = "It will stay hidden.",
+        onDismissRequest = onCancel,
     ) {
-        FtwText(
-            text = app.appLabel,
-            style = FtwTheme.typography.textLarge,
-            textAlign = textAlign,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
         Box(
             modifier = Modifier
-                .width(120.dp)
+                .fillMaxWidth()
                 .height(2.dp)
-                .align(alignment)
-                .background(FtwTheme.colors.primaryShadeDark),
+                .background(FtwTheme.colors.primary.copy(alpha = 0.2f)),
         ) {
             Box(
                 modifier = Modifier
@@ -344,37 +383,58 @@ private fun HiddenAppCountdown(
         FtwText(
             text = "Opening in ${secondsRemaining.coerceAtLeast(1)}",
             style = FtwTheme.typography.textSmall,
-            textAlign = textAlign,
             color = FtwTheme.colors.primaryTrans50,
+        )
+        Spacer(Modifier.height(16.dp))
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            HiddenAppDialogAction(text = "Cancel", onClick = onCancel, alpha = 0.6f)
+        }
+    }
+}
+
+@Composable
+private fun HiddenAppDialogActions(
+    secondaryText: String,
+    onSecondary: () -> Unit,
+    primaryText: String,
+    primaryEnabled: Boolean,
+    onPrimary: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        HiddenAppDialogAction(text = secondaryText, onClick = onSecondary, alpha = 0.6f)
+        Spacer(Modifier.width(12.dp))
+        HiddenAppDialogAction(
+            text = primaryText,
+            enabled = primaryEnabled,
+            onClick = onPrimary,
         )
     }
 }
 
 @Composable
-private fun RitualAction(
+private fun HiddenAppDialogAction(
     text: String,
-    enabled: Boolean,
+    enabled: Boolean = true,
+    alpha: Float = 1f,
     onClick: () -> Unit,
 ) {
-    FtwText(
-        text = text,
-        style = FtwTheme.typography.textSmallBold,
+    Box(
         modifier = Modifier
-            .alpha(if (enabled) 1f else 0.35f)
+            .clip(RoundedCornerShape(4.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 8.dp),
-    )
-}
-
-private fun gravityToTextAlign(gravity: Int): TextAlign = when (gravity) {
-    Gravity.END, Gravity.RIGHT -> TextAlign.End
-    Gravity.CENTER, Gravity.CENTER_HORIZONTAL -> TextAlign.Center
-    else -> TextAlign.Start
-}
-
-private fun gravityToAlignment(gravity: Int): Alignment.Horizontal = when (gravity) {
-    Gravity.END, Gravity.RIGHT -> Alignment.End
-    Gravity.CENTER, Gravity.CENTER_HORIZONTAL -> Alignment.CenterHorizontally
-    else -> Alignment.Start
+            .padding(8.dp),
+    ) {
+        FtwText(
+            text = text,
+            style = FtwTheme.typography.textSmallBold,
+            color = FtwTheme.colors.primary,
+            modifier = Modifier.alpha(if (enabled) alpha else 0.3f),
+        )
+    }
 }
