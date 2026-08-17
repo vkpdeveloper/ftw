@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
+import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
@@ -44,6 +46,7 @@ private sealed class SettingsSubScreen {
     object AI : SettingsSubScreen()
     object LifeOS : SettingsSubScreen()
     object System : SettingsSubScreen()
+    object HiddenApps : SettingsSubScreen()
     object Backup : SettingsSubScreen()
 }
 
@@ -65,6 +68,7 @@ fun SettingsScreen(
 ) {
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
     var currentScreen by remember { mutableStateOf<SettingsSubScreen>(SettingsSubScreen.Main) }
+    var hiddenApps by remember { mutableStateOf(viewModel.hiddenApps.value) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     // First settings open: show about dialog
@@ -87,17 +91,31 @@ fun SettingsScreen(
 
     // Observe isFtwDefault to increment hint counter
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(viewModel) {
+    DisposableEffect(viewModel, lifecycleOwner) {
         val observer = androidx.lifecycle.Observer<Boolean> { isDefault ->
             if (isDefault) prefs.toShowHintCounter += 1
         }
+        val hiddenAppsObserver = androidx.lifecycle.Observer<List<AppModel>?> {
+            hiddenApps = it
+        }
         viewModel.isFtwDefault.observe(lifecycleOwner, observer)
-        onDispose { viewModel.isFtwDefault.removeObserver(observer) }
+        viewModel.hiddenApps.observe(lifecycleOwner, hiddenAppsObserver)
+        onDispose {
+            viewModel.isFtwDefault.removeObserver(observer)
+            viewModel.hiddenApps.removeObserver(hiddenAppsObserver)
+        }
     }
+    LaunchedEffect(viewModel) { viewModel.getHiddenApps() }
 
     // Back navigation: return to main menu from sub-screens
     if (currentScreen != SettingsSubScreen.Main) {
-        BackHandler { currentScreen = SettingsSubScreen.Main }
+        BackHandler {
+            currentScreen = if (currentScreen == SettingsSubScreen.HiddenApps) {
+                SettingsSubScreen.System
+            } else {
+                SettingsSubScreen.Main
+            }
+        }
     }
 
     CompositionLocalProvider(LocalPrivacyMode provides privacyMode) {
@@ -105,8 +123,11 @@ fun SettingsScreen(
             targetState = currentScreen,
             label = "settings_nav",
             transitionSpec = {
-                // Forward = entering a sub-screen; back = returning to Main.
-                val forward = targetState != SettingsSubScreen.Main
+                val forward = when {
+                    initialState == SettingsSubScreen.Main -> true
+                    initialState == SettingsSubScreen.System && targetState == SettingsSubScreen.HiddenApps -> true
+                    else -> false
+                }
                 val dir = if (forward) 1 else -1
                 val spec = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 200)
                 val fade = tween<Float>(durationMillis = 200)
@@ -152,6 +173,16 @@ fun SettingsScreen(
                 SettingsSubScreen.System -> SystemScreen(
                     prefs = prefs,
                     viewModel = viewModel,
+                    hiddenAppCount = hiddenApps?.size ?: prefs.hiddenApps.size,
+                    onOpenHiddenApps = {
+                        viewModel.getHiddenApps()
+                        currentScreen = SettingsSubScreen.HiddenApps
+                    },
+                )
+                SettingsSubScreen.HiddenApps -> HiddenAppsScreen(
+                    apps = hiddenApps,
+                    appLabelGravity = prefs.appLabelAlignment,
+                    onOpenApp = viewModel::openHiddenApp,
                 )
                 SettingsSubScreen.Backup -> BackupScreen(
                     prefs = prefs,

@@ -39,6 +39,8 @@ import kotlinx.coroutines.launch
 fun SystemScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
+    hiddenAppCount: Int,
+    onOpenHiddenApps: () -> Unit,
 ) {
     var systemExpanded by remember { mutableStateOf(false) }
 
@@ -55,6 +57,8 @@ fun SystemScreen(
             onToggle = { systemExpanded = !systemExpanded },
             prefs = prefs,
             viewModel = viewModel,
+            hiddenAppCount = hiddenAppCount,
+            onOpenHiddenApps = onOpenHiddenApps,
         )
 
         Spacer(Modifier.height(64.dp))
@@ -67,6 +71,8 @@ fun SystemSection(
     onToggle: () -> Unit,
     prefs: Prefs,
     viewModel: MainViewModel,
+    hiddenAppCount: Int,
+    onOpenHiddenApps: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -91,6 +97,12 @@ fun SystemSection(
 
     AccordionSection(title = "System", expanded = expanded, onToggle = onToggle) {
         // Setup hub moved to a top-level row in the settings main menu.
+
+        SettingsRow(
+            label = "Hidden apps",
+            value = if (hiddenAppCount == 1) "1 app" else "$hiddenAppCount apps",
+            onClick = onOpenHiddenApps,
+        )
 
         // Root. Internal app storage until the user points it at a folder of
         // their own; the picker activity does the move.
