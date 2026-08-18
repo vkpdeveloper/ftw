@@ -12,7 +12,7 @@
     <title>ftw — quiet Android launcher with command-bar search | one-time buy</title>
     <meta
       name="description"
-      content="ftw is a minimalist Android home screen launcher: text apps, on-device neural search, habits, spend logging, and deep mode — no ads, no tracking account. One-time purchase on Google Play."
+      content="ftw is a minimalist Android home screen launcher: text apps, on-device neural search, habits, tasks, spend logging, deep mode, and a built-in AI on your own ChatGPT account. No ads, no ftw account. One-time purchase on Google Play."
     />
     <meta
       name="keywords"
@@ -46,7 +46,7 @@
     <meta property="og:title" content="ftw — quiet Android launcher with command-bar search" />
     <meta
       property="og:description"
-      content="Text home screen. On-device search that learns you. Money, habits, focus — optional. No ads. One-time purchase."
+      content="Text home screen. On-device search that learns you. Money, habits, tasks, focus, and your own AI, all optional. No ads. One-time purchase."
     />
     <meta property="og:image" content="https://ftw.ordinity.com/og-image.png" />
     <meta property="og:image:secure_url" content="https://ftw.ordinity.com/og-image.png" />
@@ -91,6 +91,8 @@
           <a href="/" class="text-sm font-light tracking-tight">ftw</a>
           <nav class="hidden items-center gap-6 text-sm text-fg-50 sm:flex" aria-label="Primary">
             <a href="#why" class="transition-colors hover:text-fg">why</a>
+            <a href="#bar" class="transition-colors hover:text-fg">the bar</a>
+            <a href="#ai" class="transition-colors hover:text-fg">ai</a>
             <a href="#folder" class="transition-colors hover:text-fg">folder</a>
             <a href="#privacy" class="transition-colors hover:text-fg">privacy</a>
             <a href="#pricing" class="transition-colors hover:text-fg">pricing</a>
@@ -203,8 +205,8 @@
                             <span class="ftw-settings__sub">Swipe down: Notifications</span>
                           </button>
                           <button type="button" class="ftw-settings__row" tabindex="-1">
-                            <span class="ftw-settings__title">Search</span>
-                            <span class="ftw-settings__sub">Shortcuts on · all apps</span>
+                            <span class="ftw-settings__title">AI</span>
+                            <span class="ftw-settings__sub">Ponshi · Connected</span>
                           </button>
                           <button type="button" class="ftw-settings__row" tabindex="-1">
                             <span class="ftw-settings__title">Finance</span>
@@ -215,12 +217,12 @@
                             <span class="ftw-settings__sub">Streaks &amp; tracking</span>
                           </button>
                           <button type="button" class="ftw-settings__row" tabindex="-1">
-                            <span class="ftw-settings__title">System</span>
-                            <span class="ftw-settings__sub">Root set · Synced</span>
+                            <span class="ftw-settings__title">Backup</span>
+                            <span class="ftw-settings__sub">Daily · your Drive</span>
                           </button>
                           <button type="button" class="ftw-settings__row" tabindex="-1">
-                            <span class="ftw-settings__title">Setup</span>
-                            <span class="ftw-settings__sub">5 of 6 capabilities on</span>
+                            <span class="ftw-settings__title">System</span>
+                            <span class="ftw-settings__sub">Root set · Synced</span>
                           </button>
                         </div>
                       </div>
@@ -290,8 +292,11 @@
             <p class="sr-only">
               ftw is a minimalist Android launcher app available on Google Play as a one-time purchase.
               It replaces the icon grid with a text home screen and a Raycast-style command bar:
-              swipe up to search apps, contacts, calculator, currency, habits, money logging, deep mode, and more.
-              Search ranking and personal data stay on-device. No ftw account required.
+              swipe up to search apps, contacts, calculator, currency, timezones, habits, daily tasks,
+              money logging, quick logs, subscriptions, clipboard history, system commands, deep mode, and more.
+              A built-in AI assistant runs on your own ChatGPT account, can read your spends, habits, and
+              screen time, and asks before it writes anything. Optional Google Drive backup goes to your own
+              Drive. Search ranking and personal data stay on-device. No ftw account required.
             </p>
             <div class="reveal mt-8 flex flex-wrap items-center gap-3 sm:mt-10" data-reveal>
               <a
@@ -373,12 +378,116 @@
             </article>
             <article class="grid gap-2 py-7 sm:grid-cols-[9rem_1fr] sm:items-baseline sm:gap-10">
               <p class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">one place</p>
-              <p class="text-lg font-light text-fg sm:text-xl">Money, habits, focus — optional, inside the launcher.</p>
+              <p class="text-lg font-light text-fg sm:text-xl">Money, habits, tasks, focus: optional, inside the launcher.</p>
             </article>
             <article class="grid gap-2 py-7 sm:grid-cols-[9rem_1fr] sm:items-baseline sm:gap-10">
               <p class="font-mono text-xs uppercase tracking-[0.15em] text-fg-40">your files</p>
               <p class="text-lg font-light text-fg sm:text-xl">Backup is a folder. Sync however you like.</p>
             </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Command bar breadth -->
+      <section class="border-t border-fg-10 py-20 sm:py-28" id="bar" aria-labelledby="bar-title">
+        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>the bar</p>
+          <h2 id="bar-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+            One field.<br />
+            <span class="text-fg-50">It figures out what you meant.</span>
+          </h2>
+          <div class="reveal mt-12 divide-y divide-fg-10 border-y border-fg-10" data-reveal>
+            <article class="grid gap-2 py-6 sm:grid-cols-[13rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="font-mono text-sm text-fg"><code>maps</code></p>
+              <p class="text-base font-light text-fg-50 sm:text-lg">Apps, ranked by an on-device neural engine that learns what you pick. Aliases too: teach it <code>tg</code> for Telegram.</p>
+            </article>
+            <article class="grid gap-2 py-6 sm:grid-cols-[13rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="font-mono text-sm text-fg"><code>mom</code></p>
+              <p class="text-base font-light text-fg-50 sm:text-lg">Contacts: tap to call. Type a number and get Call or WhatsApp.</p>
+            </article>
+            <article class="grid gap-2 py-6 sm:grid-cols-[13rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="font-mono text-sm text-fg"><code>(180-29)/2</code></p>
+              <p class="text-base font-light text-fg-50 sm:text-lg">Calculator, currency (<code>100 usd inr</code>), timezones (<code>5pm tokyo</code>), date math (<code>today + 3 weeks</code>).</p>
+            </article>
+            <article class="grid gap-2 py-6 sm:grid-cols-[13rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="font-mono text-sm text-fg"><code>coffee 220</code></p>
+              <p class="text-base font-light text-fg-50 sm:text-lg">Money logged. Also quick logs for weight, mood, water, reading, journal, workouts: plain files in your folder.</p>
+            </article>
+            <article class="grid gap-2 py-6 sm:grid-cols-[13rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="font-mono text-sm text-fg"><code>torch</code></p>
+              <p class="text-base font-light text-fg-50 sm:text-lg">System commands: lock, screenshot, DND, Wi-Fi, deep mode. Plus settings pages, clipboard history, subscriptions.</p>
+            </article>
+            <article class="grid gap-2 py-6 sm:grid-cols-[13rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="font-mono text-sm text-fg"><code>anything else</code></p>
+              <p class="text-base font-light text-fg-50 sm:text-lg">Falls through to web search. Conversational? It offers to start an AI chat instead.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Built-in AI -->
+      <section class="border-t border-fg-10 py-20 sm:py-28" id="ai" aria-labelledby="ai-title">
+        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>ai</p>
+          <h2 id="ai-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+            An assistant that lives here.<br />
+            <span class="text-fg-50">On your own ChatGPT account.</span>
+          </h2>
+          <p class="reveal mt-6 max-w-xl text-base font-light leading-relaxed text-fg-50" data-reveal>
+            Meet Ponshi. Rename it, pick a voice, or write your own.
+            Connect your ChatGPT account once; ftw never runs a model of its own.
+          </p>
+          <div class="reveal mt-12 divide-y divide-fg-10 border-y border-fg-10" data-reveal>
+            <div class="grid gap-2 py-7 sm:grid-cols-[11rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="text-sm font-medium text-fg">It knows your launcher</p>
+              <p class="text-base font-light leading-relaxed text-fg-50 sm:text-lg">
+                Ask about your spends, habits, screen time, or deep work: it reads them locally.
+                Describe your day and it turns it into tasks. Every write asks first.
+              </p>
+            </div>
+            <div class="grid gap-2 py-7 sm:grid-cols-[11rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="text-sm font-medium text-fg">Memory you can read</p>
+              <p class="text-base font-light leading-relaxed text-fg-50 sm:text-lg">
+                Say "remember this" and it lands in a plain <code>memory.md</code> in your folder.
+                Chats save as JSON files next to it. Delete either whenever you like.
+              </p>
+            </div>
+            <div class="grid gap-2 py-7 sm:grid-cols-[11rem_1fr] sm:items-baseline sm:gap-10">
+              <p class="text-sm font-medium text-fg">Or bring another AI</p>
+              <p class="text-base font-light leading-relaxed text-fg-50 sm:text-lg">
+                Prefer Claude, Gemini, or Perplexity? Type <code>ask ai</code> to hand files you choose
+                to any AI app you already have. Both features are optional and off by default.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Make it yours -->
+      <section class="border-t border-fg-10 py-20 sm:py-28" id="yours" aria-labelledby="yours-title">
+        <div class="mx-auto w-full max-w-5xl px-6 sm:px-8">
+          <p class="reveal text-xs uppercase tracking-[0.2em] text-fg-40" data-reveal>make it yours</p>
+          <h2 id="yours-title" class="reveal mt-5 max-w-2xl text-3xl font-light leading-tight tracking-tight sm:text-4xl" data-reveal>
+            Quiet doesn't mean<br />
+            <span class="text-fg-50">one look.</span>
+          </h2>
+          <div class="reveal mt-12 grid gap-px bg-fg-10 sm:grid-cols-2 lg:grid-cols-4" data-reveal>
+            <div class="bg-bg px-6 py-8">
+              <p class="text-lg font-light">7 fonts</p>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">Inter to Fraunces to JetBrains Mono. Applied live, everywhere.</p>
+            </div>
+            <div class="bg-bg px-6 py-8">
+              <p class="text-lg font-light">15 inks</p>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">Curated text colors. The background stays pure black or white.</p>
+            </div>
+            <div class="bg-bg px-6 py-8">
+              <p class="text-lg font-light">49 currencies</p>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">Pick your display currency. Old spends keep their own.</p>
+            </div>
+            <div class="bg-bg px-6 py-8">
+              <p class="text-lg font-light">Hidden apps</p>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">Hide the apps that pull at you. Opening one takes typing its name, a written reason, and a 5-second wait.</p>
+            </div>
           </div>
         </div>
       </section>
@@ -413,17 +522,17 @@
                   <ul class="file-tree__list">
                     <li class="file-tree__item">
                       <div class="file-tree__row">
+                        <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
+                        <span class="file-tree__name">config.json</span>
+                        <span class="file-tree__meta">settings</span>
+                      </div>
+                    </li>
+                    <li class="file-tree__item">
+                      <div class="file-tree__row">
                         <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
                         <span class="file-tree__name">finance</span>
                       </div>
                       <ul class="file-tree__list">
-                        <li class="file-tree__item">
-                          <div class="file-tree__row">
-                            <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
-                            <span class="file-tree__name">config.json</span>
-                            <span class="file-tree__meta">settings</span>
-                          </div>
-                        </li>
                         <li class="file-tree__item">
                           <div class="file-tree__row">
                             <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
@@ -441,6 +550,20 @@
                     </li>
                     <li class="file-tree__item">
                       <div class="file-tree__row">
+                        <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
+                        <span class="file-tree__name">logs</span>
+                        <span class="file-tree__meta">weight · mood · workouts</span>
+                      </div>
+                    </li>
+                    <li class="file-tree__item">
+                      <div class="file-tree__row">
+                        <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
+                        <span class="file-tree__name">ai</span>
+                        <span class="file-tree__meta">chat history</span>
+                      </div>
+                    </li>
+                    <li class="file-tree__item">
+                      <div class="file-tree__row">
                         <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
                         <span class="file-tree__name">habit.json</span>
                       </div>
@@ -453,8 +576,9 @@
                     </li>
                     <li class="file-tree__item">
                       <div class="file-tree__row">
-                        <span class="file-tree__icon file-tree__icon--dir" aria-hidden="true"></span>
-                        <span class="file-tree__name">logs</span>
+                        <span class="file-tree__icon file-tree__icon--file" aria-hidden="true"></span>
+                        <span class="file-tree__name">memory.md</span>
+                        <span class="file-tree__meta">AI memory</span>
                       </div>
                     </li>
                   </ul>
@@ -465,6 +589,7 @@
             <ul class="space-y-5 text-base font-light leading-relaxed text-fg-50 sm:text-lg">
               <li>Edit on a laptop. Sync with Dropbox, Drive, or Syncthing.</li>
               <li>Backup is copy-paste — not “export my data.”</li>
+              <li>Or turn on daily backup to a hidden folder in your own Google Drive. Restore on a new phone in one tap.</li>
               <li>No server of ours ever sees these files.</li>
             </ul>
           </div>
@@ -501,8 +626,9 @@
             <div class="grid gap-2 py-7 sm:grid-cols-[11rem_1fr] sm:items-baseline sm:gap-10">
               <p class="text-sm font-medium text-fg">Your AI, not ours</p>
               <p class="text-base font-light leading-relaxed text-fg-50 sm:text-lg">
-                Type <code>ask ai</code> and hand files to the AI app you choose —
-                whatever you already use. We don’t host a model.
+                The built-in assistant runs on your own ChatGPT account; we don’t host a model.
+                Its memory is a markdown file in your folder, and it asks before it writes anything.
+                Prefer another AI? <code>ask ai</code> hands files to whatever app you already use.
               </p>
             </div>
           </div>
@@ -578,8 +704,8 @@
               </summary>
               <p class="mt-3 text-sm leading-relaxed text-fg-50">
                 A minimalist Android launcher: text home screen and a command bar.
-                Swipe up, type, and open apps, contacts, math, money logs, deep mode, and more —
-                ranked by an on-device neural engine.
+                Swipe up, type, and open apps, contacts, math, money logs, tasks, deep mode, and more,
+                ranked by an on-device neural engine. A built-in AI assistant is optional.
               </p>
             </details>
             <details class="group py-5">
@@ -604,19 +730,46 @@
               </summary>
               <p class="mt-3 text-sm leading-relaxed text-fg-50">
                 No analytics and no ftw cloud account. Search ranking, habits, and spends run on the device.
-                Files you care about live in a folder you pick. Ask AI only shares files when you choose.
+                Files you care about live in a folder you pick. AI features only send what you type or approve,
+                and only to your own accounts.
               </p>
             </details>
             <details class="group py-5">
               <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
                 <span class="flex items-center justify-between gap-4">
-                  Do I have to use finance or habits?
+                  Do I have to use finance, habits, or AI?
                   <span class="text-fg-25 transition group-open:rotate-45">+</span>
                 </span>
               </summary>
               <p class="mt-3 text-sm leading-relaxed text-fg-50">
                 No. ftw is a launcher first. Life features are optional — turn them on when
                 you want them, ignore them when you don’t.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  How does the built-in AI work?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                You connect your own ChatGPT account once; ftw doesn’t host a model or charge for AI.
+                The assistant can read your spends, habits, and screen time locally, and asks before it
+                writes anything. Chats and memory are plain files in your folder.
+              </p>
+            </details>
+            <details class="group py-5">
+              <summary class="cursor-pointer list-none text-base font-light text-fg marker:content-none [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center justify-between gap-4">
+                  Where do backups go?
+                  <span class="text-fg-25 transition group-open:rotate-45">+</span>
+                </span>
+              </summary>
+              <p class="mt-3 text-sm leading-relaxed text-fg-50">
+                Your folder is the backup: copy or sync it however you like. Optionally, daily backup
+                zips everything into a hidden app folder in your own Google Drive, and a new phone can
+                restore from it during onboarding.
               </p>
             </details>
             <details class="group py-5">
@@ -714,6 +867,7 @@
           <a class="transition-colors hover:text-fg" href="https://play.google.com/store/apps/details?id=com.vkpdeveloper.ftw" target="_blank" rel="noopener noreferrer">play store</a>
           <a class="transition-colors hover:text-fg" href="#pricing">pricing</a>
           <a class="transition-colors hover:text-fg" href="/privacy">privacy</a>
+          <a class="transition-colors hover:text-fg" href="#ai">ai</a>
           <a class="transition-colors hover:text-fg" href="#folder">folder</a>
         </nav>
       </div>
