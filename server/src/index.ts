@@ -4,7 +4,7 @@ import { requestId } from "hono/request-id";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isProd, logger } from "./lib/index.js";
+import { env, isProd, logger } from "./lib/index.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -759,6 +759,76 @@ ${FAQ.map((item) => `### ${item.q}\n\n${item.a}`).join("\n\n")}
 - [Privacy policy](${SITE.url}/privacy)
 - [Sitemap](${SITE.url}/sitemap.xml)
 `;
+
+// --- APK download proxy -----------------------------------------------------
+// The repo is private, so the site can't link release assets directly.
+// This route looks up the latest release with GITHUB_TOKEN and streams the
+// APK bytes through, keeping the token server-side.
+const GITHUB_REPO = "vkpdeveloper/ftw";
+const RELEASE_CACHE_MS = 5 * 60 * 1000;
+
+type ApkAsset = { url: string; name: string; size: number };
+let apkAssetCache: { asset: ApkAsset; fetchedAt: number } | null = null;
+
+const githubHeaders = (accept: string) => ({
+  Accept: accept,
+  Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+  "X-GitHub-Api-Version": "2022-11-28",
+  "User-Agent": "ftw-server",
+});
+
+const getLatestApkAsset = async (): Promise<ApkAsset> => {
+  if (apkAssetCache && Date.now() - apkAssetCache.fetchedAt < RELEASE_CACHE_MS) {
+    return apkAssetCache.asset;
+  }
+  const res = await fetch(
+    `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`,
+    { headers: githubHeaders("application/vnd.github+json") },
+  );
+  if (!res.ok) {
+    throw new Error(`GitHub releases/latest -> ${res.status}`);
+  }
+  const release = (await res.json()) as {
+    tag_name: string;
+    assets: { url: string; name: string; size: number }[];
+  };
+  const apk = release.assets.find((a) => a.name.endsWith(".apk"));
+  if (!apk) {
+    throw new Error(`No .apk asset on release ${release.tag_name}`);
+  }
+  apkAssetCache = {
+    asset: { url: apk.url, name: apk.name, size: apk.size },
+    fetchedAt: Date.now(),
+  };
+  return apkAssetCache.asset;
+};
+
+app.get("/download", async (c) => {
+  if (!env.GITHUB_TOKEN) {
+    return c.json({ error: "Download unavailable" }, 503);
+  }
+  try {
+    const asset = await getLatestApkAsset();
+    // Accept: octet-stream on the asset API URL redirects to a short-lived
+    // signed URL; fetch follows it and we stream the body straight through.
+    const res = await fetch(asset.url, {
+      headers: githubHeaders("application/octet-stream"),
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`GitHub asset fetch -> ${res.status}`);
+    }
+    return c.body(res.body, 200, {
+      "Content-Type": "application/vnd.android.package-archive",
+      "Content-Length": String(asset.size),
+      "Content-Disposition": `attachment; filename="${asset.name}"`,
+      "Cache-Control": "no-store",
+    });
+  } catch (err) {
+    apkAssetCache = null;
+    logger.error(`APK download failed: ${(err as Error).message}`);
+    return c.json({ error: "Download unavailable" }, 502);
+  }
+});
 
 app.get("/privacy", (c) => c.html(renderPrivacyPage()));
 app.get("/robots.txt", (c) => c.text(ROBOTS_TXT));

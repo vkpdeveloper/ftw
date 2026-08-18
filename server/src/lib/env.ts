@@ -10,6 +10,9 @@ const envSchema = z.object({
 
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1),
   GROQ_API_KEY: z.string().min(1),
+
+  // Read-only token for the private ftw repo; powers the /download APK proxy.
+  GITHUB_TOKEN: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
