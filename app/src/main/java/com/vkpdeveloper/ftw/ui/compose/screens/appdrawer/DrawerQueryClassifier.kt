@@ -26,19 +26,6 @@ internal object DrawerQueryClassifier {
             words.size >= 5
     }
 
-    fun looksLikeAppName(rawQuery: String): Boolean {
-        val query = rawQuery.trim()
-        if (query.length !in 2..30 || query.none(Char::isLetter)) return false
-        if (query.any { it in "+-*/=%^?!" }) return false
-        if (isConversationalPrompt(query)) return false
-
-        val words = words(query)
-        if (words.isEmpty() || words.size > 4) return false
-
-        val digits = query.count(Char::isDigit)
-        return digits <= query.length / 2
-    }
-
     private fun words(query: String): List<String> = wordPattern
         .findAll(query.lowercase())
         .map { it.value }

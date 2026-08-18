@@ -314,20 +314,6 @@ class AppDrawerState(
             results.addAll(ranked)
         }
 
-        if (query.isNotBlank()) {
-            val trimmed = query.trim()
-            // No installed app matched the query. If it reads like an app name
-            // (and isn't a deterministic smart answer), offer to look it up in
-            // the Play Store — even when contacts/settings/etc. did match.
-            val offerPlayStore = flag == Constants.FLAG_LAUNCH_APP &&
-                appResults.isEmpty() &&
-                smartResults.isEmpty() &&
-                DrawerQueryClassifier.looksLikeAppName(trimmed)
-            if (offerPlayStore) {
-                results.add(SearchResult.PlayStoreSearch(trimmed))
-            }
-        }
-
         return results
     }
 

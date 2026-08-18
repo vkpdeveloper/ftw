@@ -116,7 +116,6 @@ fun AppDrawerScreen(
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
-    onPlayStoreSearchClick: (SearchResult.PlayStoreSearch) -> Unit,
     onPhoneCallClick: (SearchResult.PhoneCall) -> Unit,
     onWhatsAppClick: (SearchResult.WhatsApp) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
@@ -429,7 +428,6 @@ fun AppDrawerScreen(
                                 onAiFileClick = onAiFileClick,
                                 onSubscriptionsClick = onSubscriptionsClick,
                                 onSubscriptionsBackClick = onSubscriptionsBackClick,
-                                onPlayStoreSearchClick = onPlayStoreSearchClick,
                                 onPhoneCallClick = onPhoneCallClick,
                                 onWhatsAppClick = onWhatsAppClick,
                                 onQuickLogClick = onQuickLogClick,
@@ -472,7 +470,6 @@ private fun ResultRow(
     onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
-    onPlayStoreSearchClick: (SearchResult.PlayStoreSearch) -> Unit,
     onPhoneCallClick: (SearchResult.PhoneCall) -> Unit,
     onWhatsAppClick: (SearchResult.WhatsApp) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
@@ -621,12 +618,6 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = {},
         )
-        is SearchResult.PlayStoreSearch -> TwoLineRow(
-            title = "Search on Play Store",
-            subtitle = "",
-            appLabelGravity = appLabelGravity,
-            onClick = { onPlayStoreSearchClick(item) },
-        )
         is SearchResult.PhoneCall -> TwoLineRow(
             title = "Call",
             subtitle = item.display,
@@ -691,7 +682,6 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.SubscriptionsList -> "subs:list"
     is SearchResult.SubscriptionsBack -> "subs:back"
     is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
-    is SearchResult.PlayStoreSearch -> "playstore:${item.query}"
     is SearchResult.PhoneCall -> "phonecall:${item.e164}"
     is SearchResult.WhatsApp -> "whatsapp:${item.e164}"
     is SearchResult.QuickLog -> "quicklog:${item.kind}"

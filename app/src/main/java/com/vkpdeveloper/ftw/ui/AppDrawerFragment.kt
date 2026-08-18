@@ -40,7 +40,6 @@ import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openSearch
-import com.vkpdeveloper.ftw.helper.searchOnPlayStore
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.uninstall
@@ -195,7 +194,6 @@ class AppDrawerFragment : Fragment() {
                         onAiFileClick = ::onAiFileClick,
                         onSubscriptionsClick = { enterSubscriptionsMode() },
                         onSubscriptionsBackClick = { exitSubscriptionsMode() },
-                        onPlayStoreSearchClick = { requireContext().searchOnPlayStore(it.query) },
                         onPhoneCallClick = { closeDrawerThenLaunch { makeCall(it.e164) } },
                         onWhatsAppClick = { openWhatsApp(it.e164) },
                         onQuickLogClick = ::onQuickLogClick,
@@ -928,7 +926,6 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.SubscriptionItem,
                 is SearchResult.QuickLog,
                 is SearchResult.WorkoutSuggestion,
-                is SearchResult.PlayStoreSearch,
                 is SearchResult.PhoneCall,
                 is SearchResult.WhatsApp -> null
             }
@@ -991,7 +988,6 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.SubscriptionsList -> "subs:list"
         is SearchResult.SubscriptionsBack -> "subs:back"
         is SearchResult.SubscriptionItem -> "subs:item:$name"
-        is SearchResult.PlayStoreSearch -> "playstore:$query"
         is SearchResult.PhoneCall -> "phonecall:$e164"
         is SearchResult.WhatsApp -> "whatsapp:$e164"
         is SearchResult.QuickLog -> "quicklog:$kind"

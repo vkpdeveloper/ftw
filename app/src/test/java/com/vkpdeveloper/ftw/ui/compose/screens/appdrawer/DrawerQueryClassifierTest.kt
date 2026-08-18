@@ -17,12 +17,4 @@ class DrawerQueryClassifierTest {
         assertFalse(DrawerQueryClassifier.isConversationalPrompt("Signal"))
         assertFalse(DrawerQueryClassifier.isConversationalPrompt("Microsoft Authenticator"))
     }
-
-    @Test
-    fun `only app-like queries qualify for Play Store search`() {
-        assertTrue(DrawerQueryClassifier.looksLikeAppName("Signal Beta"))
-        assertFalse(DrawerQueryClassifier.looksLikeAppName("What can I do?"))
-        assertFalse(DrawerQueryClassifier.looksLikeAppName("recommend a good focus timer"))
-        assertFalse(DrawerQueryClassifier.looksLikeAppName("2 + 2"))
-    }
 }
