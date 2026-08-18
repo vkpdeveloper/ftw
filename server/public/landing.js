@@ -122,6 +122,15 @@ const PHONE_SCENES = [
     ],
   },
   {
+    caption: "type a thought · chat with your AI",
+    query: "how much did I spend on food?",
+    results: [
+      { title: "Start a chat", hint: "AI · send this message", top: true },
+      { title: "New Chat", hint: "AI · start a clean conversation" },
+      { title: "History", hint: "AI · past conversations" },
+    ],
+  },
+  {
     caption: "ask ai · any AI you already have",
     query: "ask ai",
     results: [
@@ -269,6 +278,14 @@ function initPhoneDemo() {
             { title: "Ask AI", top: true, hint: "share files you choose" },
             { title: "AI app", hint: "installed app" },
             { title: "Claude", hint: "installed app" },
+          ],
+          false,
+        );
+      } else if (scene.query.startsWith("how much") && q.length >= 4) {
+        renderList(
+          [
+            { title: "Start a chat", top: true, hint: "AI · send this message" },
+            { title: "New Chat", hint: "AI · start a clean conversation" },
           ],
           false,
         );
