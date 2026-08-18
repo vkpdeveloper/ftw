@@ -392,6 +392,7 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onAppHide(appModel: AppModel, position: Int) {
+        val isHiding = flag != Constants.FLAG_HIDDEN_APPS
         drawerState.removeAt(position)
         drawerState.appsList.remove(appModel)
 
@@ -405,14 +406,14 @@ class AppDrawerFragment : Fragment() {
         }
         prefs.hiddenApps = newSet
         AppIndex.invalidateDerived()
-        if (newSet.isEmpty()) findNavController().popBackStack()
-        if (prefs.firstHide) {
-            prefs.firstHide = false
-            viewModel.showDialog.postValue(Constants.Dialog.HIDDEN)
-            SettingsActivity.launch(requireContext())
-        }
+        if (prefs.firstHide) prefs.firstHide = false
         viewModel.getAppList()
         viewModel.getHiddenApps()
+        if (isHiding) {
+            findNavController().popBackStack(R.id.mainFragment, false)
+        } else if (newSet.isEmpty()) {
+            findNavController().popBackStack()
+        }
     }
 
     private fun onAppRename(appModel: AppModel, renameLabel: String) {

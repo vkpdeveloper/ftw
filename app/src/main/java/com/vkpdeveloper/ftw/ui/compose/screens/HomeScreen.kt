@@ -1375,7 +1375,7 @@ private fun HowItWentDialog(
         ) {
             FtwText(
                 text = "How did it go?",
-                style = FtwTheme.typography.textLarge,
+                style = FtwTheme.typography.textSmall,
                 color = FtwTheme.colors.primary,
             )
             Spacer(modifier = Modifier.height(4.dp))
