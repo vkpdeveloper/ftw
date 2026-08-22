@@ -6,8 +6,8 @@ import org.junit.Test
 class ChatGptScreenTest {
     @Test
     fun `new chat uses untitled title`() {
-        assertEquals("Untitled Chat", chatHeaderTitle(null))
-        assertEquals("Untitled Chat", chatHeaderTitle("   "))
+        assertEquals("Untitled chat", chatHeaderTitle(null))
+        assertEquals("Untitled chat", chatHeaderTitle("   "))
     }
 
     @Test

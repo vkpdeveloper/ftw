@@ -51,7 +51,7 @@
     <string name="tasks_planning">Turning that into tasks…</string>
     <string name="tasks_empty">Double tap to add a task</string>
     <string name="tasks_add_row">+ add</string>
-    <string name="tasks_full">%1$d for today — finish one to add more</string>
+    <string name="tasks_full">%1$d for today. Finish one to add more</string>
     <string name="left">Left</string>
     <string name="right">Right</string>
     <string name="center">Center</string>
@@ -67,7 +67,7 @@
     <string name="_6">6</string>
     <string name="_7">7</string>
     <string name="_8">8</string>
-    <string name="app_drawer_tips">Type anything — apps, contacts, math, FX, timezones, commands. Neural search learns what you pick.</string>
+    <string name="app_drawer_tips">Type anything: apps, contacts, math, FX, timezones, commands. Search learns what you pick.</string>
     <string name="okay">Okay</string>
     <string name="cool">Cool!</string>
     <string name="auto_show_keyboard">Auto show keyboard</string>
@@ -84,24 +84,24 @@
     <string name="system_default">System</string>
     <string name="dark">Dark</string>
     <string name="light">Light</string>
-    <string name="welcome_to_olauncher_settings">Welcome to the settings!
-        \n\nRemember, if you have any questions, our About page has the answer.</string>
-    <string name="rate_us_message">Hi, you won\'t see this message again.
-        \n\nIf you\'re finding ftw useful, could you please leave a 5-star review? It\'ll mean the world to us. Thank you!</string>
-    <string name="share_message">We need your help! We believe everyone should know about ftw and its benefits, but we can\'t do it alone.
-        \n\nCould you please share ftw with your friends, family, and followers? Thank you for your support! ❤</string>
+    <string name="welcome_to_olauncher_settings">Welcome to settings.
+        \n\nQuestions? The About page covers most of them.</string>
+    <string name="rate_us_message">You won\'t see this message again.
+        \n\nIf ftw is working for you, a review on the Play Store helps more people find it.</string>
+    <string name="share_message">ftw grows by word of mouth, nothing else.
+        \n\nIf it has made your phone quieter, tell a friend.</string>
     <!--    <string name="share_message">Your monthly reminder - you should use your phone, not the other way round. Stay strong. You\'re doing great!-->
     <!--         \n\nIf you have a moment to spare, could you please share ftw with others? ftw needs people. More importantly, people need ftw.</string>-->
-    <string name="keyboard_message">Hi, keyboard is the fastest way to find and launch apps in ftw. Can we request you to keep this On for a few more days and then decide?
-        \n\nThe choice is always yours.</string>
-    <string name="digital_wellbeing_message">If you want to set time limits for certain apps, Digital Wellbeing feature of Android can help you do it.           Please search for Digital Wellbeing in your phone settings and enable it.</string>
-    <string name="app_usage_message">To show/hide your screen time on the home screen, please allow or disallow the app usage permission.
-        \n\nNote: No app usage data is collected. Everything is processed on your device.</string>
-    <string name="pro_message">ftw also has a pro version called Pro Launcher. It has extra features like weather, widgets, fonts, folders, AMOLED wallpapers, and so on.
-        \n\nIt\'s also the best way to support the developers of ftw. Check it out!</string>
+    <string name="keyboard_message">The keyboard is the fastest way to find and launch apps in ftw.
+        \n\nTry keeping this on for a few more days before you decide.</string>
+    <string name="digital_wellbeing_message">To set time limits for specific apps, use Android\'s Digital Wellbeing. Search for it in your phone settings.</string>
+    <string name="app_usage_message">Showing screen time on the home screen needs the app usage permission.
+        \n\nNothing is collected. Everything stays on your device.</string>
+    <string name="pro_message">Pro Launcher is ftw\'s paid version: weather, widgets, fonts, folders, AMOLED wallpapers.
+        \n\nBuying it is also the best way to support ftw.</string>
     <string name="accessibility_service_description">ftw uses this service only for optional conveniences you turn on: double-tap to lock, plus lock and screenshot system commands from search. It never reads your screen content, and nothing leaves your device.</string>
     <string name="support_olauncher_for_free">Support ftw for free by using our Amazon affiliate link.</string>
-    <string name="support_olauncher_message">Every time you buy something using our link, we get a small commission. Please save the link and use it whenever you shop online.\nThank you!</string>
+    <string name="support_olauncher_message">Every purchase through our link sends us a small commission at no cost to you. Save it and use it when you shop online.</string>
     <string name="open">Open link</string>
     <string name="copy">Copy</string>
     <string name="close">Close</string>
@@ -114,15 +114,15 @@
     <string name="date_only">Date only</string>
     <string name="bottom_on">Bottom: On</string>
     <string name="bottom_off">Bottom: Off</string>
-    <string name="please_set_olauncher_as_default_first">Please set ftw as default first</string>
+    <string name="please_set_olauncher_as_default_first">Set ftw as default first</string>
     <string name="affiliate">Affiliate</string>
     <string name="tip_start_typing_for_rename">Tip: Start typing for app RENAME option</string>
-    <string name="hidden_apps_message">Note: Tap on \'ftw\' at the top of this Settings page to find your hidden apps.\n\nMore details available in our About page.</string>
+    <string name="hidden_apps_message">Your hidden apps live under \'ftw\' at the top of this Settings page.</string>
     <string name="swipe_down_for">Swipe down for</string>
     <string name="search">Search</string>
     <string name="notifications">Notifications</string>
-    <string name="accessibility_disclosure">Please turn on or off ftw\'s accessibility service in your device\'s settings to enable or disable this feature.
-    \n\nPlease note that this service is only used to let you turn off your device\'s screen using the double tap gesture. Our accessibility service does not collect or share any data.</string>
+    <string name="accessibility_disclosure">This feature uses ftw\'s accessibility service. Turn it on or off in your device settings.
+    \n\nThe service only turns the screen off when you double tap. It does not collect or share any data.</string>
     <string name="accept">Accept</string>
     <string name="permission">Permission</string>
     <string name="double_tap_lock">Double tap to lock</string>
@@ -139,8 +139,8 @@
     <string name="text_size">Text size</string>
     <string name="enabled">Enabled</string>
     <string name="disabled">Disabled</string>
-    <string name="please_turn_on_double_tap_to_unlock">Please turn on double tap to lock</string>
-    <string name="launcher_failed_to_lock_device">ftw failed to lock device.\nPlease check your app settings.</string>
+    <string name="please_turn_on_double_tap_to_unlock">Turn on double tap to lock first</string>
+    <string name="launcher_failed_to_lock_device">Couldn\'t lock the device.\nCheck ftw\'s accessibility settings.</string>
     <string name="long_press_to_select_app">Long press to select app</string>
     <string name="unable_to_open_app">Unable to open app</string>
     <string name="copied">Copied</string>
@@ -153,7 +153,7 @@
     <string name="swipe_right_app_enabled">Swipe right app enabled</string>
     <string name="swipe_left_app_disabled">Swipe left app disabled</string>
     <string name="swipe_right_app_disabled">Swipe right app disabled</string>
-    <string name="olauncher_is_not_default_launcher">ftw is not default. Wallpaper update will fail.</string>
+    <string name="olauncher_is_not_default_launcher">ftw is not your default launcher, so wallpaper updates will fail.</string>
     <string name="long_press_to_enable">Long press to enable</string>
     <string name="no_hidden_apps">No hidden apps</string>
     <string name="hidden_apps">Hidden apps</string>
@@ -165,8 +165,8 @@
     <string name="learn_more">Learn more</string>
     <string name="did_you_know">Did you know?</string>
     <string name="leave_a_review">Leave a review</string>
-    <string name="review_message">ftw is free and always will be. It has no ads, collects no data, and reduces your screen time, resulting in a healthier life.
-        \n\nWe hope you enjoy it. Tell us what you think.</string>
+    <string name="review_message">ftw is free and always will be. No ads, no data collection.
+        \n\nTell us what you think.</string>
     <string name="alignment_changed">Alignment changed ✅</string>
     <string name="home_screen">Home screen</string>
     <string name="hey">Hey</string>

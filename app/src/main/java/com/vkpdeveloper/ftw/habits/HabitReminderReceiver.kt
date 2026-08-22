@@ -96,12 +96,12 @@ class HabitReminderReceiver : BroadcastReceiver() {
         val title = "done with \"$name\" today?"
         val variants = listOf(
             "your \"$name\" time is here. a small step today still counts.",
-            "quick check-in — did \"$name\" happen today? there's still time.",
+            "quick check-in: did \"$name\" happen today? there's still time.",
             "\"$name\" is waiting for you. tap it done once you've finished.",
-            "no pressure — but today's \"$name\" isn't marked yet.",
+            "no pressure, but today's \"$name\" isn't marked yet.",
         )
         val tallyLine = when {
-            doneDays >= 15 -> " $doneDays days done so far — add one more."
+            doneDays >= 15 -> " $doneDays days done so far. add one more."
             doneDays >= 5 -> " $doneDays days done so far."
             else -> ""
         }

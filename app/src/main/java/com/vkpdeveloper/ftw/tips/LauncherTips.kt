@@ -37,14 +37,14 @@ object LauncherTips {
         LauncherTip(
             id = "search-launches",
             title = "Type to find",
-            body = "Open the drawer and start typing — the keyboard surfaces apps, " +
+            body = "Open the drawer and start typing. The keyboard surfaces apps, " +
                     "contacts, and answers. The first result launches on Enter.",
         ),
         LauncherTip(
             id = "calculator",
             title = "Quick math",
-            body = "Type a math expression in the drawer like 12*7+3 or 1280/16 — " +
-                    "the answer appears at the top. Tap to copy.",
+            body = "Type a math expression in the drawer like 12*7+3 or 1280/16. " +
+                    "The answer appears at the top. Tap to copy.",
         ),
         LauncherTip(
             id = "convert",
@@ -80,7 +80,7 @@ object LauncherTips {
             id = "long-press-settings",
             title = "Settings, hidden in plain sight",
             body = "Long-press anywhere on the empty home screen to open Settings. " +
-                    "No icon clutter, no widgets — just a gesture.",
+                    "No icon clutter, no widgets, just a gesture.",
         ),
         LauncherTip(
             id = "config-json",
@@ -98,7 +98,7 @@ object LauncherTips {
             id = "rename-app",
             title = "Rename anything",
             body = "Don't like an app's label? Long-press it in the drawer and pick " +
-                    "Rename. Set it to anything — even an emoji.",
+                    "Rename. Set it to anything, even an emoji.",
         ),
         LauncherTip(
             id = "minimal-home",
@@ -140,7 +140,7 @@ object LauncherTips {
             id = "double-tap-lock",
             title = "Double-tap to lock",
             body = "Enable it in Settings → Gestures, then double-tap an empty part of home " +
-                    "to lock the phone — no power button needed.",
+                    "to lock the phone. No power button needed.",
         ),
         LauncherTip(
             id = "system-commands",
@@ -169,7 +169,7 @@ object LauncherTips {
         LauncherTip(
             id = "deep-work",
             title = "Go deep, block the noise",
-            body = "Type deep mode in the drawer to start a focus session — it turns on " +
+            body = "Type deep mode in the drawer to start a focus session. It turns on " +
                     "Do Not Disturb and blocks social apps until you end it.",
         ),
         LauncherTip(

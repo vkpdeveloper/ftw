@@ -77,7 +77,7 @@ object BackupRestorer {
 
             if (requireRoot && safEntries.isNotEmpty() && SafTreeCodec.rootDirectory(context) == null) {
                 throw IncompatibleBackupException(
-                    "Pick your FTW folder first — this backup contains finance and log files " +
+                    "Pick your FTW folder first. This backup contains finance and log files " +
                         "that need somewhere to live.",
                 )
             }
@@ -175,10 +175,10 @@ object BackupRestorer {
 
         manifest.entries.forEach { entry ->
             val zipEntry = zip.getEntry(entry.path)
-                ?: throw IncompatibleBackupException("This backup is incomplete — ${entry.path} is missing.")
+                ?: throw IncompatibleBackupException("This backup is incomplete: ${entry.path} is missing.")
             val bytes = zip.getInputStream(zipEntry).use { it.readBytes() }
             if (entry.sha256.isNotBlank() && BackupArchiver.sha256(bytes) != entry.sha256) {
-                throw IncompatibleBackupException("This backup is damaged — ${entry.path} failed its checksum.")
+                throw IncompatibleBackupException("This backup is damaged: ${entry.path} failed its checksum.")
             }
         }
         return manifest

@@ -71,7 +71,7 @@ fun CurrencySection(
         }
 
         FtwText(
-            text = "Only the symbol changes — your spends, budget and subscriptions keep every saved amount.",
+            text = "Only the symbol changes. Your spends, budget and subscriptions keep every saved amount.",
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primaryTrans50,
             modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp),

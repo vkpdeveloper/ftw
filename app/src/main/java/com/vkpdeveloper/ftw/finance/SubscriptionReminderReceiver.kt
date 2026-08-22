@@ -63,7 +63,7 @@ class SubscriptionReminderReceiver : BroadcastReceiver() {
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("${sub.name} due today")
                 .setContentText("$sym${sub.amount.toLong()} will be debited. If cancelled, decrease manually.")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("$sym${sub.amount.toLong()} will be debited for ${sub.name}. If you've cancelled this subscription, remove it manually from Finances → Your Subscriptions."))
+                .setStyle(NotificationCompat.BigTextStyle().bigText("$sym${sub.amount.toLong()} will be debited for ${sub.name}. If you've cancelled this subscription, remove it under Finances → Subscriptions."))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(tapIntent)

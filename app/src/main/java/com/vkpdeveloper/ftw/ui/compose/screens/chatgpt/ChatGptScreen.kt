@@ -260,7 +260,7 @@ private fun ChatTitleField(
 
 internal fun chatHeaderTitle(title: String?, meetYourBot: Boolean = false): String =
     if (meetYourBot) "Meet your bot"
-    else title?.trim()?.takeIf(String::isNotEmpty) ?: "Untitled Chat"
+    else title?.trim()?.takeIf(String::isNotEmpty) ?: "Untitled chat"
 
 @Composable
 private fun ColumnScope.Conversation(
@@ -506,7 +506,7 @@ private fun EmptyConversation(
         verticalArrangement = Arrangement.Center,
     ) {
         FtwText(
-            text = "Start a Conversation",
+            text = "Start a conversation",
             style = FtwTheme.typography.textMedium,
             textAlign = TextAlign.Center,
         )
@@ -970,7 +970,7 @@ private fun SignedOutState(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
-        ChatAction("Connect your ChatGPT Account", onConnect)
+        ChatAction("Connect ChatGPT", onConnect)
     }
 }
 
