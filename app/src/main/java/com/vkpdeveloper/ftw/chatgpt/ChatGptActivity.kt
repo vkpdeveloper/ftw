@@ -56,6 +56,7 @@ class ChatGptActivity : AppCompatActivity() {
                     ChatGptScreen(
                         state = state,
                         onConnect = viewModel::connect,
+                        onConnectWithDeviceCode = viewModel::connectWithDeviceCode,
                         onInputChange = viewModel::updateInput,
                         onSend = viewModel::sendMessage,
                         onCancel = viewModel::cancelResponse,

@@ -24,6 +24,13 @@ internal data class TokenResponse(
 )
 
 internal class CodexAuthApi(private val client: OkHttpClient) {
+    fun startBrowserLogin(): BrowserAuthSession = CodexBrowserOAuth.createSession()
+
+    suspend fun completeBrowserLogin(session: BrowserAuthSession, timeoutMs: Long): TokenResponse {
+        val code = session.awaitAuthorizationCode(timeoutMs)
+        return exchangeAuthorizationCode(code, session.codeVerifier, session.redirectUri)
+    }
+
     suspend fun requestDeviceCode(): DeviceCodeSession {
         val body = JSONObject().put("client_id", CLIENT_ID).toString().toRequestBody(JSON)
         val request = Request.Builder().url("$ISSUER/api/accounts/deviceauth/usercode").post(body).build()
@@ -56,6 +63,7 @@ internal class CodexAuthApi(private val client: OkHttpClient) {
                     return exchangeAuthorizationCode(
                         code = result.getString("authorization_code"),
                         verifier = result.getString("code_verifier"),
+                        redirectUri = "$ISSUER/deviceauth/callback",
                     )
                 }
                 if (response.code != 403 && response.code != 404) {
@@ -89,10 +97,14 @@ internal class CodexAuthApi(private val client: OkHttpClient) {
         }
     }
 
-    private suspend fun exchangeAuthorizationCode(code: String, verifier: String): TokenResponse {
+    private suspend fun exchangeAuthorizationCode(
+        code: String,
+        verifier: String,
+        redirectUri: String,
+    ): TokenResponse {
         val form = "grant_type=authorization_code" +
             "&code=${urlEncode(code)}" +
-            "&redirect_uri=${urlEncode("$ISSUER/deviceauth/callback")}" +
+            "&redirect_uri=${urlEncode(redirectUri)}" +
             "&client_id=${urlEncode(CLIENT_ID)}" +
             "&code_verifier=${urlEncode(verifier)}"
         val request = Request.Builder()

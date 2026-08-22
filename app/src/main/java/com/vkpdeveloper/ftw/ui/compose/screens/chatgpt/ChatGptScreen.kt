@@ -103,6 +103,7 @@ import androidx.compose.material3.Text as M3Text
 fun ChatGptScreen(
     state: ChatGptUiState,
     onConnect: () -> Unit,
+    onConnectWithDeviceCode: () -> Unit,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onCancel: () -> Unit,
@@ -214,7 +215,7 @@ fun ChatGptScreen(
             } ?: CenteredState(state.statusMessage ?: "Waiting for sign in")
             ChatGptAccountState.SIGNED_OUT,
             ChatGptAccountState.ERROR,
-            -> SignedOutState(state.statusMessage, onConnect)
+            -> SignedOutState(state.statusMessage, onConnect, onConnectWithDeviceCode)
         }
     }
 }
@@ -959,7 +960,11 @@ private fun ToolApproval(title: String, onApprove: () -> Unit, onDeny: () -> Uni
 }
 
 @Composable
-private fun SignedOutState(message: String?, onConnect: () -> Unit) {
+private fun SignedOutState(
+    message: String?,
+    onConnect: () -> Unit,
+    onConnectWithDeviceCode: () -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -972,6 +977,13 @@ private fun SignedOutState(message: String?, onConnect: () -> Unit) {
         )
         Spacer(Modifier.height(16.dp))
         ChatAction("Connect your ChatGPT Account", onConnect)
+        Spacer(Modifier.height(10.dp))
+        FtwText(
+            text = "Use device code",
+            style = FtwTheme.typography.textSmall,
+            color = FtwTheme.colors.primaryTrans50,
+            modifier = Modifier.clickable(onClick = onConnectWithDeviceCode).padding(8.dp),
+        )
     }
 }
 
