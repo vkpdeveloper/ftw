@@ -62,7 +62,6 @@ class ChatGptActivity : AppCompatActivity() {
                         onApproveTool = viewModel::approvePendingTool,
                         onDenyTool = viewModel::denyPendingTool,
                         onNewChat = viewModel::newChat,
-                        onOpenVerificationLink = viewModel::openVerificationLink,
                         onKeepBotName = viewModel::keepCurrentBotName,
                         onSelectPersona = viewModel::selectMeetYourBotPersona,
                         onSkipMeetYourBotStep = viewModel::skipMeetYourBotStep,

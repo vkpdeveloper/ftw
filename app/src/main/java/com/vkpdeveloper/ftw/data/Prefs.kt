@@ -134,7 +134,6 @@ class Prefs(context: Context) {
     private val CHAT_GPT_ENABLED = "CHAT_GPT_ENABLED"
     private val CHAT_GPT_MODEL = "CHAT_GPT_MODEL"
     private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
-    private val CHAT_GPT_PENDING_AUTH = "CHAT_GPT_PENDING_AUTH"
     private val CHAT_GPT_BOT_NAME = "CHAT_GPT_BOT_NAME"
     private val CHAT_GPT_PERSONA_PRESET = "CHAT_GPT_PERSONA_PRESET"
     private val CHAT_GPT_CUSTOM_PERSONA = "CHAT_GPT_CUSTOM_PERSONA"
@@ -812,15 +811,6 @@ class Prefs(context: Context) {
                 },
             ).apply()
         }
-
-    /**
-     * The in-flight device-code sign-in, as JSON, or blank when none. Persisted
-     * so leaving FTW for the browser — or the process being killed while the
-     * user is over there — still returns to the same code and keeps polling.
-     */
-    var chatGptPendingAuth: String
-        get() = prefs.getString(CHAT_GPT_PENDING_AUTH, "").orEmpty()
-        set(value) = prefs.edit { putString(CHAT_GPT_PENDING_AUTH, value).apply() }
 
     var chatGptBotName: String
         get() = prefs.getString(CHAT_GPT_BOT_NAME, "Ponshi").orEmpty().trim().take(40).ifBlank { "Ponshi" }

@@ -12,10 +12,14 @@ class CodexAuthRepository(
     private val api = CodexAuthApi(client)
     private val refreshMutex = Mutex()
 
-    suspend fun startLogin(): DeviceCodeSession = api.requestDeviceCode()
+    fun startBrowserLogin(): BrowserAuthSession = api.startBrowserLogin()
 
-    suspend fun completeLogin(session: DeviceCodeSession): CodexAccount {
-        val tokens = api.completeDeviceCode(session)
+    suspend fun completeBrowserLogin(session: BrowserAuthSession, timeoutMs: Long): CodexAccount {
+        val tokens = api.completeBrowserLogin(session, timeoutMs)
+        return store(tokens)
+    }
+
+    private suspend fun store(tokens: TokenResponse): CodexAccount {
         val credentials = credentialsFrom(tokens, previous = null)
         credentialStore.write(credentials)
         return JwtClaims.account(credentials)

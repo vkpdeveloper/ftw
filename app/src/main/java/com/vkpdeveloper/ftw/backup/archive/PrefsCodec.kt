@@ -82,8 +82,6 @@ object PrefsCodec {
         "BUDGET_FILE_ROOT_URI",
         "HABIT_FILE_LAST_MODIFIED",
         "HABIT_FILE_ROOT_URI",
-        // in-flight auth
-        "CHAT_GPT_PENDING_AUTH",
         // transient SMS/transaction queues
         "PENDING_MONEY_TRANSACTIONS_JSON",
         "PROCESSED_MONEY_TRANSACTIONS_JSON",

@@ -1,18 +1,15 @@
 package com.vkpdeveloper.ftw.chatgpt
 
 import android.app.Application
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexAccount
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
-import com.vkpdeveloper.ftw.chatgpt.auth.DeviceCodeSession
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRecord
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
@@ -71,20 +68,6 @@ enum class ChatGptResponsePhase { WAITING, THINKING }
 data class PendingToolApprovalUi(
     val toolName: String,
     val summary: String,
-)
-
-/**
- * A device-code sign-in waiting for the user to visit the verification page.
- *
- * Held in state (rather than the browser being launched straight away) so the
- * code is on screen long enough to read and memorise before anything else takes
- * over the display — the whole point of a device code is that you carry it to
- * another surface.
- */
-data class DeviceAuthUi(
-    val userCode: String,
-    val verificationUrl: String,
-    val opened: Boolean = false,
 )
 
 enum class ChatGptAccountState { DISABLED, SIGNED_OUT, CONNECTING, READY, ERROR }
@@ -234,7 +217,6 @@ data class ChatGptUiState(
     val isResponding: Boolean = false,
     val responsePhase: ChatGptResponsePhase? = null,
     val pendingApproval: PendingToolApprovalUi? = null,
-    val deviceAuth: DeviceAuthUi? = null,
     val statusMessage: String? = null,
     /** Set when the last round failed in a way the user can simply try again. */
     val canRetry: Boolean = false,
@@ -320,12 +302,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private var searchJob: Job? = null
 
     init {
-        if (prefs.chatGptEnabled) {
-            // A pending sign-in outranks a restored session: if one is stored the
-            // user is mid-flow, and dropping it would strand them on a code they
-            // already carried to the browser.
-            if (!resumePendingAuth()) restoreSession()
-        }
+        if (prefs.chatGptEnabled) restoreSession()
     }
 
     fun refreshLocalSettings() {
@@ -367,154 +344,79 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         responseJob?.cancel()
         responseJob = viewModelScope.launch {
             mutableUiState.update {
-                it.copy(accountState = ChatGptAccountState.CONNECTING, statusMessage = "Connecting your ChatGPT account…")
+                it.copy(
+                    accountState = ChatGptAccountState.CONNECTING,
+                    statusMessage = "Opening ChatGPT sign in…",
+                )
             }
             val session = try {
-                auth.startLogin()
+                auth.startBrowserLogin()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
-                mutableUiState.update {
-                    it.copy(
-                        accountState = ChatGptAccountState.ERROR,
-                        deviceAuth = null,
-                        statusMessage = safeError(error, "ChatGPT account connection did not finish"),
-                    )
-                }
+                failAccountConnection(error)
                 return@launch
             }
-            storePendingAuth(session)
-            // The browser is not launched here. The code goes on screen and the
-            // user opens the link when they've read it — launching immediately
-            // buries the code behind the browser, which is the one moment they
-            // need to see it.
-            awaitDeviceAuth(session)
-        }
-    }
-
-    /**
-     * Poll the stored session to completion, holding the code on screen. Shared
-     * by [connect] and [resumePendingAuth] so a sign-in that spans a trip to the
-     * browser (or a process death) finishes the same way it started.
-     */
-    private suspend fun awaitDeviceAuth(session: DeviceCodeSession) {
-        copyDeviceCode(session.userCode)
-        mutableUiState.update {
-            it.copy(
-                accountState = ChatGptAccountState.CONNECTING,
-                deviceAuth = DeviceAuthUi(
-                    userCode = session.userCode,
-                    verificationUrl = session.verificationUrl,
-                ),
-                statusMessage = null,
-            )
-        }
-        PermissionFlowGuard.begin(AUTH_WINDOW_MS)
-        try {
-            val account = auth.completeLogin(session)
-            clearPendingAuth()
-            mutableUiState.update {
-                it.copy(
-                    accountState = ChatGptAccountState.READY,
-                    accountLabel = account.email ?: "Connected account",
-                    planLabel = account.planType,
-                    deviceAuth = null,
-                    statusMessage = null,
-                )
+            PermissionFlowGuard.begin(AUTH_WINDOW_MS)
+            try {
+                openBrowser(session.authorizationUrl)
+                mutableUiState.update { it.copy(statusMessage = "Finish signing in with ChatGPT in your browser") }
+                finishAccountConnection(auth.completeBrowserLogin(session, AUTH_WINDOW_MS))
+            } catch (cancelled: CancellationException) {
+                resetCancelledConnection()
+                throw cancelled
+            } catch (error: Throwable) {
+                failAccountConnection(error)
+            } finally {
+                session.close()
+                PermissionFlowGuard.end()
             }
-            // Surfaced as a toast rather than only in-screen: the user is very
-            // likely still in the browser when this lands, and this is the one
-            // signal that they can stop waiting and come back.
-            showToast("ChatGPT account connected")
-            refreshRemoteMetadata()
-            maybeStartMeetYourBot()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            clearPendingAuth()
-            mutableUiState.update {
-                it.copy(
-                    accountState = ChatGptAccountState.ERROR,
-                    deviceAuth = null,
-                    statusMessage = safeError(error, "ChatGPT account connection did not finish"),
-                )
-            }
-        } finally {
-            clearDeviceCode(session.userCode)
-            PermissionFlowGuard.end()
         }
-    }
-
-    /**
-     * Pick up a sign-in stored by a previous process. Returns true when one was
-     * found, so the caller knows not to restore a signed-in session instead.
-     */
-    private fun resumePendingAuth(): Boolean {
-        val session = readPendingAuth() ?: return false
-        responseJob?.cancel()
-        responseJob = viewModelScope.launch { awaitDeviceAuth(session) }
-        return true
-    }
-
-    private fun storePendingAuth(session: DeviceCodeSession) {
-        prefs.chatGptPendingAuth = JSONObject()
-            .put("verificationUrl", session.verificationUrl)
-            .put("userCode", session.userCode)
-            .put("deviceAuthId", session.deviceAuthId)
-            .put("pollingIntervalSeconds", session.pollingIntervalSeconds)
-            .put("startedAt", System.currentTimeMillis())
-            .toString()
-    }
-
-    private fun readPendingAuth(): DeviceCodeSession? {
-        val raw = prefs.chatGptPendingAuth.takeIf { it.isNotBlank() } ?: return null
-        val json = runCatching { JSONObject(raw) }.getOrNull() ?: run {
-            clearPendingAuth()
-            return null
-        }
-        // Device codes expire; resuming a stale one would poll a dead session
-        // and show the user a code the server no longer recognises.
-        val startedAt = json.optLong("startedAt")
-        if (startedAt <= 0 || System.currentTimeMillis() - startedAt > AUTH_WINDOW_MS) {
-            clearPendingAuth()
-            return null
-        }
-        val userCode = json.optString("userCode").takeIf { it.isNotBlank() } ?: return null
-        val deviceAuthId = json.optString("deviceAuthId").takeIf { it.isNotBlank() } ?: return null
-        return DeviceCodeSession(
-            verificationUrl = json.optString("verificationUrl"),
-            userCode = userCode,
-            deviceAuthId = deviceAuthId,
-            pollingIntervalSeconds = json.optLong("pollingIntervalSeconds", 5).coerceAtLeast(1),
-        )
-    }
-
-    private fun clearPendingAuth() {
-        prefs.chatGptPendingAuth = ""
     }
 
     private fun showToast(message: String) {
         Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
     }
 
-    /**
-     * Open the verification page for the in-flight device code. Separate from
-     * [connect] so the code is readable first; the polling job started there
-     * keeps running, so returning to FTW lands on a signed-in chat.
-     */
-    fun openVerificationLink() {
-        val auth = mutableUiState.value.deviceAuth ?: return
-        PermissionFlowGuard.begin(AUTH_WINDOW_MS)
-        runCatching {
+    private fun openBrowser(url: String) {
+        try {
             getApplication<Application>().startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(auth.verificationUrl))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-        }.onSuccess {
-            mutableUiState.update { it.copy(deviceAuth = auth.copy(opened = true)) }
-        }.onFailure {
-            mutableUiState.update {
-                it.copy(statusMessage = "No browser available. Open ${auth.verificationUrl} manually.")
+        } catch (_: Exception) {
+            throw CodexAuthException("No browser is available for ChatGPT sign in")
+        }
+    }
+
+    private suspend fun finishAccountConnection(account: CodexAccount) {
+        mutableUiState.update {
+            it.copy(
+                accountState = ChatGptAccountState.READY,
+                accountLabel = account.email ?: "Connected account",
+                planLabel = account.planType,
+                statusMessage = null,
+            )
+        }
+        showToast("ChatGPT account connected")
+        refreshRemoteMetadata()
+        maybeStartMeetYourBot()
+    }
+
+    private fun failAccountConnection(error: Throwable) {
+        mutableUiState.update {
+            it.copy(
+                accountState = ChatGptAccountState.ERROR,
+                statusMessage = safeError(error, "ChatGPT account connection did not finish"),
+            )
+        }
+    }
+
+    private fun resetCancelledConnection() {
+        mutableUiState.update {
+            if (it.accountState == ChatGptAccountState.CONNECTING) {
+                it.copy(accountState = ChatGptAccountState.SIGNED_OUT, statusMessage = null)
+            } else {
+                it
             }
         }
     }
@@ -525,9 +427,6 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         titleJob = null
         responseJob = viewModelScope.launch {
             runCatching { auth.logout() }
-            // Otherwise a half-finished sign-in would be resumed on next launch
-            // and drag the user back into a flow they just abandoned.
-            clearPendingAuth()
             transcript.clear()
             assistantBuffers.clear()
             pendingPromptAfterOnboarding = null
@@ -1923,32 +1822,6 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         else -> "Usage limit"
     }
 
-    /**
-     * Copied without the sensitive flag on purpose. Marking it sensitive makes
-     * the system paste preview render dots instead of the code, so the user
-     * can't confirm what they're about to paste — and the code is short-lived,
-     * single-use, and useless without the account it is being bound to.
-     */
-    private fun copyDeviceCode(code: String) {
-        val clipboard = getApplication<Application>()
-            .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText(DEVICE_CODE_CLIP_LABEL, code))
-    }
-
-    private fun clearDeviceCode(code: String) {
-        val clipboard = getApplication<Application>()
-            .getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        val current = runCatching {
-            clipboard.primaryClip?.getItemAt(0)?.coerceToText(getApplication())?.toString()
-        }.getOrNull()
-        if (current != code) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            clipboard.clearPrimaryClip()
-        } else {
-            clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-        }
-    }
-
     private fun safeError(error: Throwable, fallback: String): String =
         error.message?.takeIf(String::isNotBlank)?.take(180) ?: fallback
 
@@ -1993,7 +1866,6 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         const val HISTORY_PAGE_SIZE = 30
         const val APPROVAL_TASK_PREVIEW_COUNT = 3
         const val SEARCH_DEBOUNCE_MS = 250L
-        const val DEVICE_CODE_CLIP_LABEL = "ChatGPT device code"
         const val CODEX_PROTOCOL_VERSION = "0.144.1"
     }
 }
