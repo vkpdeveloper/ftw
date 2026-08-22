@@ -139,8 +139,8 @@ fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
             AccordionSection(title = "Backup", expanded = true, onToggle = {}) {
                 Explainer(
                     "Drive backup needs Google Play services, which this device doesn't have. " +
-                        "Everything else in FTW works as usual — your data is already plain " +
-                        "JSON in your FTW folder, so you can back that folder up however you like.",
+                        "Everything else works as usual. Your data is plain JSON in your " +
+                        "FTW folder, so you can back that folder up however you like.",
                 )
             }
             Spacer(Modifier.height(64.dp))
@@ -151,7 +151,7 @@ fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
             if (!BackupController.isSignedIn) {
                 Explainer(
                     "Your habits, tasks, finance files and settings go into a hidden folder " +
-                        "in your Google Drive — nothing else can see it, and it won't clutter " +
+                        "in your Google Drive. No other app can see it, and it won't clutter " +
                         "your files.",
                 )
                 Spacer(Modifier.height(4.dp))

@@ -91,7 +91,7 @@ private val SETUP_GROUPS = listOf(
             SetupItem(
                 Capability.CALL_PHONE,
                 "Tap a contact to call",
-                "Skip the dialer — tap a contact result and it places the call directly.",
+                "Tap a contact result and it places the call, no dialer in between.",
             ),
         ),
     ),
@@ -188,7 +188,7 @@ fun SetupScreen(
         )
         Spacer(Modifier.height(8.dp))
         FtwText(
-            text = "$enabledCount of ${allItems.size} enabled. Nothing here is required — every feature works on its own. Turn things on as you need them.",
+            text = "$enabledCount of ${allItems.size} enabled. Nothing here is required. Turn things on as you need them.",
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primaryTrans50,
         )

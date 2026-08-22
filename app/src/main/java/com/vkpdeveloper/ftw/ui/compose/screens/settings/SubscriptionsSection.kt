@@ -90,7 +90,7 @@ fun SubscriptionsSection(
     }
 
     AccordionSection(
-        title = "Your Subscriptions",
+        title = "Subscriptions",
         expanded = expanded,
         onToggle = onToggle,
     ) {

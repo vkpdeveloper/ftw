@@ -430,6 +430,6 @@ private fun saveHabit(
             saved
         }
         if (ok) onDone()
-        else onMessage("save failed — set FTW Root in Settings first")
+        else onMessage("save failed, set FTW Root in Settings first")
     }
 }
