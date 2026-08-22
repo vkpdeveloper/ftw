@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -65,13 +68,15 @@ private data class HistoryData(
 @Composable
 fun HabitHistoryScreen(habitId: String?) {
     val context = LocalContext.current
-    val data by produceState<HistoryData?>(initialValue = null, habitId) {
-        value = withContext(Dispatchers.IO) {
+    var data by remember(habitId) { mutableStateOf<HistoryData?>(null) }
+    LaunchedEffect(habitId) {
+        val loaded = withContext(Dispatchers.IO) {
             val id = habitId ?: return@withContext null
             val (habit, checkIns) = HabitsRepository(context.applicationContext)
                 .history(id) ?: return@withContext null
             buildHistory(habit, checkIns)
-        } ?: HistoryData("", emptyList(), 0, 0, 0, null)
+        }
+        data = loaded ?: HistoryData("", emptyList(), 0, 0, 0, null)
     }
 
     Column(

@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.helper
 
 import android.content.Context
+import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.aggregate.AggregationResult
 import androidx.health.connect.client.permission.HealthPermission
@@ -40,6 +41,7 @@ object HealthSteps {
 
     /** Returns today's step count (local midnight → now), or null if unavailable. */
     suspend fun readTodaySteps(context: Context): Long? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
         val client = clientOrNull(context) ?: return null
         return runCatching {
             val zone = ZoneId.systemDefault()
