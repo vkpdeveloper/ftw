@@ -19,13 +19,6 @@ class CodexAuthRepository(
         return store(tokens)
     }
 
-    suspend fun startDeviceLogin(): DeviceCodeSession = api.requestDeviceCode()
-
-    suspend fun completeDeviceLogin(session: DeviceCodeSession): CodexAccount {
-        val tokens = api.completeDeviceCode(session)
-        return store(tokens)
-    }
-
     private suspend fun store(tokens: TokenResponse): CodexAccount {
         val credentials = credentialsFrom(tokens, previous = null)
         credentialStore.write(credentials)
