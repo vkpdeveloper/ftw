@@ -32,7 +32,6 @@ import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
-import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -201,6 +200,7 @@ fun AccessibilityOverlay(
     onEnable: () -> Unit,
 ) {
     val context = LocalContext.current
+    var showTroubleshooting by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
     ) {
@@ -208,11 +208,17 @@ fun AccessibilityOverlay(
             modifier = Modifier.fillMaxWidth().padding(8.dp)
         ) {
             FtwText(
-                text = context.getString(R.string.double_tap_lock),
+                text = context.getString(
+                    if (showTroubleshooting) R.string.double_tap_lock_help_title
+                    else R.string.double_tap_lock
+                ),
                 style = FtwTheme.typography.textLarge,
             )
             FtwText(
-                text = context.getString(R.string.accessibility_disclosure),
+                text = context.getString(
+                    if (showTroubleshooting) R.string.double_tap_lock_help
+                    else R.string.accessibility_disclosure
+                ),
                 style = FtwTheme.typography.textSmall,
                 modifier = Modifier.padding(top = 16.dp),
             )
@@ -221,23 +227,31 @@ fun AccessibilityOverlay(
             ) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     FtwText(
-                        text = context.getString(R.string.not_working),
+                        text = context.getString(
+                            if (showTroubleshooting) R.string.back
+                            else R.string.troubleshoot
+                        ),
                         style = FtwTheme.typography.textSmall,
                         modifier = Modifier
-                            .clickable { context.openUrl(Constants.URL_DOUBLE_TAP) }
+                            .clickable { showTroubleshooting = !showTroubleshooting }
                             .padding(vertical = 4.dp),
                     )
                 }
                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                if (!showTroubleshooting) {
+                    FtwText(
+                        text = context.getString(R.string.close),
+                        style = FtwTheme.typography.textSmallBold,
+                        modifier = Modifier
+                            .clickable { onClose() }
+                            .padding(vertical = 4.dp, horizontal = 20.dp),
+                    )
+                }
                 FtwText(
-                    text = context.getString(R.string.close),
-                    style = FtwTheme.typography.textSmallBold,
-                    modifier = Modifier
-                        .clickable { onClose() }
-                        .padding(vertical = 4.dp, horizontal = 20.dp),
-                )
-                FtwText(
-                    text = context.getString(R.string.enable),
+                    text = context.getString(
+                        if (showTroubleshooting) R.string.open_accessibility_settings
+                        else R.string.enable
+                    ),
                     style = FtwTheme.typography.textSmallBold,
                     modifier = Modifier
                         .clickable { onEnable() }

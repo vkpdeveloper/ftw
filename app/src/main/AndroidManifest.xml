@@ -13,8 +13,14 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!--Used only for downloading wallpapers-->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!--Used only for opening alarm app-->
-    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- FTW only opens the system alarm UI and schedules inexact reminders.
+         Explicitly block exact-alarm permissions from transitive manifests. -->
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.USE_EXACT_ALARM"
+        tools:node="remove" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
