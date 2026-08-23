@@ -720,6 +720,7 @@ fun HomeScreen(
                 FtwText(
                     text = if (hasSelectedApp) appName else "${context.getString(R.string.app)} $location",
                     style = FtwTheme.typography.textLarge,
+                    color = if (hasSelectedApp) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
                     textAlign = textAlign,
                     modifier = Modifier
                         .padding(vertical = FtwTheme.dimens.homeAppPaddingVertical)
