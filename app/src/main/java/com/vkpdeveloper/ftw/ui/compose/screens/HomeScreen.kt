@@ -701,7 +701,10 @@ fun HomeScreen(
                 val appName = prefs.getAppName(location)
                 val packageName = prefs.getAppPackage(location)
                 val userString = prefs.getAppUser(location)
-                if (!isPackageInstalled(context, packageName, userString)) {
+                val hasSelectedApp = appName.isNotEmpty() &&
+                    packageName.isNotEmpty() &&
+                    isPackageInstalled(context, packageName, userString)
+                if ((appName.isNotEmpty() || packageName.isNotEmpty()) && !hasSelectedApp) {
                     // Clear stale app
                     when (location) {
                         1 -> { prefs.appName1 = ""; prefs.appPackage1 = "" }
@@ -713,10 +716,9 @@ fun HomeScreen(
                         7 -> { prefs.appName7 = ""; prefs.appPackage7 = "" }
                         8 -> { prefs.appName8 = ""; prefs.appPackage8 = "" }
                     }
-                    continue
                 }
                 FtwText(
-                    text = appName,
+                    text = if (hasSelectedApp) appName else "${context.getString(R.string.app)} $location",
                     style = FtwTheme.typography.textLarge,
                     textAlign = textAlign,
                     modifier = Modifier
@@ -729,7 +731,7 @@ fun HomeScreen(
                                 onLongClick = {
                                     onNavigateToAppDrawer(
                                         flagForHomeApp(location),
-                                        appName.isNotEmpty(),
+                                        hasSelectedApp,
                                     )
                                 },
                                 onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
