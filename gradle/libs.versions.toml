@@ -1,7 +1,7 @@
 [versions]
 appcompat = "1.7.0"
 coreKtx = "1.12.0"
-gradle = "8.7.3"
+gradle = "8.9.1"
 kotlinStdlib = "2.1.20"
 ksp = "2.1.20-1.0.32"
 room = "2.7.0"

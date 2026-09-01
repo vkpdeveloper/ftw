@@ -79,7 +79,7 @@ A neural ranker learns which item you pick for which query and bumps it up next 
 | Component        | Technology                        |
 | ---------------- | --------------------------------- |
 | Language         | Kotlin 2.1.20                     |
-| Platform         | Android (minSdk 24, targetSdk 35) |
+| Platform         | Android (minSdk 24, targetSdk 36) |
 | UI               | **Jetpack Compose**               |
 | Architecture     | MVVM (single activity)            |
 | Navigation       | Jetpack Navigation (fragments host `ComposeView`) |

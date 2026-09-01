@@ -5,7 +5,7 @@
 **FTW (For The Win)** is a minimalist, ad-free Android launcher app focused on digital minimalism and reducing screen time.
 
 - **Package:** `com.vkpdeveloper.ftw`
-- **Platform:** Android (minSdk 24, targetSdk 35)
+- **Platform:** Android (minSdk 24, targetSdk 36)
 - **Language:** Kotlin
 - **Architecture:** MVVM with Single Activity
 
