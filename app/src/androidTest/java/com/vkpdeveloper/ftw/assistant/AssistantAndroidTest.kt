@@ -8,13 +8,17 @@ import android.app.NotificationManager
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Process
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.MotionEvent
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -31,6 +35,7 @@ import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.helper.isFtwDefault
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import java.util.Calendar
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -109,16 +114,21 @@ class AssistantAndroidTest {
         await { marker() != null }
         val bounds = Rect().also { marker()!!.getBoundsInScreen(it) }
         tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-        await { nodes().any { it.text?.toString() == "Close" } }
-        val close = nodes().first { it.text?.toString() == "Close" }
-        val closeBounds = Rect().also(close::getBoundsInScreen)
-        tap(closeBounds.centerX().toFloat(), closeBounds.centerY().toFloat())
+        await { assistantControl() != null }
+        assertNull("Hide the separate marker while the capsule is open", marker())
+        val control = Rect().also { assistantControl()!!.getBoundsInScreen(it) }
+        assertTrue(
+            "Capsule should stay near the tapped marker",
+            kotlin.math.abs(control.centerY() - bounds.centerY()) < bounds.height(),
+        )
+        shell("input keyevent KEYCODE_BACK")
         await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
         assertNotNull(marker())
     }
 
     @Test
     fun disablingIntegrationRemovesMarker() {
+        instrumentation.runOnMainSync { activity!!.finish() }
         await { marker() != null }
         instrumentation.runOnMainSync { prefs.chatGptEnabled = false }
         await { marker() == null }
@@ -141,7 +151,9 @@ class AssistantAndroidTest {
 
     @Test
     fun changingDefaultLauncherRemovesMarkerAndBlocksRestart() {
+        instrumentation.runOnMainSync { activity!!.finish() }
         await { marker() != null }
+        activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
         shell(
             "cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity"
         )
@@ -256,6 +268,7 @@ class AssistantAndroidTest {
 
     @Test
     fun markerReturnsAfterLeavingProtectedSettings() {
+        instrumentation.runOnMainSync { activity!!.finish() }
         await { marker() != null }
         context.startActivity(
             Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -528,6 +541,8 @@ class AssistantAndroidTest {
             (activity as AssistantActivity).onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
         }
         await { nodes().any { it.text?.toString() == "None of these" } }
+        SystemClock.sleep(8500)
+        assertFalse("Confirmation must remain open until answered", activity!!.isFinishing)
         nodes()
             .first { it.text?.toString() == "None of these" }
             .performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -750,7 +765,7 @@ class AssistantAndroidTest {
         await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }
         await { activity!!.isDestroyed }
         activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
-        await { nodes().any { it.text?.toString() == "Close" } }
+        await { assistantControl() != null }
     }
 
     @Test
@@ -794,12 +809,158 @@ class AssistantAndroidTest {
     }
 
     private fun assertClockStayedInBackground() {
-        await { nodes().any { it.text?.toString() == "Close" } }
+        await { assistantControl() != null }
         assertFalse(nodes().any { it.packageName?.toString() == "com.google.android.deskclock" })
         instrumentation.runOnMainSync { activity!!.finish() }
         await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }
         assertFalse(nodes().any { it.packageName?.toString() == "com.google.android.deskclock" })
     }
+
+    @Test
+    fun idleMarkerRetractsAndCapsuleFollowsBothEdges() {
+        instrumentation.runOnMainSync { activity!!.finish() }
+        await { marker() != null }
+        for (onLeft in listOf(false, true)) {
+            if (onLeft) {
+                val start = Rect().also { marker()!!.getBoundsInScreen(it) }
+                shell(
+                    "input swipe ${start.centerX()} ${start.centerY()} ${start.width() / 2} ${start.centerY()} 350"
+                )
+                await { prefs.assistantOnLeft }
+            }
+            await { marker()?.contentDescription?.contains("Edge tab") == true }
+            val bounds = Rect().also { marker()!!.getBoundsInScreen(it) }
+            val density = context.resources.displayMetrics.density
+            assertTrue(
+                "Collapsed marker retains its tap target",
+                bounds.width() >= 47 * density && bounds.height() >= 47 * density,
+            )
+            val screenWidth = context.resources.displayMetrics.widthPixels
+            assertTrue(if (onLeft) bounds.left < 10 else screenWidth - bounds.right < 10)
+            capture(if (onLeft) "edge-tab-left.png" else "edge-tab-right.png")
+            tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+            await { assistantControl() != null }
+            await { marker() == null }
+            val control = Rect().also { assistantControl()!!.getBoundsInScreen(it) }
+            assertTrue(
+                "Microphone stays on the selected edge",
+                if (onLeft) control.centerX() < screenWidth / 2
+                else control.centerX() > screenWidth / 2,
+            )
+            assertTrue(
+                "Microphone stays at the saved height",
+                kotlin.math.abs(control.centerY() - bounds.centerY()) < bounds.height(),
+            )
+            shell("input keyevent KEYCODE_BACK")
+            await { marker() != null }
+        }
+    }
+
+    @Test
+    fun capsuleKeepsTranscriptAndReceiptInOneSmallWindow() {
+        val content = mutableStateOf("Call mummy")
+        val choices = mutableStateOf(emptyList<AssistantChoice>())
+        val typing = mutableStateOf(false)
+        val typed = mutableStateOf("")
+        var selected = ""
+        val assistant = activity as AssistantActivity
+        instrumentation.runOnMainSync {
+            assistant.onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
+            assistant.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            assistant.setContent {
+                FtwTheme {
+                    AssistantCapsule(
+                        text = content.value,
+                        action = if (typing.value) "Send" else "Speak",
+                        onLeft = prefs.assistantOnLeft,
+                        listening = false,
+                        working = false,
+                        typing = typing.value,
+                        typed = typed.value,
+                        choices = choices.value,
+                        needsHelp = false,
+                        onAction = {},
+                        onClose = { assistant.finish() },
+                        onTyping = { typing.value = !typing.value },
+                        onTyped = { typed.value = it },
+                        onConfirm = { selected = it },
+                        onReject = { selected = "none" },
+                        onHeight = assistant::updateCapsuleHeight,
+                    )
+                }
+            }
+        }
+        try {
+            await { nodes().any { it.text?.toString() == "Call mummy" } }
+            val transcriptBounds =
+                Rect().also {
+                    nodes().first { it.text?.toString() == "Call mummy" }.getBoundsInScreen(it)
+                }
+            assertTrue(
+                "Short transcript stays on one line",
+                transcriptBounds.height() < 55 * context.resources.displayMetrics.density,
+            )
+            capture("capsule-transcript.png")
+            instrumentation.runOnMainSync { content.value = "Calling Mummy" }
+            await { nodes().any { it.text?.toString() == "Calling Mummy" } }
+            assertFalse(nodes().any { it.text?.toString() == "Call mummy" })
+            capture("capsule-receipt.png")
+            instrumentation.runOnMainSync {
+                content.value = "Call Mummy?"
+                choices.value = listOf(AssistantChoice("mummy", "Mummy"))
+            }
+            await { nodes().any { it.text?.toString() == "Mummy" } }
+            assertTrue(
+                nodes()
+                    .first { it.text?.toString() == "Mummy" }
+                    .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            )
+            await { selected == "mummy" }
+            capture("capsule-confirmation.png")
+            nodes()
+                .first { it.text?.toString() == "Type instead" }
+                .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            await { nodes().any { it.isEditable } }
+            await {
+                instrumentation.uiAutomation.windows.any {
+                    it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                }
+            }
+            val input = nodes().first { it.isEditable }
+            val inputBounds = Rect().also(input::getBoundsInScreen)
+            val keyboard =
+                Rect().also {
+                    instrumentation.uiAutomation.windows
+                        .first {
+                            it.type ==
+                                android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                        }
+                        .getBoundsInScreen(it)
+                }
+            assertTrue("Keyboard must not cover the input", inputBounds.bottom <= keyboard.top)
+        } finally {
+            instrumentation.runOnMainSync {
+                assistant.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureAssistant") != "true") return
+        instrumentation.waitForIdleSync()
+        val screenshot = instrumentation.uiAutomation.takeScreenshot()
+        java.io.File(context.cacheDir, name).outputStream().use {
+            screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        screenshot.recycle()
+    }
+
+    private fun assistantControl() =
+        nodes().firstOrNull {
+            it.packageName?.toString() == context.packageName &&
+                it.contentDescription?.toString() in
+                    listOf("Speak", "Done", "Cancel", "Send", "Close")
+        }
 
     private fun marker() =
         nodes().firstOrNull {

@@ -1,12 +1,14 @@
 package com.vkpdeveloper.ftw.assistant
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
@@ -33,14 +35,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,6 +69,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var partial by mutableStateOf("")
     private var typed by mutableStateOf("")
     private var typing by mutableStateOf(false)
+    private var capsuleHeight = 0
     private var permissionTrip = false
     private var startOnFocus = false
     private var speechTimeout: Job? = null
@@ -129,23 +131,29 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        window.setGravity(Gravity.BOTTOM)
+        window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            positionWindow()
+        }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setFinishOnTouchOutside(true)
         setContent {
             FtwTheme {
                 val state by model.state.collectAsStateWithLifecycle()
                 BackHandler { finish() }
+                SideEffect { positionWindow() }
                 LaunchedEffect(state.checkingAccount, state.connected) { maybeStartListening() }
-                LaunchedEffect(state.reply, listening, typing) {
+                LaunchedEffect(state.reply, listening, typing, state.working) {
                     val reply = state.reply ?: return@LaunchedEffect
                     if (
                         !listening &&
                             !typing &&
+                            !state.working &&
+                            reply.choices.isEmpty() &&
+                            !reply.failed &&
                             !reply.text.endsWith("?") &&
                             !reply.text.endsWith("؟")
                     ) {
-                        delay(if (reply.completedAction) 5000 else 8000)
+                        delay(if (reply.completedAction) 2500 else 8000)
                         if (reply.goHome)
                             startActivity(
                                 Intent(this@AssistantActivity, MainActivity::class.java)
@@ -157,168 +165,178 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         finish()
                     }
                 }
-                Column(
-                    Modifier.fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .background(
-                            FtwTheme.colors.primaryInverse,
-                            RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                        )
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        FtwText(
-                            if (setup) "Enable assistant" else prefs.chatGptBotName,
-                            style = FtwTheme.typography.textSmallBold,
-                        )
-                        FtwText(
-                            "Close",
-                            style = FtwTheme.typography.textSmall,
-                            modifier =
-                                Modifier.clickable { finish() }
-                                    .padding(start = 16.dp, bottom = 8.dp),
-                        )
-                    }
-                    when {
-                        !defaultLauncher -> {
-                            FtwText(
-                                "Set FTW as your default launcher to use the assistant.",
-                                style = FtwTheme.typography.textMedium,
-                            )
-                            FtwText(
-                                "Choose default launcher",
-                                modifier =
-                                    Modifier.clickable {
-                                            permissionTrip = true
-                                            launcherSettings.launch(
-                                                Intent(Settings.ACTION_HOME_SETTINGS)
-                                            )
-                                        }
-                                        .padding(vertical = 12.dp),
-                            )
+                if (!setup && defaultLauncher) {
+                    val action =
+                        when {
+                            state.working -> "Cancel"
+                            listening -> if (finishingSpeech) "Cancel" else "Done"
+                            typing -> "Send"
+                            state.reply?.completedAction == true && !state.reply!!.failed -> "Close"
+                            else -> "Speak"
                         }
-                        setup -> {
-                            FtwText(
-                                "Tap the floating marker to speak over other apps. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. No chat history is saved.",
-                                style = FtwTheme.typography.textSmall,
-                            )
-                            if (status.isNotBlank())
-                                FtwText(status, style = FtwTheme.typography.textSmall)
-                            FtwText(
-                                "Continue",
-                                modifier =
-                                    Modifier.clickable { continueSetup() }
-                                        .padding(vertical = 12.dp),
-                            )
-                        }
-                        else -> {
-                            FtwText(
-                                when {
-                                    listening ->
-                                        partial.ifBlank {
-                                            if (finishingSpeech) "Finishing speech..."
-                                            else "Listening..."
-                                        }
-                                    state.working -> "Working..."
-                                    status.isNotBlank() -> status
-                                    state.reply != null -> state.reply!!.text
-                                    else -> "Tap Speak to begin"
-                                },
-                                style = FtwTheme.typography.textMedium,
-                            )
-                            if (state.heard.isNotBlank() && !listening)
-                                FtwText(
-                                    state.heard.take(160),
-                                    style = FtwTheme.typography.textSmall,
-                                    color = FtwTheme.colors.primaryTrans50,
-                                )
-                            if (!state.working && !listening) {
-                                state.reply?.choices?.forEachIndexed { index, choice ->
-                                    FtwText(
-                                        "${index + 1}. ${choice.label}",
-                                        modifier =
-                                            Modifier.clickable {
-                                                    status = ""
-                                                    model.confirm(choice.id)
-                                                }
-                                                .padding(vertical = 8.dp),
-                                    )
+                    AssistantCapsule(
+                        text =
+                            when {
+                                listening ->
+                                    partial.ifBlank {
+                                        if (finishingSpeech) "Finishing speech..."
+                                        else "Listening..."
+                                    }
+                                state.working -> "Working..."
+                                status.isNotBlank() -> status
+                                state.reply != null -> state.reply!!.text
+                                typing -> "Type a command"
+                                else -> "Tap to speak"
+                            },
+                        action = action,
+                        onLeft = prefs.assistantOnLeft,
+                        listening = listening,
+                        working = state.working,
+                        typing = typing,
+                        typed = typed,
+                        choices =
+                            if (listening || state.working) emptyList()
+                            else state.reply?.choices.orEmpty(),
+                        needsHelp = status.isNotBlank() && !listening && !state.working,
+                        onAction = {
+                            when {
+                                state.working -> finish()
+                                listening ->
+                                    if (finishingSpeech) cancelSpeech() else stopListening()
+                                typing -> {
+                                    status = ""
+                                    model.submit(typed)
+                                    typed = ""
+                                    typing = false
                                 }
-                                if (state.reply?.choices?.isNotEmpty() == true)
-                                    FtwText(
-                                        "None of these",
-                                        modifier =
-                                            Modifier.clickable {
-                                                    status = ""
-                                                    model.submit("no")
-                                                }
-                                                .padding(vertical = 8.dp),
-                                    )
+                                state.reply?.completedAction == true && !state.reply!!.failed ->
+                                    finish()
+                                else -> startListening()
                             }
-                            if (typing)
-                                BasicTextField(
-                                    typed,
-                                    { typed = it.take(2000) },
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                                    textStyle = FtwTheme.typography.textMedium,
-                                    cursorBrush = SolidColor(FtwTheme.colors.primary),
-                                )
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                            ) {
+                        },
+                        onClose = { finish() },
+                        onTyping = {
+                            cancelSpeech()
+                            typing = !typing
+                            status = ""
+                        },
+                        onTyped = { typed = it.take(2000) },
+                        onConfirm = {
+                            status = ""
+                            model.confirm(it)
+                        },
+                        onReject = {
+                            status = ""
+                            model.submit("no")
+                        },
+                        onHeight = ::updateCapsuleHeight,
+                    )
+                } else
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .background(
+                                FtwTheme.colors.primaryInverse,
+                                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                            )
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            FtwText(
+                                if (setup) "Enable assistant" else prefs.chatGptBotName,
+                                style = FtwTheme.typography.textSmallBold,
+                            )
+                            FtwText(
+                                "Close",
+                                style = FtwTheme.typography.textSmall,
+                                modifier =
+                                    Modifier.clickable { finish() }
+                                        .padding(start = 16.dp, bottom = 8.dp),
+                            )
+                        }
+                        when {
+                            !defaultLauncher -> {
                                 FtwText(
-                                    when {
-                                        state.working -> "Cancel"
-                                        listening -> if (finishingSpeech) "Cancel" else "Done"
-                                        typing -> "Send"
-                                        else -> "Speak"
-                                    },
+                                    "Set FTW as your default launcher to use the assistant.",
+                                    style = FtwTheme.typography.textMedium,
+                                )
+                                FtwText(
+                                    "Choose default launcher",
                                     modifier =
                                         Modifier.clickable {
-                                                when {
-                                                    state.working -> {
-                                                        finish()
-                                                    }
-                                                    listening ->
-                                                        if (finishingSpeech) cancelSpeech()
-                                                        else stopListening()
-                                                    typing -> {
-                                                        status = ""
-                                                        model.submit(typed)
-                                                        typed = ""
-                                                        typing = false
-                                                    }
-                                                    else -> {
-                                                        status = ""
-                                                        startListening()
-                                                    }
-                                                }
+                                                permissionTrip = true
+                                                launcherSettings.launch(
+                                                    Intent(Settings.ACTION_HOME_SETTINGS)
+                                                )
                                             }
                                             .padding(vertical = 12.dp),
                                 )
-                                if (!state.working && !listening)
-                                    FtwText(
-                                        if (typing) "Use voice" else "Type instead",
-                                        modifier =
-                                            Modifier.clickable {
-                                                    typing = !typing
-                                                    status = ""
-                                                }
-                                                .padding(vertical = 12.dp),
-                                    )
+                            }
+                            setup -> {
+                                FtwText(
+                                    "Tap the floating marker to speak over other apps. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. No chat history is saved.",
+                                    style = FtwTheme.typography.textSmall,
+                                )
+                                if (status.isNotBlank())
+                                    FtwText(status, style = FtwTheme.typography.textSmall)
+                                FtwText(
+                                    "Continue",
+                                    modifier =
+                                        Modifier.clickable { continueSetup() }
+                                            .padding(vertical = 12.dp),
+                                )
                             }
                         }
                     }
-                }
             }
         }
-        window.setLayout(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-        )
+        positionWindow()
+    }
+
+    internal fun updateCapsuleHeight(height: Int) {
+        capsuleHeight = height
+        positionWindow()
+    }
+
+    // Match the physical edge used by the draggable overlay, independent of text direction.
+    @SuppressLint("RtlHardcoded")
+    private fun positionWindow() {
+        val attrs = window.attributes
+        val panel = setup || !defaultLauncher
+        val frame = Rect()
+        window.decorView.getWindowVisibleDisplayFrame(frame)
+        val markerSize = (48 * resources.displayMetrics.density).toInt()
+        val availableHeight =
+            if (frame.height() > 0) frame.height() else resources.displayMetrics.heightPixels
+        val top =
+            ((resources.displayMetrics.heightPixels - markerSize * 2).coerceAtLeast(0) *
+                    prefs.assistantHeightPercent / 100)
+                .coerceAtMost((availableHeight - capsuleHeight).coerceAtLeast(0))
+        val gravity =
+            if (panel) Gravity.BOTTOM
+            else Gravity.TOP or if (prefs.assistantOnLeft) Gravity.LEFT else Gravity.RIGHT
+        val width =
+            if (panel) WindowManager.LayoutParams.MATCH_PARENT
+            else WindowManager.LayoutParams.WRAP_CONTENT
+        val y = if (panel) 0 else top
+        if (
+            attrs.gravity != gravity ||
+                attrs.width != width ||
+                attrs.y != y ||
+                attrs.height != WindowManager.LayoutParams.WRAP_CONTENT
+        ) {
+            attrs.gravity = gravity
+            attrs.width = width
+            attrs.height = WindowManager.LayoutParams.WRAP_CONTENT
+            attrs.x = 0
+            attrs.y = y
+            window.attributes = attrs
+        }
     }
 
     private fun continueSetup() {
@@ -382,6 +400,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onResume() {
         super.onResume()
         model.visible = true
+        AssistantOverlayService.setSessionVisible(this, true)
         refreshDefaultLauncher()
         if (!setup && !prefs.assistantEnabled) finish()
     }
@@ -568,6 +587,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     override fun onPause() {
+        AssistantOverlayService.setSessionVisible(this, false)
         model.visible = false
         cancelSpeech()
         super.onPause()

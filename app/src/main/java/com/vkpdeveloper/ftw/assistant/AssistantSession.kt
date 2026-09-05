@@ -17,6 +17,7 @@ internal data class AssistantReply(
     val completedAction: Boolean = false,
     val goHome: Boolean = false,
     val choices: List<AssistantChoice> = emptyList(),
+    val failed: Boolean = false,
 )
 
 /** One visible interaction, including short clarifications. Never written to chat history. */
@@ -180,7 +181,7 @@ internal class AssistantSession(
                 val message =
                     output.optJSONObject("error")?.optString("message")?.takeIf(String::isNotBlank)
                         ?: "Couldn't complete that request."
-                return AssistantReply(compact(message), completedAction = isAction)
+                return AssistantReply(compact(message), completedAction = isAction, failed = true)
             }
             if (isAction) return actionReply(call.name, output)
             writeAllowed = false
@@ -198,6 +199,7 @@ internal class AssistantSession(
                     }
                 ),
                 completedAction = true,
+                failed = true,
             )
         val data = output.getJSONObject("data")
         if (data.optBoolean("confirmation")) {

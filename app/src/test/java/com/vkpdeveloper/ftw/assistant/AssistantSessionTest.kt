@@ -144,10 +144,9 @@ class AssistantSessionTest {
                         JSONObject().put("message", "No Clock app can handle this request."),
                     )
             }
-        assertEquals(
-            "No Clock app can handle this request.",
-            session.respond("Alarm", "model", "low", "now").text,
-        )
+        val reply = session.respond("Alarm", "model", "low", "now")
+        assertEquals("No Clock app can handle this request.", reply.text)
+        assertTrue("A failed action must keep retry available", reply.failed)
         assertEquals(1, actions)
     }
 

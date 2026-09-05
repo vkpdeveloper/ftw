@@ -12,17 +12,15 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.ImageView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -34,8 +32,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class AssistantOverlayService : Service() {
@@ -43,7 +43,8 @@ class AssistantOverlayService : Service() {
     private val prefs by lazy { Prefs(this) }
     private val sharedPrefs by lazy { getSharedPreferences("com.vkpdeveloper.ftw", MODE_PRIVATE) }
     private val windows by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
-    private var marker: ImageView? = null
+    private var marker: AssistantMarkerView? = null
+    private var idle: Job? = null
     private var stopping = false
     private val homeChanged =
         object : BroadcastReceiver() {
@@ -51,6 +52,8 @@ class AssistantOverlayService : Service() {
                 if (!enabled(this@AssistantOverlayService)) {
                     removeMarker()
                     stopSelf()
+                } else if (intent.action == REFRESH) {
+                    refreshMarker()
                 }
             }
         }
@@ -132,6 +135,7 @@ class AssistantOverlayService : Service() {
             return START_NOT_STICKY
         }
         if (marker == null) showMarker()
+        refreshMarker()
         return START_STICKY
     }
 
@@ -158,17 +162,8 @@ class AssistantOverlayService : Service() {
                     y = maxY(size) * prefs.assistantHeightPercent / 100
                 }
         val view =
-            ImageView(this).apply {
-                contentDescription = "FTW assistant. Tap to speak, drag to move."
-                setImageResource(R.drawable.ic_assistant_mic)
-                setColorFilter(Color.WHITE)
-                setPadding(size / 4, size / 4, size / 4, size / 4)
-                background =
-                    GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Color.rgb(25, 25, 25))
-                        setStroke(1, Color.GRAY)
-                    }
+            AssistantMarkerView(this).apply {
+                onLeft = prefs.assistantOnLeft
                 setOnClickListener {
                     if (enabled(this@AssistantOverlayService)) {
                         startActivity(AssistantActivity.intent(this@AssistantOverlayService))
@@ -192,6 +187,8 @@ class AssistantOverlayService : Service() {
                     originX = params.x
                     originY = params.y
                     dragged = false
+                    idle?.cancel()
+                    view.retract(false)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (abs(event.rawX - downX) > slop || abs(event.rawY - downY) > slop)
@@ -210,10 +207,13 @@ class AssistantOverlayService : Service() {
                         prefs.assistantHeightPercent =
                             (100f * params.y / maxY(size).coerceAtLeast(1)).roundToInt()
                         params.x = if (prefs.assistantOnLeft) 0 else maxX(size)
+                        view.onLeft = prefs.assistantOnLeft
                         updateMarker(view, params)
                         scope.launch { AppConfigStore.snapshotNow(this@AssistantOverlayService) }
+                        scheduleRetraction()
                     } else touched.performClick()
                 }
+                MotionEvent.ACTION_CANCEL -> scheduleRetraction()
             }
             true
         }
@@ -226,7 +226,7 @@ class AssistantOverlayService : Service() {
         }
     }
 
-    private fun updateMarker(view: ImageView, params: WindowManager.LayoutParams) {
+    private fun updateMarker(view: AssistantMarkerView, params: WindowManager.LayoutParams) {
         try {
             windows.updateViewLayout(view, params)
         } catch (_: RuntimeException) {
@@ -242,10 +242,31 @@ class AssistantOverlayService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         removeMarker()
-        if (enabled(this)) showMarker()
+        if (enabled(this)) {
+            showMarker()
+            refreshMarker()
+        }
+    }
+
+    private fun refreshMarker() {
+        idle?.cancel()
+        marker?.visibility = if (sessionVisible) View.INVISIBLE else View.VISIBLE
+        if (!sessionVisible) {
+            marker?.retract(false)
+            scheduleRetraction()
+        }
+    }
+
+    private fun scheduleRetraction() {
+        idle?.cancel()
+        idle = scope.launch {
+            delay(3000)
+            if (!sessionVisible) marker?.retract(true)
+        }
     }
 
     private fun removeMarker() {
+        idle?.cancel()
         marker?.let { runCatching { windows.removeView(it) } }
         marker = null
     }
@@ -264,6 +285,12 @@ class AssistantOverlayService : Service() {
         private const val CHANNEL = "ftw_assistant"
         private const val STOP = "assistant.stop"
         private const val REFRESH = "com.vkpdeveloper.ftw.assistant.REFRESH"
+        private var sessionVisible = false
+
+        internal fun setSessionVisible(context: Context, visible: Boolean) {
+            sessionVisible = visible
+            context.sendBroadcast(Intent(REFRESH).setPackage(context.packageName))
+        }
 
         fun enabled(context: Context): Boolean =
             Prefs(context).let {
