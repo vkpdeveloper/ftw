@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.os.Process
+import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
@@ -51,6 +52,11 @@ internal object AppLaunchTools {
             throw ToolInputException("app_ambiguous", "Which app: $choices?")
         }
         val app = candidates.single().model
+        return launch(context, app, canLaunch)
+    }
+
+    suspend fun launch(context: Context, app: AppModel, canLaunch: () -> Boolean): JSONObject {
+        val prefs = Prefs(context)
         return withContext(Dispatchers.Main.immediate) {
             // Recheck after indexing so dismissal or a mode change cannot race the launch.
             if (!canLaunch())

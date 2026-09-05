@@ -1,0 +1,133 @@
+package com.vkpdeveloper.ftw.assistant
+
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
+import org.junit.Assert.*
+import org.junit.Test
+
+class AssistantCommandRouterTest {
+    @Test
+    fun `clear commands have local routes`() {
+        val examples =
+            mapOf(
+                "please play the next song" to "control_media",
+                "previous song" to "control_media",
+                "pause song" to "control_media",
+                "resume music" to "control_media",
+                "Open maybe Instagram" to "open_app",
+                "open work WhatsApp" to "open_app",
+                "call Shubho Bannergi" to "call_contact",
+                "turn on flashlight" to "set_flashlight",
+                "switch torch off" to "set_flashlight",
+                "turn on deep mode" to "set_deep_mode",
+                "disable focus mode" to "set_deep_mode",
+                "open USB debugging" to "open_settings",
+                "complete habit Reading" to "set_habit_done",
+                "mark Reading as done" to "set_habit_done",
+                "Add task Buy Milk" to "add_tasks",
+            )
+        examples.forEach { (text, name) ->
+            assertEquals(text, name, AssistantCommandRouter.parse(text)?.name)
+        }
+        assertEquals(
+            "developer",
+            AssistantCommandRouter.parse("open USB debugging")!!.arguments.getString("page"),
+        )
+        assertEquals(
+            "work",
+            AssistantCommandRouter.parse("open work WhatsApp")!!.arguments.getString("profile"),
+        )
+    }
+
+    @Test
+    fun `all personal queries and complex actions go to AI`() {
+        listOf(
+                "today's spending",
+                "Tell me about my weekly spending",
+                "Tell me about my weekly spend",
+                "Tell me about the last 7 days what did I spend",
+                "budget left",
+                "battery",
+                "screen time today",
+                "reply to mommy",
+                "turn on lights in the bedroom",
+                "open Snapchat and call Mommy",
+                "Can you open Instagram",
+                "do not open WhatsApp",
+                "mark Reading not done",
+                "complete habit Reading on Friday",
+                "open WhatsApp to send a message",
+                "call Mommy in 5 minutes",
+                "set an alarm",
+                "set alarm at 7 tomorrow",
+                "set alarm at 7 every Monday",
+                "set alarm at 7 in the morning pm",
+                "set alarm at quarter past seven",
+                "start a timer for a while",
+                "set a timer for 0 minutes",
+                "start a timer for 999999999999999999999 hours",
+                "set a timer for 25 hours",
+                "start timer for 2.5 minutes",
+                "start timer for 2 minutes 3 minutes",
+                "add task buy bread, collect milk",
+                "add task buy bread\ncollect milk",
+                "add task buy bread and collect milk",
+                "add task send the report tomorrow",
+                "play a song by Taylor Swift",
+                "pause song in 5 minutes",
+            )
+            .forEach { assertNull(textWithRoute(it), AssistantCommandRouter.parse(it)) }
+    }
+
+    private fun textWithRoute(text: String) = "$text should use AI"
+
+    @Test
+    fun `alarm parser keeps nearest and explicit periods`() {
+        listOf(
+                "set alarm at 7" to "nearest",
+                "set an alarm at seven" to "nearest",
+                "set alarm at 7:00 morning" to "am",
+                "set alarm for 7 this evening" to "pm",
+                "set alarm at 2 at night" to "am",
+                "set alarm at 7 at night" to "pm",
+                "set alarm at noon" to "pm",
+                "set alarm at midnight" to "am",
+                "set alarm at 19:30" to "24_hour",
+                "set alarm at 00:30" to "24_hour",
+            )
+            .forEach { (text, period) ->
+                val command = requireNotNull(AssistantCommandRouter.parse(text)) { text }
+                assertEquals(text, period, command.arguments.getString("period"))
+                ClockRequest.parse(command.name, command.arguments)
+            }
+        listOf("set alarm at 24:00", "set alarm at 7:99", "set alarm at 19 am").forEach {
+            assertNull(AssistantCommandRouter.parse(it))
+        }
+    }
+
+    @Test
+    fun `timer units and word numbers produce seconds`() {
+        listOf(
+                "set timer for five minutes" to 300,
+                "start a 5-minute timer" to 300,
+                "start timer for 1 hour 20 minutes 30 seconds" to 4830,
+                "set a timer for twenty five seconds" to 25,
+                "start timer for 24 hours" to 86400,
+            )
+            .forEach { (text, seconds) ->
+                val command = requireNotNull(AssistantCommandRouter.parse(text)) { text }
+                assertEquals(text, seconds, command.arguments.getInt("seconds"))
+                ClockRequest.parse(command.name, command.arguments)
+            }
+    }
+
+    @Test
+    fun `task spelling survives polite wrappers and repeated whitespace`() {
+        assertEquals(
+            "Buy Milk",
+            AssistantCommandRouter.parse("Please add a task Buy   Milk please!")!!
+                .arguments
+                .getJSONArray("tasks")
+                .getString(0),
+        )
+    }
+}

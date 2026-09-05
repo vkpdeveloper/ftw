@@ -1,0 +1,69 @@
+package com.vkpdeveloper.ftw.assistant
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Tools confined to the one-shot assistant, including its native confirmation UI. */
+internal object AssistantToolDefinitions {
+    val definitions =
+        listOf(
+                definition(
+                    "call_contact",
+                    "Call a saved contact by name. The device matches names and asks for confirmation for weak matches or multiple numbers. Never invent a phone number. If call permission is missing, opens the dialer for the user to call.",
+                    "query" to string(),
+                ),
+                definition(
+                    "control_media",
+                    "Control the current media session. Only playback controls, never search for or choose new content.",
+                    "action" to string("play", "pause", "next", "previous"),
+                ),
+                definition(
+                    "set_flashlight",
+                    "Set the phone flashlight explicitly on or off.",
+                    "enabled" to JSONObject().put("type", "boolean"),
+                ),
+                definition(
+                    "open_settings",
+                    "Open a phone settings page. For USB debugging, open developer options. Does not enable debugging or change settings.",
+                    "page" to
+                        string("developer", "general", "wifi", "bluetooth", "notification_access"),
+                ),
+                definition(
+                    "set_habit_done",
+                    "Mark or unmark today's existing habit by name. Does not create a habit, change its schedule or mark other dates.",
+                    "query" to string(),
+                    "done" to JSONObject().put("type", "boolean"),
+                ),
+            )
+            .associateBy { it.getString("name") }
+
+    private fun string(vararg choices: String) =
+        JSONObject().put("type", "string").apply {
+            if (choices.isEmpty()) {
+                put("minLength", 1)
+                put("maxLength", 80)
+            } else put("enum", JSONArray(choices.toList()))
+        }
+
+    private fun definition(
+        name: String,
+        description: String,
+        vararg properties: Pair<String, JSONObject>,
+    ) =
+        JSONObject()
+            .put("type", "function")
+            .put("name", name)
+            .put("description", description)
+            .put("strict", true)
+            .put(
+                "parameters",
+                JSONObject()
+                    .put("type", "object")
+                    .put(
+                        "properties",
+                        JSONObject().apply { properties.forEach { (k, v) -> put(k, v) } },
+                    )
+                    .put("required", JSONArray(properties.map { it.first }))
+                    .put("additionalProperties", false),
+            )
+}

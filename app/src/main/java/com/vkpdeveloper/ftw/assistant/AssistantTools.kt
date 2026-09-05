@@ -1,0 +1,480 @@
+package com.vkpdeveloper.ftw.assistant
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.Process
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import com.vkpdeveloper.ftw.chatgpt.tools.AppLaunchTools
+import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
+import com.vkpdeveloper.ftw.chatgpt.tools.RecordTools
+import com.vkpdeveloper.ftw.chatgpt.tools.ToolInput
+import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
+import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
+import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
+import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
+import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.helper.AppAliasController
+import com.vkpdeveloper.ftw.helper.AppIndex
+import com.vkpdeveloper.ftw.helper.ContactsHelper
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class AssistantTools(private val context: Context, private val available: () -> Boolean) {
+    private val executor = ChatGptToolExecutor(context, available)
+
+    private data class Pending(val id: String, val label: String, val run: suspend () -> JSONObject)
+
+    private var pending = emptyList<Pending>()
+    private var pendingTool = ""
+    private var alternatives = emptyList<AssistantCommand>()
+
+    fun prepare(transcripts: List<String>) {
+        clearPending()
+        alternatives = transcripts.take(4).mapNotNull(AssistantCommandRouter::parse)
+    }
+
+    fun clearPending() {
+        pending = emptyList()
+        pendingTool = ""
+    }
+
+    suspend fun confirm(id: String): JSONObject {
+        val name = pendingTool
+        val choice = pending.singleOrNull { it.id == id }
+        clearPending()
+        return result(name) {
+            requireAvailable()
+            choice?.run?.invoke()
+                ?: throw ToolInputException(
+                    "expired_choice",
+                    "That choice expired. Please speak again.",
+                )
+        }
+    }
+
+    suspend fun execute(name: String, args: JSONObject): JSONObject {
+        if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
+            withContext(Dispatchers.Main.immediate) { requireAvailable() }
+            return executor.execute(name, args, userApproved = name in AssistantSession.actionTools)
+        }
+        return result(name) {
+            requireAvailable()
+            when (name) {
+                "open_app" -> openApp(args)
+                "call_contact" -> callContact(args)
+                "control_media" -> controlMedia(args)
+                "set_flashlight" -> flashlight(args)
+                "open_settings" -> settings(args)
+                "set_habit_done" -> habit(args)
+                else -> error("Unsupported assistant tool")
+            }
+        }
+    }
+
+    suspend fun speechBias(): List<String> =
+        withContext(Dispatchers.IO) {
+            AppAliasController.ensureLoaded(context)
+            val apps = AppIndex.apps(context, Prefs(context), true, false)
+            val names = apps.flatMap {
+                listOf(it.appLabel.toString()) + AppAliasController.aliasesFor(it.appPackage)
+            }
+            // Names stay with the selected speech service, never appended to the AI prompt.
+            val contacts =
+                if (hasPermission(Manifest.permission.READ_CONTACTS))
+                    ContactsHelper.getAllContacts(context).map { it.name }
+                else emptyList()
+            (names.take(180) + contacts.take(180))
+                .filter { it.length in 1..80 }
+                .distinct()
+                .take(360)
+        }
+
+    private suspend fun openApp(args: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            ToolInput.requireOnlyKeys(args, "query", "profile")
+            val query = args.requiredString("query", 80)
+            val profile = args.optionalString("profile", 8)
+            if (profile != null && profile !in listOf("personal", "work"))
+                throw ToolInputException("invalid_argument", "Choose personal or work.")
+            val prefs = Prefs(context)
+            AppAliasController.ensureLoaded(context)
+            AppIndex.apps(context, prefs, true, false)
+            val apps =
+                AppIndex.snapshot()
+                    .map { it.model }
+                    .filter {
+                        "${it.appPackage}|${it.user}" !in prefs.hiddenApps &&
+                            (profile == null ||
+                                (profile == "personal") == (it.user == Process.myUserHandle()))
+                    }
+            val queries = queries("open_app", query, profile)
+            val hiddenExact =
+                AppIndex.snapshot().any { indexed ->
+                    val app = indexed.model
+                    "${app.appPackage}|${app.user}" in prefs.hiddenApps &&
+                        (profile == null ||
+                            (profile == "personal") == (app.user == Process.myUserHandle())) &&
+                        (listOf(app.appLabel) + AppAliasController.aliasesFor(app.appPackage)).any {
+                            VoiceMatcher.score(query, it) == 100
+                        }
+                }
+            if (hiddenExact)
+                throw ToolInputException(
+                    "app_unavailable",
+                    "Open hidden apps through FTW's hidden-app flow.",
+                )
+            val scored =
+                apps
+                    .map { app ->
+                        val names =
+                            listOf(app.appLabel.toString()) +
+                                AppAliasController.aliasesFor(app.appPackage)
+                        app to queries.maxOf { q -> names.maxOf { VoiceMatcher.score(q, it) } }
+                    }
+                    .sortedByDescending { it.second }
+            val best =
+                scored.firstOrNull()
+                    ?: throw ToolInputException("app_not_found", "No available apps found.")
+            if (best.second > 50 && scored.count { it.second == best.second } == 1) {
+                return@withContext AppLaunchTools.launch(context, best.first, available)
+            }
+            val choices =
+                scored.take(3).map { (app, _) ->
+                    val label =
+                        "${app.appLabel} (${if (app.user == Process.myUserHandle()) "personal" else "work"})"
+                    Pending(UUID.randomUUID().toString(), label) {
+                        AppLaunchTools.launch(context, app, available)
+                    }
+                }
+            requestChoice("open_app", "Do you want to open ${best.first.appLabel}?", choices)
+        }
+
+    private suspend fun callContact(args: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            ToolInput.requireOnlyKeys(args, "query")
+            val query = args.requiredString("query", 80)
+            if (!hasPermission(Manifest.permission.READ_CONTACTS))
+                throw ToolInputException(
+                    "contacts_permission",
+                    "Allow Contacts access for FTW in Android settings, then try again.",
+                )
+            ContactsHelper.clearCache()
+            val contacts = ContactsHelper.getAllContacts(context)
+            val queries = queries("call_contact", query)
+            val scored =
+                contacts
+                    .map { contact ->
+                        contact to queries.maxOf { VoiceMatcher.score(it, contact.name) }
+                    }
+                    .sortedByDescending { it.second }
+            val best =
+                scored.firstOrNull()
+                    ?: throw ToolInputException(
+                        "contact_not_found",
+                        "No saved phone contacts found.",
+                    )
+            suspend fun call(contact: com.vkpdeveloper.ftw.data.SearchResult.Contact): JSONObject {
+                ContactsHelper.clearCache()
+                if (
+                    !hasPermission(Manifest.permission.READ_CONTACTS) ||
+                        ContactsHelper.getAllContacts(context).none {
+                            it.name == contact.name && it.phoneNumber == contact.phoneNumber
+                        }
+                )
+                    throw ToolInputException(
+                        "contact_changed",
+                        "That contact changed. Please speak again.",
+                    )
+                // Never interpret USSD or service codes as a contact call.
+                val number = contact.phoneNumber.replace(Regex("[ () .-]"), "")
+                if (!Regex("\\+?[0-9]{3,20}").matches(number))
+                    throw ToolInputException(
+                        "invalid_number",
+                        "Open this contact in your phone app to call.",
+                    )
+                return withContext(Dispatchers.Main.immediate) {
+                    requireAvailable()
+                    val direct = hasPermission(Manifest.permission.CALL_PHONE)
+                    context.startActivity(
+                        Intent(
+                                if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL,
+                                Uri.fromParts("tel", number, null),
+                            )
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    message(
+                        if (direct) "Calling ${contact.name}."
+                        else "Opened dialer for ${contact.name}. Tap Call to continue."
+                    )
+                }
+            }
+            if (best.second > 50 && scored.count { it.second == best.second } == 1)
+                return@withContext call(best.first)
+            requestChoice(
+                "call_contact",
+                "Do you want to call ${best.first.name}?",
+                scored.take(3).map { (contact, _) ->
+                    Pending(
+                        UUID.randomUUID().toString(),
+                        "${contact.name} · ${contact.phoneNumber.filter(Char::isDigit).takeLast(4)}",
+                    ) {
+                        call(contact)
+                    }
+                },
+            )
+        }
+
+    private fun queries(name: String, query: String, profile: String? = null): List<String> {
+        val base = VoiceMatcher.normalize(query)
+        // Alternatives may repair a name, never turn a different utterance into a new action.
+        return listOf(query) +
+            alternatives
+                .filter {
+                    it.name == name &&
+                        VoiceMatcher.score(base, it.arguments.optString("query")) >= 50 &&
+                        (name != "open_app" ||
+                            it.arguments.optString("profile").takeUnless { p -> p == "null" } ==
+                                profile)
+                }
+                .map { it.arguments.getString("query") }
+    }
+
+    private suspend fun controlMedia(args: JSONObject): JSONObject =
+        withContext(Dispatchers.Main.immediate) {
+            ToolInput.requireOnlyKeys(args, "action")
+            val action = args.requiredString("action", 10)
+            val required =
+                when (action) {
+                    "play" -> PlaybackState.ACTION_PLAY
+                    "pause" -> PlaybackState.ACTION_PAUSE
+                    "next" -> PlaybackState.ACTION_SKIP_TO_NEXT
+                    "previous" -> PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                    else ->
+                        throw ToolInputException(
+                            "invalid_argument",
+                            "Choose play, pause, next or previous.",
+                        )
+                }
+            val manager = context.getSystemService(MediaSessionManager::class.java)
+            val sessions =
+                try {
+                    manager.getActiveSessions(
+                        ComponentName(context, MoneyLogNotificationListenerService::class.java)
+                    )
+                } catch (_: SecurityException) {
+                    throw ToolInputException(
+                        "media_permission",
+                        "Allow FTW notification access to control media.",
+                    )
+                }
+            val playing = sessions.filter { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            val candidates = playing.ifEmpty { sessions }
+            if (candidates.isEmpty())
+                throw ToolInputException("media_unavailable", "Start music in a media app first.")
+            suspend fun send(controller: android.media.session.MediaController): JSONObject {
+                requireAvailable()
+                val state =
+                    controller.playbackState
+                        ?: throw ToolInputException(
+                            "media_unavailable",
+                            "This player is no longer available.",
+                        )
+                if (state.actions and required == 0L)
+                    throw ToolInputException(
+                        "media_unsupported",
+                        "This player doesn't support $action.",
+                    )
+                when (action) {
+                    "play" -> controller.transportControls.play()
+                    "pause" -> controller.transportControls.pause()
+                    "next" -> controller.transportControls.skipToNext()
+                    "previous" -> controller.transportControls.skipToPrevious()
+                }
+                return message(
+                    when (action) {
+                        "next" -> "Next song requested."
+                        "previous" -> "Previous song requested."
+                        "pause" -> "Pause requested."
+                        else -> "Play requested."
+                    }
+                )
+            }
+            if (candidates.size == 1) return@withContext send(candidates.single())
+            requestChoice(
+                "control_media",
+                "Which player?",
+                candidates.take(3).map { controller ->
+                    val label =
+                        runCatching {
+                                context.packageManager
+                                    .getApplicationLabel(
+                                        context.packageManager.getApplicationInfo(
+                                            controller.packageName,
+                                            0,
+                                        )
+                                    )
+                                    .toString()
+                            }
+                            .getOrDefault(controller.packageName)
+                    Pending(UUID.randomUUID().toString(), label) {
+                        withContext(Dispatchers.Main.immediate) { send(controller) }
+                    }
+                },
+            )
+        }
+
+    private suspend fun flashlight(args: JSONObject): JSONObject =
+        withContext(Dispatchers.Main.immediate) {
+            ToolInput.requireOnlyKeys(args, "enabled")
+            val enabled = args.requiredBoolean("enabled")
+            val manager = context.getSystemService(CameraManager::class.java)
+            val camera =
+                manager.cameraIdList.firstOrNull {
+                    manager
+                        .getCameraCharacteristics(it)
+                        .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                }
+                    ?: throw ToolInputException(
+                        "flashlight_unavailable",
+                        "This device has no flashlight.",
+                    )
+            requireAvailable()
+            manager.setTorchMode(camera, enabled)
+            message(if (enabled) "Flashlight on." else "Flashlight off.")
+        }
+
+    private suspend fun settings(args: JSONObject): JSONObject =
+        withContext(Dispatchers.Main.immediate) {
+            ToolInput.requireOnlyKeys(args, "page")
+            val page = args.requiredString("page", 30)
+            val (action, label) =
+                when (page) {
+                    "developer" ->
+                        Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to "Developer options"
+                    "general" -> Settings.ACTION_SETTINGS to "Settings"
+                    "wifi" -> Settings.ACTION_WIFI_SETTINGS to "Wi-Fi settings"
+                    "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS to "Bluetooth settings"
+                    "notification_access" ->
+                        Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS to "Notification access"
+                    else ->
+                        throw ToolInputException(
+                            "invalid_argument",
+                            "That settings shortcut isn't available.",
+                        )
+                }
+            requireAvailable()
+            try {
+                context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: android.content.ActivityNotFoundException) {
+                throw ToolInputException(
+                    "settings_unavailable",
+                    "Enable developer options in Android settings first.",
+                )
+            }
+            message("Opening $label.")
+        }
+
+    private suspend fun habit(args: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            ToolInput.requireOnlyKeys(args, "query", "done")
+            val query = args.requiredString("query", 80)
+            val done = args.requiredBoolean("done")
+            HabitsRegistry.reload(context)
+            val habits = HabitsRegistry.enabledOrdered()
+            val exact = habits.filter {
+                VoiceMatcher.normalize(it.name) == VoiceMatcher.normalize(query)
+            }
+            suspend fun mark(id: String, label: String): JSONObject {
+                requireAvailable()
+                RecordTools(context)
+                    .markHabit(
+                        JSONObject()
+                            .put("habit_id", id)
+                            .put("action", if (done) "mark" else "unmark")
+                            .put("note", JSONObject.NULL)
+                    )
+                return message(if (done) "$label marked done." else "$label unmarked.")
+            }
+            if (exact.size == 1) return@withContext mark(exact.single().id, exact.single().name)
+            if (habits.isEmpty())
+                throw ToolInputException("habit_not_found", "Add a habit in FTW first.")
+            requestChoice(
+                "set_habit_done",
+                "Which habit?",
+                habits
+                    .sortedByDescending { VoiceMatcher.score(query, it.name) }
+                    .take(3)
+                    .map { h ->
+                        Pending(UUID.randomUUID().toString(), h.name) { mark(h.id, h.name) }
+                    },
+            )
+        }
+
+    private suspend fun requestChoice(
+        name: String,
+        prompt: String,
+        choices: List<Pending>,
+    ): JSONObject =
+        withContext(Dispatchers.Main.immediate) {
+            requireAvailable()
+            pending = choices
+            pendingTool = name
+            JSONObject()
+                .put("confirmation", true)
+                .put("message", prompt)
+                .put(
+                    "choices",
+                    JSONArray().apply {
+                        choices.forEach {
+                            put(JSONObject().put("id", it.id).put("label", it.label))
+                        }
+                    },
+                )
+        }
+
+    private fun requireAvailable() {
+        if (!available())
+            throw ToolInputException("assistant_closed", "Assistant closed. No action was sent.")
+    }
+
+    private fun hasPermission(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun message(text: String) = JSONObject().put("message", AssistantSession.compact(text))
+
+    private suspend fun result(name: String, run: suspend () -> JSONObject): JSONObject =
+        try {
+            JSONObject().put("ok", true).put("tool", name).put("data", run())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            JSONObject()
+                .put("ok", false)
+                .put("tool", name)
+                .put(
+                    "error",
+                    JSONObject()
+                        .put("code", (e as? ToolInputException)?.code ?: "tool_failed")
+                        .put(
+                            "message",
+                            (e as? ToolInputException)?.message
+                                ?: "Couldn't complete that action. Check the device before retrying.",
+                        ),
+                )
+        }
+}

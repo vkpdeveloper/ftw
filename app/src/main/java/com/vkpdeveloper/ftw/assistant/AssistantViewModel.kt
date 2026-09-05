@@ -7,7 +7,6 @@ import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
-import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.data.Prefs
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -15,14 +14,12 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 
@@ -43,12 +40,12 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             .build()
     private val auth = CodexAuthRepository(CodexCredentialStore(application), client)
     private val responses = CodexResponsesRepository(CodexAuthenticatedClient(client, auth))
-    private val tools = ChatGptToolExecutor(application) { available() }
+    private val tools = AssistantTools(application) { available() }
     private val mutableState = MutableStateFlow(AssistantState())
     val state = mutableState.asStateFlow()
     private var job: Job? = null
     private var session = newSession()
-    var visible = false
+    @Volatile var visible = false
 
     private fun available() = visible && AssistantOverlayService.enabled(getApplication())
 
@@ -60,32 +57,44 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     }
 
     private fun newSession() =
-        AssistantSession(responses::stream) { name, args ->
-            withContext(Dispatchers.Main.immediate) {
-                check(available()) {
-                    "Assistant closed."
-                }
-                // Only the explicit assistant commands may bypass chat's approval dialog.
-                tools.execute(name, args, userApproved = name in AssistantSession.actionTools)
-            }
-        }
+        AssistantSession(
+            responses::stream,
+            tools::confirm,
+            tools::clearPending,
+            tools::execute,
+        )
 
-    fun submit(text: String) {
-        if (!available() || state.value.working || text.isBlank() || !state.value.connected) return
+    suspend fun speechBias(): List<String> = tools.speechBias()
+
+    fun confirm(id: String) {
+        if (!available() || state.value.working) return
+        runRequest { session.confirm(id) }
+    }
+
+    fun submit(text: String, alternatives: List<String> = emptyList()) {
+        if (!available() || state.value.working || text.isBlank()) return
         if (state.value.reply?.completedAction == true) session = newSession()
-        mutableState.update { it.copy(working = true, heard = text, reply = null) }
+        if (!session.hasPendingChoice) tools.prepare(alternatives)
+        mutableState.update { it.copy(heard = text) }
+        runRequest {
+            session.respond(
+                text,
+                prefs.chatGptModel,
+                prefs.chatGptReasoningEffort,
+                SimpleDateFormat("yyyy-MM-dd EEEE HH:mm:ss Z", Locale.US).format(Date()) +
+                    " (${TimeZone.getDefault().id})",
+                aiAvailable = {
+                    prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null)
+                },
+            )
+        }
+    }
+
+    private fun runRequest(request: suspend () -> AssistantReply) {
+        mutableState.update { it.copy(working = true, reply = null) }
         job = viewModelScope.launch {
             try {
-                val reply =
-                    withTimeout(65_000) {
-                        session.respond(
-                            text,
-                            prefs.chatGptModel,
-                            prefs.chatGptReasoningEffort,
-                            SimpleDateFormat("yyyy-MM-dd EEEE HH:mm:ss Z", Locale.US)
-                                .format(Date()) + " (${TimeZone.getDefault().id})",
-                        )
-                    }
+                val reply = withTimeout(65_000) { request() }
                 mutableState.update { it.copy(working = false, reply = reply) }
             } catch (_: TimeoutCancellationException) {
                 session = newSession()
@@ -116,6 +125,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     }
 
     fun cancel() {
+        tools.clearPending()
         job?.cancel()
         client.dispatcher.cancelAll()
         session = newSession()

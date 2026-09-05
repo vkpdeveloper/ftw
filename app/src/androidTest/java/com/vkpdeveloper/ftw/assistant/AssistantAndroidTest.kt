@@ -71,6 +71,7 @@ class AssistantAndroidTest {
         await { context.isDefaultLauncher() }
         shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
         assertTrue("Overlay permission required", Settings.canDrawOverlays(context))
+        shell("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
         prefs.chatGptEnabled = true
         prefs.assistantEnabled = true
         prefs.assistantOnLeft = false
@@ -108,7 +109,7 @@ class AssistantAndroidTest {
         await { marker() != null }
         val bounds = Rect().also { marker()!!.getBoundsInScreen(it) }
         tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-        await { nodes().any { it.text?.toString() == "Connect ChatGPT in FTW first." } }
+        await { nodes().any { it.text?.toString() == "Close" } }
         val close = nodes().first { it.text?.toString() == "Close" }
         val closeBounds = Rect().also(close::getBoundsInScreen)
         tap(closeBounds.centerX().toFloat(), closeBounds.centerY().toFloat())
@@ -121,6 +122,21 @@ class AssistantAndroidTest {
         await { marker() != null }
         instrumentation.runOnMainSync { prefs.chatGptEnabled = false }
         await { marker() == null }
+    }
+
+    @Test
+    fun disablingMarkerImmediatelyAfterRequestingStartDoesNotCrash() {
+        instrumentation.runOnMainSync {
+            repeat(5) {
+                prefs.assistantEnabled = true
+                AssistantOverlayService.sync(activity!!)
+                prefs.assistantEnabled = false
+                AssistantOverlayService.sync(activity!!)
+            }
+        }
+        await { marker() == null }
+        instrumentation.waitForIdleSync()
+        assertFalse(AssistantOverlayService.enabled(context))
     }
 
     @Test
@@ -449,6 +465,284 @@ class AssistantAndroidTest {
         }
     }
 
+    @Test
+    fun localCommandsRunThroughViewModelWithoutAnAiAccount() {
+        lateinit var model: AssistantViewModel
+        instrumentation.runOnMainSync {
+            model =
+                ViewModelProvider(activity!! as AssistantActivity)[AssistantViewModel::class.java]
+        }
+        await { model.visible && !model.state.value.checkingAccount }
+        assertFalse("Emulator must not have a connected AI account", model.state.value.connected)
+        instrumentation.runOnMainSync { model.submit("play next song") }
+        await { !model.state.value.working && model.state.value.reply != null }
+        val reply = model.state.value.reply!!
+        assertTrue(
+            "Native media outcome, not an AI login gate: ${reply.text}",
+            reply.completedAction,
+        )
+        assertFalse(reply.text.contains("ChatGPT"))
+    }
+
+    @Test
+    fun fuzzyAppChoiceIsNativeHiddenSafeAndConsumedOnce() = runBlocking {
+        val tools = AssistantTools(context) { true }
+        val output =
+            tools.execute(
+                "open_app",
+                JSONObject().put("query", "zzzzzzzzzzzzzzzzzzzz").put("profile", JSONObject.NULL),
+            )
+        assertTrue(output.toString(), output.getBoolean("ok"))
+        val data = output.getJSONObject("data")
+        assertTrue(data.getBoolean("confirmation"))
+        val id = data.getJSONArray("choices").getJSONObject(0).getString("id")
+        tools.clearPending()
+        assertEquals("expired_choice", tools.confirm(id).getJSONObject("error").getString("code"))
+        val denied =
+            AssistantTools(context) { false }
+                .execute(
+                    "open_app",
+                    JSONObject().put("query", "Clock").put("profile", JSONObject.NULL),
+                )
+        assertEquals("assistant_closed", denied.getJSONObject("error").getString("code"))
+        val opened =
+            tools.execute(
+                "open_app",
+                JSONObject().put("query", "Chorme").put("profile", JSONObject.NULL),
+            )
+        assertEquals("com.android.chrome", opened.getJSONObject("data").getString("package"))
+    }
+
+    @Test
+    fun weakAppMatchShowsChoicesInCompactUiWithoutAi() {
+        lateinit var model: AssistantViewModel
+        instrumentation.runOnMainSync {
+            model =
+                ViewModelProvider(activity!! as AssistantActivity)[AssistantViewModel::class.java]
+        }
+        await { model.visible }
+        instrumentation.runOnMainSync { model.submit("open zzzzzzzzzzzzzzzzzzzz") }
+        await { model.state.value.reply?.choices?.isNotEmpty() == true }
+        // Recognition can still be waiting for speech; end it so choices become visible.
+        instrumentation.runOnMainSync {
+            (activity as AssistantActivity).onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
+        }
+        await { nodes().any { it.text?.toString() == "None of these" } }
+        nodes()
+            .first { it.text?.toString() == "None of these" }
+            .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        await { model.state.value.reply?.text?.startsWith("Cancelled") == true }
+        assertTrue(model.state.value.reply!!.choices.isEmpty())
+    }
+
+    @Test
+    fun localTaskCreationWritesOneTaskAndReportsItsReceipt() = runBlocking {
+        val tools = AssistantTools(context) { true }
+        val session =
+            AssistantSession(
+                { error("No model call") },
+                tools::confirm,
+                tools::clearPending,
+                tools::execute,
+            )
+        val repo = com.vkpdeveloper.ftw.tasks.TasksRepository(context)
+        val date = com.vkpdeveloper.ftw.tasks.TaskDay.today()
+        val text = "FTW local task test ${SystemClock.uptimeMillis()}"
+        val before = repo.tasksOn(date).map { it.id }.toSet()
+        try {
+            val reply = session.respond("add task $text", "unused", "low", "now", { false })
+            assertEquals("Added 1 task.", reply.text)
+            val added = repo.tasksOn(date).filter { it.id !in before }
+            assertEquals(text, added.single().text)
+        } finally {
+            repo
+                .tasksOn(date)
+                .filter { it.id !in before && it.text == text }
+                .forEach { repo.delete(it.id, date) }
+        }
+    }
+
+    @Test
+    fun usbDebuggingOpensSettingsWithoutChangingAnySetting() = runBlocking {
+        val captured = mutableListOf<Intent>()
+        val wrapper =
+            object : ContextWrapper(context) {
+                override fun startActivity(intent: Intent) {
+                    captured += Intent(intent)
+                }
+            }
+        val output =
+            AssistantTools(wrapper) { true }
+                .execute("open_settings", JSONObject().put("page", "developer"))
+        assertTrue(output.toString(), output.getBoolean("ok"))
+        assertEquals(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, captured.single().action)
+        assertTrue(captured.single().extras == null || captured.single().extras!!.isEmpty)
+    }
+
+    @Test
+    fun mediaCommandsReachTheActiveSessionAndRespectAdvertisedActions() = runBlocking {
+        shell(
+            "cmd notification allow_listener ${context.packageName}/com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService"
+        )
+        val received = java.util.concurrent.CopyOnWriteArrayList<String>()
+        lateinit var session: android.media.session.MediaSession
+        instrumentation.runOnMainSync {
+            session = android.media.session.MediaSession(context, "FTW assistant test")
+            session.setCallback(
+                object : android.media.session.MediaSession.Callback() {
+                    override fun onPlay() {
+                        received += "play"
+                    }
+
+                    override fun onPause() {
+                        received += "pause"
+                    }
+
+                    override fun onSkipToNext() {
+                        received += "next"
+                    }
+
+                    override fun onSkipToPrevious() {
+                        received += "previous"
+                    }
+                }
+            )
+            session.setPlaybackState(
+                android.media.session.PlaybackState.Builder()
+                    .setState(android.media.session.PlaybackState.STATE_PLAYING, 0, 1f)
+                    .setActions(
+                        android.media.session.PlaybackState.ACTION_PLAY or
+                            android.media.session.PlaybackState.ACTION_PAUSE or
+                            android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT or
+                            android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                    )
+                    .build()
+            )
+            session.isActive = true
+        }
+        try {
+            val manager =
+                context.getSystemService(android.media.session.MediaSessionManager::class.java)
+            val listener =
+                android.content.ComponentName(
+                    context,
+                    com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService::class.java,
+                )
+            await {
+                manager.getActiveSessions(listener).any { it.packageName == context.packageName }
+            }
+            val tools = AssistantTools(context) { true }
+            for (action in listOf("next", "previous", "pause", "play")) {
+                val output = tools.execute("control_media", JSONObject().put("action", action))
+                assertTrue(output.toString(), output.getBoolean("ok"))
+                await { action in received }
+            }
+            instrumentation.runOnMainSync {
+                session.setPlaybackState(
+                    android.media.session.PlaybackState.Builder()
+                        .setState(android.media.session.PlaybackState.STATE_PLAYING, 0, 1f)
+                        .setActions(android.media.session.PlaybackState.ACTION_PAUSE)
+                        .build()
+                )
+            }
+            val unsupported = tools.execute("control_media", JSONObject().put("action", "next"))
+            assertEquals("media_unsupported", unsupported.getJSONObject("error").getString("code"))
+            assertEquals(listOf("next", "previous", "pause", "play"), received.toList())
+        } finally {
+            instrumentation.runOnMainSync { session.release() }
+            shell(
+                "cmd notification disallow_listener ${context.packageName}/com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService"
+            )
+        }
+    }
+
+    @Test
+    fun fuzzyContactUsesSavedNumberAndRevalidatesBeforeConfirmation() = runBlocking {
+        val contactPermission = "android.permission.READ_CONTACTS"
+        shell("pm grant ${context.packageName} $contactPermission")
+        instrumentation.uiAutomation.adoptShellPermissionIdentity(
+            "android.permission.WRITE_CONTACTS",
+            contactPermission,
+        )
+        val resolver = context.contentResolver
+        val raw = android.provider.ContactsContract.RawContacts.CONTENT_URI
+        val dataUri = android.provider.ContactsContract.Data.CONTENT_URI
+        val inserted = mutableListOf<android.net.Uri>()
+        fun addContact(name: String, number: String) {
+            val uri =
+                resolver.insert(
+                    raw,
+                    android.content.ContentValues().apply {
+                        putNull(android.provider.ContactsContract.RawContacts.ACCOUNT_NAME)
+                        putNull(android.provider.ContactsContract.RawContacts.ACCOUNT_TYPE)
+                    },
+                )!!
+            inserted += uri
+            val id = android.content.ContentUris.parseId(uri)
+            resolver.insert(
+                dataUri,
+                android.content.ContentValues().apply {
+                    put(android.provider.ContactsContract.Data.RAW_CONTACT_ID, id)
+                    put(
+                        android.provider.ContactsContract.Data.MIMETYPE,
+                        android.provider.ContactsContract.CommonDataKinds.StructuredName
+                            .CONTENT_ITEM_TYPE,
+                    )
+                    put(
+                        android.provider.ContactsContract.CommonDataKinds.StructuredName
+                            .DISPLAY_NAME,
+                        name,
+                    )
+                },
+            )
+            resolver.insert(
+                dataUri,
+                android.content.ContentValues().apply {
+                    put(android.provider.ContactsContract.Data.RAW_CONTACT_ID, id)
+                    put(
+                        android.provider.ContactsContract.Data.MIMETYPE,
+                        android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
+                    )
+                    put(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER, number)
+                },
+            )
+        }
+        try {
+            addContact("Shubha Banerjee FTWTest", "+15550101234")
+            val captured = mutableListOf<Intent>()
+            val wrapper =
+                object : ContextWrapper(context) {
+                    override fun startActivity(intent: Intent) {
+                        captured += Intent(intent)
+                    }
+                }
+            val tools = AssistantTools(wrapper) { true }
+            val strong =
+                tools.execute("call_contact", JSONObject().put("query", "Shubho Bannergi FTWTest"))
+            assertTrue(strong.toString(), strong.getBoolean("ok"))
+            assertEquals("+15550101234", captured.single().data?.schemeSpecificPart)
+            assertTrue(captured.single().action in listOf(Intent.ACTION_CALL, Intent.ACTION_DIAL))
+            captured.clear()
+            addContact("Shubha Banerjee FTWTest", "+15550105678")
+            val ambiguous =
+                tools.execute("call_contact", JSONObject().put("query", "Shubha Banerjee FTWTest"))
+            val choices = ambiguous.getJSONObject("data").getJSONArray("choices")
+            assertEquals(2, choices.length())
+            val id = choices.getJSONObject(0).getString("id")
+            inserted.forEach { resolver.delete(it, null, null) }
+            inserted.clear()
+            assertEquals(
+                "contact_changed",
+                tools.confirm(id).getJSONObject("error").getString("code"),
+            )
+            assertTrue(captured.isEmpty())
+        } finally {
+            inserted.forEach { resolver.delete(it, null, null) }
+            com.vkpdeveloper.ftw.helper.ContactsHelper.clearCache()
+            instrumentation.uiAutomation.dropShellPermissionIdentity()
+        }
+    }
+
     private fun openAssistantOverChrome() {
         context.startActivity(
             context.packageManager.getLaunchIntentForPackage("com.android.chrome")!!
@@ -456,7 +750,7 @@ class AssistantAndroidTest {
         await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }
         await { activity!!.isDestroyed }
         activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
-        await { nodes().any { it.text?.toString() == "Connect ChatGPT in FTW first." } }
+        await { nodes().any { it.text?.toString() == "Close" } }
     }
 
     @Test
@@ -500,7 +794,7 @@ class AssistantAndroidTest {
     }
 
     private fun assertClockStayedInBackground() {
-        await { nodes().any { it.text?.toString() == "Connect ChatGPT in FTW first." } }
+        await { nodes().any { it.text?.toString() == "Close" } }
         assertFalse(nodes().any { it.packageName?.toString() == "com.google.android.deskclock" })
         instrumentation.runOnMainSync { activity!!.finish() }
         await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }

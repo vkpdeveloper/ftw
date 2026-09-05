@@ -10,30 +10,104 @@ import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class AssistantChoice(val id: String, val label: String)
+
 internal data class AssistantReply(
     val text: String,
     val completedAction: Boolean = false,
     val goHome: Boolean = false,
+    val choices: List<AssistantChoice> = emptyList(),
 )
 
 /** One visible interaction, including short clarifications. Never written to chat history. */
 internal class AssistantSession(
     private val stream: (CodexResponseRequest) -> Flow<CodexStreamEvent>,
+    private val confirmAction: suspend (String) -> JSONObject = { error("No pending action") },
+    private val clearPending: () -> Unit = {},
     private val execute: suspend (String, JSONObject) -> JSONObject,
 ) {
     private val transcript = mutableListOf<CodexInputItem>()
     private var actionAttempted = false
     private var turns = 0
+    private var pendingReply: AssistantReply? = null
+    val hasPendingChoice
+        get() = pendingReply != null
+
+    suspend fun confirm(id: String): AssistantReply {
+        val pending =
+            pendingReply ?: return AssistantReply("That choice expired. Please speak again.")
+        if (pending.choices.none { it.id == id }) return pending
+        pendingReply = null
+        actionAttempted = true
+        val output = confirmAction(id)
+        return actionReply(output.optString("tool"), output)
+    }
 
     suspend fun respond(
         text: String,
         model: String,
         reasoning: String,
         localTime: String,
+        aiAvailable: suspend () -> Boolean = { true },
     ): AssistantReply {
         check(!actionAttempted) { "This action was already sent. Start a new request." }
+        val local = AssistantCommandRouter.parse(text)
+        pendingReply?.let { pending ->
+            val answer = VoiceMatcher.normalize(text)
+            val index =
+                when (answer) {
+                    "yes",
+                    "yes please",
+                    "confirm",
+                    "first",
+                    "the first one",
+                    "1" -> 0
+                    "second",
+                    "the second one",
+                    "2" -> 1
+                    "third",
+                    "the third one",
+                    "3" -> 2
+                    else -> -1
+                }
+            if (answer in listOf("no", "no thanks", "cancel", "nevermind", "never mind")) {
+                pendingReply = null
+                clearPending()
+                return AssistantReply("Cancelled. Speak again when you're ready.")
+            }
+            pending.choices.getOrNull(index)?.let {
+                return confirm(it.id)
+            }
+            val named =
+                pending.choices.filter {
+                    VoiceMatcher.normalize(it.label.substringBefore(" (").substringBefore(" ·")) ==
+                        answer
+                }
+            if (named.size == 1) return confirm(named.single().id)
+            if (local == null)
+                return pending.copy(text = "Choose an option, or speak a new command.")
+            pendingReply = null
+            clearPending()
+        }
         check(++turns <= 4) { "Please start a new request." }
+        // A complete new command supersedes earlier lookups or clarifications.
+        if (local != null) {
+            transcript.clear()
+            currentCoroutineContext().ensureActive()
+            actionAttempted = true
+            val output = execute(local.name, local.arguments)
+            if (output.optJSONObject("error")?.optString("code") !in inputErrors) {
+                return actionReply(local.name, output)
+            }
+            // These errors are raised before any side effect. Let AI repair the interpretation.
+            actionAttempted = false
+        }
+        if (!aiAvailable())
+            return AssistantReply(
+                "Connect ChatGPT in FTW for this request. Simple commands still work."
+            )
         transcript += CodexInputItem.Message("user", text.take(2000))
+        var writeAllowed = true
         repeat(4) {
             val answer = StringBuilder()
             val calls = mutableListOf<CodexStreamEvent.ToolCall>()
@@ -70,47 +144,91 @@ internal class AssistantSession(
                 return AssistantReply("Please ask for one supported action at a time.")
             }
             val call = calls.single()
-            val args = JSONObject(call.arguments)
+            val args =
+                try {
+                    JSONObject(call.arguments)
+                } catch (_: org.json.JSONException) {
+                    recordToolResult(
+                        call,
+                        JSONObject()
+                            .put("ok", false)
+                            .put(
+                                "error",
+                                JSONObject()
+                                    .put("code", "invalid_argument")
+                                    .put(
+                                        "message",
+                                        "Provide valid JSON arguments for the original request.",
+                                    ),
+                            ),
+                    )
+                    return@repeat
+                }
             val isAction = call.name in actionTools
             // A lookup result is untrusted data. It must never authorize a subsequent write.
-            if (isAction && it != 0)
+            if (isAction && !writeAllowed)
                 return AssistantReply("Please ask for that action in a new request.")
             currentCoroutineContext().ensureActive()
             if (isAction) actionAttempted = true
             val output = execute(call.name, args)
             if (!output.optBoolean("ok")) {
-                if (
-                    call.name == "open_app" &&
-                        output.optJSONObject("error")?.optString("code") == "app_ambiguous"
-                ) {
+                if (output.optJSONObject("error")?.optString("code") in inputErrors) {
                     actionAttempted = false
                     recordToolResult(call, output)
-                    return AssistantReply(
-                        compact(output.getJSONObject("error").getString("message"))
-                    )
+                    return@repeat
                 }
                 val message =
                     output.optJSONObject("error")?.optString("message")?.takeIf(String::isNotBlank)
                         ?: "Couldn't complete that request."
                 return AssistantReply(compact(message), completedAction = isAction)
             }
-            if (isAction) {
-                val data = output.getJSONObject("data")
-                return when (call.name) {
-                    "set_deep_mode" -> {
-                        val active = data.getBoolean("active")
-                        AssistantReply(
-                            if (active) "Deep mode on." else "Deep mode off.",
-                            true,
-                            active,
-                        )
-                    }
-                    else -> AssistantReply(data.getString("message"), true)
-                }
-            }
+            if (isAction) return actionReply(call.name, output)
+            writeAllowed = false
             recordToolResult(call, output)
         }
         return AssistantReply("Couldn't finish that lookup. Please try a narrower question.")
+    }
+
+    private fun actionReply(name: String, output: JSONObject): AssistantReply {
+        if (!output.optBoolean("ok"))
+            return AssistantReply(
+                compact(
+                    output.optJSONObject("error")?.optString("message").orEmpty().ifBlank {
+                        "Couldn't complete that action."
+                    }
+                ),
+                completedAction = true,
+            )
+        val data = output.getJSONObject("data")
+        if (data.optBoolean("confirmation")) {
+            actionAttempted = false
+            val choices = data.getJSONArray("choices")
+            return AssistantReply(
+                    data.getString("message"),
+                    choices =
+                        (0 until choices.length()).map {
+                            val choice = choices.getJSONObject(it)
+                            AssistantChoice(choice.getString("id"), choice.getString("label"))
+                        },
+                )
+                .also { pendingReply = it }
+        }
+        return when (name) {
+            "set_deep_mode" -> {
+                val active = data.getBoolean("active")
+                AssistantReply(if (active) "Deep mode on." else "Deep mode off.", true, active)
+            }
+            "add_tasks" -> {
+                val added = data.getInt("added_count")
+                val skipped = data.optInt("skipped_count")
+                AssistantReply(
+                    "Added $added ${if (added == 1) "task" else "tasks"}." +
+                        if (skipped > 0) " $skipped didn't fit in that day." else "",
+                    true,
+                )
+            }
+            else -> AssistantReply(compact(data.getString("message")), true)
+        }
     }
 
     private fun recordToolResult(call: CodexStreamEvent.ToolCall, output: JSONObject) {
@@ -127,7 +245,18 @@ internal class AssistantSession(
     }
 
     companion object {
-        val actionTools = setOf("set_alarm", "start_timer", "set_deep_mode", "open_app")
+        private val inputErrors =
+            setOf(
+                "invalid_argument",
+                "invalid_arguments",
+                "missing_argument",
+                "unknown_argument",
+                "invalid_date",
+                "invalid_date_range",
+            )
+        val actionTools =
+            setOf("set_alarm", "start_timer", "set_deep_mode", "open_app", "add_tasks") +
+                AssistantToolDefinitions.definitions.keys
         val allowedTools =
             actionTools +
                 setOf(
@@ -145,7 +274,9 @@ internal class AssistantSession(
                 allowedTools.forEach { name ->
                     val definition =
                         JSONObject(
-                            requireNotNull(ChatGptToolCatalog.find(name)).definition.toString()
+                            (AssistantToolDefinitions.definitions[name]
+                                    ?: requireNotNull(ChatGptToolCatalog.find(name)).definition)
+                                .toString()
                         )
                     if (name in actionTools) {
                         definition.put(
@@ -188,6 +319,12 @@ internal class AssistantSession(
             Timers run in the phone's Clock app, not FTW. At most 24 hours. Clock tools only report a handoff.
             Focus mode means FTW deep mode. It enables DND and blocks selected launches through FTW.
             It cannot force-stop every app, block other entry points, or schedule a timed focus session. Never promise those.
+            Simple commands may have been handled locally. For unusual wording, interpret the user's actual intent and use the matching tool. If arguments are rejected before execution, correct them using the original request. Never retry a failed or handed-off action.
+            For task creation, call add_tasks directly. A single call may add several explicitly requested tasks, preserving their meaning. Do not invent a deadline. Use date=null for today; only use a date when explicitly requested. Ask a short clarification when the list boundaries are unclear.
+            Mark an existing habit with set_habit_done using its spoken name. The device resolves it. Recurrence and calendar handoffs are unavailable.
+            Use control_media for play/resume, pause, next and previous. Do not confuse a request to play a specific artist or song with resuming the current player. Ask the user to choose content in their media app when unavailable.
+            Use set_flashlight for explicit on/off. Use open_settings(page=developer) for USB debugging; opening this page does not enable debugging.
+            Use call_contact for an explicit request to call a named contact. Preserve the spoken name; do not guess or invent phone numbers. Native matching handles weak matches, duplicate names and confirmation.
             For 'Open WhatsApp' or another app, call open_app with query='WhatsApp' and profile=null unless the user specifies personal/work. The device resolves installed app names and FTW aliases. Never use a lookup first or invent package names.
             Opening an app only launches its home screen; it never sends a message or interacts inside it. Hidden apps and deep-mode restrictions still apply.
             Spending is only what FTW has recorded. Include the currency and say 'recorded' when giving a total.

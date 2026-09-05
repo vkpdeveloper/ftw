@@ -46,7 +46,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
-import com.vkpdeveloper.ftw.chatgpt.ChatGptActivity
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
@@ -74,6 +73,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var speechTimeout: Job? = null
     private var acceptingSpeech = false
     private var microphoneAsked = false
+    private var speechGeneration = 0
+    private var usingOnDeviceSpeech = false
+    private var speechStarted = false
+    private var speechBias = emptyList<String>()
+    private var supportTimeout: Job? = null
     private val homeChanged =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -111,6 +115,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         super.onCreate(savedInstanceState)
         defaultLauncher = isDefaultLauncher()
+        lifecycleScope.launch {
+            speechBias = runCatching { model.speechBias() }.getOrDefault(emptyList())
+        }
         ContextCompat.registerReceiver(
             this,
             homeChanged,
@@ -192,31 +199,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                         .padding(vertical = 12.dp),
                             )
                         }
-                        state.checkingAccount ->
-                            FtwText("Checking connection...", style = FtwTheme.typography.textSmall)
-                        !prefs.chatGptEnabled || !state.connected -> {
-                            FtwText(
-                                "Connect ChatGPT in FTW first.",
-                                style = FtwTheme.typography.textMedium,
-                            )
-                            FtwText(
-                                "Open AI",
-                                modifier =
-                                    Modifier.clickable {
-                                            startActivity(
-                                                Intent(
-                                                    this@AssistantActivity,
-                                                    ChatGptActivity::class.java,
-                                                )
-                                            )
-                                            finish()
-                                        }
-                                        .padding(vertical = 8.dp),
-                            )
-                        }
                         setup -> {
                             FtwText(
-                                "Tap the floating marker to speak over other apps. Your speech service handles audio; the text goes to your connected AI. Commands run immediately. No chat history is saved.",
+                                "Tap the floating marker to speak over other apps. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. No chat history is saved.",
                                 style = FtwTheme.typography.textSmall,
                             )
                             if (status.isNotBlank())
@@ -249,6 +234,29 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                     style = FtwTheme.typography.textSmall,
                                     color = FtwTheme.colors.primaryTrans50,
                                 )
+                            if (!state.working && !listening) {
+                                state.reply?.choices?.forEachIndexed { index, choice ->
+                                    FtwText(
+                                        "${index + 1}. ${choice.label}",
+                                        modifier =
+                                            Modifier.clickable {
+                                                    status = ""
+                                                    model.confirm(choice.id)
+                                                }
+                                                .padding(vertical = 8.dp),
+                                    )
+                                }
+                                if (state.reply?.choices?.isNotEmpty() == true)
+                                    FtwText(
+                                        "None of these",
+                                        modifier =
+                                            Modifier.clickable {
+                                                    status = ""
+                                                    model.submit("no")
+                                                }
+                                                .padding(vertical = 8.dp),
+                                    )
+                            }
                             if (typing)
                                 BasicTextField(
                                     typed,
@@ -394,13 +402,13 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     private fun maybeStartListening() {
-        if (startOnFocus && hasWindowFocus() && !model.state.value.checkingAccount) {
+        if (startOnFocus && hasWindowFocus()) {
             startOnFocus = false
-            if (model.state.value.connected && prefs.chatGptEnabled) startListening()
+            startListening()
         }
     }
 
-    private fun startListening() {
+    private fun startListening(forceDefault: Boolean = false) {
         if (!hasWindowFocus() || !isDefaultLauncher() || setup || model.state.value.working) return
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
@@ -420,33 +428,117 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         partial = ""
         typing = false
         try {
+            val generation = speechGeneration
+            usingOnDeviceSpeech =
+                !forceDefault &&
+                    Build.VERSION.SDK_INT >= 33 &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
             recognizer =
-                SpeechRecognizer.createSpeechRecognizer(this).also {
-                    it.setRecognitionListener(this)
-                }
+                (if (usingOnDeviceSpeech && Build.VERSION.SDK_INT >= 31)
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                    else SpeechRecognizer.createSpeechRecognizer(this))
+                    .also { speech ->
+                        speech.setRecognitionListener(
+                            object : RecognitionListener by this@AssistantActivity {
+                                override fun onResults(results: Bundle?) {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onResults(results)
+                                }
+
+                                override fun onPartialResults(results: Bundle?) {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onPartialResults(results)
+                                }
+
+                                override fun onError(error: Int) {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onError(error)
+                                }
+
+                                override fun onEndOfSpeech() {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onEndOfSpeech()
+                                }
+                            }
+                        )
+                    }
             acceptingSpeech = true
             listening = true
-            recognizer?.startListening(
+            val language = java.util.Locale.getDefault().toLanguageTag()
+            val request =
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
                     )
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            )
-            speechTimeout = lifecycleScope.launch {
-                delay(20_000)
-                stopListening()
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            if (Build.VERSION.SDK_INT >= 33)
+                request.putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_BIASING_STRINGS,
+                    ArrayList(speechBias),
+                )
+            fun begin() {
+                supportTimeout?.cancel()
+                if (generation != speechGeneration || !hasWindowFocus()) return
+                partial = ""
+                try {
+                    speechStarted = true
+                    recognizer?.startListening(request)
+                } catch (_: RuntimeException) {
+                    if (usingOnDeviceSpeech) startListening(forceDefault = true)
+                    else {
+                        cancelSpeech()
+                        status = "Couldn't start the microphone. Type instead."
+                    }
+                    return
+                }
+                speechTimeout = lifecycleScope.launch {
+                    delay(20_000)
+                    stopListening()
+                }
             }
+            if (usingOnDeviceSpeech && Build.VERSION.SDK_INT >= 33) {
+                partial = "Preparing microphone..."
+                supportTimeout = lifecycleScope.launch {
+                    delay(1500)
+                    if (generation == speechGeneration) startListening(forceDefault = true)
+                }
+                recognizer?.checkRecognitionSupport(
+                    request,
+                    mainExecutor,
+                    object : android.speech.RecognitionSupportCallback {
+                        override fun onSupportResult(support: android.speech.RecognitionSupport) {
+                            if (generation != speechGeneration) return
+                            val installed =
+                                support.installedOnDeviceLanguages.any {
+                                    it.equals(language, ignoreCase = true)
+                                }
+                            if (installed) begin() else startListening(forceDefault = true)
+                        }
+
+                        override fun onError(error: Int) {
+                            if (generation == speechGeneration) startListening(forceDefault = true)
+                        }
+                    },
+                )
+            } else begin()
         } catch (_: RuntimeException) {
-            cancelSpeech()
-            status = "Couldn't start the microphone. Type instead."
+            if (usingOnDeviceSpeech && !forceDefault) startListening(forceDefault = true)
+            else {
+                cancelSpeech()
+                status = "Couldn't start the microphone. Type instead."
+            }
         }
     }
 
     private fun stopListening() {
         if (!acceptingSpeech) return
+        if (!speechStarted) {
+            cancelSpeech()
+            return
+        }
         recognizer?.stopListening()
         awaitSpeechResult()
     }
@@ -463,6 +555,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     private fun cancelSpeech() {
+        speechGeneration++
+        speechStarted = false
+        supportTimeout?.cancel()
         acceptingSpeech = false
         listening = false
         finishingSpeech = false
@@ -523,18 +618,35 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onResults(results: Bundle?) {
         if (!acceptingSpeech) return
-        val text =
+        val alternatives =
             results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
                 .orEmpty()
+                .filter { it.isNotBlank() }
+                .take(5)
+        val text = alternatives.firstOrNull().orEmpty()
         cancelSpeech()
         status = if (text.isBlank()) "Didn't catch that. Please try again." else ""
-        if (text.isNotBlank() && model.visible) model.submit(text)
+        if (text.isNotBlank() && model.visible) model.submit(text, alternatives.drop(1))
     }
 
     override fun onError(error: Int) {
         if (!acceptingSpeech) return
+        if (
+            usingOnDeviceSpeech &&
+                error in
+                    listOf(
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                        SpeechRecognizer.ERROR_CLIENT,
+                        SpeechRecognizer.ERROR_SERVER,
+                        SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
+                    )
+        ) {
+            startListening(forceDefault = true)
+            partial = "Please speak again. Using your default speech service."
+            return
+        }
         cancelSpeech()
         status =
             when (error) {

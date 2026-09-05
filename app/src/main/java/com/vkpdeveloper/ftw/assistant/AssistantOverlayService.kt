@@ -62,19 +62,19 @@ class AssistantOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        enterForeground()
         sharedPrefs.registerOnSharedPreferenceChangeListener(listener)
         ContextCompat.registerReceiver(
             this,
             homeChanged,
-            IntentFilter(HOME_CHANGED),
+            IntentFilter(HOME_CHANGED).apply { addAction(REFRESH) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Always enter foreground, including a stop intent racing the original start.
+    private fun enterForeground() {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26)
             manager.createNotificationChannel(
@@ -111,6 +111,10 @@ class AssistantOverlayService : Service() {
             notification,
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
         )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        enterForeground()
         if (intent?.action == STOP) {
             stopping = true
             prefs.assistantEnabled = false
@@ -259,6 +263,7 @@ class AssistantOverlayService : Service() {
         internal const val HOME_CHANGED = "android.intent.action.ACTION_PREFERRED_ACTIVITY_CHANGED"
         private const val CHANNEL = "ftw_assistant"
         private const val STOP = "assistant.stop"
+        private const val REFRESH = "com.vkpdeveloper.ftw.assistant.REFRESH"
 
         fun enabled(context: Context): Boolean =
             Prefs(context).let {
@@ -281,7 +286,9 @@ class AssistantOverlayService : Service() {
                     false
                 }
             } else {
-                context.stopService(intent)
+                // A pending start must reach startForeground before it can stop. A refresh
+                // stops an existing service; a not-yet-created service checks enabled on start.
+                context.sendBroadcast(Intent(REFRESH).setPackage(context.packageName))
                 false
             }
         }
