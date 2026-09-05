@@ -277,6 +277,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
      * once and reused until it goes stale (date rollover / age).
      */
     private var promptSnapshot: ChatGptPromptSnapshot? = null
+    private var promptMemoryRevision = -1L
 
     /**
      * Sticky start index of the transcript send-window. Held across turns so the
@@ -1149,11 +1150,13 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         titleJob = null
         viewModelScope.launch {
             val record = history.load(id) ?: return@launch
-            applyLoadedChat(record, memories.promptContext())
+            val memoryRevision = memories.revision
+            applyLoadedChat(record, memories.promptContext(), memoryRevision)
         }
     }
 
-    private fun applyLoadedChat(record: ChatHistoryRecord, memoryContext: String) {
+    private fun applyLoadedChat(record: ChatHistoryRecord, memoryContext: String, memoryRevision: Long) {
+        promptMemoryRevision = memoryRevision
         responseJob = null
         pendingRound = null
         transcript.clear()
@@ -1366,16 +1369,23 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             // instructions, then the tool schemas (a stable catalog), then the
             // unchanged head of the window.
             val now = System.currentTimeMillis()
-            val memoryContext = if (promptSnapshot?.isFreshAt(now) == true) "" else memories.promptContext()
+            // Read the revision before the file so a concurrent write invalidates this snapshot
+            // on the next round rather than marking older context as current.
+            val memoryRevision = memories.revision
+            val cached = promptSnapshot?.takeIf { it.isFreshAt(now) && promptMemoryRevision == memoryRevision }
+            val memoryContext = if (cached != null) "" else memories.promptContext()
             val snapshot = ChatGptSystemPrompt.snapshot(
                 getApplication(),
-                promptSnapshot,
+                cached,
                 now,
                 memoryContext,
                 pinnedPersona,
                 meetStage,
             )
-                .also { promptSnapshot = it }
+                .also {
+                    promptSnapshot = it
+                    promptMemoryRevision = memoryRevision
+                }
             transcriptWindowStart = CodexTranscriptWindow.nextStart(transcript, transcriptWindowStart)
             responses.stream(
                 CodexResponseRequest(
