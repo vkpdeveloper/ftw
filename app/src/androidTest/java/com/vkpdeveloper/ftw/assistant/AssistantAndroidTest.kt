@@ -5,7 +5,9 @@ import android.app.Activity
 import android.app.AlarmManager
 import android.app.Instrumentation
 import android.app.NotificationManager
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Process
 import android.os.SystemClock
@@ -13,8 +15,14 @@ import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import com.vkpdeveloper.ftw.MainActivity
+import com.vkpdeveloper.ftw.MainViewModel
+import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.chatgpt.tools.ClockTools
 import com.vkpdeveloper.ftw.data.Prefs
@@ -22,6 +30,7 @@ import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
+import com.vkpdeveloper.ftw.helper.isFtwDefault
 import java.util.Calendar
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -132,6 +141,101 @@ class AssistantAndroidTest {
             }
         }
         assertNull(marker())
+    }
+
+    @Test
+    fun homeRoleIsAuthoritativeEvenWhenHomeIntentCannotBeResolved() {
+        val withoutResolver =
+            object : ContextWrapper(context) {
+                override fun getPackageManager(): PackageManager =
+                    error("Home intent resolution must not override the Home role")
+            }
+        assertTrue(withoutResolver.isDefaultLauncher())
+        assertTrue(isFtwDefault(withoutResolver))
+        shell(
+            "cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity"
+        )
+        await { !withoutResolver.isDefaultLauncher() }
+        assertFalse(isFtwDefault(withoutResolver))
+        await { marker() == null }
+    }
+
+    @Test
+    fun returningFromAssistantLaunchedAppKeepsHomeDefaultState() = runBlocking {
+        val firstOpen = prefs.firstOpen
+        val firstOpenTime = prefs.firstOpenTime
+        val onboardingDone = prefs.onboardingDone
+        val hideSetDefault = prefs.hideSetDefaultLauncher
+        var home: MainActivity? = null
+        try {
+            prefs.firstOpen = false
+            prefs.firstOpenTime = System.currentTimeMillis()
+            prefs.onboardingDone = true
+            prefs.hideSetDefaultLauncher = false
+            instrumentation.runOnMainSync { activity!!.finish() }
+            home =
+                instrumentation.startActivitySync(
+                    Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ) as MainActivity
+            for (returnKey in listOf("KEYCODE_BACK", "KEYCODE_HOME")) {
+                await {
+                    instrumentation.runOnMainSync {
+                        home =
+                            ActivityLifecycleMonitorRegistry.getInstance()
+                                .getActivitiesInStage(Stage.RESUMED)
+                                .filterIsInstance<MainActivity>()
+                                .singleOrNull()
+                    }
+                    home != null
+                }
+                activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
+                await { activity!!.hasWindowFocus() }
+                val result =
+                    ChatGptToolExecutor(context) { context.isDefaultLauncher() }
+                        .execute(
+                            "open_app",
+                            JSONObject().put("query", "Clock").put("profile", JSONObject.NULL),
+                            userApproved = true,
+                        )
+                assertTrue(result.getBoolean("ok"))
+                await {
+                    nodes().any { it.packageName?.toString() == "com.google.android.deskclock" }
+                }
+                await { activity!!.isDestroyed }
+                shell("input keyevent $returnKey")
+                var homeDefault = false
+                await {
+                    instrumentation.runOnMainSync {
+                        home =
+                            ActivityLifecycleMonitorRegistry.getInstance()
+                                .getActivitiesInStage(Stage.RESUMED)
+                                .filterIsInstance<MainActivity>()
+                                .singleOrNull()
+                        homeDefault =
+                            home?.let {
+                                ViewModelProvider(it)[MainViewModel::class.java]
+                                    .isFtwDefault
+                                    .value == true
+                            } == true
+                    }
+                    homeDefault
+                }
+                assertTrue(context.isDefaultLauncher())
+                assertFalse(
+                    nodes().any {
+                        it.text?.toString() == context.getString(R.string.set_as_default_launcher_u)
+                    }
+                )
+                await { marker() != null }
+            }
+        } finally {
+            instrumentation.runOnMainSync { home?.finish() }
+            prefs.firstOpen = firstOpen
+            prefs.firstOpenTime = firstOpenTime
+            prefs.onboardingDone = onboardingDone
+            prefs.hideSetDefaultLauncher = hideSetDefault
+        }
     }
 
     @Test
@@ -350,6 +454,7 @@ class AssistantAndroidTest {
             context.packageManager.getLaunchIntentForPackage("com.android.chrome")!!
         )
         await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }
+        await { activity!!.isDestroyed }
         activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
         await { nodes().any { it.text?.toString() == "Connect ChatGPT in FTW first." } }
     }

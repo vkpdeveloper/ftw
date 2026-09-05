@@ -34,7 +34,6 @@ import android.widget.Toast
 import androidx.annotation.AttrRes
 import androidx.annotation.ColorInt
 import androidx.appcompat.app.AppCompatDelegate
-import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
@@ -158,8 +157,7 @@ fun getUserHandleFromString(context: Context, userHandleString: String): UserHan
 }
 
 fun isFtwDefault(context: Context): Boolean {
-    val launcherPackageName = getDefaultLauncherPackage(context)
-    return BuildConfig.APPLICATION_ID == launcherPackageName
+    return context.isDefaultLauncher()
 }
 
 fun getDefaultLauncherPackage(context: Context): String {

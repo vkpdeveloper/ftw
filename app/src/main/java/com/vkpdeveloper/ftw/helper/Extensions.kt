@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.helper
 
 import android.app.AppOpsManager
 import android.app.SearchManager
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -49,6 +50,13 @@ fun Context.openHomeSettings() {
 }
 
 fun Context.isDefaultLauncher(): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val roles = getSystemService(RoleManager::class.java)
+        if (roles?.isRoleAvailable(RoleManager.ROLE_HOME) == true) {
+            // Home intent resolution is not the source of truth for role ownership.
+            return roles.isRoleHeld(RoleManager.ROLE_HOME)
+        }
+    }
     val launcherPackageName = getDefaultLauncherPackage(this)
     return BuildConfig.APPLICATION_ID == launcherPackageName
 }
