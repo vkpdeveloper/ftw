@@ -15,11 +15,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -30,6 +36,11 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.assistant.AssistantActivity
+import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
+import com.vkpdeveloper.ftw.config.AppConfigStore
+import com.vkpdeveloper.ftw.helper.isDefaultLauncher
+import kotlinx.coroutines.launch
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
@@ -46,6 +57,21 @@ fun ChatGptSettingsScreen(
 ) {
     var expanded by remember { mutableStateOf(true) }
     var enabled by remember { mutableStateOf(prefs.chatGptEnabled) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var assistantEnabled by remember { mutableStateOf(prefs.assistantEnabled) }
+    var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                assistantEnabled = prefs.assistantEnabled
+                defaultLauncher = context.isDefaultLauncher()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var showModelSelector by remember { mutableStateOf(false) }
     var showReasoningSelector by remember { mutableStateOf(false) }
     var showPersonaSelector by remember { mutableStateOf(false) }
@@ -69,6 +95,22 @@ fun ChatGptSettingsScreen(
             expanded = expanded,
             onToggle = { expanded = !expanded },
         ) {
+            SettingsRow(
+                label = "Assistant over apps",
+                value = when {
+                    !defaultLauncher -> "Requires default launcher"
+                    assistantEnabled -> "On"
+                    else -> "Off"
+                },
+                onClick = {
+                    if (defaultLauncher && prefs.assistantEnabled) {
+                        prefs.assistantEnabled = false
+                        assistantEnabled = false
+                        AssistantOverlayService.sync(context)
+                        scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
+                    } else context.startActivity(AssistantActivity.intent(context, enable = true))
+                },
+            )
             if (state.accountState == ChatGptAccountState.READY) {
                 UsageRemaining(
                     remainingPercent = state.usageRemainingPercent,
@@ -85,6 +127,11 @@ fun ChatGptSettingsScreen(
                 onClick = {
                     enabled = !enabled
                     prefs.chatGptEnabled = enabled
+                    if (!enabled) {
+                        prefs.assistantEnabled = false
+                        assistantEnabled = false
+                        AssistantOverlayService.sync(context)
+                    }
                     showModelSelector = false
                     showReasoningSelector = false
                     onRefresh()

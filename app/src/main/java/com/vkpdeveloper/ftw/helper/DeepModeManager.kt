@@ -57,8 +57,8 @@ object DeepModeManager {
 
     fun enable(context: Context): Boolean {
         val prefs = Prefs(context)
+        if (!setDnd(context, true)) return false
         showNotification(context)
-        setDnd(context, true)
         prefs.deepModeStartedAt = System.currentTimeMillis()
         prefs.deepModeActive = true
         return true

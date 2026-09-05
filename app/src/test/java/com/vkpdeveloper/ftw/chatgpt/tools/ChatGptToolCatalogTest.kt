@@ -45,6 +45,7 @@ class ChatGptToolCatalogTest {
         val approvalRequired = setOf(
             "add_tasks", "update_task", "append_log",
             "manage_subscription", "mark_habit", "set_deep_mode",
+            "set_alarm", "start_timer",
         )
         approvalRequired.forEach { name ->
             val spec = ChatGptToolCatalog.find(name)

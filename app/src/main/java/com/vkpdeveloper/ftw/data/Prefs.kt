@@ -782,6 +782,18 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(CHAT_GPT_ENABLED, false)
         set(value) = prefs.edit { putBoolean(CHAT_GPT_ENABLED, value).apply() }
 
+    var assistantEnabled: Boolean
+        get() = prefs.getBoolean("ASSISTANT_ENABLED", false)
+        set(value) = prefs.edit { putBoolean("ASSISTANT_ENABLED", value) }
+
+    var assistantOnLeft: Boolean
+        get() = prefs.getBoolean("ASSISTANT_ON_LEFT", false)
+        set(value) = prefs.edit { putBoolean("ASSISTANT_ON_LEFT", value) }
+
+    var assistantHeightPercent: Int
+        get() = prefs.getInt("ASSISTANT_HEIGHT_PERCENT", 30).coerceIn(0, 100)
+        set(value) = prefs.edit { putInt("ASSISTANT_HEIGHT_PERCENT", value.coerceIn(0, 100)) }
+
     var chatGptModel: String
         get() = prefs.getString(CHAT_GPT_MODEL, "gpt-5.6-terra").orEmpty()
             .ifBlank { "gpt-5.6-terra" }

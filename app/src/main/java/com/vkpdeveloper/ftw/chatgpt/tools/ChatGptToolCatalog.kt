@@ -222,6 +222,25 @@ object ChatGptToolCatalog {
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
         spec(
+            name = "set_alarm",
+            description = "Ask the phone's Clock app to set a one-time alarm for the next occurrence of this local time. Ask AM or PM if unclear. Does not support future calendar dates. Reports a handoff, not verified alarm creation. Requires user approval in chat.",
+            properties = linkedMapOf(
+                "hour" to integerProperty("Local hour in 24-hour time.", minimum = 0, maximum = 23),
+                "minute" to integerProperty("Minute.", minimum = 0, maximum = 59),
+                "label" to nullableStringProperty("Optional alarm label.", maxLength = 120),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
+            name = "start_timer",
+            description = "Ask the phone's Clock app to start a countdown timer. Reports a handoff, not verified timer creation. Requires user approval in chat.",
+            properties = linkedMapOf(
+                "seconds" to integerProperty("Timer duration in seconds, at most 24 hours.", minimum = 1, maximum = 86400),
+                "label" to nullableStringProperty("Optional timer label.", maxLength = 120),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
             name = "get_deep_work_history",
             description = "Read recorded deep work sessions with their durations and descriptions, plus whether a block is running right now.",
             properties = linkedMapOf(

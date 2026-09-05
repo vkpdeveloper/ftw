@@ -106,6 +106,9 @@ data class AppConfig(
 
 data class ChatGptConfig(
     val enabled: Boolean = false,
+    val assistantEnabled: Boolean = false,
+    val assistantOnLeft: Boolean = false,
+    val assistantHeightPercent: Int = 30,
     val model: String = "gpt-5.6-terra",
     val reasoningEffort: String = "medium",
     val botName: String = "Ponshi",
@@ -115,6 +118,9 @@ data class ChatGptConfig(
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
+        .put("assistantEnabled", assistantEnabled)
+        .put("assistantOnLeft", assistantOnLeft)
+        .put("assistantHeightPercent", assistantHeightPercent)
         .put("model", model)
         .put("reasoningEffort", reasoningEffort)
         .put("botName", botName)
@@ -127,6 +133,9 @@ data class ChatGptConfig(
             if (json == null) return ChatGptConfig()
             return ChatGptConfig(
                 enabled = json.optBoolean("enabled", false),
+                assistantEnabled = json.optBoolean("assistantEnabled", false),
+                assistantOnLeft = json.optBoolean("assistantOnLeft", false),
+                assistantHeightPercent = json.optInt("assistantHeightPercent", 30).coerceIn(0, 100),
                 model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },
                 reasoningEffort = when (json.optString("reasoningEffort", "medium").lowercase()) {
                     "none" -> "none"

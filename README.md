@@ -65,6 +65,20 @@ A neural ranker learns which item you pick for which query and bumps it up next 
 - Streak count shown next to each habit
 - Reorder, edit name, edit start date, disable, delete
 
+### Voice assistant
+
+Enable **Assistant over apps** at the top of AI settings after connecting ChatGPT, choosing an FTW root folder and setting FTW as your default launcher. A movable microphone marker stays above ordinary apps only while FTW is the default launcher. Changing the default launcher removes it immediately. Tap the marker, speak, and read a compact result without opening chat. The panel also accepts typed commands.
+
+- Ask for today's recorded spending, screen time, budget or device information.
+- Set one-time alarms and start timers in the phone's Clock app. FTW reports the handoff because Clock apps do not provide a universal completion receipt.
+- Turn FTW deep mode on or off. This does not force-stop other apps or block every external entry point.
+- One action runs per interaction. Ambiguous times need clarification. These explicit assistant commands run without chat's second approval dialog.
+- Audio uses Android's speech recognition service, which may use its provider's servers. Recognized text uses the existing ChatGPT connection. Assistant interactions are not saved to FTW chat history.
+- Recording stops when the panel loses focus. The idle marker does not listen or call AI. Android and protected screens can hide overlays.
+- Disable the marker in AI settings or its ongoing notification. The enabled state and position mirror to `<root>/config.json`.
+
+The marker uses Android's `specialUse` foreground service type. Play distribution requires declaring this use in Play Console. Test cross-app interaction on an isolated emulator with `./gradlew :app:connectedDebugAndroidTest`.
+
 ### Other
 
 - All user-configurable settings mirror to `<root>/config.json` as the source of truth — edit on a laptop, sync via your file-sync tool of choice
