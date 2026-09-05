@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.withLock
 
 class MemoryStoreException(val code: String, message: String) : IllegalStateException(message)
@@ -15,6 +16,7 @@ class MemoryStoreException(val code: String, message: String) : IllegalStateExce
 /** Owns bounded reads and full-document rewrites of `<FTW Root>/memory.md`. */
 class MemoryRepository(context: Context) {
     private val appContext = context.applicationContext
+    val revision: Long get() = updates.get()
 
     suspend fun promptContext(): String = withContext(Dispatchers.IO) {
         try {
@@ -91,6 +93,7 @@ class MemoryRepository(context: Context) {
         val payload = MemoryDocument.render(entries).toByteArray(Charsets.UTF_8)
         appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(payload) }
             ?: throw MemoryStoreException("memory_write_failed", "$FILE_NAME could not be written.")
+        updates.incrementAndGet()
     }
 
     private fun rootDirectory(requireRoot: Boolean): DocumentFile? =
@@ -106,5 +109,6 @@ class MemoryRepository(context: Context) {
         const val MIME_TYPE = "text/markdown"
         const val MAX_FILE_BYTES = 256 * 1024
         val memoryLock = ReentrantLock()
+        val updates = AtomicLong()
     }
 }

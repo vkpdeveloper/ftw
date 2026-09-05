@@ -5,10 +5,10 @@
 
 package com.vkpdeveloper.ftw.assistant
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +50,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -101,22 +103,18 @@ internal fun AssistantCapsule(
     }
     val expanded = controls || typing || choices.isNotEmpty() || needsHelp
     val style = FtwTheme.typography.textSmall.copy(fontSize = 14.sp, lineHeight = 20.sp)
+    val lineHeight = with(LocalDensity.current) { 20.sp.toDp() }
+    val textScroll = rememberScrollState()
+    LaunchedEffect(text) { textScroll.scrollTo(0) }
     Column(
         Modifier.widthIn(min = 100.dp, max = 300.dp)
-            .width(IntrinsicSize.Max)
+            .then(if (expanded) Modifier.width(300.dp) else Modifier.width(IntrinsicSize.Max))
             .onSizeChanged { onHeight(it.height) }
             .graphicsLayer {
                 scaleX = bobble.value
                 scaleY = bobble.value
                 transformOrigin = TransformOrigin(if (onLeft) 0f else 1f, .5f)
             }
-            .then(
-                if (expanded)
-                    Modifier.padding(vertical = 6.dp)
-                        .background(capsuleBackground, RoundedCornerShape(20.dp))
-                        .border(.7.dp, Color(0xFF626466), RoundedCornerShape(20.dp))
-                else Modifier
-            )
             .drawWithContent {
                 val shown = 48.dp.toPx() + (size.width - 48.dp.toPx()) * reveal.value
                 clipRect(
@@ -126,37 +124,44 @@ internal fun AssistantCapsule(
                     this@drawWithContent.drawContent()
                 }
             }
-            .heightIn(max = 300.dp)
+            .heightIn(max = 340.dp)
             .verticalScroll(rememberScrollState())
     ) {
         Row(
-            Modifier.fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .then(
-                    if (expanded) Modifier
-                    else
-                        Modifier.drawBehind {
-                            val inset = 6.dp.toPx()
-                            drawRoundRect(
-                                capsuleBackground,
-                                topLeft = Offset(0f, inset),
-                                size = Size(size.width, size.height - 2 * inset),
-                                cornerRadius = CornerRadius(20.dp.toPx()),
-                            )
-                        }
-                ),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).drawBehind {
+                val inset = 6.dp.toPx()
+                drawRoundRect(
+                    capsuleBackground,
+                    topLeft = Offset(0f, inset),
+                    size = Size(size.width, size.height - 2 * inset),
+                    cornerRadius = CornerRadius((size.height - 2 * inset) / 2),
+                )
+            },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (microphoneFirst)
-                CapsuleMicrophone(action, onAction, onClose, onTyping) { controls = !controls }
+                CapsuleMicrophone(action, onLeft, onAction, onClose, onTyping) {
+                    controls = !controls
+                }
             Text(
                 text,
                 color = capsuleText,
                 style = style,
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp),
+                modifier =
+                    Modifier.weight(1f)
+                        .padding(
+                            start = if (microphoneFirst) 2.dp else 14.dp + lineHeight * .4f,
+                            end = if (microphoneFirst) 14.dp + lineHeight * .4f else 2.dp,
+                            top = 6.dp + lineHeight * .3f,
+                            bottom = 6.dp + lineHeight * .3f,
+                        )
+                        .heightIn(max = lineHeight * 2)
+                        .verticalScroll(textScroll),
             )
             if (!microphoneFirst)
-                CapsuleMicrophone(action, onAction, onClose, onTyping) { controls = !controls }
+                CapsuleMicrophone(action, onLeft, onAction, onClose, onTyping) {
+                    controls = !controls
+                }
         }
         if (typing)
             BasicTextField(
@@ -165,8 +170,11 @@ internal fun AssistantCapsule(
                 modifier =
                     Modifier.fillMaxWidth()
                         .focusRequester(inputFocus)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(vertical = 4.dp)
+                        .background(capsuleBackground, RoundedCornerShape(50))
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
                 textStyle = style.copy(color = capsuleText),
+                maxLines = 2,
                 cursorBrush = SolidColor(capsuleText),
                 decorationBox = { field ->
                     Box {
@@ -177,13 +185,15 @@ internal fun AssistantCapsule(
                 },
             )
         if (!working && !listening) {
-            choices.forEach { choice ->
-                CapsuleAction(choice.label, style) { onConfirm(choice.id) }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                choices.forEach { choice ->
+                    CapsuleAction(choice.label, style) { onConfirm(choice.id) }
+                }
+                if (choices.isNotEmpty()) CapsuleAction("None of these", style, onReject)
             }
-            if (choices.isNotEmpty()) CapsuleAction("None of these", style, onReject)
         }
         if (expanded) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 CapsuleAction(action, style, onAction)
                 if (!working)
                     CapsuleAction(if (typing) "Use voice" else "Type instead", style, onTyping)
@@ -196,15 +206,20 @@ internal fun AssistantCapsule(
 @Composable
 private fun CapsuleMicrophone(
     action: String,
+    onLeft: Boolean,
     onAction: () -> Unit,
     onClose: () -> Unit,
     onTyping: () -> Unit,
     onControls: () -> Unit,
 ) {
+    val view = LocalView.current
     Box(
         Modifier.size(48.dp)
             .combinedClickable(
-                onClick = onAction,
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    onAction()
+                },
                 onLongClick = onControls,
                 onLongClickLabel = "Assistant options",
             )
@@ -227,20 +242,29 @@ private fun CapsuleMicrophone(
             painterResource(R.drawable.ic_assistant_mic),
             contentDescription = action,
             tint = capsuleText,
-            modifier = Modifier.size(16.dp),
+            modifier =
+                Modifier.size(16.dp).graphicsLayer {
+                    translationX = (if (onLeft) 8.dp else (-8).dp).toPx()
+                },
         )
     }
 }
 
 @Composable
 private fun CapsuleAction(label: String, style: TextStyle, onClick: () -> Unit) {
+    val view = LocalView.current
     Text(
         label,
         color = capsuleText,
         style = style,
         modifier =
             Modifier.heightIn(min = 48.dp)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .clickable {
+                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    onClick()
+                }
+                .padding(vertical = 4.dp)
+                .background(capsuleBackground, RoundedCornerShape(50))
+                .padding(horizontal = 18.dp, vertical = 10.dp),
     )
 }

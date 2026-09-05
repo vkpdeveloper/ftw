@@ -18,6 +18,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -78,6 +79,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var speechGeneration = 0
     private var usingOnDeviceSpeech = false
     private var speechStarted = false
+    private var speechEndNotified = false
     private var speechBias = emptyList<String>()
     private var supportTimeout: Job? = null
     private val homeChanged =
@@ -142,6 +144,14 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 BackHandler { finish() }
                 SideEffect { positionWindow() }
                 LaunchedEffect(state.checkingAccount, state.connected) { maybeStartListening() }
+                LaunchedEffect(state.reply) {
+                    if (state.reply != null && model.visible && !isFinishing) {
+                        window.decorView.performHapticFeedback(
+                            if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
+                            else HapticFeedbackConstants.CONTEXT_CLICK
+                        )
+                    }
+                }
                 LaunchedEffect(state.reply, listening, typing, state.working) {
                     val reply = state.reply ?: return@LaunchedEffect
                     if (
@@ -154,6 +164,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             !reply.text.endsWith("؟")
                     ) {
                         delay(if (reply.completedAction) 2500 else 8000)
+                        if (!model.visible || isFinishing || permissionTrip) return@LaunchedEffect
                         if (reply.goHome)
                             startActivity(
                                 Intent(this@AssistantActivity, MainActivity::class.java)
@@ -279,7 +290,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             }
                             setup -> {
                                 FtwText(
-                                    "Tap the floating marker to speak over other apps. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. No chat history is saved.",
+                                    "Tap the floating marker to speak over other apps. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. Saved memories are shared with chat, and useful facts you state can be saved quietly. No chat history is saved.",
                                     style = FtwTheme.typography.textSmall,
                                 )
                                 if (status.isNotBlank())
@@ -443,6 +454,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             return
         }
         cancelSpeech()
+        if (!forceDefault) speechEndNotified = false
         status = ""
         partial = ""
         typing = false
@@ -562,7 +574,15 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         awaitSpeechResult()
     }
 
+    private fun notifySpeechEnd() {
+        if (acceptingSpeech && !speechEndNotified && model.visible) {
+            speechEndNotified = true
+            window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        }
+    }
+
     private fun awaitSpeechResult() {
+        notifySpeechEnd()
         speechTimeout?.cancel()
         finishingSpeech = true
         status = "Finishing speech..."
@@ -595,16 +615,19 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onStop() {
         super.onStop()
-        if (!permissionTrip && !isChangingConfigurations) {
+        if (!permissionTrip && !isChangingConfigurations && !isFinishing) {
             finish()
         }
     }
 
     override fun finish() {
+        if (isFinishing) return
         model.visible = false
         cancelSpeech()
         model.cancel()
-        super.finish()
+        // This translucent activity owns a separate, temporary task. Leaving the empty
+        // task behind can expose the system task switcher when the capsule disappears.
+        if (isTaskRoot) super.finishAndRemoveTask() else super.finish()
     }
 
     override fun onDestroy() {
@@ -645,6 +668,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 .filter { it.isNotBlank() }
                 .take(5)
         val text = alternatives.firstOrNull().orEmpty()
+        if (text.isNotBlank()) notifySpeechEnd()
         cancelSpeech()
         status = if (text.isBlank()) "Didn't catch that. Please try again." else ""
         if (text.isNotBlank() && model.visible) model.submit(text, alternatives.drop(1))

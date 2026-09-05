@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.data.Prefs
@@ -41,6 +42,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val auth = CodexAuthRepository(CodexCredentialStore(application), client)
     private val responses = CodexResponsesRepository(CodexAuthenticatedClient(client, auth))
     private val tools = AssistantTools(application) { available() }
+    private val memories = MemoryRepository(application)
     private val mutableState = MutableStateFlow(AssistantState())
     val state = mutableState.asStateFlow()
     private var job: Job? = null
@@ -61,7 +63,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             responses::stream,
             tools::confirm,
             tools::clearPending,
-            tools::execute,
+            memoryContext = memories::promptContext,
+            execute = tools::execute,
         )
 
     suspend fun speechBias(): List<String> = tools.speechBias()

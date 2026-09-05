@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -166,6 +167,7 @@ class AssistantOverlayService : Service() {
                 onLeft = prefs.assistantOnLeft
                 setOnClickListener {
                     if (enabled(this@AssistantOverlayService)) {
+                        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         startActivity(AssistantActivity.intent(this@AssistantOverlayService))
                     } else {
                         removeMarker()

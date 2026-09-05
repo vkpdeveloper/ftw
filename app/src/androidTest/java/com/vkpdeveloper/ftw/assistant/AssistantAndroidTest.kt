@@ -18,7 +18,10 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -558,7 +561,7 @@ class AssistantAndroidTest {
                 { error("No model call") },
                 tools::confirm,
                 tools::clearPending,
-                tools::execute,
+                execute = tools::execute,
             )
         val repo = com.vkpdeveloper.ftw.tasks.TasksRepository(context)
         val date = com.vkpdeveloper.ftw.tasks.TaskDay.today()
@@ -862,6 +865,7 @@ class AssistantAndroidTest {
         val choices = mutableStateOf(emptyList<AssistantChoice>())
         val typing = mutableStateOf(false)
         val typed = mutableStateOf("")
+        val fontScale = mutableStateOf(1f)
         var selected = ""
         val assistant = activity as AssistantActivity
         instrumentation.runOnMainSync {
@@ -869,24 +873,29 @@ class AssistantAndroidTest {
             assistant.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             assistant.setContent {
                 FtwTheme {
-                    AssistantCapsule(
-                        text = content.value,
-                        action = if (typing.value) "Send" else "Speak",
-                        onLeft = prefs.assistantOnLeft,
-                        listening = false,
-                        working = false,
-                        typing = typing.value,
-                        typed = typed.value,
-                        choices = choices.value,
-                        needsHelp = false,
-                        onAction = {},
-                        onClose = { assistant.finish() },
-                        onTyping = { typing.value = !typing.value },
-                        onTyped = { typed.value = it },
-                        onConfirm = { selected = it },
-                        onReject = { selected = "none" },
-                        onHeight = assistant::updateCapsuleHeight,
-                    )
+                    CompositionLocalProvider(
+                        LocalDensity provides
+                            Density(context.resources.displayMetrics.density, fontScale.value)
+                    ) {
+                        AssistantCapsule(
+                            text = content.value,
+                            action = if (typing.value) "Send" else "Speak",
+                            onLeft = prefs.assistantOnLeft,
+                            listening = false,
+                            working = false,
+                            typing = typing.value,
+                            typed = typed.value,
+                            choices = choices.value,
+                            needsHelp = false,
+                            onAction = {},
+                            onClose = { assistant.finish() },
+                            onTyping = { typing.value = !typing.value },
+                            onTyped = { typed.value = it },
+                            onConfirm = { selected = it },
+                            onReject = { selected = "none" },
+                            onHeight = assistant::updateCapsuleHeight,
+                        )
+                    }
                 }
             }
         }
@@ -905,7 +914,33 @@ class AssistantAndroidTest {
             await { nodes().any { it.text?.toString() == "Calling Mummy" } }
             assertFalse(nodes().any { it.text?.toString() == "Call mummy" })
             capture("capsule-receipt.png")
+            val twoLines = "Your cat's name is Mishti.\nShe likes the sunny window."
+            instrumentation.runOnMainSync { content.value = twoLines }
+            await { nodes().any { it.text?.toString() == twoLines } }
+            capture("capsule-two-lines.png")
+            val twoLineBounds =
+                Rect().also {
+                    nodes().first { it.text?.toString() == twoLines }.getBoundsInScreen(it)
+                }
+            assertTrue(
+                "Both text lines have room: $twoLineBounds",
+                twoLineBounds.height() >= 30 * context.resources.displayMetrics.density,
+            )
+            val longReply =
+                "$twoLines You can ask about her food, favourite places and daily routine."
+            instrumentation.runOnMainSync { content.value = longReply }
+            await {
+                nodes().any {
+                    it.isScrollable &&
+                        it.actionList.any { action ->
+                            action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        }
+                }
+            }
+            instrumentation.runOnMainSync { fontScale.value = 1.5f }
+            capture("capsule-large-text.png")
             instrumentation.runOnMainSync {
+                fontScale.value = 1f
                 content.value = "Call Mummy?"
                 choices.value = listOf(AssistantChoice("mummy", "Mummy"))
             }
@@ -942,6 +977,151 @@ class AssistantAndroidTest {
             instrumentation.runOnMainSync {
                 assistant.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
+        }
+    }
+
+    @Test
+    fun automaticDismissalReturnsToHomeAndLeavesNoAssistantTask() = runBlocking {
+        val repo = com.vkpdeveloper.ftw.tasks.TasksRepository(context)
+        val day = com.vkpdeveloper.ftw.tasks.TaskDay.today()
+        val label = "FTW dismissal test ${SystemClock.uptimeMillis()}"
+        val before = repo.tasksOn(day).map { it.id }.toSet()
+        val onboarding = prefs.onboardingDone
+        val firstOpen = prefs.firstOpen
+        val firstOpenTime = prefs.firstOpenTime
+        try {
+            prefs.firstOpen = false
+            prefs.firstOpenTime = System.currentTimeMillis()
+            prefs.onboardingDone = true
+            instrumentation.runOnMainSync { activity!!.finish() }
+            shell("input keyevent KEYCODE_HOME")
+            await {
+                var home = false
+                instrumentation.runOnMainSync {
+                    home =
+                        ActivityLifecycleMonitorRegistry.getInstance()
+                            .getActivitiesInStage(Stage.RESUMED)
+                            .any { it is MainActivity }
+                }
+                home
+            }
+            activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
+            val taskId = activity!!.taskId
+            lateinit var model: AssistantViewModel
+            instrumentation.runOnMainSync {
+                val assistant = activity as AssistantActivity
+                assistant.onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
+                model = ViewModelProvider(assistant)[AssistantViewModel::class.java]
+                model.submit("add task $label")
+            }
+            await { model.state.value.reply?.completedAction == true }
+            assertFalse(model.state.value.reply!!.failed)
+            await { activity!!.isDestroyed }
+            await {
+                var home = false
+                instrumentation.runOnMainSync {
+                    home =
+                        ActivityLifecycleMonitorRegistry.getInstance()
+                            .getActivitiesInStage(Stage.RESUMED)
+                            .any { it is MainActivity }
+                }
+                home
+            }
+            val tasks = context.getSystemService(android.app.ActivityManager::class.java).appTasks
+            assertFalse(
+                "The transient assistant task must be removed",
+                tasks.any { it.taskInfo.taskId == taskId },
+            )
+            assertTrue(context.isDefaultLauncher())
+        } finally {
+            prefs.onboardingDone = onboarding
+            prefs.firstOpen = firstOpen
+            prefs.firstOpenTime = firstOpenTime
+            repo
+                .tasksOn(day)
+                .filter { it.id !in before && it.text == label }
+                .forEach { repo.delete(it.id, day) }
+        }
+    }
+
+    @Test
+    fun overlayAndChatUseTheSameMemoryFile() = runBlocking {
+        val directory =
+            java.io
+                .File(context.cacheDir, "assistant-memory-test-${SystemClock.uptimeMillis()}")
+                .apply { mkdirs() }
+        val isolated =
+            object : ContextWrapper(context) {
+                override fun getApplicationContext() = this
+
+                override fun getFilesDir() = directory
+
+                override fun getSharedPreferences(name: String, mode: Int) =
+                    super.getSharedPreferences("assistant-memory-test", mode)
+            }
+        val memories = com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository(isolated)
+        val chat = ChatGptToolExecutor(isolated)
+        val tools = AssistantTools(isolated) { true }
+        val completed =
+            com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent.Completed("memory-test", 1, 1)
+        try {
+            val args =
+                JSONObject()
+                    .put("key", "cat_name")
+                    .put("question", "What is my cat's name?")
+                    .put("answer", "Mishti")
+            assertTrue(chat.execute("remember_memory", args).getBoolean("ok"))
+            val chatRevision = memories.revision
+            var rounds = 0
+            val session =
+                AssistantSession(
+                    { request ->
+                        assertTrue(request.instructions.contains("Mishti"))
+                        if (++rounds == 1)
+                            kotlinx.coroutines.flow.flowOf(
+                                com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent.ToolCall(
+                                    "remember-cat",
+                                    "remember_memory",
+                                    args.put("answer", "Nori").toString(),
+                                ),
+                                completed,
+                            )
+                        else
+                            kotlinx.coroutines.flow.flowOf(
+                                com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent.TextDelta(
+                                    "Hello, Nori."
+                                ),
+                                completed,
+                            )
+                    },
+                    memoryContext = memories::promptContext,
+                    execute = tools::execute,
+                )
+            assertEquals(
+                "Hello, Nori.",
+                session
+                    .respond("My cat is now called Nori. Say hello.", "unused", "low", "now")
+                    .text,
+            )
+            val recalled =
+                chat
+                    .execute("recall_memories", JSONObject().put("query", "cat").put("limit", 5))
+                    .getJSONObject("data")
+                    .getJSONArray("memories")
+            assertEquals(1, recalled.length())
+            assertEquals("Nori", recalled.getJSONObject(0).getString("answer"))
+            assertTrue(
+                "An overlay save invalidates chat's memory context",
+                memories.revision > chatRevision,
+            )
+            assertTrue(memories.promptContext().contains("Nori"))
+            assertFalse(memories.promptContext().contains("Mishti"))
+            assertTrue(
+                tools.execute("forget_memory", JSONObject().put("key", "cat_name")).getBoolean("ok")
+            )
+            assertEquals(0, memories.recall(null, 20).size)
+        } finally {
+            directory.deleteRecursively()
         }
     }
 

@@ -54,8 +54,8 @@ internal class AssistantMarkerView(context: Context) : View(context) {
         super.onDraw(canvas)
         canvas.save()
         canvas.scale(density, density)
-        val targetLeft = if (onLeft) 0f else 34f
-        val targetRight = if (onLeft) 14f else 48f
+        val targetLeft = if (onLeft) -10f else 34f
+        val targetRight = if (onLeft) 14f else 58f
         bounds.set(
             10 + (targetLeft - 10) * retraction,
             10 - 3 * retraction,
@@ -77,7 +77,7 @@ internal class AssistantMarkerView(context: Context) : View(context) {
         paint.alpha = (retraction * 255).toInt()
         paint.strokeWidth = 2f
         paint.strokeCap = Paint.Cap.ROUND
-        val center = (bounds.left + bounds.right) / 2
+        val center = 24f + ((if (onLeft) 7f else 41f) - 24f) * retraction
         canvas.drawLine(center, 20f, center, 28f, paint)
         canvas.restore()
     }

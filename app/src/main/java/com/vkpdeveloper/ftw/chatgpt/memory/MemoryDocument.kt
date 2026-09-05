@@ -82,7 +82,7 @@ object MemoryDocument {
     fun render(entries: List<MemoryEntry>): String = buildString {
         appendLine("# FTW Memory")
         appendLine()
-        appendLine("User-approved facts and preferences used by FTW Chat across conversations.")
+        appendLine("User-provided facts and preferences shared by FTW chat and the voice assistant.")
         appendLine("Each subject key is unique. Updating the same key replaces its previous answer.")
         entries
             .groupBy(MemoryEntry::key)

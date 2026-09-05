@@ -76,6 +76,8 @@ Enable **Assistant over apps** at the top of AI settings after connecting ChatGP
 - Turn FTW deep mode on or off. This does not force-stop other apps or block every external entry point.
 - One action runs per interaction. Missing times, conflicting instructions and ambiguous app names need clarification. These explicit assistant commands run without chat's second approval dialog.
 - Audio uses Android's speech recognition service, which may use its provider's servers. Recognized text uses the existing ChatGPT connection. Assistant interactions are not saved to FTW chat history.
+- The assistant shares chat's saved memories. It can quietly save durable facts you state, update an existing fact, or forget one when asked. Simple local commands still skip AI and memory reads.
+- Light haptics mark taps, the end of speech and the reply, respecting Android's feedback settings. Replies show up to two lines in a fully rounded capsule; longer replies scroll. Automatic dismissal removes the assistant's temporary task.
 - Recording stops when the capsule loses focus. The idle marker does not listen or call AI. Android and protected screens can hide overlays.
 - Disable the marker in AI settings or its ongoing notification. The enabled state and position mirror to `<root>/config.json`.
 
