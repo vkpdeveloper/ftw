@@ -1,12 +1,14 @@
 package com.vkpdeveloper.ftw.assistant
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
@@ -33,20 +35,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
-import com.vkpdeveloper.ftw.chatgpt.ChatGptActivity
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
@@ -69,11 +69,17 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var partial by mutableStateOf("")
     private var typed by mutableStateOf("")
     private var typing by mutableStateOf(false)
+    private var capsuleHeight = 0
     private var permissionTrip = false
     private var startOnFocus = false
     private var speechTimeout: Job? = null
     private var acceptingSpeech = false
     private var microphoneAsked = false
+    private var speechGeneration = 0
+    private var usingOnDeviceSpeech = false
+    private var speechStarted = false
+    private var speechBias = emptyList<String>()
+    private var supportTimeout: Job? = null
     private val homeChanged =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -111,6 +117,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         super.onCreate(savedInstanceState)
         defaultLauncher = isDefaultLauncher()
+        lifecycleScope.launch {
+            speechBias = runCatching { model.speechBias() }.getOrDefault(emptyList())
+        }
         ContextCompat.registerReceiver(
             this,
             homeChanged,
@@ -122,23 +131,29 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        window.setGravity(Gravity.BOTTOM)
+        window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            positionWindow()
+        }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setFinishOnTouchOutside(true)
         setContent {
             FtwTheme {
                 val state by model.state.collectAsStateWithLifecycle()
                 BackHandler { finish() }
+                SideEffect { positionWindow() }
                 LaunchedEffect(state.checkingAccount, state.connected) { maybeStartListening() }
-                LaunchedEffect(state.reply, listening, typing) {
+                LaunchedEffect(state.reply, listening, typing, state.working) {
                     val reply = state.reply ?: return@LaunchedEffect
                     if (
                         !listening &&
                             !typing &&
+                            !state.working &&
+                            reply.choices.isEmpty() &&
+                            !reply.failed &&
                             !reply.text.endsWith("?") &&
                             !reply.text.endsWith("؟")
                     ) {
-                        delay(if (reply.completedAction) 5000 else 8000)
+                        delay(if (reply.completedAction) 2500 else 8000)
                         if (reply.goHome)
                             startActivity(
                                 Intent(this@AssistantActivity, MainActivity::class.java)
@@ -150,167 +165,178 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         finish()
                     }
                 }
-                Column(
-                    Modifier.fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .background(
-                            FtwTheme.colors.primaryInverse,
-                            RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                        )
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        FtwText(
-                            if (setup) "Enable assistant" else prefs.chatGptBotName,
-                            style = FtwTheme.typography.textSmallBold,
-                        )
-                        FtwText(
-                            "Close",
-                            style = FtwTheme.typography.textSmall,
-                            modifier =
-                                Modifier.clickable { finish() }
-                                    .padding(start = 16.dp, bottom = 8.dp),
-                        )
-                    }
-                    when {
-                        !defaultLauncher -> {
-                            FtwText(
-                                "Set FTW as your default launcher to use the assistant.",
-                                style = FtwTheme.typography.textMedium,
-                            )
-                            FtwText(
-                                "Choose default launcher",
-                                modifier =
-                                    Modifier.clickable {
-                                            permissionTrip = true
-                                            launcherSettings.launch(
-                                                Intent(Settings.ACTION_HOME_SETTINGS)
-                                            )
-                                        }
-                                        .padding(vertical = 12.dp),
-                            )
+                if (!setup && defaultLauncher) {
+                    val action =
+                        when {
+                            state.working -> "Cancel"
+                            listening -> if (finishingSpeech) "Cancel" else "Done"
+                            typing -> "Send"
+                            state.reply?.completedAction == true && !state.reply!!.failed -> "Close"
+                            else -> "Speak"
                         }
-                        state.checkingAccount ->
-                            FtwText("Checking connection...", style = FtwTheme.typography.textSmall)
-                        !prefs.chatGptEnabled || !state.connected -> {
+                    AssistantCapsule(
+                        text =
+                            when {
+                                listening ->
+                                    partial.ifBlank {
+                                        if (finishingSpeech) "Finishing speech..."
+                                        else "Listening..."
+                                    }
+                                state.working -> "Working..."
+                                status.isNotBlank() -> status
+                                state.reply != null -> state.reply!!.text
+                                typing -> "Type a command"
+                                else -> "Tap to speak"
+                            },
+                        action = action,
+                        onLeft = prefs.assistantOnLeft,
+                        listening = listening,
+                        working = state.working,
+                        typing = typing,
+                        typed = typed,
+                        choices =
+                            if (listening || state.working) emptyList()
+                            else state.reply?.choices.orEmpty(),
+                        needsHelp = status.isNotBlank() && !listening && !state.working,
+                        onAction = {
+                            when {
+                                state.working -> finish()
+                                listening ->
+                                    if (finishingSpeech) cancelSpeech() else stopListening()
+                                typing -> {
+                                    status = ""
+                                    model.submit(typed)
+                                    typed = ""
+                                    typing = false
+                                }
+                                state.reply?.completedAction == true && !state.reply!!.failed ->
+                                    finish()
+                                else -> startListening()
+                            }
+                        },
+                        onClose = { finish() },
+                        onTyping = {
+                            cancelSpeech()
+                            typing = !typing
+                            status = ""
+                        },
+                        onTyped = { typed = it.take(2000) },
+                        onConfirm = {
+                            status = ""
+                            model.confirm(it)
+                        },
+                        onReject = {
+                            status = ""
+                            model.submit("no")
+                        },
+                        onHeight = ::updateCapsuleHeight,
+                    )
+                } else
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .background(
+                                FtwTheme.colors.primaryInverse,
+                                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                            )
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             FtwText(
-                                "Connect ChatGPT in FTW first.",
-                                style = FtwTheme.typography.textMedium,
+                                if (setup) "Enable assistant" else prefs.chatGptBotName,
+                                style = FtwTheme.typography.textSmallBold,
                             )
                             FtwText(
-                                "Open AI",
-                                modifier =
-                                    Modifier.clickable {
-                                            startActivity(
-                                                Intent(
-                                                    this@AssistantActivity,
-                                                    ChatGptActivity::class.java,
-                                                )
-                                            )
-                                            finish()
-                                        }
-                                        .padding(vertical = 8.dp),
-                            )
-                        }
-                        setup -> {
-                            FtwText(
-                                "Tap the floating marker to speak over other apps. Your speech service handles audio; the text goes to your connected AI. Commands run immediately. No chat history is saved.",
+                                "Close",
                                 style = FtwTheme.typography.textSmall,
-                            )
-                            if (status.isNotBlank())
-                                FtwText(status, style = FtwTheme.typography.textSmall)
-                            FtwText(
-                                "Continue",
                                 modifier =
-                                    Modifier.clickable { continueSetup() }
-                                        .padding(vertical = 12.dp),
+                                    Modifier.clickable { finish() }
+                                        .padding(start = 16.dp, bottom = 8.dp),
                             )
                         }
-                        else -> {
-                            FtwText(
-                                when {
-                                    listening ->
-                                        partial.ifBlank {
-                                            if (finishingSpeech) "Finishing speech..."
-                                            else "Listening..."
-                                        }
-                                    state.working -> "Working..."
-                                    status.isNotBlank() -> status
-                                    state.reply != null -> state.reply!!.text
-                                    else -> "Tap Speak to begin"
-                                },
-                                style = FtwTheme.typography.textMedium,
-                            )
-                            if (state.heard.isNotBlank() && !listening)
+                        when {
+                            !defaultLauncher -> {
                                 FtwText(
-                                    state.heard.take(160),
-                                    style = FtwTheme.typography.textSmall,
-                                    color = FtwTheme.colors.primaryTrans50,
+                                    "Set FTW as your default launcher to use the assistant.",
+                                    style = FtwTheme.typography.textMedium,
                                 )
-                            if (typing)
-                                BasicTextField(
-                                    typed,
-                                    { typed = it.take(2000) },
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                                    textStyle = FtwTheme.typography.textMedium,
-                                    cursorBrush = SolidColor(FtwTheme.colors.primary),
-                                )
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                            ) {
                                 FtwText(
-                                    when {
-                                        state.working -> "Cancel"
-                                        listening -> if (finishingSpeech) "Cancel" else "Done"
-                                        typing -> "Send"
-                                        else -> "Speak"
-                                    },
+                                    "Choose default launcher",
                                     modifier =
                                         Modifier.clickable {
-                                                when {
-                                                    state.working -> {
-                                                        finish()
-                                                    }
-                                                    listening ->
-                                                        if (finishingSpeech) cancelSpeech()
-                                                        else stopListening()
-                                                    typing -> {
-                                                        status = ""
-                                                        model.submit(typed)
-                                                        typed = ""
-                                                        typing = false
-                                                    }
-                                                    else -> {
-                                                        status = ""
-                                                        startListening()
-                                                    }
-                                                }
+                                                permissionTrip = true
+                                                launcherSettings.launch(
+                                                    Intent(Settings.ACTION_HOME_SETTINGS)
+                                                )
                                             }
                                             .padding(vertical = 12.dp),
                                 )
-                                if (!state.working && !listening)
-                                    FtwText(
-                                        if (typing) "Use voice" else "Type instead",
-                                        modifier =
-                                            Modifier.clickable {
-                                                    typing = !typing
-                                                    status = ""
-                                                }
-                                                .padding(vertical = 12.dp),
-                                    )
+                            }
+                            setup -> {
+                                FtwText(
+                                    "Tap the floating marker to speak over other apps. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. No chat history is saved.",
+                                    style = FtwTheme.typography.textSmall,
+                                )
+                                if (status.isNotBlank())
+                                    FtwText(status, style = FtwTheme.typography.textSmall)
+                                FtwText(
+                                    "Continue",
+                                    modifier =
+                                        Modifier.clickable { continueSetup() }
+                                            .padding(vertical = 12.dp),
+                                )
                             }
                         }
                     }
-                }
             }
         }
-        window.setLayout(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-        )
+        positionWindow()
+    }
+
+    internal fun updateCapsuleHeight(height: Int) {
+        capsuleHeight = height
+        positionWindow()
+    }
+
+    // Match the physical edge used by the draggable overlay, independent of text direction.
+    @SuppressLint("RtlHardcoded")
+    private fun positionWindow() {
+        val attrs = window.attributes
+        val panel = setup || !defaultLauncher
+        val frame = Rect()
+        window.decorView.getWindowVisibleDisplayFrame(frame)
+        val markerSize = (48 * resources.displayMetrics.density).toInt()
+        val availableHeight =
+            if (frame.height() > 0) frame.height() else resources.displayMetrics.heightPixels
+        val top =
+            ((resources.displayMetrics.heightPixels - markerSize * 2).coerceAtLeast(0) *
+                    prefs.assistantHeightPercent / 100)
+                .coerceAtMost((availableHeight - capsuleHeight).coerceAtLeast(0))
+        val gravity =
+            if (panel) Gravity.BOTTOM
+            else Gravity.TOP or if (prefs.assistantOnLeft) Gravity.LEFT else Gravity.RIGHT
+        val width =
+            if (panel) WindowManager.LayoutParams.MATCH_PARENT
+            else WindowManager.LayoutParams.WRAP_CONTENT
+        val y = if (panel) 0 else top
+        if (
+            attrs.gravity != gravity ||
+                attrs.width != width ||
+                attrs.y != y ||
+                attrs.height != WindowManager.LayoutParams.WRAP_CONTENT
+        ) {
+            attrs.gravity = gravity
+            attrs.width = width
+            attrs.height = WindowManager.LayoutParams.WRAP_CONTENT
+            attrs.x = 0
+            attrs.y = y
+            window.attributes = attrs
+        }
     }
 
     private fun continueSetup() {
@@ -374,6 +400,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onResume() {
         super.onResume()
         model.visible = true
+        AssistantOverlayService.setSessionVisible(this, true)
         refreshDefaultLauncher()
         if (!setup && !prefs.assistantEnabled) finish()
     }
@@ -394,13 +421,13 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     private fun maybeStartListening() {
-        if (startOnFocus && hasWindowFocus() && !model.state.value.checkingAccount) {
+        if (startOnFocus && hasWindowFocus()) {
             startOnFocus = false
-            if (model.state.value.connected && prefs.chatGptEnabled) startListening()
+            startListening()
         }
     }
 
-    private fun startListening() {
+    private fun startListening(forceDefault: Boolean = false) {
         if (!hasWindowFocus() || !isDefaultLauncher() || setup || model.state.value.working) return
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
@@ -420,33 +447,117 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         partial = ""
         typing = false
         try {
+            val generation = speechGeneration
+            usingOnDeviceSpeech =
+                !forceDefault &&
+                    Build.VERSION.SDK_INT >= 33 &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
             recognizer =
-                SpeechRecognizer.createSpeechRecognizer(this).also {
-                    it.setRecognitionListener(this)
-                }
+                (if (usingOnDeviceSpeech && Build.VERSION.SDK_INT >= 31)
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                    else SpeechRecognizer.createSpeechRecognizer(this))
+                    .also { speech ->
+                        speech.setRecognitionListener(
+                            object : RecognitionListener by this@AssistantActivity {
+                                override fun onResults(results: Bundle?) {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onResults(results)
+                                }
+
+                                override fun onPartialResults(results: Bundle?) {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onPartialResults(results)
+                                }
+
+                                override fun onError(error: Int) {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onError(error)
+                                }
+
+                                override fun onEndOfSpeech() {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onEndOfSpeech()
+                                }
+                            }
+                        )
+                    }
             acceptingSpeech = true
             listening = true
-            recognizer?.startListening(
+            val language = java.util.Locale.getDefault().toLanguageTag()
+            val request =
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
                     )
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            )
-            speechTimeout = lifecycleScope.launch {
-                delay(20_000)
-                stopListening()
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            if (Build.VERSION.SDK_INT >= 33)
+                request.putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_BIASING_STRINGS,
+                    ArrayList(speechBias),
+                )
+            fun begin() {
+                supportTimeout?.cancel()
+                if (generation != speechGeneration || !hasWindowFocus()) return
+                partial = ""
+                try {
+                    speechStarted = true
+                    recognizer?.startListening(request)
+                } catch (_: RuntimeException) {
+                    if (usingOnDeviceSpeech) startListening(forceDefault = true)
+                    else {
+                        cancelSpeech()
+                        status = "Couldn't start the microphone. Type instead."
+                    }
+                    return
+                }
+                speechTimeout = lifecycleScope.launch {
+                    delay(20_000)
+                    stopListening()
+                }
             }
+            if (usingOnDeviceSpeech && Build.VERSION.SDK_INT >= 33) {
+                partial = "Preparing microphone..."
+                supportTimeout = lifecycleScope.launch {
+                    delay(1500)
+                    if (generation == speechGeneration) startListening(forceDefault = true)
+                }
+                recognizer?.checkRecognitionSupport(
+                    request,
+                    mainExecutor,
+                    object : android.speech.RecognitionSupportCallback {
+                        override fun onSupportResult(support: android.speech.RecognitionSupport) {
+                            if (generation != speechGeneration) return
+                            val installed =
+                                support.installedOnDeviceLanguages.any {
+                                    it.equals(language, ignoreCase = true)
+                                }
+                            if (installed) begin() else startListening(forceDefault = true)
+                        }
+
+                        override fun onError(error: Int) {
+                            if (generation == speechGeneration) startListening(forceDefault = true)
+                        }
+                    },
+                )
+            } else begin()
         } catch (_: RuntimeException) {
-            cancelSpeech()
-            status = "Couldn't start the microphone. Type instead."
+            if (usingOnDeviceSpeech && !forceDefault) startListening(forceDefault = true)
+            else {
+                cancelSpeech()
+                status = "Couldn't start the microphone. Type instead."
+            }
         }
     }
 
     private fun stopListening() {
         if (!acceptingSpeech) return
+        if (!speechStarted) {
+            cancelSpeech()
+            return
+        }
         recognizer?.stopListening()
         awaitSpeechResult()
     }
@@ -463,6 +574,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     private fun cancelSpeech() {
+        speechGeneration++
+        speechStarted = false
+        supportTimeout?.cancel()
         acceptingSpeech = false
         listening = false
         finishingSpeech = false
@@ -473,6 +587,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     override fun onPause() {
+        AssistantOverlayService.setSessionVisible(this, false)
         model.visible = false
         cancelSpeech()
         super.onPause()
@@ -523,18 +638,35 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onResults(results: Bundle?) {
         if (!acceptingSpeech) return
-        val text =
+        val alternatives =
             results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
                 .orEmpty()
+                .filter { it.isNotBlank() }
+                .take(5)
+        val text = alternatives.firstOrNull().orEmpty()
         cancelSpeech()
         status = if (text.isBlank()) "Didn't catch that. Please try again." else ""
-        if (text.isNotBlank() && model.visible) model.submit(text)
+        if (text.isNotBlank() && model.visible) model.submit(text, alternatives.drop(1))
     }
 
     override fun onError(error: Int) {
         if (!acceptingSpeech) return
+        if (
+            usingOnDeviceSpeech &&
+                error in
+                    listOf(
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                        SpeechRecognizer.ERROR_CLIENT,
+                        SpeechRecognizer.ERROR_SERVER,
+                        SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
+                    )
+        ) {
+            startListening(forceDefault = true)
+            partial = "Please speak again. Using your default speech service."
+            return
+        }
         cancelSpeech()
         status =
             when (error) {

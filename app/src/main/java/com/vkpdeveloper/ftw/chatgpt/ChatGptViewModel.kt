@@ -1734,8 +1734,20 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 "End the running deep mode session"
             }
-            "set_alarm" -> "Send ${args.optInt("hour")}:${args.optInt("minute").toString().padStart(2, '0')} alarm to Clock"
+            "set_alarm" -> {
+                val period = when (args.optString("period")) {
+                    "am" -> "AM"
+                    "pm" -> "PM"
+                    "nearest" -> "(next AM or PM)"
+                    else -> "(24-hour)"
+                }
+                "Send ${args.optInt("hour")}:${args.optInt("minute").toString().padStart(2, '0')} $period alarm to Clock"
+            }
             "start_timer" -> "Send ${args.optInt("seconds")}-second timer to Clock"
+            "open_app" -> {
+                val profile = args.optString("profile").takeIf { it == "personal" || it == "work" }
+                "Open ${args.optString("query")}${profile?.let { " ($it)" }.orEmpty()}"
+            }
             "run_system_command" -> when (args.optString("command")) {
                 "lock" -> "Lock the screen"
                 "screenshot" -> "Take a screenshot"

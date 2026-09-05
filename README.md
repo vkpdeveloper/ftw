@@ -67,14 +67,16 @@ A neural ranker learns which item you pick for which query and bumps it up next 
 
 ### Voice assistant
 
-Enable **Assistant over apps** at the top of AI settings after connecting ChatGPT, choosing an FTW root folder and setting FTW as your default launcher. A movable microphone marker stays above ordinary apps only while FTW is the default launcher. Changing the default launcher removes it immediately. Tap the marker, speak, and read a compact result without opening chat. The panel also accepts typed commands.
+Enable **Assistant over apps** at the top of AI settings after connecting ChatGPT, choosing an FTW root folder and setting FTW as your default launcher. A movable microphone marker stays above ordinary apps only while FTW is the default launcher. Changing the default launcher removes it immediately. The small microphone tucks into an edge tab after three idle seconds. Tap it to speak in an expanding capsule beside the saved marker position. The same capsule shows the transcript and then the result, without opening chat. Hold the mic for typing and close controls; uncertain matches expand into inline choices.
 
 - Ask for today's recorded spending, screen time, budget or device information.
-- Set one-time alarms and start timers in the phone's Clock app. FTW reports the handoff because Clock apps do not provide a universal completion receipt.
+- Set one-time alarms and start timers in the phone's Clock app without bringing its existing window forward. FTW requests a quiet handoff; Clock apps control whether they honor it. FTW reports the handoff because they do not provide a universal completion receipt.
+- A bare "7:00" means the next upcoming 7 AM or 7 PM, selected on the device. "7 in the morning" means 7 AM, "7 in the evening" means 7 PM. Explicit AM/PM, noon, midnight and 24-hour times keep their meaning.
+- Say "Open WhatsApp" or use an app's FTW alias to launch it. Multiple matches need clarification. Hidden apps and deep-mode restrictions still apply.
 - Turn FTW deep mode on or off. This does not force-stop other apps or block every external entry point.
-- One action runs per interaction. Ambiguous times need clarification. These explicit assistant commands run without chat's second approval dialog.
+- One action runs per interaction. Missing times, conflicting instructions and ambiguous app names need clarification. These explicit assistant commands run without chat's second approval dialog.
 - Audio uses Android's speech recognition service, which may use its provider's servers. Recognized text uses the existing ChatGPT connection. Assistant interactions are not saved to FTW chat history.
-- Recording stops when the panel loses focus. The idle marker does not listen or call AI. Android and protected screens can hide overlays.
+- Recording stops when the capsule loses focus. The idle marker does not listen or call AI. Android and protected screens can hide overlays.
 - Disable the marker in AI settings or its ongoing notification. The enabled state and position mirror to `<root>/config.json`.
 
 The marker uses Android's `specialUse` foreground service type. Play distribution requires declaring this use in Play Console. Test cross-app interaction on an isolated emulator with `./gradlew :app:connectedDebugAndroidTest`.

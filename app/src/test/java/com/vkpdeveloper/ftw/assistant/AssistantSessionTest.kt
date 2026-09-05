@@ -144,22 +144,20 @@ class AssistantSessionTest {
                         JSONObject().put("message", "No Clock app can handle this request."),
                     )
             }
-        assertEquals(
-            "No Clock app can handle this request.",
-            session.respond("Alarm", "model", "low", "now").text,
-        )
+        val reply = session.respond("Alarm", "model", "low", "now")
+        assertEquals("No Clock app can handle this request.", reply.text)
+        assertTrue("A failed action must keep retry available", reply.failed)
         assertEquals(1, actions)
     }
 
     @Test
-    fun `clarification does not execute anything`() = runBlocking {
+    fun `missing alarm time asks a clarification without executing anything`() = runBlocking {
         val session =
-            AssistantSession({ flowOf(CodexStreamEvent.TextDelta("5 AM or PM?"), completed) }) {
-                _,
-                _ ->
+            AssistantSession({ flowOf(CodexStreamEvent.TextDelta("What time?"), completed) }) { _, _
+                ->
                 error("Must not run a tool")
             }
-        assertEquals("5 AM or PM?", session.respond("Alarm at five", "model", "low", "now").text)
+        assertEquals("What time?", session.respond("Set an alarm", "model", "low", "now").text)
     }
 
     @Test
@@ -177,6 +175,219 @@ class AssistantSessionTest {
             }
         assertTrue(runCatching { session.respond("Alarm", "model", "low", "now") }.isFailure)
         assertEquals(0, actions)
+    }
+
+    @Test
+    fun `simple actions run without model or account lookup`() = runBlocking {
+        listOf(
+                "open WhatsApp",
+                "play next song",
+                "set alarm at 7:00 morning",
+                "start a timer for five minutes",
+            )
+            .forEach { text ->
+                var actions = 0
+                val session =
+                    AssistantSession({ error("No model call") }) { _, _ ->
+                        actions++
+                        success("done")
+                    }
+                assertTrue(
+                    session
+                        .respond(
+                            text,
+                            "model",
+                            "low",
+                            "now",
+                            aiAvailable = { error("No account lookup") },
+                        )
+                        .completedAction
+                )
+                assertEquals(1, actions)
+            }
+    }
+
+    @Test
+    fun `unusual alarm and timer wording falls back then executes once`() = runBlocking {
+        listOf(
+                "Wake me at half past seven" to "set_alarm",
+                "Give me ninety seconds on the clock" to "start_timer",
+            )
+            .forEach { (text, tool) ->
+                var requests = 0
+                var actions = 0
+                val session =
+                    AssistantSession({
+                        requests++
+                        flowOf(alarm.copy(name = tool), completed)
+                    }) { name, _ ->
+                        assertEquals(tool, name)
+                        actions++
+                        success("Clock handoff")
+                    }
+                assertTrue(session.respond(text, "model", "low", "now").completedAction)
+                assertEquals(1, requests)
+                assertEquals(1, actions)
+            }
+    }
+
+    @Test
+    fun `clarification retains original alarm intent`() = runBlocking {
+        val requests = mutableListOf<CodexResponseRequest>()
+        var actions = 0
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                if (requests.size == 1) flowOf(CodexStreamEvent.TextDelta("What time?"), completed)
+                else flowOf(alarm, completed)
+            }) { _, _ ->
+                actions++
+                success("sent")
+            }
+        assertEquals("What time?", session.respond("Set an alarm", "model", "low", "now").text)
+        assertTrue(session.respond("seven in the morning", "model", "low", "now").completedAction)
+        assertTrue(requests.last().input.any { it.toJson().toString().contains("Set an alarm") })
+        assertEquals(1, actions)
+    }
+
+    @Test
+    fun `AI repairs only pre execution validation failures`() = runBlocking {
+        var requests = 0
+        var attempts = 0
+        val session =
+            AssistantSession({
+                requests++
+                flowOf(alarm, completed)
+            }) { _, _ ->
+                if (++attempts == 1)
+                    JSONObject()
+                        .put("ok", false)
+                        .put(
+                            "error",
+                            JSONObject()
+                                .put("code", "invalid_argument")
+                                .put("message", "Invalid time"),
+                        )
+                else success("sent")
+            }
+        assertTrue(session.respond("Wake me at seven", "model", "low", "now").completedAction)
+        assertEquals(2, requests)
+        assertEquals(2, attempts)
+    }
+
+    private fun confirmation() =
+        JSONObject()
+            .put("ok", true)
+            .put(
+                "data",
+                JSONObject()
+                    .put("confirmation", true)
+                    .put("message", "Do you want to open Snapchat?")
+                    .put(
+                        "choices",
+                        org.json
+                            .JSONArray()
+                            .put(
+                                JSONObject()
+                                    .put("id", "native-choice")
+                                    .put("label", "Snapchat (personal)")
+                            ),
+                    ),
+            )
+
+    @Test
+    fun `weak matches confirm without AI and cannot be replayed`() = runBlocking {
+        var confirmed = 0
+        val session =
+            AssistantSession(
+                { error("No AI") },
+                confirmAction = { id ->
+                    assertEquals("native-choice", id)
+                    confirmed++
+                    success("Opening Snapchat.")
+                },
+            ) { _, _ ->
+                confirmation()
+            }
+        val reply = session.respond("open random", "model", "low", "now")
+        assertFalse(reply.completedAction)
+        assertEquals(1, reply.choices.size)
+        assertEquals(0, confirmed)
+        assertTrue(session.confirm("invented").choices.isNotEmpty())
+        assertEquals("Opening Snapchat.", session.respond("yes", "model", "low", "now").text)
+        session.confirm("native-choice")
+        assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun `declining and speaking a fresh command clears pending choice`() = runBlocking {
+        var cleared = 0
+        val session =
+            AssistantSession({ error("No AI") }, clearPending = { cleared++ }) { name, _ ->
+                if (name == "open_app") confirmation() else success("Next song requested.")
+            }
+        session.respond("open random", "model", "low", "now")
+        session.respond("no", "model", "low", "now")
+        assertFalse(session.hasPendingChoice)
+        assertEquals(1, cleared)
+        assertEquals(
+            "Next song requested.",
+            session.respond("next song", "model", "low", "now").text,
+        )
+    }
+
+    @Test
+    fun `missing account leaves local commands usable and explains AI fallback`() = runBlocking {
+        val session = AssistantSession({ error("No AI") }) { _, _ -> success("done") }
+        assertTrue(
+            session
+                .respond("What did I spend last week", "model", "low", "now", { false })
+                .text
+                .startsWith("Connect ChatGPT")
+        )
+        assertTrue(session.respond("pause song", "model", "low", "now", { false }).completedAction)
+    }
+
+    @Test
+    fun `multi task wording uses AI once and preserves partial write receipt`() = runBlocking {
+        var requests = 0
+        val session =
+            AssistantSession({
+                requests++
+                flowOf(alarm.copy(name = "add_tasks"), completed)
+            }) { _, _ ->
+                JSONObject()
+                    .put("ok", true)
+                    .put("data", JSONObject().put("added_count", 1).put("skipped_count", 1))
+            }
+        assertEquals(
+            "Added 1 task. 1 didn't fit in that day.",
+            session.respond("Add task get milk, send the report", "model", "low", "now").text,
+        )
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun `cancelling an AI selected name does not contaminate the next question`() = runBlocking {
+        val requests = mutableListOf<CodexResponseRequest>()
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                if (requests.size == 1) flowOf(alarm.copy(name = "open_app"), completed)
+                else flowOf(CodexStreamEvent.TextDelta("Your recorded spend is zero."), completed)
+            }) { _, _ ->
+                confirmation()
+            }
+        assertTrue(
+            session
+                .respond("Could you open that social app", "model", "low", "now")
+                .choices
+                .isNotEmpty()
+        )
+        session.respond("no", "model", "low", "now")
+        session.respond("What did I spend", "model", "low", "now")
+        assertEquals(2, requests.size)
+        assertFalse(requests.last().input.any { it.toJson().toString().contains("social app") })
     }
 
     @Test
