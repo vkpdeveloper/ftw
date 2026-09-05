@@ -152,14 +152,47 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `clarification does not execute anything`() = runBlocking {
+    fun `missing alarm time asks a clarification without executing anything`() = runBlocking {
         val session =
-            AssistantSession({ flowOf(CodexStreamEvent.TextDelta("5 AM or PM?"), completed) }) {
-                _,
-                _ ->
+            AssistantSession({ flowOf(CodexStreamEvent.TextDelta("What time?"), completed) }) { _, _
+                ->
                 error("Must not run a tool")
             }
-        assertEquals("5 AM or PM?", session.respond("Alarm at five", "model", "low", "now").text)
+        assertEquals("What time?", session.respond("Set an alarm", "model", "low", "now").text)
+    }
+
+    @Test
+    fun `ambiguous app preserves context for one explicit clarification`() = runBlocking {
+        val requests = mutableListOf<CodexResponseRequest>()
+        var attempts = 0
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                flowOf(
+                    alarm.copy(
+                        name = "open_app",
+                        arguments = "{\"query\":\"WhatsApp\",\"profile\":null}",
+                    ),
+                    completed,
+                )
+            }) { _, _ ->
+                if (++attempts == 1)
+                    JSONObject()
+                        .put("ok", false)
+                        .put(
+                            "error",
+                            JSONObject()
+                                .put("code", "app_ambiguous")
+                                .put("message", "Personal or work WhatsApp?"),
+                        )
+                else success("Opening WhatsApp.")
+            }
+        assertFalse(session.respond("Open WhatsApp", "model", "low", "now").completedAction)
+        assertEquals("Opening WhatsApp.", session.respond("Personal", "model", "low", "now").text)
+        assertTrue(
+            requests.last().input.any { it.toJson().optString("type") == "function_call_output" }
+        )
+        assertEquals(2, attempts)
     }
 
     @Test

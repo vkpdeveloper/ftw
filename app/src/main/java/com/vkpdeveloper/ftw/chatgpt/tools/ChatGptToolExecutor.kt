@@ -90,6 +90,7 @@ class ChatGptToolExecutor(
                     requireDeviceActionAllowed()
                     ClockTools.execute(appContext, name, arguments)
                 }
+                "open_app" -> AppLaunchTools.execute(appContext, arguments, canRunDeviceAction)
                 "get_deep_work_history" -> launcher.getDeepWorkHistory(arguments)
                 "get_device_glance" -> launcher.getDeviceGlance(arguments)
                 "get_steps" -> launcher.getSteps(arguments)

@@ -223,10 +223,11 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "set_alarm",
-            description = "Ask the phone's Clock app to set a one-time alarm for the next occurrence of this local time. Ask AM or PM if unclear. Does not support future calendar dates. Reports a handoff, not verified alarm creation. Requires user approval in chat.",
+            description = "Quietly ask the phone's Clock app to set a one-time alarm. Without AM/PM or a time-of-day phrase, use nearest to choose the next upcoming AM or PM occurrence on the device. Morning means am; afternoon/evening means pm. Use 24_hour for explicit 24-hour times. Does not support future calendar dates. Reports a handoff, not verified alarm creation. Requires user approval in chat.",
             properties = linkedMapOf(
-                "hour" to integerProperty("Local hour in 24-hour time.", minimum = 0, maximum = 23),
+                "hour" to integerProperty("Hour as spoken: 1 to 12 for nearest/am/pm, 0 to 23 for 24_hour.", minimum = 0, maximum = 23),
                 "minute" to integerProperty("Minute.", minimum = 0, maximum = 59),
+                "period" to enumProperty("nearest when unspecified; am for morning; pm for afternoon/evening; 24_hour for explicit 24-hour time. Noon is 12 pm and midnight is 12 am.", listOf("nearest", "am", "pm", "24_hour")),
                 "label" to nullableStringProperty("Optional alarm label.", maxLength = 120),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
@@ -237,6 +238,16 @@ object ChatGptToolCatalog {
             properties = linkedMapOf(
                 "seconds" to integerProperty("Timer duration in seconds, at most 24 hours.", minimum = 1, maximum = 86400),
                 "label" to nullableStringProperty("Optional timer label.", maxLength = 120),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
+            name = "open_app",
+            description = "Open an installed app by its name or FTW alias, such as WhatsApp. Resolves the name locally; never invent a package or activity. Hidden apps and apps blocked by deep mode cannot be opened. Ambiguous names need clarification. Requires user approval in chat.",
+            properties = linkedMapOf(
+                "query" to stringProperty("App name or configured alias, without the word open.", maxLength = 80),
+                "profile" to nullableStringProperty("personal or work only if the user specified a profile; otherwise null.", maxLength = 8)
+                    .put("enum", JSONArray().put("personal").put("work").put(JSONObject.NULL)),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),

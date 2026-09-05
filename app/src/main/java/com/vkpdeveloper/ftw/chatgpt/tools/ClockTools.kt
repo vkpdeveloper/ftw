@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
+import java.util.Calendar
 import java.util.Locale
 import org.json.JSONObject
 
@@ -15,13 +16,27 @@ internal sealed interface ClockRequest {
     data class Timer(val seconds: Int, override val label: String?) : ClockRequest
 
     companion object {
-        fun parse(name: String, args: JSONObject): ClockRequest =
+        fun parse(
+            name: String,
+            args: JSONObject,
+            now: Calendar = Calendar.getInstance(),
+        ): ClockRequest =
             when (name) {
                 "set_alarm" -> {
-                    ToolInput.requireOnlyKeys(args, "hour", "minute", "label")
+                    if (args.has("period")) {
+                        ToolInput.requireOnlyKeys(args, "hour", "minute", "period", "label")
+                    } else {
+                        ToolInput.requireOnlyKeys(args, "hour", "minute", "label")
+                    }
+                    val hour = args.requiredInt("hour", 0, 23)
+                    val minute = args.requiredInt("minute", 0, 59)
+                    // Saved chat approvals from before period was added already contain 24-hour
+                    // times.
+                    val period =
+                        if (args.has("period")) args.requiredString("period") else "24_hour"
                     Alarm(
-                        args.requiredInt("hour", 0, 23),
-                        args.requiredInt("minute", 0, 59),
+                        resolveHour(hour, minute, period, now),
+                        minute,
                         args.optionalString("label", 120),
                     )
                 }
@@ -31,6 +46,30 @@ internal sealed interface ClockRequest {
                 }
                 else -> throw ToolInputException("unknown_tool", "Unknown Clock action.")
             }
+
+        private fun resolveHour(hour: Int, minute: Int, period: String, now: Calendar): Int {
+            if (period == "24_hour") return hour
+            if (period !in listOf("nearest", "am", "pm") || hour !in 1..12) {
+                throw ToolInputException(
+                    "invalid_arguments",
+                    "Use a 1 to 12 hour with nearest, AM or PM.",
+                )
+            }
+            val am = hour % 12
+            if (period == "am") return am
+            if (period == "pm") return am + 12
+            fun nextOccurrence(candidate: Int): Long =
+                (now.clone() as Calendar)
+                    .apply {
+                        set(Calendar.HOUR_OF_DAY, candidate)
+                        set(Calendar.MINUTE, minute)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                        if (!after(now)) add(Calendar.DAY_OF_MONTH, 1)
+                    }
+                    .timeInMillis
+            return if (nextOccurrence(am) < nextOccurrence(am + 12)) am else am + 12
+        }
     }
 }
 
@@ -49,7 +88,13 @@ internal object ClockTools {
             }.apply {
                 putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 request.label?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it) }
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Keep a Clock app's existing task in the background while its API handler runs.
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
             }
         try {
             context.startActivity(intent)
@@ -62,7 +107,7 @@ internal object ClockTools {
         val message =
             when (request) {
                 is ClockRequest.Alarm ->
-                    "Sent ${String.format(Locale.getDefault(), "%02d:%02d", request.hour, request.minute)} alarm to Clock."
+                    "Sent ${String.format(Locale.getDefault(), "%d:%02d %s", (request.hour + 11) % 12 + 1, request.minute, if (request.hour < 12) "AM" else "PM")} alarm to Clock."
                 is ClockRequest.Timer -> "Sent ${request.seconds}-second timer to Clock."
             }
         return JSONObject().put("status", "handed_off").put("message", message)

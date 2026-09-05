@@ -7,6 +7,7 @@ import android.app.Instrumentation
 import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Process
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
@@ -17,6 +18,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.chatgpt.tools.ClockTools
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.AppAliasController
+import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import java.util.Calendar
@@ -44,6 +47,8 @@ class AssistantAndroidTest {
             "These tests change the default launcher on an isolated emulator",
             shell("getprop ro.kernel.qemu").trim() == "1",
         )
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
         originalHome =
             shell(
                     "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
@@ -65,9 +70,7 @@ class AssistantAndroidTest {
             instrumentation.uiAutomation.serviceInfo.apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             }
-        context.startActivity(
-            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        shell("am start -W -a android.intent.action.SHOW_ALARMS")
         await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
         activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
         instrumentation.runOnMainSync {
@@ -209,6 +212,7 @@ class AssistantAndroidTest {
 
     @Test
     fun clockAppCreatesTheRequestedAlarm() {
+        openAssistantOverChrome()
         val expected =
             Calendar.getInstance()
                 .apply {
@@ -228,6 +232,7 @@ class AssistantAndroidTest {
         }
         val alarms = context.getSystemService(AlarmManager::class.java)
         await { alarms.nextAlarmClock?.triggerTime == expected }
+        assertClockStayedInBackground()
     }
 
     @Test
@@ -270,6 +275,7 @@ class AssistantAndroidTest {
 
     @Test
     fun clockAppStartsTheRequestedTimer() {
+        openAssistantOverChrome()
         val label = "FTW timer ${SystemClock.uptimeMillis()}"
         instrumentation.runOnMainSync {
             ClockTools.execute(
@@ -278,15 +284,122 @@ class AssistantAndroidTest {
                 JSONObject().put("seconds", 7200).put("label", label),
             )
         }
-        context.startActivity(
-            Intent(AlarmClock.ACTION_SHOW_TIMERS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        await { nodes().any { it.text?.toString() == label } }
+        assertClockStayedInBackground()
+        // FTW is now in the background. Open Clock from the test driver to inspect the timer.
+        shell("am start -W -a android.intent.action.SHOW_TIMERS")
+        await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
+        await {
+            val visible = nodes()
+            if (visible.any { it.text?.toString() == label }) true
+            else {
+                visible
+                    .filter {
+                        it.isScrollable && it.className?.toString()?.contains("ViewPager") != true
+                    }
+                    .forEach {
+                        it.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    }
+                false
+            }
+        }
         await {
             nodes().any {
                 it.contentDescription?.toString()?.contains("pause", ignoreCase = true) == true
             }
         }
+    }
+
+    @Test
+    fun appLaunchUsesInstalledNameAndCannotBypassHiddenAppsOrDismissal() = runBlocking {
+        val args = JSONObject().put("query", "Clock").put("profile", JSONObject.NULL)
+        val executor = ChatGptToolExecutor(context) { context.isDefaultLauncher() }
+        val hiddenBefore = prefs.hiddenApps
+        try {
+            prefs.hiddenAppsUpdated = true
+            prefs.hiddenApps =
+                (hiddenBefore + "com.google.android.deskclock|${Process.myUserHandle()}")
+                    .toMutableSet()
+            val hidden = executor.execute("open_app", args, userApproved = true)
+            assertEquals("app_unavailable", hidden.getJSONObject("error").getString("code"))
+            prefs.hiddenApps = hiddenBefore
+            val dismissed =
+                ChatGptToolExecutor(context) { false }
+                    .execute("open_app", args, userApproved = true)
+            assertEquals("assistant_closed", dismissed.getJSONObject("error").getString("code"))
+            val missing =
+                executor.execute(
+                    "open_app",
+                    JSONObject().put("query", "No such app 93741").put("profile", JSONObject.NULL),
+                    userApproved = true,
+                )
+            assertEquals("app_not_found", missing.getJSONObject("error").getString("code"))
+            val opened = executor.execute("open_app", args, userApproved = true)
+            assertTrue(opened.getBoolean("ok"))
+            assertEquals(
+                "com.google.android.deskclock",
+                opened.getJSONObject("data").getString("package"),
+            )
+            await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
+        } finally {
+            prefs.hiddenApps = hiddenBefore
+        }
+    }
+
+    private fun openAssistantOverChrome() {
+        context.startActivity(
+            context.packageManager.getLaunchIntentForPackage("com.android.chrome")!!
+        )
+        await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }
+        activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
+        await { nodes().any { it.text?.toString() == "Connect ChatGPT in FTW first." } }
+    }
+
+    @Test
+    fun appAliasesResolveLocallyAndAmbiguousNamesDoNotLaunch() = runBlocking {
+        val clock = "com.google.android.deskclock"
+        val chrome = "com.android.chrome"
+        val originals = listOf(clock, chrome).associateWith { AppAliasController.aliasesFor(it) }
+        try {
+            AppAliasController.setAliases(context, prefs, clock, listOf("my shortcut"))
+            AppAliasController.setAliases(
+                context,
+                prefs,
+                chrome,
+                listOf("my shortcut", "my browser"),
+            )
+            AppIndex.apps(context, prefs, includeRegularApps = true, includeHiddenApps = false)
+            await { AppIndex.snapshot().count { "myshortcut" in it.aliasesCompact } == 2 }
+            val executor = ChatGptToolExecutor(context) { context.isDefaultLauncher() }
+            val ambiguous =
+                executor.execute(
+                    "open_app",
+                    JSONObject().put("query", "my shortcut").put("profile", JSONObject.NULL),
+                    userApproved = true,
+                )
+            assertEquals("app_ambiguous", ambiguous.getJSONObject("error").getString("code"))
+            assertTrue(activity!!.hasWindowFocus())
+            val opened =
+                executor.execute(
+                    "open_app",
+                    JSONObject().put("query", "my browser").put("profile", "personal"),
+                    userApproved = true,
+                )
+            assertTrue(opened.getBoolean("ok"))
+            assertEquals(chrome, opened.getJSONObject("data").getString("package"))
+            await { nodes().any { it.packageName?.toString() == chrome } }
+        } finally {
+            originals.forEach { (pkg, aliases) ->
+                AppAliasController.setAliases(context, prefs, pkg, aliases)
+            }
+        }
+    }
+
+    private fun assertClockStayedInBackground() {
+        await { nodes().any { it.text?.toString() == "Connect ChatGPT in FTW first." } }
+        assertFalse(nodes().any { it.packageName?.toString() == "com.google.android.deskclock" })
+        instrumentation.runOnMainSync { activity!!.finish() }
+        await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }
+        assertFalse(nodes().any { it.packageName?.toString() == "com.google.android.deskclock" })
     }
 
     private fun marker() =
@@ -322,7 +435,7 @@ class AssistantAndroidTest {
     }
 
     private fun await(predicate: () -> Boolean) {
-        val deadline = SystemClock.uptimeMillis() + 8000
+        val deadline = SystemClock.uptimeMillis() + 15000
         while (SystemClock.uptimeMillis() < deadline) {
             if (predicate()) return
             SystemClock.sleep(100)

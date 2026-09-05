@@ -12,6 +12,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +65,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                 check(available()) {
                     "Assistant closed."
                 }
-                // Only the three explicit voice commands may bypass chat's approval dialog.
+                // Only the explicit assistant commands may bypass chat's approval dialog.
                 tools.execute(name, args, userApproved = name in AssistantSession.actionTools)
             }
         }
@@ -81,7 +82,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                             text,
                             prefs.chatGptModel,
                             prefs.chatGptReasoningEffort,
-                            SimpleDateFormat("yyyy-MM-dd EEEE HH:mm z", Locale.US).format(Date()),
+                            SimpleDateFormat("yyyy-MM-dd EEEE HH:mm:ss Z", Locale.US)
+                                .format(Date()) + " (${TimeZone.getDefault().id})",
                         )
                     }
                 mutableState.update { it.copy(working = false, reply = reply) }
