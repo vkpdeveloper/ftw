@@ -947,6 +947,8 @@ class AssistantAndroidTest {
 
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureAssistant") != "true") return
+        // The main queue can be idle between frames of the short reveal/retraction animation.
+        SystemClock.sleep(300)
         instrumentation.waitForIdleSync()
         val screenshot = instrumentation.uiAutomation.takeScreenshot()
         java.io.File(context.cacheDir, name).outputStream().use {
