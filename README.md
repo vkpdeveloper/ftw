@@ -93,7 +93,7 @@ The marker uses Android's `specialUse` foreground service type. Play distributio
 | Component        | Technology                        |
 | ---------------- | --------------------------------- |
 | Language         | Kotlin 2.1.20                     |
-| Platform         | Android (minSdk 24, targetSdk 35) |
+| Platform         | Android (minSdk 24, targetSdk 36) |
 | UI               | **Jetpack Compose**               |
 | Architecture     | MVVM (single activity)            |
 | Navigation       | Jetpack Navigation (fragments host `ComposeView`) |

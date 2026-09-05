@@ -34,7 +34,7 @@
 | Component        | Technology                        |
 | ---------------- | --------------------------------- |
 | Language         | Kotlin                            |
-| Platform         | Android (minSdk 24, targetSdk 35) |
+| Platform         | Android (minSdk 24, targetSdk 36) |
 | Architecture     | MVVM                              |
 | UI Framework     | Android View Binding              |
 | Navigation       | Jetpack Navigation Component      |
