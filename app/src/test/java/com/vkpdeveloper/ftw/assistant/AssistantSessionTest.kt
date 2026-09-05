@@ -369,6 +369,29 @@ class AssistantSessionTest {
     }
 
     @Test
+    fun `cancelling an AI selected name does not contaminate the next question`() = runBlocking {
+        val requests = mutableListOf<CodexResponseRequest>()
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                if (requests.size == 1) flowOf(alarm.copy(name = "open_app"), completed)
+                else flowOf(CodexStreamEvent.TextDelta("Your recorded spend is zero."), completed)
+            }) { _, _ ->
+                confirmation()
+            }
+        assertTrue(
+            session
+                .respond("Could you open that social app", "model", "low", "now")
+                .choices
+                .isNotEmpty()
+        )
+        session.respond("no", "model", "low", "now")
+        session.respond("What did I spend", "model", "low", "now")
+        assertEquals(2, requests.size)
+        assertFalse(requests.last().input.any { it.toJson().toString().contains("social app") })
+    }
+
+    @Test
     fun `display response is bounded`() {
         assertEquals(240, AssistantSession.compact("word ".repeat(100)).length)
         assertEquals("hello world", AssistantSession.compact("hello\n\nworld"))

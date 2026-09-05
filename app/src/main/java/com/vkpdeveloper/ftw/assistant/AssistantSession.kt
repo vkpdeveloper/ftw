@@ -201,6 +201,9 @@ internal class AssistantSession(
             )
         val data = output.getJSONObject("data")
         if (data.optBoolean("confirmation")) {
+            // Native choices own this clarification; a later cancellation must not leave
+            // the original AI request in the context of a fresh question.
+            transcript.clear()
             actionAttempted = false
             val choices = data.getJSONArray("choices")
             return AssistantReply(

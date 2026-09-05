@@ -51,6 +51,7 @@ internal class AssistantTools(private val context: Context, private val availabl
     fun clearPending() {
         pending = emptyList()
         pendingTool = ""
+        alternatives = emptyList()
     }
 
     suspend fun confirm(id: String): JSONObject {
