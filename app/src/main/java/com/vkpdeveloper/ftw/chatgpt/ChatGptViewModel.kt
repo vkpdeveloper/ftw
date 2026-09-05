@@ -422,10 +422,13 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun disconnect() {
+        prefs.assistantEnabled = false
+        com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(getApplication())
         responseJob?.cancel()
         titleJob?.cancel()
         titleJob = null
         responseJob = viewModelScope.launch {
+            runCatching { com.vkpdeveloper.ftw.config.AppConfigStore.snapshotNow(getApplication()) }
             runCatching { auth.logout() }
             transcript.clear()
             assistantBuffers.clear()
@@ -1731,6 +1734,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 "End the running deep mode session"
             }
+            "set_alarm" -> "Send ${args.optInt("hour")}:${args.optInt("minute").toString().padStart(2, '0')} alarm to Clock"
+            "start_timer" -> "Send ${args.optInt("seconds")}-second timer to Clock"
             "run_system_command" -> when (args.optString("command")) {
                 "lock" -> "Lock the screen"
                 "screenshot" -> "Take a screenshot"

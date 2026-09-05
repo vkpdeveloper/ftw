@@ -25,7 +25,10 @@ import org.json.JSONObject
 import java.util.Locale
 
 /** Executes only the allowlisted, structured tools in [ChatGptToolCatalog]. */
-class ChatGptToolExecutor(context: Context) {
+class ChatGptToolExecutor(
+    context: Context,
+    private val canRunDeviceAction: () -> Boolean = { true },
+) {
     private val appContext = context.applicationContext
     private val memories = MemoryRepository(appContext)
     private val launcher = LauncherTools(appContext)
@@ -79,7 +82,14 @@ class ChatGptToolExecutor(context: Context) {
                 "get_app_usage_patterns" -> launcher.getAppUsagePatterns(arguments)
                 "list_installed_apps" -> launcher.listInstalledApps(arguments)
                 "run_system_command" -> launcher.runSystemCommand(arguments)
-                "set_deep_mode" -> launcher.setDeepMode(arguments)
+                "set_deep_mode" -> withContext(Dispatchers.Main.immediate) {
+                    requireDeviceActionAllowed()
+                    launcher.setDeepMode(arguments)
+                }
+                "set_alarm", "start_timer" -> withContext(Dispatchers.Main) {
+                    requireDeviceActionAllowed()
+                    ClockTools.execute(appContext, name, arguments)
+                }
                 "get_deep_work_history" -> launcher.getDeepWorkHistory(arguments)
                 "get_device_glance" -> launcher.getDeviceGlance(arguments)
                 "get_steps" -> launcher.getSteps(arguments)
@@ -102,6 +112,10 @@ class ChatGptToolExecutor(context: Context) {
         } catch (_: Throwable) {
             failure(name, "tool_failed", "The local tool could not complete.", retryable = true)
         }
+    }
+
+    private fun requireDeviceActionAllowed() {
+        if (!canRunDeviceAction()) throw ToolInputException("assistant_closed", "Assistant closed. No action was sent.")
     }
 
     private suspend fun getSpendSummary(args: JSONObject): JSONObject {

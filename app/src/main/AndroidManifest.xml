@@ -29,6 +29,9 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Keeps the Drive backup alive long enough to finish its upload, and is
          what puts the progress notification on screen. -->
@@ -42,6 +45,9 @@
     <!-- Health Connect: today's step count for Glance Bar -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <package android:name="com.google.android.apps.healthdata" />
         <package android:name="com.google.android.healthconnect.controller" />
         <intent>
@@ -84,6 +90,22 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         tools:ignore="UnusedAttribute">
+
+        <activity
+            android:name=".assistant.AssistantActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.assistant"
+            android:theme="@style/AssistantTheme" />
+        <service
+            android:name=".assistant.AssistantOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled floating voice assistant marker over other apps. Microphone is used only in the visible assistant activity after a tap." />
+        </service>
 
         <activity
             android:name=".MainActivity"

@@ -1,0 +1,342 @@
+package com.vkpdeveloper.ftw.assistant
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.Instrumentation
+import android.app.NotificationManager
+import android.content.Intent
+import android.graphics.Rect
+import android.os.SystemClock
+import android.provider.AlarmClock
+import android.provider.Settings
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockTools
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.helper.isDefaultLauncher
+import java.util.Calendar
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Run on an isolated emulator. No ChatGPT credentials or live model calls are needed. */
+@RunWith(AndroidJUnit4::class)
+class AssistantAndroidTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val prefs = Prefs(context)
+    private var activity: Activity? = null
+    private var originalHome = ""
+
+    @Before
+    fun prepare() {
+        assumeTrue(
+            "These tests change the default launcher on an isolated emulator",
+            shell("getprop ro.kernel.qemu").trim() == "1",
+        )
+        originalHome =
+            shell(
+                    "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME"
+                )
+                .lineSequence()
+                .last { it.contains('/') }
+                .trim()
+        shell(
+            "cmd package set-home-activity ${context.packageName}/com.vkpdeveloper.ftw.MainActivity"
+        )
+        await { context.isDefaultLauncher() }
+        shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
+        assertTrue("Overlay permission required", Settings.canDrawOverlays(context))
+        prefs.chatGptEnabled = true
+        prefs.assistantEnabled = true
+        prefs.assistantOnLeft = false
+        prefs.assistantHeightPercent = 30
+        instrumentation.uiAutomation.serviceInfo =
+            instrumentation.uiAutomation.serviceInfo.apply {
+                flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            }
+        context.startActivity(
+            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
+        activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
+        instrumentation.runOnMainSync {
+            assertTrue("Marker service must start", AssistantOverlayService.sync(activity!!))
+        }
+    }
+
+    @After
+    fun cleanUp() {
+        if (originalHome.isBlank()) return
+        instrumentation.runOnMainSync {
+            if (prefs.deepModeActive) DeepModeManager.disable(context)
+            prefs.assistantEnabled = false
+            AssistantOverlayService.sync(context)
+            activity?.finish()
+        }
+        if (originalHome.isNotBlank()) shell("cmd package set-home-activity $originalHome")
+    }
+
+    @Test
+    fun markerSurvivesAnotherAppAndOpensCompactAssistant() {
+        context.startActivity(
+            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
+        await { marker() != null }
+        val bounds = Rect().also { marker()!!.getBoundsInScreen(it) }
+        tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+        await { nodes().any { it.text?.toString() == "Connect ChatGPT in FTW first." } }
+        val close = nodes().first { it.text?.toString() == "Close" }
+        val closeBounds = Rect().also(close::getBoundsInScreen)
+        tap(closeBounds.centerX().toFloat(), closeBounds.centerY().toFloat())
+        await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
+        assertNotNull(marker())
+    }
+
+    @Test
+    fun disablingIntegrationRemovesMarker() {
+        await { marker() != null }
+        instrumentation.runOnMainSync { prefs.chatGptEnabled = false }
+        await { marker() == null }
+    }
+
+    @Test
+    fun changingDefaultLauncherRemovesMarkerAndBlocksRestart() {
+        await { marker() != null }
+        shell(
+            "cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity"
+        )
+        await { !context.isDefaultLauncher() }
+        await { marker() == null }
+        assertTrue("Keep the opt-in preference for returning to FTW", prefs.assistantEnabled)
+        instrumentation.runOnMainSync {
+            assertFalse(AssistantOverlayService.sync(activity!!))
+        }
+        await {
+            nodes().any {
+                it.text?.toString() == "Set FTW as your default launcher to use the assistant."
+            }
+        }
+        assertNull(marker())
+    }
+
+    @Test
+    fun markerReturnsAfterLeavingProtectedSettings() {
+        await { marker() != null }
+        context.startActivity(
+            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        await { nodes().any { it.packageName?.toString() == "com.android.settings" } }
+        await { marker() == null }
+        context.startActivity(
+            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        await { marker() != null }
+    }
+
+    @Test
+    fun clockIntentsUseExternalClockAndReportOnlyHandoff() {
+        val captured = mutableListOf<Intent>()
+        val monitor =
+            object : Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                    if (
+                        intent.action == AlarmClock.ACTION_SET_ALARM ||
+                            intent.action == AlarmClock.ACTION_SET_TIMER
+                    ) {
+                        captured += Intent(intent)
+                        return Instrumentation.ActivityResult(Activity.RESULT_OK, null)
+                    }
+                    return null
+                }
+            }
+        instrumentation.addMonitor(monitor)
+        try {
+            instrumentation.runOnMainSync {
+                val alarm =
+                    ClockTools.execute(
+                        activity!!,
+                        "set_alarm",
+                        JSONObject("{\"hour\":5,\"minute\":15,\"label\":\"Wake up\"}"),
+                    )
+                val timer =
+                    ClockTools.execute(
+                        activity!!,
+                        "start_timer",
+                        JSONObject("{\"seconds\":600,\"label\":null}"),
+                    )
+                assertEquals("handed_off", alarm.getString("status"))
+                assertEquals("handed_off", timer.getString("status"))
+            }
+            assertEquals(2, captured.size)
+            assertEquals(AlarmClock.ACTION_SET_ALARM, captured[0].action)
+            assertEquals(5, captured[0].getIntExtra(AlarmClock.EXTRA_HOUR, -1))
+            assertEquals(15, captured[0].getIntExtra(AlarmClock.EXTRA_MINUTES, -1))
+            assertEquals("Wake up", captured[0].getStringExtra(AlarmClock.EXTRA_MESSAGE))
+            assertTrue(captured[0].getBooleanExtra(AlarmClock.EXTRA_SKIP_UI, false))
+            assertEquals(AlarmClock.ACTION_SET_TIMER, captured[1].action)
+            assertEquals(600, captured[1].getIntExtra(AlarmClock.EXTRA_LENGTH, -1))
+            assertTrue(captured[1].getBooleanExtra(AlarmClock.EXTRA_SKIP_UI, false))
+            assertNull(captured[1].component)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test
+    fun dismissedAssistantCannotDispatchAClockAction() = runBlocking {
+        val output =
+            ChatGptToolExecutor(context) { false }
+                .execute(
+                    "set_alarm",
+                    JSONObject("{\"hour\":5,\"minute\":0,\"label\":null}"),
+                    userApproved = true,
+                )
+        assertFalse(output.getBoolean("ok"))
+        assertEquals("assistant_closed", output.getJSONObject("error").getString("code"))
+    }
+
+    @Test
+    fun clockAppCreatesTheRequestedAlarm() {
+        val expected =
+            Calendar.getInstance()
+                .apply {
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_MONTH, 1)
+                }
+                .timeInMillis
+        instrumentation.runOnMainSync {
+            ClockTools.execute(
+                activity!!,
+                "set_alarm",
+                JSONObject("{\"hour\":23,\"minute\":59,\"label\":\"FTW assistant emulator test\"}"),
+            )
+        }
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        await { alarms.nextAlarmClock?.triggerTime == expected }
+    }
+
+    @Test
+    fun deepModeDoesNotClaimSuccessWithoutDndAccess() {
+        shell("cmd notification disallow_dnd ${context.packageName}")
+        prefs.deepModeActive = false
+        instrumentation.runOnMainSync { assertFalse(DeepModeManager.enable(activity!!)) }
+        assertFalse(prefs.deepModeActive)
+    }
+
+    @Test
+    fun deepModeCommandStartsAndEndsFtwFocus() = runBlocking {
+        shell("cmd notification allow_dnd ${context.packageName}")
+        val executor = ChatGptToolExecutor(context) { context.isDefaultLauncher() }
+        val on =
+            executor.execute(
+                "set_deep_mode",
+                JSONObject("{\"active\":true,\"description\":null}"),
+                userApproved = true,
+            )
+        assertTrue(on.getBoolean("ok"))
+        assertTrue(prefs.deepModeActive)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        await {
+            notifications.currentInterruptionFilter ==
+                NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        }
+        val off =
+            executor.execute(
+                "set_deep_mode",
+                JSONObject("{\"active\":false,\"description\":null}"),
+                userApproved = true,
+            )
+        assertTrue(off.getBoolean("ok"))
+        assertFalse(prefs.deepModeActive)
+        await {
+            notifications.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+        }
+    }
+
+    @Test
+    fun clockAppStartsTheRequestedTimer() {
+        val label = "FTW timer ${SystemClock.uptimeMillis()}"
+        instrumentation.runOnMainSync {
+            ClockTools.execute(
+                activity!!,
+                "start_timer",
+                JSONObject().put("seconds", 7200).put("label", label),
+            )
+        }
+        context.startActivity(
+            Intent(AlarmClock.ACTION_SHOW_TIMERS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        await { nodes().any { it.text?.toString() == label } }
+        await {
+            nodes().any {
+                it.contentDescription?.toString()?.contains("pause", ignoreCase = true) == true
+            }
+        }
+    }
+
+    private fun marker() =
+        nodes().firstOrNull {
+            it.contentDescription?.toString()?.startsWith("FTW assistant.") == true
+        }
+
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        val found = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo) {
+            found += node
+            repeat(node.childCount) { node.getChild(it)?.let(::visit) }
+        }
+        instrumentation.uiAutomation.windows.forEach { it.root?.let(::visit) }
+        return found
+    }
+
+    private fun tap(x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
+            val event =
+                MotionEvent.obtain(
+                    now,
+                    now + if (action == MotionEvent.ACTION_UP) 80 else 0,
+                    action,
+                    x,
+                    y,
+                    0,
+                )
+            instrumentation.uiAutomation.injectInputEvent(event, true)
+            event.recycle()
+        }
+    }
+
+    private fun await(predicate: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 8000
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (predicate()) return
+            SystemClock.sleep(100)
+        }
+        assertTrue(
+            "Expected Android UI state was not reached. Nodes: ${nodes().map { "${it.text}:${it.contentDescription}" }}",
+            predicate(),
+        )
+    }
+
+    private fun shell(command: String): String =
+        instrumentation.uiAutomation.executeShellCommand(command).use { descriptor ->
+            java.io.FileInputStream(descriptor.fileDescriptor).use {
+                it.readBytes().toString(Charsets.UTF_8)
+            }
+        }
+}

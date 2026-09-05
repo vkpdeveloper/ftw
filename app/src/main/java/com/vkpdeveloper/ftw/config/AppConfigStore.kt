@@ -71,6 +71,9 @@ object AppConfigStore {
         "DRAWER_SHORTCUT_ENABLED_PACKAGES",
         // AI
         "CHAT_GPT_ENABLED",
+        "ASSISTANT_ENABLED",
+        "ASSISTANT_ON_LEFT",
+        "ASSISTANT_HEIGHT_PERCENT",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
         "CHAT_GPT_BOT_NAME",
@@ -436,6 +439,9 @@ object AppConfigStore {
         ),
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
+            assistantEnabled = prefs.assistantEnabled,
+            assistantOnLeft = prefs.assistantOnLeft,
+            assistantHeightPercent = prefs.assistantHeightPercent,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
             botName = prefs.chatGptBotName,
@@ -546,6 +552,9 @@ object AppConfigStore {
         prefs.tipsEnabled = config.tips.enabled
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
+        prefs.assistantEnabled = config.chatGpt.assistantEnabled
+        prefs.assistantOnLeft = config.chatGpt.assistantOnLeft
+        prefs.assistantHeightPercent = config.chatGpt.assistantHeightPercent
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
         prefs.chatGptBotName = config.chatGpt.botName

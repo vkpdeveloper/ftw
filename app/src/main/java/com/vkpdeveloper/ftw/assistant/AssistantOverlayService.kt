@@ -1,0 +1,289 @@
+package com.vkpdeveloper.ftw.assistant
+
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.widget.ImageView
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.config.AppConfigStore
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.isDefaultLauncher
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+class AssistantOverlayService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val prefs by lazy { Prefs(this) }
+    private val sharedPrefs by lazy { getSharedPreferences("com.vkpdeveloper.ftw", MODE_PRIVATE) }
+    private val windows by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
+    private var marker: ImageView? = null
+    private var stopping = false
+    private val homeChanged =
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (!enabled(this@AssistantOverlayService)) {
+                    removeMarker()
+                    stopSelf()
+                }
+            }
+        }
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == "ASSISTANT_ENABLED" || key == "CHAT_GPT_ENABLED") {
+            if (!stopping && !enabled(this)) stopSelf()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        sharedPrefs.registerOnSharedPreferenceChangeListener(listener)
+        ContextCompat.registerReceiver(
+            this,
+            homeChanged,
+            IntentFilter(HOME_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Always enter foreground, including a stop intent racing the original start.
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26)
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Assistant", NotificationManager.IMPORTANCE_LOW)
+            )
+        val open =
+            PendingIntent.getActivity(
+                this,
+                0,
+                AssistantActivity.intent(this),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        val stop =
+            PendingIntent.getService(
+                this,
+                1,
+                Intent(this, javaClass).setAction(STOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        val notification =
+            NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_assistant_mic)
+                .setContentTitle("FTW assistant")
+                .setContentText("Tap the marker to speak")
+                .setContentIntent(open)
+                .addAction(0, "Turn off", stop)
+                .setOngoing(true)
+                .setSilent(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .build()
+        ServiceCompat.startForeground(
+            this,
+            731,
+            notification,
+            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
+        )
+        if (intent?.action == STOP) {
+            stopping = true
+            prefs.assistantEnabled = false
+            scope.launch {
+                try {
+                    AppConfigStore.snapshotNow(this@AssistantOverlayService)
+                } finally {
+                    stopSelf()
+                }
+            }
+            return START_NOT_STICKY
+        }
+        if (!enabled(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (marker == null) showMarker()
+        return START_STICKY
+    }
+
+    // Dragging uses physical screen positions; taps dispatch the framework's performClick below.
+    @SuppressLint("RtlHardcoded", "ClickableViewAccessibility")
+    private fun showMarker() {
+        val size = (48 * resources.displayMetrics.density).roundToInt()
+        @Suppress("DEPRECATION")
+        val type =
+            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else WindowManager.LayoutParams.TYPE_PHONE
+        val params =
+            WindowManager.LayoutParams(
+                    size,
+                    size,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    PixelFormat.TRANSLUCENT,
+                )
+                .apply {
+                    gravity = Gravity.TOP or Gravity.LEFT
+                    x = if (prefs.assistantOnLeft) 0 else maxX(size)
+                    y = maxY(size) * prefs.assistantHeightPercent / 100
+                }
+        val view =
+            ImageView(this).apply {
+                contentDescription = "FTW assistant. Tap to speak, drag to move."
+                setImageResource(R.drawable.ic_assistant_mic)
+                setColorFilter(Color.WHITE)
+                setPadding(size / 4, size / 4, size / 4, size / 4)
+                background =
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.rgb(25, 25, 25))
+                        setStroke(1, Color.GRAY)
+                    }
+                setOnClickListener {
+                    if (enabled(this@AssistantOverlayService)) {
+                        startActivity(AssistantActivity.intent(this@AssistantOverlayService))
+                    } else {
+                        removeMarker()
+                        stopSelf()
+                    }
+                }
+            }
+        var downX = 0f
+        var downY = 0f
+        var originX = 0
+        var originY = 0
+        var dragged = false
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        view.setOnTouchListener { touched, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    originX = params.x
+                    originY = params.y
+                    dragged = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(event.rawX - downX) > slop || abs(event.rawY - downY) > slop)
+                        dragged = true
+                    if (dragged) {
+                        params.x =
+                            (originX + event.rawX - downX).roundToInt().coerceIn(0, maxX(size))
+                        params.y =
+                            (originY + event.rawY - downY).roundToInt().coerceIn(0, maxY(size))
+                        updateMarker(view, params)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (dragged) {
+                        prefs.assistantOnLeft = params.x < maxX(size) / 2
+                        prefs.assistantHeightPercent =
+                            (100f * params.y / maxY(size).coerceAtLeast(1)).roundToInt()
+                        params.x = if (prefs.assistantOnLeft) 0 else maxX(size)
+                        updateMarker(view, params)
+                        scope.launch { AppConfigStore.snapshotNow(this@AssistantOverlayService) }
+                    } else touched.performClick()
+                }
+            }
+            true
+        }
+        try {
+            windows.addView(view, params)
+            marker = view
+        } catch (error: RuntimeException) {
+            android.util.Log.w("FtwAssistant", "Couldn't show the assistant marker", error)
+            stopSelf()
+        }
+    }
+
+    private fun updateMarker(view: ImageView, params: WindowManager.LayoutParams) {
+        try {
+            windows.updateViewLayout(view, params)
+        } catch (_: RuntimeException) {
+            stopSelf()
+        }
+    }
+
+    private fun maxX(size: Int) = (resources.displayMetrics.widthPixels - size).coerceAtLeast(0)
+
+    private fun maxY(size: Int) =
+        (resources.displayMetrics.heightPixels - size * 2).coerceAtLeast(0)
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        removeMarker()
+        if (enabled(this)) showMarker()
+    }
+
+    private fun removeMarker() {
+        marker?.let { runCatching { windows.removeView(it) } }
+        marker = null
+    }
+
+    override fun onDestroy() {
+        removeMarker()
+        sharedPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+        unregisterReceiver(homeChanged)
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        // Android broadcasts this when default apps change; its constant is not in the public SDK.
+        internal const val HOME_CHANGED = "android.intent.action.ACTION_PREFERRED_ACTIVITY_CHANGED"
+        private const val CHANNEL = "ftw_assistant"
+        private const val STOP = "assistant.stop"
+
+        fun enabled(context: Context): Boolean =
+            Prefs(context).let {
+                it.assistantEnabled &&
+                    it.chatGptEnabled &&
+                    Settings.canDrawOverlays(context) &&
+                    context.isDefaultLauncher()
+            }
+
+        /** Called only from a visible FTW activity, never a boot/background receiver. */
+        fun sync(context: Context): Boolean {
+            val intent = Intent(context, AssistantOverlayService::class.java)
+            return if (enabled(context)) {
+                try {
+                    ContextCompat.startForegroundService(context, intent)
+                    true
+                } catch (error: RuntimeException) {
+                    android.util.Log.w("FtwAssistant", "Couldn't start the assistant marker", error)
+                    context.stopService(intent)
+                    false
+                }
+            } else {
+                context.stopService(intent)
+                false
+            }
+        }
+    }
+}
