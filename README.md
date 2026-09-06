@@ -81,7 +81,14 @@ Enable **Assistant over apps** at the top of AI settings after connecting ChatGP
 - Recording stops when the capsule loses focus. The idle marker does not listen or call AI. Android and protected screens can hide overlays.
 - Disable the marker in AI settings or its ongoing notification. The enabled state and position mirror to `<root>/config.json`.
 
-The marker uses Android's `specialUse` foreground service type. Play distribution requires declaring this use in Play Console. Test cross-app interaction on an isolated emulator with `./gradlew :app:connectedDebugAndroidTest`.
+**Wake word** is a separate opt-in under the assistant row, off by default. Turning it on grants microphone access and downloads a 6 MB keyword spotting model once, over your own connection; the row reports progress and failure. After that, saying "activate" opens the same capsule already listening. Recognition runs entirely on the device and no audio leaves it. Android shows its microphone indicator the whole time FTW is listening, which is by design and cannot be suppressed.
+
+- Listening runs only while FTW is your default launcher, the assistant is on, the screen is on and unlocked, and no assistant session is open. It stops on a call, and stops when another app takes the microphone.
+- Android does not let an app start a microphone service from the background, so listening arms when an FTW screen is visible rather than at boot.
+- FTW releases the microphone before the capsule opens and keeps it released for the whole session, so speech recognition never competes with it.
+- Turn it off in AI settings or its ongoing notification. The enabled state mirrors to `<root>/config.json`.
+
+The marker uses Android's `specialUse` foreground service type, and the wake word its own `microphone` service. Play distribution requires declaring this use in Play Console. Test cross-app interaction on an isolated emulator with `./gradlew :app:connectedDebugAndroidTest`.
 
 ### Other
 
