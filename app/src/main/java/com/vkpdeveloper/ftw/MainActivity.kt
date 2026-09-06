@@ -223,6 +223,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(this)
+        // A microphone foreground service cannot be created while the app is in the
+        // background, so a visible activity is the only place the wake word can arm.
+        com.vkpdeveloper.ftw.assistant.wake.WakeWordService.sync(this)
     }
 
     override fun onStop() {
@@ -299,6 +302,7 @@ class MainActivity : AppCompatActivity() {
             AppConfigStore.startMirroring(this@MainActivity)
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
                 com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(this@MainActivity)
+                com.vkpdeveloper.ftw.assistant.wake.WakeWordService.sync(this@MainActivity)
             }
             com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this@MainActivity)
             withContext(Dispatchers.IO) {
