@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
+import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
+import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 
 class MyAccessibilityService : AccessibilityService() {
 
@@ -33,7 +35,31 @@ class MyAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
+    private val pausedApps by lazy { PausedAppsStore(this) }
+
+    /**
+     * Paused apps: whenever a paused app comes to the foreground before its wait
+     * is over, send the user home and show the wait screen. Only the window's
+     * package name is read; no screen content.
+     */
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val foreground = event.packageName?.toString() ?: return
+        if (foreground == packageName) return
+        if (pausedApps.isAllowed(foreground)) return
+
+        // The wait screen is raised over the paused app rather than sending
+        // the user home first: a HOME action here races the launcher's own
+        // singleTask HOME activity and closes the wait screen a frame later.
+        val label = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(foreground, 0)).toString()
+        }.getOrNull()
+        try {
+            startActivity(PausedAppActivity.intent(this, foreground, label, null))
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
 
     override fun onInterrupt() {}
 

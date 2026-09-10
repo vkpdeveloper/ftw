@@ -32,6 +32,8 @@ import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
 import com.vkpdeveloper.ftw.hiddenapps.HiddenAppOpenGate
 import com.vkpdeveloper.ftw.hiddenapps.HiddenAppOpenJournal
+import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
+import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -179,6 +181,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun launchApp(packageName: String, activityClassName: String?, userHandle: UserHandle): Boolean {
         if (DeepModeManager.isActive(appContext) && DeepModeManager.isBlockedApp(packageName)) {
             appContext.showToast("Blocked: deep mode is active")
+            return false
+        }
+        val pausedApps = PausedAppsStore(appContext)
+        if (!pausedApps.isAllowed(packageName)) {
+            val label = appList.value?.firstOrNull { it.appPackage == packageName }?.appLabel
+            appContext.startActivity(PausedAppActivity.intent(appContext, packageName, label, userHandle))
             return false
         }
         val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps

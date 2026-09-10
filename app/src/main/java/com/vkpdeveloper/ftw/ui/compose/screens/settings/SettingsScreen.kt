@@ -47,6 +47,7 @@ private sealed class SettingsSubScreen {
     object LifeOS : SettingsSubScreen()
     object System : SettingsSubScreen()
     object HiddenApps : SettingsSubScreen()
+    object PausedApps : SettingsSubScreen()
     object Backup : SettingsSubScreen()
 }
 
@@ -110,7 +111,7 @@ fun SettingsScreen(
     // Back navigation: return to main menu from sub-screens
     if (currentScreen != SettingsSubScreen.Main) {
         BackHandler {
-            currentScreen = if (currentScreen == SettingsSubScreen.HiddenApps) {
+            currentScreen = if (currentScreen == SettingsSubScreen.HiddenApps || currentScreen == SettingsSubScreen.PausedApps) {
                 SettingsSubScreen.System
             } else {
                 SettingsSubScreen.Main
@@ -126,6 +127,7 @@ fun SettingsScreen(
                 val forward = when {
                     initialState == SettingsSubScreen.Main -> true
                     initialState == SettingsSubScreen.System && targetState == SettingsSubScreen.HiddenApps -> true
+                    initialState == SettingsSubScreen.System && targetState == SettingsSubScreen.PausedApps -> true
                     else -> false
                 }
                 val dir = if (forward) 1 else -1
@@ -178,7 +180,12 @@ fun SettingsScreen(
                         viewModel.getHiddenApps()
                         currentScreen = SettingsSubScreen.HiddenApps
                     },
+                    onOpenPausedApps = {
+                        viewModel.getAppList()
+                        currentScreen = SettingsSubScreen.PausedApps
+                    },
                 )
+                SettingsSubScreen.PausedApps -> PausedAppsScreen(viewModel = viewModel)
                 SettingsSubScreen.HiddenApps -> HiddenAppsScreen(
                     apps = hiddenApps,
                     appLabelGravity = prefs.appLabelAlignment,

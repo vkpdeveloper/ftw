@@ -29,6 +29,7 @@ import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -41,6 +42,7 @@ fun SystemScreen(
     viewModel: MainViewModel,
     hiddenAppCount: Int,
     onOpenHiddenApps: () -> Unit,
+    onOpenPausedApps: () -> Unit,
 ) {
     var systemExpanded by remember { mutableStateOf(false) }
 
@@ -59,6 +61,7 @@ fun SystemScreen(
             viewModel = viewModel,
             hiddenAppCount = hiddenAppCount,
             onOpenHiddenApps = onOpenHiddenApps,
+            onOpenPausedApps = onOpenPausedApps,
         )
 
         Spacer(Modifier.height(64.dp))
@@ -73,8 +76,10 @@ fun SystemSection(
     viewModel: MainViewModel,
     hiddenAppCount: Int,
     onOpenHiddenApps: () -> Unit,
+    onOpenPausedApps: () -> Unit,
 ) {
     val context = LocalContext.current
+    val pausedAppCount = remember { PausedAppsStore(context).packages.size }
     val scope = rememberCoroutineScope()
     val privacyMode = LocalPrivacyMode.current
     var moneyLogStatus by remember {
@@ -102,6 +107,12 @@ fun SystemSection(
             label = "Hidden apps",
             value = if (hiddenAppCount == 1) "1 app" else "$hiddenAppCount apps",
             onClick = onOpenHiddenApps,
+        )
+
+        SettingsRow(
+            label = "Paused apps",
+            value = if (pausedAppCount == 1) "1 app" else "$pausedAppCount apps",
+            onClick = onOpenPausedApps,
         )
 
         // Root. Internal app storage until the user points it at a folder of

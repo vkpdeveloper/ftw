@@ -112,6 +112,17 @@
             android:theme="@style/WallpaperScreenTheme"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- Wait screen for paused apps. Own task so it can be raised over any
+             app by the accessibility service and dismissed without disturbing
+             the launcher's back stack. -->
+        <activity
+            android:name=".pausedapps.PausedAppActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=".pausedapp"
+            android:theme="@style/AppTheme" />
+
         <activity
             android:name=".chatgpt.ChatGptActivity"
             android:exported="false"
