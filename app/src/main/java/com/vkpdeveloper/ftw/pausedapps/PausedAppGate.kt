@@ -3,15 +3,16 @@ package com.vkpdeveloper.ftw.pausedapps
 /**
  * Pure timing rules for paused apps. A paused app can only be used once the
  * user has asked for it and then waited out the pause. After that it stays
- * unlocked for a short window so a normal session is not cut off mid-way.
+ * unlocked for a set window, then locks again.
  */
 object PausedAppGate {
     const val DEFAULT_WAIT_MINUTES = 10
     const val MIN_WAIT_MINUTES = 1
     const val MAX_WAIT_MINUTES = 60
 
-    /** How long an app stays open after the pause has been waited out. */
-    const val UNLOCK_WINDOW_MILLIS = 15L * 60_000L
+    const val DEFAULT_OPEN_MINUTES = 15
+    const val MIN_OPEN_MINUTES = 1
+    const val MAX_OPEN_MINUTES = 240
 
     /** State of one paused app relative to a moment in time. */
     sealed class State {
@@ -25,17 +26,24 @@ object PausedAppGate {
         data class Unlocked(val untilMillis: Long) : State()
     }
 
-    fun state(requestedAt: Long?, waitMillis: Long, now: Long): State {
+    /**
+     * [waitMillis] is how long the user waits after asking; [openMillis] is how
+     * long the app then stays usable before it locks again.
+     */
+    fun state(requestedAt: Long?, waitMillis: Long, openMillis: Long, now: Long): State {
         if (requestedAt == null) return State.Locked
         val opensAt = requestedAt + waitMillis
         if (now < opensAt) return State.Waiting(opensAt - now)
-        val until = opensAt + UNLOCK_WINDOW_MILLIS
+        val until = opensAt + openMillis
         return if (now < until) State.Unlocked(until) else State.Locked
     }
 
-    fun isUnlocked(requestedAt: Long?, waitMillis: Long, now: Long): Boolean =
-        state(requestedAt, waitMillis, now) is State.Unlocked
+    fun isUnlocked(requestedAt: Long?, waitMillis: Long, openMillis: Long, now: Long): Boolean =
+        state(requestedAt, waitMillis, openMillis, now) is State.Unlocked
 
     fun waitMillis(minutes: Int): Long =
         minutes.coerceIn(MIN_WAIT_MINUTES, MAX_WAIT_MINUTES) * 60_000L
+
+    fun openMillis(minutes: Int): Long =
+        minutes.coerceIn(MIN_OPEN_MINUTES, MAX_OPEN_MINUTES) * 60_000L
 }

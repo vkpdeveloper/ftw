@@ -65,7 +65,10 @@ class PausedAppActivity : AppCompatActivity() {
         val label = intent.getStringExtra(EXTRA_LABEL) ?: packageName
         val userSerial = intent.getLongExtra(EXTRA_USER_SERIAL, -1L)
         val store = PausedAppsStore(this)
-        store.request(packageName)
+        // Only a deliberate open (drawer, search) starts the wait. When the
+        // service raises this screen over an app whose open time ran out, the
+        // user has to ask again from the launcher.
+        if (!intent.getBooleanExtra(EXTRA_FROM_SERVICE, false)) store.request(packageName)
 
         setContent {
             FtwTheme {
@@ -111,8 +114,15 @@ class PausedAppActivity : AppCompatActivity() {
         private const val EXTRA_PACKAGE = "package"
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_USER_SERIAL = "user_serial"
+        private const val EXTRA_FROM_SERVICE = "from_service"
 
-        fun intent(context: Context, packageName: String, label: String?, user: UserHandle?): Intent {
+        fun intent(
+            context: Context,
+            packageName: String,
+            label: String?,
+            user: UserHandle?,
+            fromService: Boolean = false,
+        ): Intent {
             val serial = user?.let {
                 (context.getSystemService(Context.USER_SERVICE) as UserManager).getSerialNumberForUser(it)
             } ?: -1L
@@ -120,6 +130,7 @@ class PausedAppActivity : AppCompatActivity() {
                 .putExtra(EXTRA_PACKAGE, packageName)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_USER_SERIAL, serial)
+                .putExtra(EXTRA_FROM_SERVICE, fromService)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
 
@@ -162,8 +173,8 @@ private fun PausedAppScreen(
             Spacer(Modifier.height(12.dp))
             val status = when (current) {
                 is PausedAppGate.State.Waiting -> "Opens in ${formatRemaining(current.remainingMillis)}"
-                is PausedAppGate.State.Unlocked -> "Ready"
-                PausedAppGate.State.Locked -> "Paused"
+                is PausedAppGate.State.Unlocked -> "Open for ${formatRemaining(current.untilMillis - System.currentTimeMillis())}"
+                PausedAppGate.State.Locked -> "Time is up. Open it again from the launcher to start a new wait."
             }
             FtwText(
                 text = status,
@@ -192,7 +203,7 @@ private fun PausedAppScreen(
                         .padding(vertical = 12.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-            } else {
+            } else if (current is PausedAppGate.State.Waiting) {
                 Spacer(Modifier.height(8.dp))
                 FtwText(
                     text = "You can leave. Come back when it is ready.",

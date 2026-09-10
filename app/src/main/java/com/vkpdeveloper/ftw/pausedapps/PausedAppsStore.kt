@@ -21,7 +21,12 @@ class PausedAppsStore(context: Context) {
         get() = prefs.getInt(KEY_WAIT_MINUTES, PausedAppGate.DEFAULT_WAIT_MINUTES)
         set(value) = prefs.edit { putInt(KEY_WAIT_MINUTES, value.coerceIn(PausedAppGate.MIN_WAIT_MINUTES, PausedAppGate.MAX_WAIT_MINUTES)) }
 
+    var openMinutes: Int
+        get() = prefs.getInt(KEY_OPEN_MINUTES, PausedAppGate.DEFAULT_OPEN_MINUTES)
+        set(value) = prefs.edit { putInt(KEY_OPEN_MINUTES, value.coerceIn(PausedAppGate.MIN_OPEN_MINUTES, PausedAppGate.MAX_OPEN_MINUTES)) }
+
     val waitMillis: Long get() = PausedAppGate.waitMillis(waitMinutes)
+    val openMillis: Long get() = PausedAppGate.openMillis(openMinutes)
 
     fun isPaused(packageName: String): Boolean = packageName in packages
 
@@ -34,7 +39,7 @@ class PausedAppsStore(context: Context) {
         prefs.getLong(requestKey(packageName), 0L).takeIf { it > 0L }
 
     fun state(packageName: String, now: Long = System.currentTimeMillis()): PausedAppGate.State =
-        PausedAppGate.state(requestedAt(packageName), waitMillis, now)
+        PausedAppGate.state(requestedAt(packageName), waitMillis, openMillis, now)
 
     /** Starts the pause. A no-op while a request is already waiting or unlocked. */
     fun request(packageName: String, now: Long = System.currentTimeMillis()) {
@@ -61,6 +66,7 @@ class PausedAppsStore(context: Context) {
     private companion object {
         const val KEY_PACKAGES = "packages"
         const val KEY_WAIT_MINUTES = "wait_minutes"
+        const val KEY_OPEN_MINUTES = "open_minutes"
         const val KEY_REQUEST_PREFIX = "requested_at:"
     }
 }

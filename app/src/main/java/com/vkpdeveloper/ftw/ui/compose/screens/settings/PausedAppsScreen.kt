@@ -37,6 +37,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
 private val WAIT_CHOICES = listOf(1, 5, 10, 15, 30, 60)
+private val OPEN_CHOICES = listOf(1, 5, 15, 30, 60, 120)
 
 @Composable
 fun PausedAppsScreen(viewModel: MainViewModel) {
@@ -44,6 +45,7 @@ fun PausedAppsScreen(viewModel: MainViewModel) {
     val store = remember { PausedAppsStore(context) }
     var paused by remember { mutableStateOf(store.packages) }
     var waitMinutes by remember { mutableIntStateOf(store.waitMinutes) }
+    var openMinutes by remember { mutableIntStateOf(store.openMinutes) }
     var serviceOn by remember { mutableStateOf(isAccessServiceEnabled(context)) }
 
     // Re-check the accessibility toggle when the user comes back from system settings.
@@ -75,7 +77,7 @@ fun PausedAppsScreen(viewModel: MainViewModel) {
         )
         Spacer(Modifier.height(8.dp))
         FtwText(
-            text = "Opening one starts a wait. It opens only after the wait, from any door: search, Play Store, recents.",
+            text = "Opening one starts a wait. It opens only after the wait, then locks again after the open time. Applies from any door: search, Play Store, recents.",
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primaryTrans50,
             modifier = Modifier.padding(horizontal = 20.dp),
@@ -96,6 +98,22 @@ fun PausedAppsScreen(viewModel: MainViewModel) {
         ) {
             FtwText(text = "Wait", style = FtwTheme.typography.textSmall)
             FtwText(text = "$waitMinutes min", style = FtwTheme.typography.textSmallBold)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    val next = OPEN_CHOICES[(OPEN_CHOICES.indexOf(openMinutes) + 1).mod(OPEN_CHOICES.size)]
+                    store.openMinutes = next
+                    openMinutes = next
+                }
+                .padding(horizontal = 28.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(text = "Then open for", style = FtwTheme.typography.textSmall)
+            FtwText(text = "$openMinutes min", style = FtwTheme.typography.textSmallBold)
         }
 
         Row(
