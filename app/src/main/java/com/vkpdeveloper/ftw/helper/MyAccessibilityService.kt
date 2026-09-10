@@ -6,7 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
+import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
+import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 
 class MyAccessibilityService : AccessibilityService() {
 
@@ -33,9 +38,64 @@ class MyAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
+    private val pausedApps by lazy { PausedAppsStore(this) }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var foregroundPackage: String? = null
+
+    /**
+     * Paused apps: whenever a paused app comes to the foreground before its wait
+     * is over, show the wait screen over it. Only the window's package name is
+     * read; no screen content. While an unlocked paused app is in front, a
+     * re-check is scheduled for the moment its open window ends, so the app is
+     * also closed when the user simply stays in it.
+     */
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val foreground = event.packageName?.toString() ?: return
+        // System UI windows (keyboard, status bar, recents) overlay the app
+        // without replacing it, so they do not change what counts as foreground.
+        if (foreground in IGNORED_PACKAGES) return
+        foregroundPackage = foreground
+        mainHandler.removeCallbacks(openWindowCheck)
+        if (foreground == packageName) return
+        enforcePause(foreground)
+    }
+
+    private val openWindowCheck = Runnable {
+        foregroundPackage?.let(::enforcePause)
+    }
+
+    private fun enforcePause(foreground: String) {
+        if (!pausedApps.isPaused(foreground)) return
+        val state = pausedApps.state(foreground)
+        if (state is PausedAppGate.State.Unlocked) {
+            val delay = (state.untilMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+            mainHandler.postDelayed(openWindowCheck, delay + 250L)
+            return
+        }
+
+        // The wait screen is raised over the paused app rather than sending
+        // the user home first: a HOME action here races the launcher's own
+        // singleTask HOME activity and closes the wait screen a frame later.
+        val label = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(foreground, 0)).toString()
+        }.getOrNull()
+        try {
+            startActivity(PausedAppActivity.intent(this, foreground, label, null, fromService = true))
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
 
     override fun onInterrupt() {}
+
+    private companion object {
+        val IGNORED_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.google.android.inputmethod.latin",
+            "android",
+        )
+    }
 
     private fun registerCommandReceiver() {
         val filter = IntentFilter(SystemCommandHelper.BROADCAST_ACTION)
