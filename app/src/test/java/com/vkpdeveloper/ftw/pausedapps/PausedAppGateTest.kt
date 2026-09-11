@@ -52,10 +52,16 @@ class PausedAppGateTest {
     }
 
     @Test
-    fun `only loosening changes wait`() {
-        assertFalse(PausedAppGate.waitChangeIsImmediate(current = 10, requested = 1))
-        assertTrue(PausedAppGate.waitChangeIsImmediate(current = 10, requested = 30))
-        assertTrue(PausedAppGate.openChangeIsImmediate(current = 15, requested = 5))
-        assertFalse(PausedAppGate.openChangeIsImmediate(current = 15, requested = 60))
+    fun `only loosening changes wait, and only while a timer runs`() {
+        assertFalse(PausedAppGate.waitChangeIsImmediate(current = 10, requested = 1, timerRunning = true))
+        assertTrue(PausedAppGate.waitChangeIsImmediate(current = 10, requested = 30, timerRunning = true))
+        assertTrue(PausedAppGate.openChangeIsImmediate(current = 15, requested = 5, timerRunning = true))
+        assertFalse(PausedAppGate.openChangeIsImmediate(current = 15, requested = 60, timerRunning = true))
+    }
+
+    @Test
+    fun `loosening applies at once when nothing is in flight`() {
+        assertTrue(PausedAppGate.waitChangeIsImmediate(current = 10, requested = 1, timerRunning = false))
+        assertTrue(PausedAppGate.openChangeIsImmediate(current = 15, requested = 60, timerRunning = false))
     }
 }

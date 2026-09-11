@@ -96,7 +96,7 @@ fun PausedAppsScreen(viewModel: MainViewModel) {
         )
         Spacer(Modifier.height(8.dp))
         FtwText(
-            text = "Opening one starts a wait. It opens only after the wait, then locks again after the open time. Applies from any door: search, Play Store, recents. Unpausing, a shorter wait, or a longer open time also wait.",
+            text = "Opening one starts a wait. It opens only after the wait, then locks again after the open time. Applies from any door: search, Play Store, recents. Unpausing always waits. While a timer runs, a shorter wait or a longer open time waits too.",
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primaryTrans50,
             modifier = Modifier.padding(horizontal = 20.dp),
