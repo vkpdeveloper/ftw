@@ -46,4 +46,14 @@ object PausedAppGate {
 
     fun openMillis(minutes: Int): Long =
         minutes.coerceIn(MIN_OPEN_MINUTES, MAX_OPEN_MINUTES) * 60_000L
+
+    /** Millis until an unpause asked for at [requestedAt] takes effect. */
+    fun unpauseRemaining(requestedAt: Long, waitMillis: Long, now: Long): Long =
+        (requestedAt + waitMillis - now).coerceAtLeast(0L)
+
+    /** A longer wait tightens the pause and applies at once; a shorter one waits. */
+    fun waitChangeIsImmediate(current: Int, requested: Int): Boolean = requested >= current
+
+    /** A shorter open time tightens the pause and applies at once; a longer one waits. */
+    fun openChangeIsImmediate(current: Int, requested: Int): Boolean = requested <= current
 }
