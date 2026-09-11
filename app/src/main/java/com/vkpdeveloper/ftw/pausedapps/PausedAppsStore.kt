@@ -17,6 +17,12 @@ class PausedAppsStore(context: Context) {
         get() = prefs.getStringSet(KEY_PACKAGES, emptySet()).orEmpty().toSet()
         set(value) = prefs.edit { putStringSet(KEY_PACKAGES, value.toSet()) }
 
+    /**
+     * Settings that loosen the pause (shorter wait, longer open time, an app
+     * leaving the list) take effect only after the current wait has passed.
+     * Otherwise the pause is one tap away from being undone in the moment it
+     * is meant to hold. Tightening applies immediately.
+     */
     var waitMinutes: Int
         get() = prefs.getInt(KEY_WAIT_MINUTES, PausedAppGate.DEFAULT_WAIT_MINUTES)
         set(value) = prefs.edit { putInt(KEY_WAIT_MINUTES, value.coerceIn(PausedAppGate.MIN_WAIT_MINUTES, PausedAppGate.MAX_WAIT_MINUTES)) }
@@ -30,9 +36,78 @@ class PausedAppsStore(context: Context) {
 
     fun isPaused(packageName: String): Boolean = packageName in packages
 
-    fun setPaused(packageName: String, paused: Boolean) {
-        packages = if (paused) packages + packageName else packages - packageName
-        if (!paused) clearRequest(packageName)
+    fun pause(packageName: String) {
+        applyDueChanges()
+        packages = packages + packageName
+        prefs.edit { remove(unpauseKey(packageName)) }
+    }
+
+    /** Asks for the app to leave the list once the wait has passed. */
+    fun requestUnpause(packageName: String, now: Long = System.currentTimeMillis()) {
+        applyDueChanges(now)
+        if (!isPaused(packageName)) return
+        prefs.edit { putLong(unpauseKey(packageName), now) }
+    }
+
+    fun cancelUnpause(packageName: String) {
+        prefs.edit { remove(unpauseKey(packageName)) }
+    }
+
+    /** Millis until the app leaves the list, or null when no unpause is pending. */
+    fun unpauseRemaining(packageName: String, now: Long = System.currentTimeMillis()): Long? {
+        val at = prefs.getLong(unpauseKey(packageName), 0L).takeIf { it > 0L } ?: return null
+        return PausedAppGate.unpauseRemaining(at, waitMillis, now)
+    }
+
+    /** Sets the wait. Shortening it is itself a change that waits. */
+    fun requestWaitMinutes(minutes: Int, now: Long = System.currentTimeMillis()) {
+        applyDueChanges(now)
+        if (PausedAppGate.waitChangeIsImmediate(current = waitMinutes, requested = minutes)) {
+            waitMinutes = minutes
+            prefs.edit { remove(KEY_PENDING_WAIT).remove(KEY_PENDING_WAIT_AT) }
+        } else {
+            prefs.edit { putInt(KEY_PENDING_WAIT, minutes).putLong(KEY_PENDING_WAIT_AT, now) }
+        }
+    }
+
+    /** Sets the open time. Lengthening it is itself a change that waits. */
+    fun requestOpenMinutes(minutes: Int, now: Long = System.currentTimeMillis()) {
+        applyDueChanges(now)
+        if (PausedAppGate.openChangeIsImmediate(current = openMinutes, requested = minutes)) {
+            openMinutes = minutes
+            prefs.edit { remove(KEY_PENDING_OPEN).remove(KEY_PENDING_OPEN_AT) }
+        } else {
+            prefs.edit { putInt(KEY_PENDING_OPEN, minutes).putLong(KEY_PENDING_OPEN_AT, now) }
+        }
+    }
+
+    fun pendingWaitMinutes(): Int? = prefs.getInt(KEY_PENDING_WAIT, 0).takeIf { it > 0 }
+    fun pendingOpenMinutes(): Int? = prefs.getInt(KEY_PENDING_OPEN, 0).takeIf { it > 0 }
+
+    /** Applies every loosening change whose wait has passed. Cheap; call before reads. */
+    fun applyDueChanges(now: Long = System.currentTimeMillis()) {
+        val wait = waitMillis
+        prefs.edit {
+            val pendingWaitAt = prefs.getLong(KEY_PENDING_WAIT_AT, 0L)
+            if (pendingWaitAt > 0L && now >= pendingWaitAt + wait) {
+                putInt(KEY_WAIT_MINUTES, prefs.getInt(KEY_PENDING_WAIT, PausedAppGate.DEFAULT_WAIT_MINUTES))
+                remove(KEY_PENDING_WAIT).remove(KEY_PENDING_WAIT_AT)
+            }
+            val pendingOpenAt = prefs.getLong(KEY_PENDING_OPEN_AT, 0L)
+            if (pendingOpenAt > 0L && now >= pendingOpenAt + wait) {
+                putInt(KEY_OPEN_MINUTES, prefs.getInt(KEY_PENDING_OPEN, PausedAppGate.DEFAULT_OPEN_MINUTES))
+                remove(KEY_PENDING_OPEN).remove(KEY_PENDING_OPEN_AT)
+            }
+            val remaining = packages.toMutableSet()
+            for (pkg in packages) {
+                val at = prefs.getLong(unpauseKey(pkg), 0L)
+                if (at > 0L && now >= at + wait) {
+                    remaining -= pkg
+                    remove(unpauseKey(pkg)).remove(requestKey(pkg))
+                }
+            }
+            if (remaining.size != packages.size) putStringSet(KEY_PACKAGES, remaining)
+        }
     }
 
     fun requestedAt(packageName: String): Long? =
@@ -52,8 +127,10 @@ class PausedAppsStore(context: Context) {
     }
 
     /** True when a paused app may be in the foreground right now. */
-    fun isAllowed(packageName: String, now: Long = System.currentTimeMillis()): Boolean =
-        !isPaused(packageName) || state(packageName, now) is PausedAppGate.State.Unlocked
+    fun isAllowed(packageName: String, now: Long = System.currentTimeMillis()): Boolean {
+        applyDueChanges(now)
+        return !isPaused(packageName) || state(packageName, now) is PausedAppGate.State.Unlocked
+    }
 
     fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -62,11 +139,17 @@ class PausedAppsStore(context: Context) {
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
 
     private fun requestKey(packageName: String) = "$KEY_REQUEST_PREFIX$packageName"
+    private fun unpauseKey(packageName: String) = "$KEY_UNPAUSE_PREFIX$packageName"
 
     private companion object {
         const val KEY_PACKAGES = "packages"
         const val KEY_WAIT_MINUTES = "wait_minutes"
         const val KEY_OPEN_MINUTES = "open_minutes"
         const val KEY_REQUEST_PREFIX = "requested_at:"
+        const val KEY_UNPAUSE_PREFIX = "unpause_at:"
+        const val KEY_PENDING_WAIT = "pending_wait_minutes"
+        const val KEY_PENDING_WAIT_AT = "pending_wait_at"
+        const val KEY_PENDING_OPEN = "pending_open_minutes"
+        const val KEY_PENDING_OPEN_AT = "pending_open_at"
     }
 }
