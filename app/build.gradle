@@ -48,6 +48,11 @@ android {
         def exchangeRateApiKey = keystoreProperties.getProperty('exchangeRateApiKey', '')
         buildConfigField "String", "EXCHANGE_RATE_API_KEY", "\"${exchangeRateApiKey}\""
 
+        // sherpa-onnx ships every ABI. Keeping the two ARM ones drops about 50 MB of x86
+        // libraries that no shipping phone loads.
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
     }
 
     buildTypes {
@@ -68,6 +73,14 @@ android {
         viewBinding = true
         buildConfig = true
         compose = true
+    }
+    packaging {
+        jniLibs {
+            // sherpa-onnx ships C and C++ API libraries for native callers. Only
+            // libsherpa-onnx-jni.so is loaded from Kotlin, and it links nothing but
+            // libonnxruntime.so, so these two are 8 MB of unreachable code.
+            excludes += ['**/libsherpa-onnx-c-api.so', '**/libsherpa-onnx-cxx-api.so']
+        }
     }
     lint {
         disable "MissingTranslation", "NullSafeMutableLiveData"
@@ -101,6 +114,10 @@ dependencies {
 
     // OkHttp for HTTP requests
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
+    // On-device keyword spotting for the "activate" wake word. Models are not bundled;
+    // they download on first enable.
+    implementation 'com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.7'
 
     // Google Identity Services — Drive backup authorization. Google no longer
     // accepts custom-scheme redirects for Android OAuth clients, so the token
