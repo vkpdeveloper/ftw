@@ -87,8 +87,6 @@
     <string name="please_set_olauncher_as_default_first">Kérjük, állítsa be az Olauncher-t alapértelmezett indítóként</string>
     <string name="affiliate">Affiliate</string>
     <string name="tip_start_typing_for_rename">Tipp: Kezdjen el gépelni az alkalmazás ÁTNEVEZÉSE opcióhoz</string>
-    <string name="hidden_apps_message">Megjegyzés: A rejtett alkalmazások megtalálásához érintse meg az "Olauncher" elemet ennek a beállítás oldalnak a tetején.
-    \n\nTöbb részlet elérhető az alábbi, Névjegy oldalon.</string>
     <string name="swipe_down_for">Simítson lefelé a következőért</string>
     <string name="search">Keresés</string>
     <string name="notifications">Értesítések</string>
@@ -121,10 +119,6 @@
     <string name="swipe_right_app_disabled">Jobbra simítva indítható alkalmazás letiltva</string>
     <string name="olauncher_is_not_default_launcher">Az Olauncher nem az alapértelmezett indító.\nA napi háttérkép frissítés sikertelen lehet.</string>
     <string name="long_press_to_enable">Hosszan nyomva tartás az engedélyezéshez</string>
-    <string name="no_hidden_apps">Nincsenek rejtett alkalmazások</string>
-    <string name="hidden_apps">Rejtett alkalmazások</string>
-    <string name="adapter_show">Mutasd!</string>
-    <string name="adapter_hide">Rejtsd el!</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">Ön használja a telefonját, vagy a telefonja használja Önt?</string>
     <string name="about_olauncher">Az Olauncher-ről</string>
     <string name="screen_time">Képernyőidő</string>

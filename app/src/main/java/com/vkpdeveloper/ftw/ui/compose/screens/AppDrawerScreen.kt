@@ -93,7 +93,6 @@ fun AppDrawerScreen(
     onAppClick: (AppModel) -> Unit,
     onAppLongClickInfo: (AppModel) -> Unit,
     onAppLongClickDelete: (AppModel) -> Unit,
-    onAppLongClickHide: (AppModel, Int) -> Unit,
     onAppLongClickRename: (AppModel, String) -> Unit,
     onAppLongClickSetAlias: (AppModel, List<String>) -> Unit,
     onContactClick: (SearchResult.Contact) -> Unit,
@@ -307,8 +306,6 @@ fun AppDrawerScreen(
                     ) {
                         if (textFieldValue.text.isEmpty()) {
                             val hint = when {
-                                flag == com.vkpdeveloper.ftw.data.Constants.FLAG_HIDDEN_APPS ->
-                                    stringResource(R.string.hidden_apps)
                                 flag in com.vkpdeveloper.ftw.data.Constants.FLAG_SET_HOME_APP_1..com.vkpdeveloper.ftw.data.Constants.FLAG_SET_CALENDAR_APP ->
                                     "Please select an app"
                                 else -> "___"
@@ -381,15 +378,12 @@ fun AppDrawerScreen(
                     if (isMenuExpanded && item is SearchResult.App) {
                         AppHideMenu(
                             app = item,
-                            flag = flag,
                             menuHeight = appRowHeight,
                             onDelete = onAppLongClickDelete,
                             onRename = onAppLongClickRename,
-                            onHide = onAppLongClickHide,
                             onInfo = onAppLongClickInfo,
                             onSetAlias = onAppLongClickSetAlias,
                             onClose = { expandedMenuIndex = -1 },
-                            position = index,
                         )
                     } else {
                         AnimatedVisibility(

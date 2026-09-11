@@ -79,12 +79,7 @@ fun SearchSection(
     LaunchedEffect(prefs) {
         availableApps.clear()
         availableApps.addAll(
-            getAppsList(
-                context = context,
-                prefs = prefs,
-                includeRegularApps = true,
-                includeHiddenApps = false,
-            ).filter { AppActionHelper.isShortcutPackageSupported(it.appPackage) }
+            getAppsList(context).filter { AppActionHelper.isShortcutPackageSupported(it.appPackage) }
                 .distinctBy { it.appPackage }
                 .sortedBy { it.appLabel.lowercase() }
         )

@@ -171,7 +171,6 @@ class AppDrawerFragment : Fragment() {
                         onAppClick = ::onAppClick,
                         onAppLongClickInfo = ::onAppInfo,
                         onAppLongClickDelete = ::onAppDelete,
-                        onAppLongClickHide = ::onAppHide,
                         onAppLongClickRename = ::onAppRename,
                         onAppLongClickSetAlias = ::onAppSetAlias,
                         onContactClick = ::onContactClick,
@@ -299,7 +298,7 @@ class AppDrawerFragment : Fragment() {
             val visibleIds = drawerState.currentResults.map { it.toDrawerItemId() }
             recordSelection(itemId, "app", query, rank, visibleIds)
         }
-        if (flag == Constants.FLAG_LAUNCH_APP || flag == Constants.FLAG_HIDDEN_APPS) {
+        if (flag == Constants.FLAG_LAUNCH_APP) {
             // Close and commit the drawer before launching the external app.
             // Otherwise the launcher can be stopped while the pop is still
             // pending, leaving a stale drawer destination when the user returns.
@@ -386,31 +385,6 @@ class AppDrawerFragment : Fragment() {
                 showToast(getString(R.string.system_app_cannot_delete))
             else
                 uninstall(appModel.appPackage)
-        }
-    }
-
-    private fun onAppHide(appModel: AppModel, position: Int) {
-        val isHiding = flag != Constants.FLAG_HIDDEN_APPS
-        drawerState.removeAt(position)
-        drawerState.appsList.remove(appModel)
-
-        val newSet = mutableSetOf<String>()
-        newSet.addAll(prefs.hiddenApps)
-        if (flag == Constants.FLAG_HIDDEN_APPS) {
-            newSet.remove(appModel.appPackage)
-            newSet.remove(appModel.appPackage + "|" + appModel.user.toString())
-        } else {
-            newSet.add(appModel.appPackage + "|" + appModel.user.toString())
-        }
-        prefs.hiddenApps = newSet
-        AppIndex.invalidateDerived()
-        if (prefs.firstHide) prefs.firstHide = false
-        viewModel.getAppList()
-        viewModel.getHiddenApps()
-        if (isHiding) {
-            findNavController().popBackStack(R.id.mainFragment, false)
-        } else if (newSet.isEmpty()) {
-            findNavController().popBackStack()
         }
     }
 
@@ -630,19 +604,10 @@ class AppDrawerFragment : Fragment() {
                 showTip = true
             }
         }
-        if (flag == Constants.FLAG_HIDDEN_APPS) {
-            viewModel.hiddenApps.observe(viewLifecycleOwner) {
-                it?.let {
-                    drawerState.setAppList(it.toMutableList())
-                    lifecycleScope.launch { drawerState.filter(query) }
-                }
-            }
-        } else {
-            viewModel.appList.observe(viewLifecycleOwner) {
-                it?.let { appModels ->
-                    drawerState.setAppList(appModels.toMutableList())
-                    lifecycleScope.launch { drawerState.filter(query) }
-                }
+        viewModel.appList.observe(viewLifecycleOwner) {
+            it?.let { appModels ->
+                drawerState.setAppList(appModels.toMutableList())
+                lifecycleScope.launch { drawerState.filter(query) }
             }
         }
     }

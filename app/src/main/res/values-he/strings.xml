@@ -77,7 +77,6 @@
     <string name="please_set_olauncher_as_default_first">ראשית, נא להגדיר את Olauncher בתור ברירת המחדל למסך בית.</string>
     <string name="affiliate">Affiliate</string>
     <string name="tip_start_typing_for_rename">עצה: אפשר להתחיל להקליד בשביל להגיע לאפשרות לשינוי שם של יישומים</string>
-    <string name="hidden_apps_message">הערה: בשביל להגיע ליישומים המוסתרים, יש ללחוץ על הכיתוב \'Olauncher\' שנמצא בראש עמוד ההגדרות.\n\nפרטים נוספים אפשר למצוא בעמוד ה"מידע כללי" שלנו למטה.</string>
     <string name="swipe_down_for">פעולה בעת החלקה למטה</string>
     <string name="search">חיפוש</string>
     <string name="notifications">התראות</string>
@@ -110,10 +109,6 @@
     <string name="swipe_right_app_disabled">פתיחת היישום בהחלקה ימינה כבויה</string>
     <string name="olauncher_is_not_default_launcher">יישום Olauncher לא מוגדר בתור ברירת מחדל.\nייתכן שעדכון הרקע היומי לא יצליח.</string>
     <string name="long_press_to_enable">לחיצה ארוכה להפעלה</string>
-    <string name="no_hidden_apps">אין יישומים מוסתרים</string>
-    <string name="hidden_apps">אפליקציות מוסתרות</string>
-    <string name="adapter_show">הצגה</string>
-    <string name="adapter_hide">הסתרה</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">האם אתם משתמשים בטלפון, או שהוא משתמש בכם?</string>
     <string name="hey">היי</string>
     <string name="more_features">עוד תכונות…</string>

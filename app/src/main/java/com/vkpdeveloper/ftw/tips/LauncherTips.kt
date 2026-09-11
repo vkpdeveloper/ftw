@@ -53,12 +53,6 @@ object LauncherTips {
                     "Currency rates refresh in the background.",
         ),
         LauncherTip(
-            id = "hide-apps",
-            title = "Hide the noise",
-            body = "Long-press an app in the drawer and pick Hide to remove it from " +
-                    "the list. Open hidden apps from Settings → System → Hidden apps.",
-        ),
-        LauncherTip(
             id = "habits",
             title = "Build a habit",
             body = "Open Settings → System → Habits to track one or two daily habits. " +

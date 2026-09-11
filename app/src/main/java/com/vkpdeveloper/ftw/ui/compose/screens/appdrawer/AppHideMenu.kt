@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
-import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.isSystemApp
@@ -53,14 +52,11 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 @Composable
 fun AppHideMenu(
     app: SearchResult.App,
-    flag: Int,
     onDelete: (AppModel) -> Unit,
     onRename: (AppModel, String) -> Unit,
-    onHide: (AppModel, Int) -> Unit,
     onInfo: (AppModel) -> Unit,
     onSetAlias: (AppModel, List<String>) -> Unit,
     onClose: () -> Unit,
-    position: Int,
     menuHeight: Dp? = null,
 ) {
     val context = LocalContext.current
@@ -75,7 +71,6 @@ fun AppHideMenu(
         )
     }
     val isSystem = remember(app.appPackage) { context.isSystemApp(app.appPackage) }
-    val hideText = if (flag == Constants.FLAG_HIDDEN_APPS) "SHOW" else "HIDE"
 
     var showRename by remember { mutableStateOf(false) }
     var showAlias by remember { mutableStateOf(false) }
@@ -176,22 +171,15 @@ fun AppHideMenu(
                     alpha = if (isSystem) 0.5f else 1f,
                     onClick = { onDelete(appModel) },
                 )
-                if (flag != Constants.FLAG_HIDDEN_APPS) {
-                    MenuButton(
-                        text = "RENAME",
-                        iconRes = R.drawable.ic_rename,
-                        onClick = { showRename = true },
-                    )
-                    MenuButton(
-                        text = "ALIAS",
-                        iconRes = R.drawable.ic_search,
-                        onClick = { showAlias = true },
-                    )
-                }
                 MenuButton(
-                    text = hideText,
-                    iconRes = R.drawable.ic_hide,
-                    onClick = { onHide(appModel, position) },
+                    text = "RENAME",
+                    iconRes = R.drawable.ic_rename,
+                    onClick = { showRename = true },
+                )
+                MenuButton(
+                    text = "ALIAS",
+                    iconRes = R.drawable.ic_search,
+                    onClick = { showAlias = true },
                 )
                 MenuButton(
                     text = "INFO",

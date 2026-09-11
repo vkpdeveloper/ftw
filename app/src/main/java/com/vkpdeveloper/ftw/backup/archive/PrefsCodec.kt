@@ -20,7 +20,7 @@ import org.json.JSONObject
  * ```
  * { "version": 1, "prefsFile": "com.vkpdeveloper.ftw",
  *   "entries": [ { "k": "BUDGET_INCOME", "t": "double_bits", "v": "4636737291354636288" },
- *                { "k": "HIDDEN_APPS", "t": "string_set", "v": ["com.a"] } ] }
+ *                { "k": "APP_ALIASES", "t": "string_set", "v": ["com.a"] } ] }
  * ```
  */
 object PrefsCodec {
@@ -100,6 +100,11 @@ object PrefsCodec {
         // Retired with the old browser-based OAuth flow. Kept deny-listed so a
         // leftover value on an existing install never round-trips into a backup.
         "DRIVE_AUTH_PENDING_JSON",
+        // Retired hidden-apps feature. Deny-listed so an old backup never
+        // re-hides apps on restore.
+        "HIDDEN_APPS",
+        "HIDDEN_APPS_UPDATED",
+        "FIRST_HIDE",
         "BACKUP_DAILY_ENABLED",
         "BACKUP_STATUS",
         "BACKUP_PROGRESS_PERCENT",

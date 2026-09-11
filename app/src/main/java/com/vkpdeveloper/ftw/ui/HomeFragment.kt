@@ -75,7 +75,7 @@ class HomeFragment : Fragment() {
     }
 
     private fun showAppList(flag: Int, rename: Boolean) {
-        viewModel.getAppList(includeHiddenApps = rename)
+        viewModel.getAppList()
         try {
             findNavController().navigate(
                 R.id.action_mainFragment_to_appListFragment,

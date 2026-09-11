@@ -117,7 +117,6 @@
     <string name="please_set_olauncher_as_default_first">Set ftw as default first</string>
     <string name="affiliate">Affiliate</string>
     <string name="tip_start_typing_for_rename">Tip: Start typing for app RENAME option</string>
-    <string name="hidden_apps_message">Your hidden apps live under \'ftw\' at the top of this Settings page.</string>
     <string name="swipe_down_for">Swipe down for</string>
     <string name="search">Search</string>
     <string name="notifications">Notifications</string>
@@ -155,10 +154,6 @@
     <string name="swipe_right_app_disabled">Swipe right app disabled</string>
     <string name="olauncher_is_not_default_launcher">ftw is not your default launcher, so wallpaper updates will fail.</string>
     <string name="long_press_to_enable">Long press to enable</string>
-    <string name="no_hidden_apps">No hidden apps</string>
-    <string name="hidden_apps">Hidden apps</string>
-    <string name="adapter_show">Show</string>
-    <string name="adapter_hide">Hide</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">Are you using your phone, or is your phone using you?</string>
     <string name="about_olauncher">About and FAQs</string>
     <string name="screen_time">Screen time</string>

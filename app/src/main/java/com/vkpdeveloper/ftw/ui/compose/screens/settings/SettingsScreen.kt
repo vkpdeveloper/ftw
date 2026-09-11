@@ -46,7 +46,6 @@ private sealed class SettingsSubScreen {
     object AI : SettingsSubScreen()
     object LifeOS : SettingsSubScreen()
     object System : SettingsSubScreen()
-    object HiddenApps : SettingsSubScreen()
     object PausedApps : SettingsSubScreen()
     object Backup : SettingsSubScreen()
 }
@@ -69,7 +68,6 @@ fun SettingsScreen(
 ) {
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
     var currentScreen by remember { mutableStateOf<SettingsSubScreen>(SettingsSubScreen.Main) }
-    var hiddenApps by remember { mutableStateOf(viewModel.hiddenApps.value) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     // First settings open: show about dialog
@@ -96,22 +94,16 @@ fun SettingsScreen(
         val observer = androidx.lifecycle.Observer<Boolean> { isDefault ->
             if (isDefault) prefs.toShowHintCounter += 1
         }
-        val hiddenAppsObserver = androidx.lifecycle.Observer<List<AppModel>?> {
-            hiddenApps = it
-        }
         viewModel.isFtwDefault.observe(lifecycleOwner, observer)
-        viewModel.hiddenApps.observe(lifecycleOwner, hiddenAppsObserver)
         onDispose {
             viewModel.isFtwDefault.removeObserver(observer)
-            viewModel.hiddenApps.removeObserver(hiddenAppsObserver)
         }
     }
-    LaunchedEffect(viewModel) { viewModel.getHiddenApps() }
 
     // Back navigation: return to main menu from sub-screens
     if (currentScreen != SettingsSubScreen.Main) {
         BackHandler {
-            currentScreen = if (currentScreen == SettingsSubScreen.HiddenApps || currentScreen == SettingsSubScreen.PausedApps) {
+            currentScreen = if (currentScreen == SettingsSubScreen.PausedApps) {
                 SettingsSubScreen.System
             } else {
                 SettingsSubScreen.Main
@@ -126,7 +118,6 @@ fun SettingsScreen(
             transitionSpec = {
                 val forward = when {
                     initialState == SettingsSubScreen.Main -> true
-                    initialState == SettingsSubScreen.System && targetState == SettingsSubScreen.HiddenApps -> true
                     initialState == SettingsSubScreen.System && targetState == SettingsSubScreen.PausedApps -> true
                     else -> false
                 }
@@ -175,22 +166,12 @@ fun SettingsScreen(
                 SettingsSubScreen.System -> SystemScreen(
                     prefs = prefs,
                     viewModel = viewModel,
-                    hiddenAppCount = hiddenApps?.size ?: prefs.hiddenApps.size,
-                    onOpenHiddenApps = {
-                        viewModel.getHiddenApps()
-                        currentScreen = SettingsSubScreen.HiddenApps
-                    },
                     onOpenPausedApps = {
                         viewModel.getAppList()
                         currentScreen = SettingsSubScreen.PausedApps
                     },
                 )
                 SettingsSubScreen.PausedApps -> PausedAppsScreen(viewModel = viewModel)
-                SettingsSubScreen.HiddenApps -> HiddenAppsScreen(
-                    apps = hiddenApps,
-                    appLabelGravity = prefs.appLabelAlignment,
-                    onOpenApp = viewModel::openHiddenApp,
-                )
                 SettingsSubScreen.Backup -> BackupScreen(
                     prefs = prefs,
                     // Recreate so attachBaseContext and onCreate re-read the

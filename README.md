@@ -72,7 +72,7 @@ Enable **Assistant over apps** at the top of AI settings after connecting ChatGP
 - Ask for today's recorded spending, screen time, budget or device information.
 - Set one-time alarms and start timers in the phone's Clock app without bringing its existing window forward. FTW requests a quiet handoff; Clock apps control whether they honor it. FTW reports the handoff because they do not provide a universal completion receipt.
 - A bare "7:00" means the next upcoming 7 AM or 7 PM, selected on the device. "7 in the morning" means 7 AM, "7 in the evening" means 7 PM. Explicit AM/PM, noon, midnight and 24-hour times keep their meaning.
-- Say "Open WhatsApp" or use an app's FTW alias to launch it. Multiple matches need clarification. Hidden apps and deep-mode restrictions still apply.
+- Say "Open WhatsApp" or use an app's FTW alias to launch it. Multiple matches need clarification. Deep-mode restrictions still apply.
 - Turn FTW deep mode on or off. This does not force-stop other apps or block every external entry point.
 - One action runs per interaction. Missing times, conflicting instructions and ambiguous app names need clarification. These explicit assistant commands run without chat's second approval dialog.
 - Audio uses Android's speech recognition service, which may use its provider's servers. Recognized text uses the existing ChatGPT connection. Assistant interactions are not saved to FTW chat history.

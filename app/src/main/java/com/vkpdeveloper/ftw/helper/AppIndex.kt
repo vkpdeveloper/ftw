@@ -12,7 +12,6 @@ import android.os.UserManager
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
-import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,9 +31,6 @@ data class IndexedApp(
 )
 
 private data class DerivedAppsKey(
-    val includeRegularApps: Boolean,
-    val includeHiddenApps: Boolean,
-    val hiddenApps: Set<String>,
     val renamesVersion: Long,
     val rawVersion: Long,
 )
@@ -75,40 +71,18 @@ object AppIndex {
         scope.launch { rebuildRawIndex(context.applicationContext) }
     }
 
-    suspend fun apps(
-        context: Context,
-        prefs: Prefs,
-        includeRegularApps: Boolean,
-        includeHiddenApps: Boolean,
-    ): MutableList<AppModel> {
+    suspend fun apps(context: Context): MutableList<AppModel> {
         val appContext = context.applicationContext
         if (rawApps.get().isEmpty()) {
             rebuildRawIndex(appContext)
         }
-        if (!prefs.hiddenAppsUpdated) {
-            upgradeHiddenApps(prefs)
-        }
-        val hiddenApps = prefs.hiddenApps.toSet()
         val key = DerivedAppsKey(
-            includeRegularApps = includeRegularApps,
-            includeHiddenApps = includeHiddenApps,
-            hiddenApps = hiddenApps,
             renamesVersion = renameVersion.get(),
             rawVersion = rawVersion.get(),
         )
         derivedCache.get()[key]?.let { return it.toMutableList() }
 
-        val models = rawApps.get().asSequence()
-            .filter { indexed ->
-                val hidden = hiddenApps.contains(indexed.model.appPackage + "|" + indexed.model.user.toString())
-                when {
-                    hidden && includeHiddenApps -> true
-                    !hidden && includeRegularApps -> true
-                    else -> false
-                }
-            }
-            .map { it.model }
-            .toList()
+        val models = rawApps.get().map { it.model }
 
         derivedCache.updateAndGet { it + (key to models) }
         return models.toMutableList()
@@ -160,10 +134,8 @@ object AppIndex {
         val sharedPreferences = context.getSharedPreferences("com.vkpdeveloper.ftw", 0)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null) return@OnSharedPreferenceChangeListener
-            if (key == "HIDDEN_APPS" || key == "HIDDEN_APPS_UPDATED" || key.contains('.')) {
-                if (key.contains('.')) {
-                    renameVersion.updateAndGet { it + 1L }
-                }
+            if (key.contains('.')) {
+                renameVersion.updateAndGet { it + 1L }
                 invalidateDerived()
             }
         }
@@ -276,17 +248,6 @@ object AppIndex {
                 key to label
             }
             .toMap()
-    }
-
-    private fun upgradeHiddenApps(prefs: Prefs) {
-        val hiddenAppsSet = prefs.hiddenApps
-        val newHiddenAppsSet = mutableSetOf<String>()
-        for (hiddenPackage in hiddenAppsSet) {
-            if (hiddenPackage.contains("|")) newHiddenAppsSet.add(hiddenPackage)
-            else newHiddenAppsSet.add(hiddenPackage + android.os.Process.myUserHandle().toString())
-        }
-        prefs.hiddenApps = newHiddenAppsSet
-        prefs.hiddenAppsUpdated = true
     }
 
     private fun dedupeSettingsActivities(apps: List<AppModel>): List<AppModel> {
