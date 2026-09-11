@@ -16,7 +16,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +37,7 @@ import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlinx.coroutines.delay
 
 private val WAIT_CHOICES = listOf(1, 5, 10, 15, 30, 60)
 private val OPEN_CHOICES = listOf(1, 5, 15, 30, 60, 120)
@@ -42,10 +45,26 @@ private val OPEN_CHOICES = listOf(1, 5, 15, 30, 60, 120)
 @Composable
 fun PausedAppsScreen(viewModel: MainViewModel) {
     val context = LocalContext.current
-    val store = remember { PausedAppsStore(context) }
+    val store = remember { PausedAppsStore(context).also { it.applyDueChanges() } }
     var paused by remember { mutableStateOf(store.packages) }
     var waitMinutes by remember { mutableIntStateOf(store.waitMinutes) }
     var openMinutes by remember { mutableIntStateOf(store.openMinutes) }
+    var pendingWait by remember { mutableStateOf(store.pendingWaitMinutes()) }
+    var pendingOpen by remember { mutableStateOf(store.pendingOpenMinutes()) }
+    // Ticks once a second so pending unpause countdowns stay live.
+    var tick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000)
+            store.applyDueChanges()
+            paused = store.packages
+            waitMinutes = store.waitMinutes
+            openMinutes = store.openMinutes
+            pendingWait = store.pendingWaitMinutes()
+            pendingOpen = store.pendingOpenMinutes()
+            tick++
+        }
+    }
     var serviceOn by remember { mutableStateOf(isAccessServiceEnabled(context)) }
 
     // Re-check the accessibility toggle when the user comes back from system settings.
@@ -77,7 +96,7 @@ fun PausedAppsScreen(viewModel: MainViewModel) {
         )
         Spacer(Modifier.height(8.dp))
         FtwText(
-            text = "Opening one starts a wait. It opens only after the wait, then locks again after the open time. Applies from any door: search, Play Store, recents.",
+            text = "Opening one starts a wait. It opens only after the wait, then locks again after the open time. Applies from any door: search, Play Store, recents. Unpausing, a shorter wait, or a longer open time also wait.",
             style = FtwTheme.typography.textSmall,
             color = FtwTheme.colors.primaryTrans50,
             modifier = Modifier.padding(horizontal = 20.dp),
@@ -88,32 +107,42 @@ fun PausedAppsScreen(viewModel: MainViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    val next = WAIT_CHOICES[(WAIT_CHOICES.indexOf(waitMinutes) + 1).mod(WAIT_CHOICES.size)]
-                    store.waitMinutes = next
-                    waitMinutes = next
+                    val current = pendingWait ?: waitMinutes
+                    val next = WAIT_CHOICES[(WAIT_CHOICES.indexOf(current) + 1).mod(WAIT_CHOICES.size)]
+                    store.requestWaitMinutes(next)
+                    waitMinutes = store.waitMinutes
+                    pendingWait = store.pendingWaitMinutes()
                 }
                 .padding(horizontal = 28.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FtwText(text = "Wait", style = FtwTheme.typography.textSmall)
-            FtwText(text = "$waitMinutes min", style = FtwTheme.typography.textSmallBold)
+            FtwText(
+                text = pendingWait?.let { "$waitMinutes min, then $it" } ?: "$waitMinutes min",
+                style = FtwTheme.typography.textSmallBold,
+            )
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                    val next = OPEN_CHOICES[(OPEN_CHOICES.indexOf(openMinutes) + 1).mod(OPEN_CHOICES.size)]
-                    store.openMinutes = next
-                    openMinutes = next
+                    val current = pendingOpen ?: openMinutes
+                    val next = OPEN_CHOICES[(OPEN_CHOICES.indexOf(current) + 1).mod(OPEN_CHOICES.size)]
+                    store.requestOpenMinutes(next)
+                    openMinutes = store.openMinutes
+                    pendingOpen = store.pendingOpenMinutes()
                 }
                 .padding(horizontal = 28.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FtwText(text = "Then open for", style = FtwTheme.typography.textSmall)
-            FtwText(text = "$openMinutes min", style = FtwTheme.typography.textSmallBold)
+            FtwText(
+                text = pendingOpen?.let { "$openMinutes min, then $it" } ?: "$openMinutes min",
+                style = FtwTheme.typography.textSmallBold,
+            )
         }
 
         Row(
@@ -160,12 +189,18 @@ fun PausedAppsScreen(viewModel: MainViewModel) {
                     key = { it.appPackage },
                 ) { app ->
                     val isPaused = app.appPackage in paused
+                    val unpauseRemaining = if (isPaused) store.unpauseRemaining(app.appPackage) else null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                store.setPaused(app.appPackage, !isPaused)
+                                when {
+                                    !isPaused -> store.pause(app.appPackage)
+                                    unpauseRemaining != null -> store.cancelUnpause(app.appPackage)
+                                    else -> store.requestUnpause(app.appPackage)
+                                }
                                 paused = store.packages
+                                tick++
                             }
                             .padding(horizontal = 28.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -177,12 +212,32 @@ fun PausedAppsScreen(viewModel: MainViewModel) {
                             color = if (isPaused) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
                             maxLines = 1,
                         )
-                        if (isPaused) {
-                            FtwText(text = "Paused", style = FtwTheme.typography.textSmallBold)
+                        // tick is read so the label re-renders each second.
+                        @Suppress("UNUSED_EXPRESSION") tick
+                        val status = when {
+                            unpauseRemaining != null -> "Unpauses in ${formatMinutesSeconds(unpauseRemaining)}"
+                            !isPaused -> null
+                            else -> when (val st = store.state(app.appPackage)) {
+                                is PausedAppGate.State.Waiting -> "Opens in ${formatMinutesSeconds(st.remainingMillis)}"
+                                is PausedAppGate.State.Unlocked -> "Open for ${formatMinutesSeconds(st.untilMillis - System.currentTimeMillis())}"
+                                PausedAppGate.State.Locked -> "Paused"
+                            }
+                        }
+                        if (status != null) {
+                            FtwText(
+                                text = status,
+                                style = FtwTheme.typography.textSmallBold,
+                                color = if (status == "Paused") FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
+                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun formatMinutesSeconds(millis: Long): String {
+    val totalSeconds = (millis + 999) / 1000
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }

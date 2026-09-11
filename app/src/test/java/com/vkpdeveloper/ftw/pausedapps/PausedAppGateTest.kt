@@ -42,4 +42,20 @@ class PausedAppGateTest {
         assertEquals(60_000L, PausedAppGate.openMillis(0))
         assertEquals(240 * 60_000L, PausedAppGate.openMillis(999))
     }
+
+    @Test
+    fun `an unpause request holds for a full wait`() {
+        val requestedAt = 1_000L
+        assertEquals(wait, PausedAppGate.unpauseRemaining(requestedAt, wait, now = requestedAt))
+        assertEquals(1L, PausedAppGate.unpauseRemaining(requestedAt, wait, now = requestedAt + wait - 1))
+        assertEquals(0L, PausedAppGate.unpauseRemaining(requestedAt, wait, now = requestedAt + wait))
+    }
+
+    @Test
+    fun `only loosening changes wait`() {
+        assertFalse(PausedAppGate.waitChangeIsImmediate(current = 10, requested = 1))
+        assertTrue(PausedAppGate.waitChangeIsImmediate(current = 10, requested = 30))
+        assertTrue(PausedAppGate.openChangeIsImmediate(current = 15, requested = 5))
+        assertFalse(PausedAppGate.openChangeIsImmediate(current = 15, requested = 60))
+    }
 }
