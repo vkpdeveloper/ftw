@@ -17,7 +17,6 @@ No new item types in this phase. The model operates purely over what the drawer 
 | Smart results         | Fixed priority order | MLP score (optional, see §5) |
 | Search/filter logic   | Unchanged            | Unchanged                    |
 | Long-press actions    | Unchanged            | Unchanged                    |
-| Hidden apps mode      | Unchanged            | Unchanged                    |
 | Auto-launch (1 match) | Unchanged            | Unchanged                    |
 | IME submit launch     | Unchanged            | Unchanged                    |
 
@@ -176,7 +175,6 @@ No UI needed — the transition is invisible to the user.
 - [ ] Cold start fallback works with zero selection history
 - [ ] Work profile apps still show indicator after wrapping in `DrawerItem`
 - [ ] Auto-launch (1 match) still fires correctly after rerank
-- [ ] Hidden apps don't appear in training data
 - [ ] Model weights survive app restart
 
 ---

@@ -40,8 +40,6 @@ import kotlinx.coroutines.launch
 fun SystemScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
-    hiddenAppCount: Int,
-    onOpenHiddenApps: () -> Unit,
     onOpenPausedApps: () -> Unit,
 ) {
     var systemExpanded by remember { mutableStateOf(false) }
@@ -59,8 +57,6 @@ fun SystemScreen(
             onToggle = { systemExpanded = !systemExpanded },
             prefs = prefs,
             viewModel = viewModel,
-            hiddenAppCount = hiddenAppCount,
-            onOpenHiddenApps = onOpenHiddenApps,
             onOpenPausedApps = onOpenPausedApps,
         )
 
@@ -74,8 +70,6 @@ fun SystemSection(
     onToggle: () -> Unit,
     prefs: Prefs,
     viewModel: MainViewModel,
-    hiddenAppCount: Int,
-    onOpenHiddenApps: () -> Unit,
     onOpenPausedApps: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -102,12 +96,6 @@ fun SystemSection(
 
     AccordionSection(title = "System", expanded = expanded, onToggle = onToggle) {
         // Setup hub moved to a top-level row in the settings main menu.
-
-        SettingsRow(
-            label = "Hidden apps",
-            value = if (hiddenAppCount == 1) "1 app" else "$hiddenAppCount apps",
-            onClick = onOpenHiddenApps,
-        )
 
         SettingsRow(
             label = "Paused apps",

@@ -30,8 +30,6 @@ import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
-import com.vkpdeveloper.ftw.hiddenapps.HiddenAppOpenGate
-import com.vkpdeveloper.ftw.hiddenapps.HiddenAppOpenJournal
 import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +47,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val refreshHome = MutableLiveData<Long>(0L)
     val toggleDateTime = MutableLiveData<Unit>()
     val appList = MutableLiveData<List<AppModel>?>()
-    val hiddenApps = MutableLiveData<List<AppModel>?>()
     val isFtwDefault = MutableLiveData<Boolean>()
     val launcherResetFailed = MutableLiveData<Boolean>()
     val homeAppAlignment = MutableLiveData<Int>()
@@ -70,13 +67,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.incrementAppOpenCount(appModel.appPackage)
                 prefs.recordTimeBucketOpen(appModel.appPackage, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) / 6)
                 launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
-            }
-
-            Constants.FLAG_HIDDEN_APPS -> {
-                // Hidden apps can only be opened through the deliberate flow in
-                // Settings. Keeping this branch inert prevents legacy hidden-list
-                // navigation from bypassing the name, reason, journal, and timer.
-                appContext.showToast("Use Settings > System > Hidden apps")
             }
 
             Constants.FLAG_SET_HOME_APP_1 -> {
@@ -157,15 +147,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openHiddenApp(appModel: AppModel, typedName: String, reason: String): Boolean {
-        if (!HiddenAppOpenGate.canOpen(appModel.appLabel, typedName, reason)) return false
-        val opened = launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
-        if (opened) {
-            HiddenAppOpenJournal.recordOpened(appContext, appModel, reason)
-        }
-        return opened
-    }
-
     fun firstOpen(value: Boolean) {
         firstOpen.postValue(value)
     }
@@ -193,7 +174,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val activityInfo = launcher.getActivityList(packageName, userHandle)
 
         val component = if (activityClassName.isNullOrBlank()) {
-            // activityClassName will be null for hidden apps.
             when (activityInfo.size) {
                 0 -> {
                     appContext.showToast(appContext.getString(R.string.app_not_found))
@@ -224,15 +204,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun getAppList(includeHiddenApps: Boolean = false) {
+    fun getAppList() {
         viewModelScope.launch {
-            appList.value = getAppsList(appContext, prefs, includeRegularApps = true, includeHiddenApps)
-        }
-    }
-
-    fun getHiddenApps() {
-        viewModelScope.launch {
-            hiddenApps.value = getAppsList(appContext, prefs, includeRegularApps = false, includeHiddenApps = true)
+            appList.value = getAppsList(appContext)
         }
     }
 

@@ -128,7 +128,6 @@ app/src/main/java/com/vkpdeveloper/ftw/
 ### App Drawer Features
 
 - ✅ Search functionality with auto-launch
-- ✅ App hiding (hide apps from the drawer)
 - ✅ App renaming (custom labels)
 - ✅ App filtering and sorting
 - ✅ Quick uninstall access
@@ -144,7 +143,6 @@ app/src/main/java/com/vkpdeveloper/ftw/
 - ✅ Daily wallpaper toggle
 - ✅ Lock mode (double-tap to lock)
 - ✅ Auto-show keyboard option
-- ✅ Hidden apps management
 
 ### User Engagement
 

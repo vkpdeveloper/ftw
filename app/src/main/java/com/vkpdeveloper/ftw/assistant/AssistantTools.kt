@@ -21,7 +21,6 @@ import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
-import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.AppAliasController
@@ -90,7 +89,7 @@ internal class AssistantTools(private val context: Context, private val availabl
     suspend fun speechBias(): List<String> =
         withContext(Dispatchers.IO) {
             AppAliasController.ensureLoaded(context)
-            val apps = AppIndex.apps(context, Prefs(context), true, false)
+            val apps = AppIndex.apps(context)
             val names = apps.flatMap {
                 listOf(it.appLabel.toString()) + AppAliasController.aliasesFor(it.appPackage)
             }
@@ -112,33 +111,16 @@ internal class AssistantTools(private val context: Context, private val availabl
             val profile = args.optionalString("profile", 8)
             if (profile != null && profile !in listOf("personal", "work"))
                 throw ToolInputException("invalid_argument", "Choose personal or work.")
-            val prefs = Prefs(context)
             AppAliasController.ensureLoaded(context)
-            AppIndex.apps(context, prefs, true, false)
+            AppIndex.apps(context)
             val apps =
                 AppIndex.snapshot()
                     .map { it.model }
                     .filter {
-                        "${it.appPackage}|${it.user}" !in prefs.hiddenApps &&
-                            (profile == null ||
-                                (profile == "personal") == (it.user == Process.myUserHandle()))
+                        profile == null ||
+                            (profile == "personal") == (it.user == Process.myUserHandle())
                     }
             val queries = queries("open_app", query, profile)
-            val hiddenExact =
-                AppIndex.snapshot().any { indexed ->
-                    val app = indexed.model
-                    "${app.appPackage}|${app.user}" in prefs.hiddenApps &&
-                        (profile == null ||
-                            (profile == "personal") == (app.user == Process.myUserHandle())) &&
-                        (listOf(app.appLabel) + AppAliasController.aliasesFor(app.appPackage)).any {
-                            VoiceMatcher.score(query, it) == 100
-                        }
-                }
-            if (hiddenExact)
-                throw ToolInputException(
-                    "app_unavailable",
-                    "Open hidden apps through FTW's hidden-app flow.",
-                )
             val scored =
                 apps
                     .map { app ->

@@ -84,7 +84,6 @@
     <string name="please_set_olauncher_as_default_first">Veuillez d\'abord définir Olauncher comme lanceur par défaut.</string>
     <string name="affiliate">Affilier</string>
     <string name="tip_start_typing_for_rename">Conseil : Commencez à écrire pour faire apparaitre l\'option RENOMMER.</string>
-    <string name="hidden_apps_message">Remarque : Appuyez sur \"Olauncher\" en haut de cette page pour trouver vos applications cachées.\n\nPlus de détails sont disponibles dans notre page \"À propos\" ci-dessous.</string>
     <string name="swipe_down_for">Balayer vers le bas pour</string>
     <string name="search">Rechercher</string>
     <string name="notifications">Notifications</string>
@@ -120,10 +119,6 @@
     <string name="olauncher_is_not_default_launcher">Olauncher n\'est pas le lanceur par défaut.
         La mise à jour quotidienne du fond d\'écran peut échouer.</string>
     <string name="long_press_to_enable">Appuyez longuement pour activer.</string>
-    <string name="no_hidden_apps">Aucune application cachées</string>
-    <string name="hidden_apps">Applications cachées</string>
-    <string name="adapter_show">Afficher</string>
-    <string name="adapter_hide">Masquer</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">Utilisez-vous votre téléphone, ou votre téléphone vous utilise-t-il?</string>
     <string name="about_olauncher">À propos Olauncher</string>
     <string name="learn_more">Apprendre encore plus</string>

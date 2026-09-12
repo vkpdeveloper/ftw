@@ -197,10 +197,9 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "list_installed_apps",
-            description = "List installed apps FTW can see, with their labels, user-defined aliases, hidden state, work-profile flag, and FTW open count.",
+            description = "List installed apps FTW can see, with their labels, user-defined aliases, work-profile flag, and FTW open count.",
             properties = linkedMapOf(
                 "query" to nullableStringProperty("Name, alias, or acronym to match, or null for every app.", maxLength = 80),
-                "include_hidden" to booleanProperty("Whether apps the user hid from the drawer should be included."),
                 "limit" to integerProperty("Maximum apps to return.", minimum = 1, maximum = 50),
             ),
         ),
@@ -243,7 +242,7 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "open_app",
-            description = "Open an installed app by its name or FTW alias, such as WhatsApp. Resolves the name locally; never invent a package or activity. Hidden apps and apps blocked by deep mode cannot be opened. Ambiguous names need clarification. Requires user approval in chat.",
+            description = "Open an installed app by its name or FTW alias, such as WhatsApp. Resolves the name locally; never invent a package or activity. Apps blocked by deep mode cannot be opened. Ambiguous names need clarification. Requires user approval in chat.",
             properties = linkedMapOf(
                 "query" to stringProperty("App name or configured alias, without the word open.", maxLength = 80),
                 "profile" to nullableStringProperty("personal or work only if the user specified a profile; otherwise null.", maxLength = 8)

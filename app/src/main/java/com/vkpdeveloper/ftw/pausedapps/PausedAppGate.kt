@@ -51,9 +51,15 @@ object PausedAppGate {
     fun unpauseRemaining(requestedAt: Long, waitMillis: Long, now: Long): Long =
         (requestedAt + waitMillis - now).coerceAtLeast(0L)
 
-    /** A longer wait tightens the pause and applies at once; a shorter one waits. */
-    fun waitChangeIsImmediate(current: Int, requested: Int): Boolean = requested >= current
+    /**
+     * A longer wait tightens the pause and applies at once. A shorter one
+     * loosens it, so it waits, but only while a timer is running: with nothing
+     * in flight there is no pause to undo, and deferring would just be noise.
+     */
+    fun waitChangeIsImmediate(current: Int, requested: Int, timerRunning: Boolean): Boolean =
+        requested >= current || !timerRunning
 
-    /** A shorter open time tightens the pause and applies at once; a longer one waits. */
-    fun openChangeIsImmediate(current: Int, requested: Int): Boolean = requested <= current
+    /** Same rule for the open time: shorter applies at once, longer waits while a timer runs. */
+    fun openChangeIsImmediate(current: Int, requested: Int, timerRunning: Boolean): Boolean =
+        requested <= current || !timerRunning
 }

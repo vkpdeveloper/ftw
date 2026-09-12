@@ -18,10 +18,11 @@ class PausedAppsStore(context: Context) {
         set(value) = prefs.edit { putStringSet(KEY_PACKAGES, value.toSet()) }
 
     /**
-     * Settings that loosen the pause (shorter wait, longer open time, an app
-     * leaving the list) take effect only after the current wait has passed.
-     * Otherwise the pause is one tap away from being undone in the moment it
-     * is meant to hold. Tightening applies immediately.
+     * Settings that loosen the pause (shorter wait, longer open time) take
+     * effect only after the current wait has passed, and only while a timer
+     * is running. Otherwise the pause is one tap away from being undone in the
+     * moment it is meant to hold. Tightening applies immediately, and so does
+     * loosening when nothing is in flight. Unpausing always waits.
      */
     var waitMinutes: Int
         get() = prefs.getInt(KEY_WAIT_MINUTES, PausedAppGate.DEFAULT_WAIT_MINUTES)
@@ -59,10 +60,16 @@ class PausedAppsStore(context: Context) {
         return PausedAppGate.unpauseRemaining(at, waitMillis, now)
     }
 
-    /** Sets the wait. Shortening it is itself a change that waits. */
+    /** True while any paused app has an open request or an unpause in flight. */
+    fun hasTimerRunning(now: Long = System.currentTimeMillis()): Boolean =
+        packages.any { pkg ->
+            state(pkg, now) !is PausedAppGate.State.Locked || prefs.getLong(unpauseKey(pkg), 0L) > 0L
+        }
+
+    /** Sets the wait. Shortening it while a timer runs is itself a change that waits. */
     fun requestWaitMinutes(minutes: Int, now: Long = System.currentTimeMillis()) {
         applyDueChanges(now)
-        if (PausedAppGate.waitChangeIsImmediate(current = waitMinutes, requested = minutes)) {
+        if (PausedAppGate.waitChangeIsImmediate(current = waitMinutes, requested = minutes, timerRunning = hasTimerRunning(now))) {
             waitMinutes = minutes
             prefs.edit { remove(KEY_PENDING_WAIT).remove(KEY_PENDING_WAIT_AT) }
         } else {
@@ -70,10 +77,10 @@ class PausedAppsStore(context: Context) {
         }
     }
 
-    /** Sets the open time. Lengthening it is itself a change that waits. */
+    /** Sets the open time. Lengthening it while a timer runs is itself a change that waits. */
     fun requestOpenMinutes(minutes: Int, now: Long = System.currentTimeMillis()) {
         applyDueChanges(now)
-        if (PausedAppGate.openChangeIsImmediate(current = openMinutes, requested = minutes)) {
+        if (PausedAppGate.openChangeIsImmediate(current = openMinutes, requested = minutes, timerRunning = hasTimerRunning(now))) {
             openMinutes = minutes
             prefs.edit { remove(KEY_PENDING_OPEN).remove(KEY_PENDING_OPEN_AT) }
         } else {

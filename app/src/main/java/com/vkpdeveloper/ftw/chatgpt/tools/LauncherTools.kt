@@ -141,22 +141,16 @@ internal class LauncherTools(private val context: Context) {
     // ── Installed apps ────────────────────────────────────────────────────
 
     suspend fun listInstalledApps(args: JSONObject): JSONObject {
-        ToolInput.requireOnlyKeys(args, "query", "include_hidden", "limit")
+        ToolInput.requireOnlyKeys(args, "query", "limit")
         val query = args.optionalString("query", maxLength = 80)
-        val includeHidden = args.requiredBoolean("include_hidden")
         val limit = args.requiredInt("limit", 1, MAX_APP_ROWS)
 
         val prefs = Prefs(context)
-        val hidden = prefs.hiddenApps.toSet()
         AppAliasController.ensureLoaded(context)
-        AppIndex.apps(context, prefs, includeRegularApps = true, includeHiddenApps = true)
+        AppIndex.apps(context)
 
         val matched = AppIndex.snapshot()
-            .filter { indexed ->
-                val isHidden = "${indexed.model.appPackage}|${indexed.model.user}" in hidden
-                if (isHidden && !includeHidden) return@filter false
-                query == null || AppIndex.matchScore(indexed, query) > 0
-            }
+            .filter { indexed -> query == null || AppIndex.matchScore(indexed, query) > 0 }
             .sortedWith(
                 if (query == null) compareBy { it.model.appLabel.lowercase(Locale.getDefault()) }
                 else compareByDescending { AppIndex.matchScore(it, query) },
@@ -169,7 +163,6 @@ internal class LauncherTools(private val context: Context) {
                     put(JSONObject()
                         .put("package", model.appPackage.safeText(200))
                         .put("label", model.appLabel.safeText(120))
-                        .put("hidden", "${model.appPackage}|${model.user}" in hidden)
                         .put("work_profile", model.user != android.os.Process.myUserHandle())
                         .put("open_count", prefs.getAppOpenCount(model.appPackage))
                         .put("aliases", JSONArray().apply {
@@ -337,7 +330,7 @@ internal class LauncherTools(private val context: Context) {
     // ── Helpers ───────────────────────────────────────────────────────────
 
     private suspend fun appLabels(): Map<String, String> {
-        AppIndex.apps(context, Prefs(context), includeRegularApps = true, includeHiddenApps = true)
+        AppIndex.apps(context)
         return AppIndex.snapshot().associate { it.model.appPackage to it.model.appLabel }
     }
 

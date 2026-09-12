@@ -374,11 +374,6 @@ class MainActivity : AppCompatActivity() {
                 //     }
                 // }
                 //
-                // Constants.Dialog.HIDDEN -> {
-                //     showMessageDialog(R.string.hidden_apps, R.string.hidden_apps_message, R.string.okay) {
-                //     }
-                // }
-                //
                 // Constants.Dialog.KEYBOARD -> {
                 //     showMessageDialog(R.string.app_name, R.string.keyboard_message, R.string.okay) {
                 //     }

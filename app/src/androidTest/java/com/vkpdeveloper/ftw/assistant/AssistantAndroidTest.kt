@@ -10,7 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.os.Process
+
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
@@ -446,18 +446,10 @@ class AssistantAndroidTest {
     }
 
     @Test
-    fun appLaunchUsesInstalledNameAndCannotBypassHiddenAppsOrDismissal() = runBlocking {
+    fun appLaunchUsesInstalledNameAndCannotBypassDismissal() = runBlocking {
         val args = JSONObject().put("query", "Clock").put("profile", JSONObject.NULL)
         val executor = ChatGptToolExecutor(context) { context.isDefaultLauncher() }
-        val hiddenBefore = prefs.hiddenApps
-        try {
-            prefs.hiddenAppsUpdated = true
-            prefs.hiddenApps =
-                (hiddenBefore + "com.google.android.deskclock|${Process.myUserHandle()}")
-                    .toMutableSet()
-            val hidden = executor.execute("open_app", args, userApproved = true)
-            assertEquals("app_unavailable", hidden.getJSONObject("error").getString("code"))
-            prefs.hiddenApps = hiddenBefore
+        run {
             val dismissed =
                 ChatGptToolExecutor(context) { false }
                     .execute("open_app", args, userApproved = true)
@@ -476,8 +468,6 @@ class AssistantAndroidTest {
                 opened.getJSONObject("data").getString("package"),
             )
             await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
-        } finally {
-            prefs.hiddenApps = hiddenBefore
         }
     }
 
@@ -501,7 +491,7 @@ class AssistantAndroidTest {
     }
 
     @Test
-    fun fuzzyAppChoiceIsNativeHiddenSafeAndConsumedOnce() = runBlocking {
+    fun fuzzyAppChoiceIsNativeAndConsumedOnce() = runBlocking {
         val tools = AssistantTools(context) { true }
         val output =
             tools.execute(
@@ -784,7 +774,7 @@ class AssistantAndroidTest {
                 chrome,
                 listOf("my shortcut", "my browser"),
             )
-            AppIndex.apps(context, prefs, includeRegularApps = true, includeHiddenApps = false)
+            AppIndex.apps(context)
             await { AppIndex.snapshot().count { "myshortcut" in it.aliasesCompact } == 2 }
             val executor = ChatGptToolExecutor(context) { context.isDefaultLauncher() }
             val ambiguous =

@@ -13,7 +13,6 @@ object Constants {
         const val REVIEW = "REVIEW"
         const val RATE = "RATE"
         const val SHARE = "SHARE"
-        const val HIDDEN = "HIDDEN"
         const val KEYBOARD = "KEYBOARD"
         const val DIGITAL_WELLBEING = "DIGITAL_WELLBEING"
         const val PRO_MESSAGE = "PRO_MESSAGE"
@@ -80,7 +79,6 @@ object Constants {
 //    const val THEME_MODE_SYSTEM = 2
 
     const val FLAG_LAUNCH_APP = 100
-    const val FLAG_HIDDEN_APPS = 101
 
     const val FLAG_SET_HOME_APP_1 = 1
     const val FLAG_SET_HOME_APP_2 = 2

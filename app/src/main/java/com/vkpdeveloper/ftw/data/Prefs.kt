@@ -9,11 +9,11 @@ import com.vkpdeveloper.ftw.config.SearchConfig
 
 class Prefs(context: Context) {
     private val PREFS_FILENAME = "com.vkpdeveloper.ftw"
+    private val RETIRED_HIDDEN_APP_KEYS = listOf("HIDDEN_APPS", "HIDDEN_APPS_UPDATED", "FIRST_HIDE")
 
     private val FIRST_OPEN = "FIRST_OPEN"
     private val FIRST_OPEN_TIME = "FIRST_OPEN_TIME"
     private val FIRST_SETTINGS_OPEN = "FIRST_SETTINGS_OPEN"
-    private val FIRST_HIDE = "FIRST_HIDE"
     private val ONBOARDING_DONE = "ONBOARDING_DONE"
     private val ONBOARDING_STEP = "ONBOARDING_STEP"
     private val PERMISSION_ASKED_AT_PREFIX = "PERMISSION_ASKED_AT_"
@@ -32,8 +32,6 @@ class Prefs(context: Context) {
     private val APP_LABEL_ALIGNMENT = "APP_LABEL_ALIGNMENT"
     private val STATUS_BAR = "STATUS_BAR"
     private val DATE_TIME_VISIBILITY = "DATE_TIME_VISIBILITY"
-    private val HIDDEN_APPS = "HIDDEN_APPS"
-    private val HIDDEN_APPS_UPDATED = "HIDDEN_APPS_UPDATED"
     private val SHOW_HINT_COUNTER = "SHOW_HINT_COUNTER"
     private val APP_THEME = "APP_THEME"
     private val ABOUT_CLICKED = "ABOUT_CLICKED"
@@ -155,6 +153,16 @@ class Prefs(context: Context) {
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
+    /**
+     * Drops keys from the retired hidden-apps feature so apps hidden on an
+     * older version show up everywhere again. Safe to call on every launch.
+     */
+    fun dropRetiredHiddenAppKeys() {
+        prefs.edit {
+            RETIRED_HIDDEN_APP_KEYS.forEach { remove(it) }
+        }
+    }
+
     var glanceShowBattery: Boolean
         get() = prefs.getBoolean(GLANCE_SHOW_BATTERY, true)
         set(value) = prefs.edit { putBoolean(GLANCE_SHOW_BATTERY, value).apply() }
@@ -223,10 +231,6 @@ class Prefs(context: Context) {
     var firstSettingsOpen: Boolean
         get() = prefs.getBoolean(FIRST_SETTINGS_OPEN, true)
         set(value) = prefs.edit { putBoolean(FIRST_SETTINGS_OPEN, value).apply() }
-
-    var firstHide: Boolean
-        get() = prefs.getBoolean(FIRST_HIDE, true)
-        set(value) = prefs.edit { putBoolean(FIRST_HIDE, value).apply() }
 
     var userState: String
         get() = prefs.getString(USER_STATE, Constants.UserState.START).toString()
@@ -344,14 +348,6 @@ class Prefs(context: Context) {
     var shownOnDayOfYear: Int
         get() = prefs.getInt(SHOWN_ON_DAY_OF_YEAR, 0)
         set(value) = prefs.edit { putInt(SHOWN_ON_DAY_OF_YEAR, value).apply() }
-
-    var hiddenApps: MutableSet<String>
-        get() = prefs.getStringSet(HIDDEN_APPS, mutableSetOf()) as MutableSet<String>
-        set(value) = prefs.edit { putStringSet(HIDDEN_APPS, value).apply() }
-
-    var hiddenAppsUpdated: Boolean
-        get() = prefs.getBoolean(HIDDEN_APPS_UPDATED, false)
-        set(value) = prefs.edit { putBoolean(HIDDEN_APPS_UPDATED, value).apply() }
 
     var toShowHintCounter: Int
         get() = prefs.getInt(SHOW_HINT_COUNTER, 1)

@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.LauncherApps
 import android.os.Process
 import com.vkpdeveloper.ftw.data.AppModel
-import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
@@ -21,9 +20,8 @@ internal object AppLaunchTools {
         if (profile != null && profile !in listOf("personal", "work")) {
             throw ToolInputException("invalid_arguments", "Choose the personal or work profile.")
         }
-        val prefs = Prefs(context)
         AppAliasController.ensureLoaded(context)
-        AppIndex.apps(context, prefs, includeRegularApps = true, includeHiddenApps = false)
+        AppIndex.apps(context)
         val matches =
             AppIndex.snapshot().filter { indexed ->
                 val app = indexed.model
@@ -38,12 +36,6 @@ internal object AppLaunchTools {
                 "app_not_found",
                 "Couldn't find an available app named $query.",
             )
-        if (candidates.any { "${it.model.appPackage}|${it.model.user}" in prefs.hiddenApps }) {
-            throw ToolInputException(
-                "app_unavailable",
-                "Open hidden apps through FTW's hidden-app flow.",
-            )
-        }
         if (candidates.size > 1) {
             val choices =
                 candidates.take(4).joinToString(" or ") {
@@ -56,17 +48,10 @@ internal object AppLaunchTools {
     }
 
     suspend fun launch(context: Context, app: AppModel, canLaunch: () -> Boolean): JSONObject {
-        val prefs = Prefs(context)
         return withContext(Dispatchers.Main.immediate) {
             // Recheck after indexing so dismissal or a mode change cannot race the launch.
             if (!canLaunch())
                 throw ToolInputException("assistant_closed", "Assistant closed. No app was opened.")
-            if ("${app.appPackage}|${app.user}" in prefs.hiddenApps) {
-                throw ToolInputException(
-                    "app_unavailable",
-                    "Open hidden apps through FTW's hidden-app flow.",
-                )
-            }
             if (DeepModeManager.isActive(context) && DeepModeManager.isBlockedApp(app.appPackage)) {
                 throw ToolInputException(
                     "app_blocked",
