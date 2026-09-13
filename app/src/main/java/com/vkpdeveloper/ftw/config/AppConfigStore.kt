@@ -72,7 +72,6 @@ object AppConfigStore {
         // AI
         "CHAT_GPT_ENABLED",
         "ASSISTANT_ENABLED",
-        "ASSISTANT_WAKE_WORD_ENABLED",
         "ASSISTANT_ON_LEFT",
         "ASSISTANT_HEIGHT_PERCENT",
         "CHAT_GPT_MODEL",
@@ -441,7 +440,6 @@ object AppConfigStore {
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
             assistantEnabled = prefs.assistantEnabled,
-            assistantWakeWordEnabled = prefs.assistantWakeWordEnabled,
             assistantOnLeft = prefs.assistantOnLeft,
             assistantHeightPercent = prefs.assistantHeightPercent,
             model = prefs.chatGptModel,
@@ -555,7 +553,6 @@ object AppConfigStore {
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.assistantEnabled = config.chatGpt.assistantEnabled
-        prefs.assistantWakeWordEnabled = config.chatGpt.assistantWakeWordEnabled
         prefs.assistantOnLeft = config.chatGpt.assistantOnLeft
         prefs.assistantHeightPercent = config.chatGpt.assistantHeightPercent
         prefs.chatGptModel = config.chatGpt.model

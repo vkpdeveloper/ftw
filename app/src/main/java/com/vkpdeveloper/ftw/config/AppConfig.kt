@@ -107,7 +107,6 @@ data class AppConfig(
 data class ChatGptConfig(
     val enabled: Boolean = false,
     val assistantEnabled: Boolean = false,
-    val assistantWakeWordEnabled: Boolean = false,
     val assistantOnLeft: Boolean = false,
     val assistantHeightPercent: Int = 30,
     val model: String = "gpt-5.6-terra",
@@ -120,7 +119,6 @@ data class ChatGptConfig(
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
         .put("assistantEnabled", assistantEnabled)
-        .put("assistantWakeWordEnabled", assistantWakeWordEnabled)
         .put("assistantOnLeft", assistantOnLeft)
         .put("assistantHeightPercent", assistantHeightPercent)
         .put("model", model)
@@ -136,7 +134,6 @@ data class ChatGptConfig(
             return ChatGptConfig(
                 enabled = json.optBoolean("enabled", false),
                 assistantEnabled = json.optBoolean("assistantEnabled", false),
-                assistantWakeWordEnabled = json.optBoolean("assistantWakeWordEnabled", false),
                 assistantOnLeft = json.optBoolean("assistantOnLeft", false),
                 assistantHeightPercent = json.optInt("assistantHeightPercent", 30).coerceIn(0, 100),
                 model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },

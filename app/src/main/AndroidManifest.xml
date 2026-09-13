@@ -32,7 +32,6 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Keeps the Drive backup alive long enough to finish its upload, and is
          what puts the progress notification on screen. -->
@@ -105,15 +104,8 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled floating voice assistant marker over other apps. The marker itself never records; microphone use runs in the visible assistant activity or the separate opt-in wake word service." />
+                android:value="User-enabled floating voice assistant marker over other apps. The marker itself never records; microphone use runs only in the visible assistant activity." />
         </service>
-        <!-- Opt-in "activate" wake word. Its own service so the marker survives when
-             listening stops. Android forbids starting a microphone service from the
-             background, so it is only ever started from a visible FTW activity. -->
-        <service
-            android:name=".assistant.wake.WakeWordService"
-            android:exported="false"
-            android:foregroundServiceType="microphone" />
 
         <activity
             android:name=".MainActivity"

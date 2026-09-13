@@ -19,9 +19,6 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        // sherpa-onnx (wake word) publishes no Maven Central artifact. The JitPack AAR is
-        // byte-identical to the official GitHub release, which beats committing 47 MB.
-        maven { url 'https://jitpack.io' }
     }
 }
 

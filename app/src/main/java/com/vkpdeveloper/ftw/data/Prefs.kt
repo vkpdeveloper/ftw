@@ -782,10 +782,6 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("ASSISTANT_ENABLED", false)
         set(value) = prefs.edit { putBoolean("ASSISTANT_ENABLED", value) }
 
-    var assistantWakeWordEnabled: Boolean
-        get() = prefs.getBoolean("ASSISTANT_WAKE_WORD_ENABLED", false)
-        set(value) = prefs.edit { putBoolean("ASSISTANT_WAKE_WORD_ENABLED", value) }
-
     var assistantOnLeft: Boolean
         get() = prefs.getBoolean("ASSISTANT_ON_LEFT", false)
         set(value) = prefs.edit { putBoolean("ASSISTANT_ON_LEFT", value) }
