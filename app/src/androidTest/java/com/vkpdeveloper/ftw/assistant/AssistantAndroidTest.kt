@@ -15,7 +15,6 @@ import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.MotionEvent
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -860,7 +859,6 @@ class AssistantAndroidTest {
         val assistant = activity as AssistantActivity
         instrumentation.runOnMainSync {
             assistant.onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
-            assistant.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             assistant.setContent {
                 FtwTheme {
                     CompositionLocalProvider(
@@ -889,8 +887,7 @@ class AssistantAndroidTest {
                 }
             }
         }
-        try {
-            await { nodes().any { it.text?.toString() == "Call mummy" } }
+        await { nodes().any { it.text?.toString() == "Call mummy" } }
             val transcriptBounds =
                 Rect().also {
                     nodes().first { it.text?.toString() == "Call mummy" }.getBoundsInScreen(it)
@@ -963,11 +960,6 @@ class AssistantAndroidTest {
                         .getBoundsInScreen(it)
                 }
             assertTrue("Keyboard must not cover the input", inputBounds.bottom <= keyboard.top)
-        } finally {
-            instrumentation.runOnMainSync {
-                assistant.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
     }
 
     @Test

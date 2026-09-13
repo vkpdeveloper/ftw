@@ -132,7 +132,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         startOnFocus = !setup && savedInstanceState == null
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             positionWindow()
         }
