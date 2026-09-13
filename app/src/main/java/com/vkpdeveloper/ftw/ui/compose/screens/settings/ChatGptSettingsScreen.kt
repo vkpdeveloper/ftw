@@ -1,7 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import android.Manifest
-import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -16,8 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -27,7 +23,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -43,8 +38,6 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.assistant.AssistantActivity
 import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
-import com.vkpdeveloper.ftw.assistant.wake.WakeWordModels
-import com.vkpdeveloper.ftw.assistant.wake.WakeWordService
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import kotlinx.coroutines.launch
@@ -67,15 +60,12 @@ fun ChatGptSettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var assistantEnabled by remember { mutableStateOf(prefs.assistantEnabled) }
-    var wakeWordEnabled by remember { mutableStateOf(prefs.assistantWakeWordEnabled) }
-    var wakeWordStatus by remember { mutableStateOf("") }
     var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 assistantEnabled = prefs.assistantEnabled
-                wakeWordEnabled = prefs.assistantWakeWordEnabled
                 defaultLauncher = context.isDefaultLauncher()
             }
         }
@@ -88,34 +78,6 @@ fun ChatGptSettingsScreen(
     var showBotNameEditor by remember { mutableStateOf(false) }
     var botName by remember { mutableStateOf(prefs.chatGptBotName) }
     var customPersona by remember { mutableStateOf(prefs.chatGptCustomPersona) }
-    // Models are downloaded rather than bundled, so enabling can take a moment and can
-    // fail. The row's value carries that state; there is no separate progress UI. The
-    // setting only turns on once the models are on disk, so "On" always means usable.
-    fun enableWakeWord() {
-        scope.launch {
-            if (!WakeWordModels.ready(context)) {
-                wakeWordStatus = "Downloading models"
-                val result = WakeWordModels.download(context) { percent ->
-                    wakeWordStatus = "Downloading models $percent%"
-                }
-                if (result.isFailure) {
-                    wakeWordStatus = "Download failed"
-                    return@launch
-                }
-            }
-            wakeWordStatus = ""
-            wakeWordEnabled = true
-            prefs.assistantWakeWordEnabled = true
-            runCatching { AppConfigStore.snapshotNow(context) }
-            WakeWordService.sync(context)
-        }
-    }
-
-    val microphonePermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) enableWakeWord() else wakeWordStatus = "Microphone access needed"
-    }
 
     // Signing out drops stored credentials, so it asks once rather than
     // acting on the tap that lands next to "Account".
@@ -148,32 +110,6 @@ fun ChatGptSettingsScreen(
                         AssistantOverlayService.sync(context)
                         scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
                     } else context.startActivity(AssistantActivity.intent(context, enable = true))
-                },
-            )
-            SettingsRow(
-                label = "Wake word",
-                value = when {
-                    !assistantEnabled -> "Requires assistant"
-                    wakeWordStatus.isNotBlank() -> wakeWordStatus
-                    wakeWordEnabled -> "On"
-                    else -> "Off"
-                },
-                onClick = onClick@{
-                    if (!assistantEnabled) return@onClick
-                    if (wakeWordEnabled) {
-                        wakeWordEnabled = false
-                        wakeWordStatus = ""
-                        prefs.assistantWakeWordEnabled = false
-                        WakeWordService.stop(context)
-                        scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
-                        return@onClick
-                    }
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO,
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted) enableWakeWord()
-                    else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                 },
             )
             if (state.accountState == ChatGptAccountState.READY) {

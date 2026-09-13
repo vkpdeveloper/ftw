@@ -26,7 +26,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.R
-import com.vkpdeveloper.ftw.assistant.wake.WakeWordService
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
@@ -53,7 +52,6 @@ class AssistantOverlayService : Service() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (!enabled(this@AssistantOverlayService)) {
                     removeMarker()
-                    WakeWordService.stop(this@AssistantOverlayService)
                     stopSelf()
                 } else if (intent.action == REFRESH) {
                     refreshMarker()
@@ -63,7 +61,6 @@ class AssistantOverlayService : Service() {
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key == "ASSISTANT_ENABLED" || key == "CHAT_GPT_ENABLED") {
             if (!stopping && !enabled(this)) {
-                WakeWordService.stop(this)
                 stopSelf()
             }
         }
@@ -127,7 +124,6 @@ class AssistantOverlayService : Service() {
         if (intent?.action == STOP) {
             stopping = true
             prefs.assistantEnabled = false
-            WakeWordService.stop(this)
             scope.launch {
                 try {
                     AppConfigStore.snapshotNow(this@AssistantOverlayService)

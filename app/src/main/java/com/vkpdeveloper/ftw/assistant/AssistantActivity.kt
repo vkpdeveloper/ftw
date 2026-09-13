@@ -50,7 +50,6 @@ import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.assistant.wake.WakeWordService
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -131,14 +130,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         )
         setup = intent.getBooleanExtra(ENABLE, false) || !prefs.assistantEnabled
         startOnFocus = !setup && savedInstanceState == null
-        // The wake word released the microphone before launching us, so the session owns it
-        // from here until finish().
-        if (intent.getBooleanExtra(WAKE_WORD, false)) {
-            WakeWordService.setSessionInProgress(this, true)
-        }
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             positionWindow()
         }
@@ -418,7 +411,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         super.onResume()
         model.visible = true
         AssistantOverlayService.setSessionVisible(this, true)
-        WakeWordService.setSessionInProgress(this, true)
         refreshDefaultLauncher()
         if (!setup && !prefs.assistantEnabled) finish()
     }
@@ -632,7 +624,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         model.visible = false
         cancelSpeech()
         model.cancel()
-        WakeWordService.setSessionInProgress(this, false)
         // This translucent activity owns a separate, temporary task. Leaving the empty
         // task behind can expose the system task switcher when the capsule disappears.
         if (isTaskRoot) super.finishAndRemoveTask() else super.finish()
@@ -714,14 +705,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     companion object {
         private const val ENABLE = "enable_assistant"
-        private const val WAKE_WORD = "started_by_wake_word"
 
         fun intent(context: Context, enable: Boolean = false): Intent =
             Intent(context, AssistantActivity::class.java)
                 .putExtra(ENABLE, enable)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        /** Opens the capsule already listening, the way a marker tap does. */
-        fun wakeWordIntent(context: Context): Intent = intent(context).putExtra(WAKE_WORD, true)
     }
 }
