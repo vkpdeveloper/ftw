@@ -508,26 +508,188 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `cancelling an AI selected name does not contaminate the next question`() = runBlocking {
-        val requests = mutableListOf<CodexResponseRequest>()
+    fun `cancelling an AI selected name retains the cancellation without pending tool calls`() =
+        runBlocking {
+            val requests = mutableListOf<CodexResponseRequest>()
+            val session =
+                AssistantSession({ request ->
+                    requests += request
+                    if (requests.size == 1) flowOf(alarm.copy(name = "open_app"), completed)
+                    else
+                        flowOf(
+                            CodexStreamEvent.TextDelta("Your recorded spend is zero."),
+                            completed,
+                        )
+                }) { _, _ ->
+                    confirmation()
+                }
+            assertTrue(
+                session
+                    .respond("Could you open that social app", "model", "low", "now")
+                    .choices
+                    .isNotEmpty()
+            )
+            session.respond("no", "model", "low", "now")
+            session.respond("What did I spend", "model", "low", "now")
+            assertEquals(2, requests.size)
+            val input = requests.last().input.map { it.toJson() }
+            assertTrue(input.any { it.toString().contains("Cancelled.") })
+            assertTrue(input.all { it.getString("type") == "message" })
+            assertFalse(session.hasPendingChoice)
+        }
+
+    @Test
+    fun `local flashlight receipt survives reopening for contextual turn off`() = runBlocking {
+        var saved = ""
+        fun conversation() = AssistantConversation({ saved }, { saved = it })
+        AssistantSession({ error("Local command needs no AI") }, conversation = conversation()) {
+                name,
+                args ->
+                assertEquals("set_flashlight", name)
+                assertTrue(args.getBoolean("enabled"))
+                success("Flashlight on.")
+            }
+            .respond("turn on the flashlight", "model", "low", "now")
+        val reopened =
+            AssistantSession(
+                { request ->
+                    assertEquals(
+                        listOf("turn on the flashlight", "Flashlight on.", "turn off"),
+                        request.input.map {
+                            (it as com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem.Message).text
+                        },
+                    )
+                    flowOf(
+                        alarm.copy(name = "set_flashlight", arguments = "{\"enabled\":false}"),
+                        completed,
+                    )
+                },
+                conversation = conversation(),
+            ) { name, args ->
+                assertEquals("set_flashlight", name)
+                assertFalse(args.getBoolean("enabled"))
+                success("Flashlight off.")
+            }
+        assertEquals("Flashlight off.", reopened.respond("turn off", "model", "low", "later").text)
+        assertEquals(4, conversation().snapshot().messages.size)
+    }
+
+    @Test
+    fun `arithmetic follow ups retain both sides beyond four turns and session recreation`() =
+        runBlocking {
+            val conversation = AssistantConversation()
+            var count = 0
+            fun session() =
+                AssistantSession(
+                    { request ->
+                        val messages = request.input.map { it.toJson().toString() }
+                        if (count > 0) {
+                            assertTrue(messages.any { it.contains("2+2") })
+                            assertTrue(
+                                messages.any { it.contains("output_text") && it.contains("4") }
+                            )
+                            assertEquals(count * 2 + 1, messages.size)
+                        }
+                        count++
+                        flowOf(CodexStreamEvent.TextDelta(if (count == 1) "4" else "19"), completed)
+                    },
+                    conversation = conversation,
+                ) { _, _ ->
+                    error("No action")
+                }
+            session().respond("2+2", "model", "low", "now")
+            val reopened = session()
+            repeat(6) {
+                assertEquals(
+                    "19",
+                    reopened.respond("now add another 15", "model", "low", "later").text,
+                )
+            }
+        }
+
+    @Test
+    fun `same open session drops history at six`() = runBlocking {
+        var now = 0L
+        val conversation =
+            AssistantConversation(now = { now }, zone = { java.util.TimeZone.getTimeZone("UTC") })
+        var requests = 0
         val session =
-            AssistantSession({ request ->
-                requests += request
-                if (requests.size == 1) flowOf(alarm.copy(name = "open_app"), completed)
-                else flowOf(CodexStreamEvent.TextDelta("Your recorded spend is zero."), completed)
-            }) { _, _ ->
+            AssistantSession(
+                { request ->
+                    requests++
+                    if (requests == 2) assertEquals(1, request.input.size)
+                    flowOf(CodexStreamEvent.TextDelta("4"), completed)
+                },
+                conversation = conversation,
+            ) { _, _ ->
+                error("No action")
+            }
+        session.respond("2+2", "model", "low", "before")
+        now = 6 * 60 * 60 * 1000L
+        session.respond("now add another 15", "model", "low", "after")
+        assertEquals(
+            listOf("now add another 15", "4"),
+            conversation.snapshot().messages.map { it.text },
+        )
+    }
+
+    @Test
+    fun `pending confirmations expire at six without executing`() = runBlocking {
+        var now = 0L
+        var cleared = 0
+        val conversation =
+            AssistantConversation(now = { now }, zone = { java.util.TimeZone.getTimeZone("UTC") })
+        val session =
+            AssistantSession(
+                { error("No AI") },
+                confirmAction = { error("Expired confirmation must not execute") },
+                clearPending = { cleared++ },
+                conversation = conversation,
+            ) { _, _ ->
                 confirmation()
             }
+        session.respond("open random", "model", "low", "before")
+        now = 6 * 60 * 60 * 1000L
+        assertTrue(session.confirm("native-choice").text.contains("expired"))
+        assertFalse(session.hasPendingChoice)
+        assertEquals(1, cleared)
+        assertTrue(conversation.snapshot().messages.isEmpty())
+    }
+
+    @Test
+    fun `stream crossing six cannot execute an action from expired context`() = runBlocking {
+        var now = 0L
+        val conversation =
+            AssistantConversation(now = { now }, zone = { java.util.TimeZone.getTimeZone("UTC") })
+        val session =
+            AssistantSession(
+                {
+                    flow {
+                        emit(alarm)
+                        now = 6 * 60 * 60 * 1000L
+                        emit(completed)
+                    }
+                },
+                conversation = conversation,
+            ) { _, _ ->
+                error("Expired action must not execute")
+            }
         assertTrue(
-            session
-                .respond("Could you open that social app", "model", "low", "now")
-                .choices
-                .isNotEmpty()
+            session.respond("wake me at seven", "model", "low", "before").text.contains("ask again")
         )
-        session.respond("no", "model", "low", "now")
-        session.respond("What did I spend", "model", "low", "now")
-        assertEquals(2, requests.size)
-        assertFalse(requests.last().input.any { it.toJson().toString().contains("social app") })
+        assertTrue(conversation.snapshot().messages.isEmpty())
+    }
+
+    @Test
+    fun `interrupted requests never persist partial output or dangling calls`() = runBlocking {
+        val conversation = AssistantConversation()
+        conversation.append(conversation.snapshot().day, "2+2", "4")
+        val session =
+            AssistantSession({ flowOf(alarm) }, conversation = conversation) { _, _ ->
+                error("No action")
+            }
+        assertTrue(runCatching { session.respond("alarm", "model", "low", "now") }.isFailure)
+        assertEquals(listOf("2+2", "4"), conversation.snapshot().messages.map { it.text })
     }
 
     @Test
