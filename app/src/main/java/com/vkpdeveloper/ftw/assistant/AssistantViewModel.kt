@@ -46,6 +46,11 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val mutableState = MutableStateFlow(AssistantState())
     val state = mutableState.asStateFlow()
     private var job: Job? = null
+    private val conversation =
+        AssistantConversation(
+            read = { prefs.assistantConversation },
+            write = { prefs.assistantConversation = it },
+        )
     private var session = newSession()
     @Volatile var visible = false
 
@@ -64,6 +69,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             tools::confirm,
             tools::clearPending,
             memoryContext = memories::promptContext,
+            conversation = conversation,
             execute = tools::execute,
         )
 

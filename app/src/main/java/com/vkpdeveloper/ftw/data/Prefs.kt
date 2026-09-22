@@ -778,6 +778,10 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(CHAT_GPT_ENABLED, false)
         set(value) = prefs.edit { putBoolean(CHAT_GPT_ENABLED, value).apply() }
 
+    internal var assistantConversation: String
+        get() = prefs.getString("ASSISTANT_CONVERSATION", "").orEmpty()
+        set(value) = prefs.edit { putString("ASSISTANT_CONVERSATION", value) }
+
     var assistantEnabled: Boolean
         get() = prefs.getBoolean("ASSISTANT_ENABLED", false)
         set(value) = prefs.edit { putBoolean("ASSISTANT_ENABLED", value) }
