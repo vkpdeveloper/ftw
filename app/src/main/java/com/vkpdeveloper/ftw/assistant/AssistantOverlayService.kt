@@ -29,7 +29,6 @@ import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,7 +103,7 @@ class AssistantOverlayService : Service() {
             NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_assistant_mic)
                 .setContentTitle("FTW assistant")
-                .setContentText("Tap the marker to speak")
+                .setContentText("Double tap or hold the marker to speak")
                 .setContentIntent(open)
                 .addAction(0, "Turn off", stop)
                 .setOngoing(true)
@@ -142,7 +141,7 @@ class AssistantOverlayService : Service() {
         return START_STICKY
     }
 
-    // Dragging uses physical screen positions; taps dispatch the framework's performClick below.
+    // Dragging uses physical screen positions; deliberate gestures dispatch performClick.
     @SuppressLint("RtlHardcoded", "ClickableViewAccessibility")
     private fun showMarker() {
         val size = (48 * resources.displayMetrics.density).roundToInt()
@@ -183,7 +182,7 @@ class AssistantOverlayService : Service() {
         var originY = 0
         var dragged = false
         val slop = ViewConfiguration.get(this).scaledTouchSlop
-        view.setOnTouchListener { touched, event ->
+        view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
@@ -195,8 +194,9 @@ class AssistantOverlayService : Service() {
                     view.retract(false)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (abs(event.rawX - downX) > slop || abs(event.rawY - downY) > slop)
-                        dragged = true
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (dx * dx + dy * dy > slop * slop) dragged = true
                     if (dragged) {
                         params.x =
                             (originX + event.rawX - downX).roundToInt().coerceIn(0, maxX(size))
@@ -214,11 +214,12 @@ class AssistantOverlayService : Service() {
                         view.onLeft = prefs.assistantOnLeft
                         updateMarker(view, params)
                         scope.launch { AppConfigStore.snapshotNow(this@AssistantOverlayService) }
-                        scheduleRetraction()
-                    } else touched.performClick()
+                    }
+                    scheduleRetraction()
                 }
                 MotionEvent.ACTION_CANCEL -> scheduleRetraction()
             }
+            view.handleTouch(event, dragged)
             true
         }
         try {
@@ -254,6 +255,7 @@ class AssistantOverlayService : Service() {
 
     private fun refreshMarker() {
         idle?.cancel()
+        if (sessionVisible) marker?.cancelGesture()
         marker?.visibility = if (sessionVisible) View.INVISIBLE else View.VISIBLE
         if (!sessionVisible) {
             marker?.retract(false)
@@ -271,7 +273,10 @@ class AssistantOverlayService : Service() {
 
     private fun removeMarker() {
         idle?.cancel()
-        marker?.let { runCatching { windows.removeView(it) } }
+        marker?.let {
+            it.cancelGesture()
+            runCatching { windows.removeView(it) }
+        }
         marker = null
     }
 
