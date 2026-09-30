@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -830,7 +831,19 @@ class AssistantAndroidTest {
             val screenWidth = context.resources.displayMetrics.widthPixels
             assertTrue(if (onLeft) bounds.left < 10 else screenWidth - bounds.right < 10)
             capture(if (onLeft) "edge-tab-left.png" else "edge-tab-right.png")
-            tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+            if (onLeft) {
+                shell(
+                    "input swipe ${bounds.centerX()} ${bounds.centerY()} ${bounds.centerX()} ${bounds.centerY()} ${ViewConfiguration.getLongPressTimeout() + 200}"
+                )
+            } else {
+                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+                SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 100)
+                assertNull("A single tap must not open the assistant", assistantControl())
+                await { marker()?.contentDescription?.contains("Edge tab") == true }
+                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+                SystemClock.sleep(160)
+                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
+            }
             await { assistantControl() != null }
             await { marker() == null }
             val control = Rect().also { assistantControl()!!.getBoundsInScreen(it) }

@@ -289,7 +289,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             }
                             setup -> {
                                 FtwText(
-                                    "Tap the floating marker to speak over other apps. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. Saved memories are shared with chat, and useful facts you state can be saved quietly. No chat history is saved.",
+                                    "Double tap or hold the floating marker to speak over other apps. Drag it to move. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. Saved memories are shared with chat, and useful facts you state can be saved quietly. No chat history is saved.",
                                     style = FtwTheme.typography.textSmall,
                                 )
                                 if (status.isNotBlank())
