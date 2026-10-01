@@ -131,57 +131,6 @@ class ChatGptPersonaTest {
     }
 
     @Test
-    fun `natural voice requests select the last named voice`() {
-        assertEquals(
-            ChatGptPersonaPreset.UNHINGED,
-            parseChatGptVoiceChoice("Change it to unhinge").preset,
-        )
-        assertEquals(
-            ChatGptPersonaPreset.PROFESSIONAL,
-            parseChatGptVoiceChoice("make it formal").preset,
-        )
-        assertEquals(
-            ChatGptPersonaPreset.PRAGMATIC,
-            parseChatGptVoiceChoice("less warm, more pragmatic").preset,
-        )
-        assertTrue(isChatGptVoiceChangeRequest("I want an unhinged voice"))
-        assertFalse(isChatGptVoiceChangeRequest("Call me Bestie"))
-    }
-
-    @Test
-    fun `written voice descriptions become custom directions`() {
-        val request = "talk like my older sister"
-        val choice = parseChatGptVoiceChoice(request)
-
-        assertEquals(ChatGptPersonaPreset.CUSTOM, choice.preset)
-        assertEquals(request, choice.customInstructions)
-        assertTrue(isChatGptVoiceChangeRequest(request))
-        assertTrue(hasSpecificChatGptVoiceDirection(request))
-    }
-
-    @Test
-    fun `vague change requests reopen choices without consuming a user name`() {
-        val request = "I don't like this, I want to change the personality"
-
-        assertTrue(isChatGptVoiceChangeRequest(request))
-        assertFalse(hasSpecificChatGptVoiceDirection(request))
-        assertTrue(isChatGptVoiceChangeRequest("I want a different voice"))
-        assertFalse(isChatGptVoiceChangeRequest("My name is Vivian"))
-        assertFalse(isChatGptVoiceChangeRequest("Call me Voice"))
-    }
-
-    @Test
-    fun `birth year parses from years and ages and rejects noise`() {
-        assertEquals(2008, parseChatGptBirthYear("2008", 2026))
-        assertEquals(2007, parseChatGptBirthYear("13 aug 2007", 2026))
-        assertEquals(2008, parseChatGptBirthYear("i'm 18", 2026))
-        assertEquals(1976, parseChatGptBirthYear("50 years old", 2026))
-        assertEquals(null, parseChatGptBirthYear("rather not say", 2026))
-        assertEquals(null, parseChatGptBirthYear("7", 2026))
-        assertEquals(null, parseChatGptBirthYear("", 2026))
-    }
-
-    @Test
     fun `age register renders per band and stays out of the prompt when unknown`() {
         val now2026 = 1_770_000_000_000L // early 2026 in any timezone
         fun prompt(birthYear: Int) = ChatGptPersonaPrompt.render(
@@ -308,16 +257,23 @@ class ChatGptPersonaTest {
 
         assertTrue(conductor.contains("when they were born"))
         assertTrue(conductor.contains("skip"))
-        assertTrue(conductor.contains("Do not use tools"))
+        assertTrue(conductor.contains("update_bot_setup"))
     }
 
     @Test
-    fun `onboarding conductor stays live and tool free at every stage`() {
+    fun `onboarding conductor uses context and only the setup tool`() {
         MeetYourBotStage.entries.forEach { stage ->
             val conductor = ChatGptPersonaPrompt.conductor(stage, ChatGptPersona(botName = "Momo"))
 
             assertTrue(conductor.contains("Momo") || stage != MeetYourBotStage.INTRO)
-            assertTrue(conductor.contains("Do not use tools") || conductor.contains("do not use tools"))
+            assertTrue(conductor.contains("full conversation"))
+            assertTrue(conductor.contains("Never use launcher or data tools"))
+            assertTrue(conductor.contains("ask a brief clarification"))
+            if (stage == MeetYourBotStage.INTRO || stage == MeetYourBotStage.HANDOFF) {
+                assertTrue(conductor.contains("Do not use tools"))
+            } else {
+                assertTrue(conductor.contains("call update_bot_setup before your visible reply"))
+            }
         }
         val voice = ChatGptPersonaPrompt.conductor(MeetYourBotStage.VOICE, ChatGptPersona())
         assertTrue(voice.contains("not a preview"))

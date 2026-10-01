@@ -484,7 +484,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         if (state.accountState != ChatGptAccountState.READY) return
         val lastUser = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
         if (lastUser < 0) return
-        while (transcript.size > lastUser + 1) transcript.removeAt(transcript.lastIndex)
+        val savedSetupAnswer = if (state.meetYourBotStage != null) {
+            MeetYourBotInterpreter.savedAnswerIndex(transcript)
+        } else null
+        val retryFrom = savedSetupAnswer ?: lastUser
+        while (transcript.size > retryFrom + 1) transcript.removeAt(transcript.lastIndex)
         mutableUiState.update {
             it.copy(
                 isResponding = true,
@@ -493,7 +497,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 canRetry = false,
             )
         }
-        responseJob = viewModelScope.launch { runConversationRound(0) }
+        responseJob = viewModelScope.launch { runConversationRound(0, setupUpdateApplied = savedSetupAnswer != null) }
     }
 
     /** Tapping a starter sends it outright; nobody taps one to then edit it. */
@@ -568,25 +572,11 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             mutableUiState.value.isResponding || pendingRound != null
         ) return
 
-        when (mutableUiState.value.meetYourBotStage) {
-            MeetYourBotStage.BOT_NAME -> {
-                submitBotName(text)
-                return
-            }
-            MeetYourBotStage.VOICE -> {
-                submitMeetYourBotVoice(text)
-                return
-            }
-            MeetYourBotStage.USER_NAME -> {
-                submitUserName(text)
-                return
-            }
-            MeetYourBotStage.USER_AGE -> {
-                submitUserAge(text)
-                return
-            }
-            null -> Unit
-            else -> return
+        val meetStage = mutableUiState.value.meetYourBotStage
+        if (meetStage != null) {
+            if (meetStage == MeetYourBotStage.INTRO || meetStage == MeetYourBotStage.HANDOFF) return
+            submitMeetYourBotMessage(text)
+            return
         }
 
         val firstUserMessage = text
@@ -667,14 +657,21 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         applyMeetYourBotVoice(ChatGptVoiceChoice(preset))
     }
 
-    private fun submitMeetYourBotVoice(rawRequest: String) {
-        val request = rawRequest.trim()
-        if (request.isBlank()) return
-        if (!hasSpecificChatGptVoiceDirection(request)) {
-            requestAnotherMeetYourBotVoice(request)
-            return
+    private fun submitMeetYourBotMessage(text: String) {
+        transcript += CodexInputItem.Message("user", text)
+        mutableUiState.update {
+            it.copy(
+                input = "",
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+                statusMessage = null,
+                canRetry = false,
+                messages = it.messages + ChatGptMessageUi(
+                    UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, text,
+                ),
+            )
         }
-        applyMeetYourBotVoice(parseChatGptVoiceChoice(request), request)
+        responseJob = viewModelScope.launch { runConversationRound(0) }
     }
 
     private fun applyMeetYourBotVoice(
@@ -737,32 +734,6 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private fun requestAnotherMeetYourBotVoice(request: String) {
-        val state = mutableUiState.value
-        val stage = state.meetYourBotStage
-        if ((stage != MeetYourBotStage.VOICE && stage != MeetYourBotStage.USER_NAME && stage != MeetYourBotStage.USER_AGE) || state.isResponding) {
-            return
-        }
-        transcript += CodexInputItem.Message("user", request)
-        mutableUiState.update {
-            it.copy(
-                input = "",
-                meetYourBotStage = MeetYourBotStage.VOICE,
-                isResponding = true,
-                responsePhase = ChatGptResponsePhase.WAITING,
-                messages = it.messages + ChatGptMessageUi(
-                    UUID.randomUUID().toString(),
-                    ChatGptMessageUi.Role.USER,
-                    request,
-                ),
-            )
-        }
-        requestOnboardingResponse(
-            "The user wants a different voice but did not specify one. Ask them to tap an option or describe it.",
-            stateAlreadyMarkedResponding = true,
-        )
-    }
-
     fun skipMeetYourBotStep() {
         val state = mutableUiState.value
         if (state.isResponding) return
@@ -807,34 +778,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 ),
             )
         }
-        responseJob = viewModelScope.launch { runConversationRound(0) }
-    }
-
-    private fun submitUserName(rawName: String) {
-        val state = mutableUiState.value
-        if (state.meetYourBotStage != MeetYourBotStage.USER_NAME || state.isResponding) return
-        val request = rawName.trim()
-        if (isChatGptVoiceChangeRequest(request)) {
-            if (hasSpecificChatGptVoiceDirection(request)) {
-                applyMeetYourBotVoice(parseChatGptVoiceChoice(request), request)
-            } else {
-                requestAnotherMeetYourBotVoice(request)
-            }
-            return
-        }
-        val name = request.take(ChatGptPersona.MAX_USER_NAME_LENGTH)
-        transcript += CodexInputItem.Message("user", name)
-        mutableUiState.update {
-            it.copy(
-                input = "",
-                messages = it.messages + ChatGptMessageUi(
-                    UUID.randomUUID().toString(),
-                    ChatGptMessageUi.Role.USER,
-                    name,
-                ),
-            )
-        }
-        advanceToUserAge(name)
+        requestOnboardingResponse(
+            "The user chose to keep your name as $name. Invite them to choose your voice.",
+            stateAlreadyMarkedResponding = true,
+        )
     }
 
     private fun advanceToUserAge(userName: String) {
@@ -856,36 +803,6 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             else "The user's name is $userName. Ask when they were born.",
             stateAlreadyMarkedResponding = true,
         )
-    }
-
-    private fun submitUserAge(rawText: String) {
-        val state = mutableUiState.value
-        if (state.meetYourBotStage != MeetYourBotStage.USER_AGE || state.isResponding) return
-        val text = rawText.trim()
-        if (isChatGptVoiceChangeRequest(text)) {
-            if (hasSpecificChatGptVoiceDirection(text)) {
-                applyMeetYourBotVoice(parseChatGptVoiceChoice(text), text)
-            } else {
-                requestAnotherMeetYourBotVoice(text)
-            }
-            return
-        }
-        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-        val birthYear = parseChatGptBirthYear(text, nowYear)
-        transcript += CodexInputItem.Message("user", text)
-        mutableUiState.update {
-            it.copy(
-                input = "",
-                messages = it.messages + ChatGptMessageUi(
-                    UUID.randomUUID().toString(),
-                    ChatGptMessageUi.Role.USER,
-                    text,
-                ),
-            )
-        }
-        // An unparseable reply is treated as a skip rather than looping the
-        // question; the setup should never feel like a form that rejects input.
-        finishMeetYourBot(birthYear ?: 0)
     }
 
     private fun finishMeetYourBot(birthYear: Int = mutableUiState.value.persona.birthYear) {
@@ -1348,7 +1265,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun runConversationRound(round: Int, retryAttempt: Int = 0) {
+    private suspend fun runConversationRound(round: Int, retryAttempt: Int = 0, setupUpdateApplied: Boolean = false) {
         if (round >= MAX_TOOL_ROUNDS) {
             finishWithError("AI used too many tool steps")
             return
@@ -1394,8 +1311,10 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
                     toolDefinitions = if (meetStage == null) {
                         ChatGptToolCatalog.responsesApiDefinitions()
-                    } else {
+                    } else if (setupUpdateApplied) {
                         JSONArray()
+                    } else {
+                        MeetYourBotInterpreter.definitions(meetStage)
                     },
                     reasoningEffort = mutableUiState.value.reasoningEffort,
                     promptCacheKey = cacheKey(),
@@ -1420,7 +1339,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                                 .put("arguments", event.arguments)
                                 .toString(),
                         )
-                        toolsUsedThisChat += event.name
+                        if (meetStage == null) toolsUsedThisChat += event.name
                         toolCalls += PendingCall(event.callId, event.name, event.arguments)
                     }
                     is CodexStreamEvent.Failed -> throw CodexResponseException(
@@ -1447,6 +1366,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 if (meetStage == null) maybeRefreshTitle()
                 if (meetStage == null) persistCurrentChat()
                 if (meetStage == null) refreshRemoteMetadata()
+            } else if (meetStage != null) {
+                processMeetYourBotCalls(toolCalls, round + 1, setupUpdateApplied)
             } else {
                 processToolCalls(toolCalls, round + 1)
             }
@@ -1464,7 +1385,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 delay(RETRY_DELAYS_MS[retryAttempt])
-                runConversationRound(round, nextAttempt)
+                runConversationRound(round, nextAttempt, setupUpdateApplied)
             } else {
                 assistantMessageId?.let { finishAssistantMessage(it) }
                 handleConversationError(error)
@@ -1495,6 +1416,45 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             }
             else -> Unit
         }
+    }
+
+    private suspend fun processMeetYourBotCalls(
+        calls: List<PendingCall>,
+        nextRound: Int,
+        setupUpdateApplied: Boolean,
+    ) {
+        var applied = setupUpdateApplied
+        calls.forEach { call ->
+            val output = runCatching {
+                require(call.name == MeetYourBotInterpreter.TOOL_NAME) { "Only the setup tool is available." }
+                require(!applied) { "The answer is already saved. Reply with the next question without another tool call." }
+                val state = mutableUiState.value
+                val stage = state.meetYourBotStage ?: error("Setup is no longer active.")
+                val update = MeetYourBotInterpreter.interpret(
+                    stage, state.persona, JSONObject(call.arguments),
+                    java.util.Calendar.getInstance().get(java.util.Calendar.YEAR),
+                )
+                persistPersona(update.persona)
+                personaBeforeMeet = update.persona
+                pinnedPersona = update.persona
+                promptSnapshot = null
+                if (update.stage == MeetYourBotStage.HANDOFF) {
+                    prefs.chatGptPersonaOnboardingDone = true
+                    meetYourBotRequested = false
+                    personaBeforeMeet = null
+                }
+                mutableUiState.update { it.copy(persona = update.persona, meetYourBotStage = update.stage) }
+                applied = true
+                JSONObject().put("ok", true)
+                    .put("persona", update.persona.toJson())
+                    .put("next_question", update.stage.name)
+                    .put("instruction", "The answer is saved. Respond in the updated voice and ask the next question. Do not interpret the same user message again.")
+            }.getOrElse { error ->
+                JSONObject().put("ok", false).put("error", error.message ?: "Invalid setup answer.")
+            }
+            transcript += CodexInputItem.ToolResult(call.callId, output.toString())
+        }
+        runConversationRound(nextRound, setupUpdateApplied = applied)
     }
 
     private suspend fun processToolCalls(calls: List<PendingCall>, nextRound: Int) {
@@ -1643,14 +1603,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /**
-     * [canRetry] is offered only when there is a user message to re-send: an
-     * error during Meet Your Bot, or before anything was said, has nothing to
-     * retry and a dead button would be worse than none.
-     */
     private fun finishWithError(message: String) {
-        val retryable = mutableUiState.value.meetYourBotStage == null &&
-            transcript.any { it is CodexInputItem.Message && it.role == "user" }
+        val retryable = transcript.any { it is CodexInputItem.Message && it.role == "user" }
         mutableUiState.update {
             it.copy(
                 isResponding = false,

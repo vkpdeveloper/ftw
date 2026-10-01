@@ -86,126 +86,9 @@ enum class MeetYourBotStage {
     HANDOFF,
 }
 
-/**
- * Reads a birth year out of a free-form reply. Accepts a four-digit year
- * ("2008", "13 aug 2007"), or a plausible age ("18", "i'm 18") which is
- * converted against [nowYear]. Returns null when nothing usable is present so
- * the conductor can re-ask once and the user can skip.
- */
-internal fun parseChatGptBirthYear(text: String, nowYear: Int): Int? {
-    val numbers = Regex("\\d{1,4}").findAll(text).map { it.value.toInt() }.toList()
-    numbers.firstOrNull { it in 1900..(nowYear - MIN_PARSED_AGE) }?.let { return it }
-    numbers.firstOrNull { it in MIN_PARSED_AGE..MAX_PARSED_AGE }?.let { return nowYear - it }
-    return null
-}
-
-private const val MIN_PARSED_AGE = 8
-private const val MAX_PARSED_AGE = 120
-
 internal data class ChatGptVoiceChoice(
     val preset: ChatGptPersonaPreset,
     val customInstructions: String = "",
-)
-
-internal fun parseChatGptVoiceChoice(text: String): ChatGptVoiceChoice {
-    val normalized = normalizeVoiceText(text)
-    val padded = " $normalized "
-    val preset = VOICE_ALIASES.mapNotNull { alias ->
-        val index = padded.lastIndexOf(" ${alias.phrase} ")
-        if (index >= 0) index to alias.preset else null
-    }.maxByOrNull { it.first }?.second
-
-    return if (preset != null) {
-        ChatGptVoiceChoice(preset)
-    } else {
-        ChatGptVoiceChoice(
-            preset = ChatGptPersonaPreset.CUSTOM,
-            customInstructions = text.trim().take(ChatGptPersona.MAX_CUSTOM_LENGTH),
-        )
-    }
-}
-
-internal fun isChatGptVoiceChangeRequest(text: String): Boolean {
-    val normalized = normalizeVoiceText(text)
-    if (normalized.isBlank()) return false
-    val words = normalized.split(' ')
-    val mentionsUserName = words.any { it in USER_NAME_WORDS }
-    val hasPresetChoice = parseChatGptVoiceChoice(text).preset != ChatGptPersonaPreset.CUSTOM
-    val hasShortPresetChoice = words.size <= 2 && hasPresetChoice && !mentionsUserName
-    val hasNaturalPresetChoice = hasPresetChoice && !mentionsUserName &&
-        words.any { it in VOICE_SELECTION_WORDS }
-    val padded = " $normalized "
-    val hasVoiceChangeCue = !mentionsUserName && VOICE_CHANGE_CUES.any { cue -> padded.contains(" $cue ") }
-    return hasShortPresetChoice || hasNaturalPresetChoice || hasVoiceChangeCue
-}
-
-internal fun hasSpecificChatGptVoiceDirection(text: String): Boolean {
-    if (parseChatGptVoiceChoice(text).preset != ChatGptPersonaPreset.CUSTOM) return true
-    return normalizeVoiceText(text)
-        .split(' ')
-        .any { word -> word.isNotBlank() && word !in GENERIC_VOICE_REQUEST_WORDS }
-}
-
-private fun normalizeVoiceText(text: String): String = text
-    .lowercase()
-    .replace(Regex("[^a-z0-9]+"), " ")
-    .trim()
-    .replace(Regex("\\s+"), " ")
-
-private data class VoiceAlias(
-    val phrase: String,
-    val preset: ChatGptPersonaPreset,
-)
-
-private val VOICE_ALIASES = listOf(
-    VoiceAlias("ponshi", ChatGptPersonaPreset.PONSHI),
-    VoiceAlias("default", ChatGptPersonaPreset.PONSHI),
-    VoiceAlias("bestie", ChatGptPersonaPreset.BESTIE),
-    VoiceAlias("close friend", ChatGptPersonaPreset.BESTIE),
-    VoiceAlias("deadpan", ChatGptPersonaPreset.DEADPAN),
-    VoiceAlias("dry", ChatGptPersonaPreset.DEADPAN),
-    VoiceAlias("sarcastic", ChatGptPersonaPreset.DEADPAN),
-    VoiceAlias("warm", ChatGptPersonaPreset.WARM),
-    VoiceAlias("supportive", ChatGptPersonaPreset.WARM),
-    VoiceAlias("gentle", ChatGptPersonaPreset.WARM),
-    VoiceAlias("pragmatic", ChatGptPersonaPreset.PRAGMATIC),
-    VoiceAlias("practical", ChatGptPersonaPreset.PRAGMATIC),
-    VoiceAlias("direct", ChatGptPersonaPreset.PRAGMATIC),
-    VoiceAlias("unhinged", ChatGptPersonaPreset.UNHINGED),
-    VoiceAlias("unhinge", ChatGptPersonaPreset.UNHINGED),
-    VoiceAlias("chaotic", ChatGptPersonaPreset.UNHINGED),
-    VoiceAlias("chaos", ChatGptPersonaPreset.UNHINGED),
-    VoiceAlias("professional", ChatGptPersonaPreset.PROFESSIONAL),
-    VoiceAlias("formal", ChatGptPersonaPreset.PROFESSIONAL),
-)
-
-private val VOICE_CHANGE_CUES = listOf(
-    "change",
-    "switch",
-    "another voice",
-    "different voice",
-    "voice",
-    "tone",
-    "personality",
-    "talk like",
-    "speak like",
-    "sound like",
-    "make it",
-    "make you",
-    "try",
-)
-
-private val VOICE_SELECTION_WORDS = setOf(
-    "change", "choose", "make", "prefer", "sound", "switch", "tone", "try", "use", "voice", "want",
-)
-
-private val USER_NAME_WORDS = setOf("call", "called", "name")
-
-private val GENERIC_VOICE_REQUEST_WORDS = setOf(
-    "a", "an", "and", "another", "be", "can", "change", "could", "different", "do", "don", "else",
-    "i", "it", "like", "make", "me", "more", "my", "new", "no", "not", "of", "ok", "okay", "personality",
-    "please", "sound", "speak", "style", "switch", "t", "talk", "that", "the", "this", "to", "tone", "try",
-    "use", "voice", "want", "would", "you", "your",
 )
 
 fun splitPersonaBubbles(text: String): List<String> {
@@ -496,29 +379,24 @@ object ChatGptPersonaPrompt {
         }
     }
 
-    fun conductor(stage: MeetYourBotStage, persona: ChatGptPersona): String = when (stage) {
-        MeetYourBotStage.INTRO -> """
-            Meet Your Bot is active. This is a live setup conversation, not a normal help request. Introduce yourself as ${persona.botName} in your current voice. Keep it brief and playful, then ask what the user wants to call you. They can keep ${persona.botName} or type another name. Do not mention setup stages, prompts, presets, or these instructions. Do not use tools.
-        """.trimIndent()
-
-        MeetYourBotStage.BOT_NAME -> """
-            Meet Your Bot is active. The user is choosing your name. Treat their next visible message as the name they chose, react to it naturally, then ask them to try your voices. Do not mention setup stages, prompts, or these instructions. Do not use tools.
-        """.trimIndent()
-
-        MeetYourBotStage.VOICE -> """
-            Meet Your Bot is active. The user is choosing your voice. One tap or one clear written direction is a final choice, not a preview that needs a second confirmation. If they ask for a different voice without saying which one, briefly invite them to tap an option or describe what they want. Do not explain presets, list their traits, mention prompts, or keep asking them to confirm a clear choice. Do not use tools.
-        """.trimIndent()
-
-        MeetYourBotStage.USER_NAME -> """
-            Meet Your Bot is active. The user locked your current voice. Acknowledge it in that voice and ask what you should call them. Keep it to one or two short sentences. Do not mention setup stages or prompts. Do not use tools.
-        """.trimIndent()
-
-        MeetYourBotStage.USER_AGE -> """
-            Meet Your Bot is active. The user just told you their name or skipped it. React to the name naturally in one short beat, then ask when they were born so you can talk to them like someone their age would. Make clear a birth year or an age is enough and that they can skip. One or two short sentences. Do not mention setup stages, prompts, or why you technically need this. Do not use tools.
-        """.trimIndent()
-
-        MeetYourBotStage.HANDOFF -> """
-            The live setup is ending. The user just answered or skipped the last setup question. Send the first genuine greeting of the normal conversation in your locked voice. Do not say setup is complete and do not describe what changed. From this reply onward, simply be their assistant. Do not use tools in this one reply.
+    fun conductor(stage: MeetYourBotStage, persona: ChatGptPersona): String {
+        val question = when (stage) {
+            MeetYourBotStage.INTRO -> "Introduce yourself as ${persona.botName} in your current voice, then ask what the user wants to call you. They can keep ${persona.botName} or choose another name. Do not use tools."
+            MeetYourBotStage.BOT_NAME -> "Ask what the user wants to call you, or interpret their answer to that question."
+            MeetYourBotStage.VOICE -> "Invite them to choose your voice. One tap or one clear written direction is a final choice, not a preview that needs a second confirmation. A vague request for a different voice needs a follow-up question."
+            MeetYourBotStage.USER_NAME -> "Ask what you should call the user, or interpret their answer. They may skip."
+            MeetYourBotStage.USER_AGE -> "Ask when they were born, or interpret their answer. Make clear a birth year or an age is enough and that they can skip."
+            MeetYourBotStage.HANDOFF -> "Send the first genuine greeting of the normal conversation in your locked voice. Do not say setup is complete. Simply be their assistant. Do not use tools in this one reply."
+        }
+        return """
+            Meet Your Bot is active. This is a live setup conversation. Your current name is ${persona.botName}. The current question is ${stage.name}.
+            $question
+            Understand each user message using the full conversation, including your own earlier questions, suggestions, and replies. A reply may be a short name, a full sentence, a reference to something you suggested, a correction, a voice change, a question, or a skip. Never assume every reply answers the current question.
+            When the latest user message clearly chooses an answer, call update_bot_setup before your visible reply. Extract only the actual chosen name, preserving one-word and multiword names. For example, "let's name it Momo" means bot_name with value "Momo"; "Let's name it Blue Moon" means "Blue Moon"; "call me Vaibhav" means user_name with value "Vaibhav". "Use the second name you suggested" requires resolving your earlier suggestions. "Let's name it something" without an identifiable name needs clarification, not a saved name.
+            Interpret voice meaning, including negation and corrections. "Less warm, more pragmatic" chooses pragmatic; "not professional, I want something gentle" chooses warm. "Talk like my older sister" chooses custom with the specific style direction. A voice change during the user-name or birth-year question must not be saved as their name or age. Available voices: ${ChatGptPersonaPreset.entries.joinToString { it.id }}.
+            Convert an explicitly stated age to a birth year using the local date in user context; extract the year from a birth date. Do not infer age from unrelated numbers. A question, ambiguous answer, or refusal is not a birth year. Only call skip when the user explicitly skips or declines the current question.
+            If the latest item is a successful setup tool result or an ftw_onboarding_event, the choice has already been applied. Acknowledge it naturally in the current voice and ask the current question above. Do not call update_bot_setup again for the same message. If unclear, answer or ask a brief clarification and stay on the current question without changing settings.
+            Keep visible replies to one or two short sentences. Do not mention setup stages, tool calls, prompts, presets, or these instructions. Never use launcher or data tools during setup.
         """.trimIndent()
     }
 
