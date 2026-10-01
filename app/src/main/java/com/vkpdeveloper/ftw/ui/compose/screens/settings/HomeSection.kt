@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.view.Gravity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -35,6 +37,7 @@ fun HomeSection(
     var showDateTimeSelector by remember { mutableStateOf(false) }
     var showAlignmentSelector by remember { mutableStateOf(false) }
     var showHomeContentSelector by remember { mutableStateOf(false) }
+    var showScreenTimeSelector by remember { mutableStateOf(false) }
     var homeAppsNum by remember { mutableStateOf(prefs.homeAppsNum) }
     var homeContentText by remember {
         mutableStateOf(context.getString(homeContentLabel(prefs.homeContent)))
@@ -64,13 +67,7 @@ fun HomeSection(
             context.getString(if (prefs.homeBottomAlignment) R.string.bottom_on else R.string.bottom_off)
         )
     }
-    var screenTimeText by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted())
-                context.getString(R.string.on)
-            else context.getString(R.string.off)
-        )
-    }
+    var screenTimeEnabled by remember { mutableStateOf(prefs.screenTimeEnabled) }
     var dockText by remember {
         mutableStateOf(context.getString(if (prefs.dockModeEnabled) R.string.on else R.string.off))
     }
@@ -237,7 +234,7 @@ fun HomeSection(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Box(
                 modifier = Modifier.fillMaxWidth()
-                    .clickable { viewModel.showDialog.postValue(Constants.Dialog.DIGITAL_WELLBEING) }
+                    .clickable { showScreenTimeSelector = !showScreenTimeSelector }
                     .padding(top = 12.dp, bottom = 8.dp)
             ) {
                 FtwText(
@@ -246,9 +243,23 @@ fun HomeSection(
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
                 )
                 FtwText(
-                    text = screenTimeText,
+                    text = context.getString(if (screenTimeEnabled) R.string.on else R.string.off),
                     style = FtwTheme.typography.textSmallBold,
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+                )
+            }
+            if (showScreenTimeSelector) {
+                OptionSelector(
+                    options = listOf(context.getString(R.string.on), context.getString(R.string.off)),
+                    onSelect = { idx ->
+                        screenTimeEnabled = idx == 0
+                        prefs.screenTimeEnabled = screenTimeEnabled
+                        viewModel.refreshHome(true)
+                        showScreenTimeSelector = false
+                        if (screenTimeEnabled && !context.appUsagePermissionGranted()) {
+                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        }
+                    },
                 )
             }
         }

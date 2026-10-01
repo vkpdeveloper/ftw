@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.LauncherApps
+import android.os.Build
 import android.os.UserHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
@@ -23,6 +24,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.SingleLiveEvent
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.ExchangeRatesWorker
+import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.formattedTimeSpent
 import com.vkpdeveloper.ftw.helper.getAppsList
 import com.vkpdeveloper.ftw.helper.hasBeenMinutes
@@ -231,7 +233,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun getTodaysScreenTime() {
-        if (prefs.screenTimeLastUpdated.hasBeenMinutes(1).not()) return
+        if (!prefs.screenTimeEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !appContext.appUsagePermissionGranted()) return
+        if (screenTimeValue.value != null && prefs.screenTimeLastUpdated.hasBeenMinutes(1).not()) return
 
         viewModelScope.launch {
             val endTime = System.currentTimeMillis()

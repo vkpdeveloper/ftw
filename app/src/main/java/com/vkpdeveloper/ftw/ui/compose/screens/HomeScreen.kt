@@ -144,6 +144,10 @@ fun HomeScreen(
     val homeAlignmentInt by viewModel.homeAppAlignment.observeAsStateNullable()
     val toggleDateTimeTick by viewModel.toggleDateTime.observeAsStateNullable()
     val screenTime by viewModel.screenTimeValue.observeAsStateNullable()
+    val screenTimeEnabled = remember(refreshTrigger) { prefs.screenTimeEnabled }
+    LaunchedEffect(refreshTrigger, screenTimeEnabled) {
+        viewModel.getTodaysScreenTime()
+    }
 
     // Local state mirroring fragment fields
     var todaySpend by remember { mutableStateOf(0.0) }
@@ -382,7 +386,6 @@ fun HomeScreen(
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.isFtwDefault()
-                viewModel.getTodaysScreenTime()
                 if (prefs.showStatusBar) showStatusBar(context) else hideStatusBar(context)
                 // Refresh glance parts on every resume so battery/alarm stay current
                 glanceParts = GlanceBar.buildParts(
@@ -579,7 +582,7 @@ fun HomeScreen(
         }
 
         // Screen time (top right or top left depending on alignment)
-        if (homeContentAlpha > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
+        if (homeContentAlpha > 0f && screenTimeEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
             screenTime?.let { st ->
                 FtwText(
                     text = st,
