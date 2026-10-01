@@ -203,6 +203,7 @@ data class HomeConfig(
     val homeContent: String = "apps",
     /** Aesthetic dock clock when charging + physically landscape. */
     val dockMode: Boolean = false,
+    val screenTimeEnabled: Boolean = true,
     val apps: List<HomeApp> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -213,6 +214,7 @@ data class HomeConfig(
         .put("showStatusBar", showStatusBar)
         .put("homeContent", homeContent)
         .put("dockMode", dockMode)
+        .put("screenTimeEnabled", screenTimeEnabled)
         .put("apps", JSONArray().apply { apps.forEach { put(it.toJson()) } })
 
     companion object {
@@ -236,6 +238,7 @@ data class HomeConfig(
                     if (legacyHide) "off" else "apps",
                 ),
                 dockMode = json.optBoolean("dockMode", false),
+                screenTimeEnabled = json.optBoolean("screenTimeEnabled", true),
                 apps = apps,
             )
         }
