@@ -32,7 +32,9 @@ import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,7 +43,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import org.json.JSONArray
@@ -49,6 +53,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
 
 data class ChatGptMessageUi(
     val id: String,
@@ -245,6 +250,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     val historyState: StateFlow<ChatHistoryUiState> = mutableHistoryState.asStateFlow()
 
     private var responseJob: Job? = null
+    private var logoutJob: Job? = null
+    private var restoreJob: Job? = null
     private var launchPromptJob: Job? = null
     private var titleJob: Job? = null
     private var pendingRound: PendingRound? = null
@@ -326,11 +333,15 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         if (!enabled) {
+            restoreJob?.cancel()
+            restoreJob = null
             cancelResponse()
             titleJob?.cancel()
             titleJob = null
         } else if (mutableUiState.value.accountState == ChatGptAccountState.SIGNED_OUT) {
             restoreSession()
+        } else if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
+            restoreSession(refreshMetadata = mutableUiState.value.availableModels.isEmpty())
         } else {
             maybeStartMeetYourBot()
         }
@@ -342,8 +353,12 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         if (mutableUiState.value.accountState == ChatGptAccountState.CONNECTING) return
+        restoreJob?.cancel()
+        restoreJob = null
         responseJob?.cancel()
         responseJob = viewModelScope.launch {
+            logoutJob?.join()
+            if (!prefs.chatGptEnabled) return@launch
             mutableUiState.update {
                 it.copy(
                     accountState = ChatGptAccountState.CONNECTING,
@@ -423,36 +438,51 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun disconnect() {
+        prefs.chatGptEnabled = false
         prefs.assistantEnabled = false
         com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(getApplication())
-        responseJob?.cancel()
+        if (logoutJob?.isActive == true) return
+        restoreJob?.cancel()
+        restoreJob = null
+        launchPromptJob?.cancel()
+        launchPromptJob = null
+        cancelResponse()
         titleJob?.cancel()
         titleJob = null
-        responseJob = viewModelScope.launch {
-            runCatching { com.vkpdeveloper.ftw.config.AppConfigStore.snapshotNow(getApplication()) }
-            runCatching { auth.logout() }
-            transcript.clear()
-            assistantBuffers.clear()
-            pendingPromptAfterOnboarding = null
-            meetYourBotRequested = false
-            personaBeforeMeet = null
-            pendingRound = null
-            currentChatId = null
-            currentChatCreatedAt = null
-            promptSnapshot = null
-            transcriptWindowStart = 0
-            historyMessageOffset = 0
-            pinnedModel = null
-            pinnedReasoning = null
-            pinnedPersona = ChatGptPersona.fromPrefs(prefs)
-            mutableUiState.value = stateFromPrefs().copy(
-                accountState = if (prefs.chatGptEnabled) {
-                    ChatGptAccountState.SIGNED_OUT
-                } else {
-                    ChatGptAccountState.DISABLED
-                },
-            )
+        clearAccountSession()
+        logoutJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                auth.logout()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                val message = "ChatGPT sign out did not finish. Re-enable AI and try again."
+                mutableUiState.update { it.copy(statusMessage = message) }
+                showToast(message)
+            } finally {
+                withContext(NonCancellable) {
+                    runCatching { com.vkpdeveloper.ftw.config.AppConfigStore.snapshotNow(getApplication()) }
+                }
+            }
         }
+    }
+
+    private fun clearAccountSession() {
+        transcript.clear()
+        assistantBuffers.clear()
+        pendingPromptAfterOnboarding = null
+        meetYourBotRequested = false
+        personaBeforeMeet = null
+        pendingRound = null
+        currentChatId = null
+        currentChatCreatedAt = null
+        promptSnapshot = null
+        transcriptWindowStart = 0
+        historyMessageOffset = 0
+        pinnedModel = null
+        pinnedReasoning = null
+        pinnedPersona = ChatGptPersona.fromPrefs(prefs)
+        mutableUiState.value = stateFromPrefs()
     }
 
     fun updateInput(value: String) {
@@ -1204,24 +1234,40 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun restoreSession() {
-        viewModelScope.launch {
-            val account = runCatching { auth.currentAccount() }.getOrNull() ?: return@launch
+    private fun restoreSession(refreshMetadata: Boolean = true) {
+        restoreJob?.cancel()
+        restoreJob = viewModelScope.launch {
+            logoutJob?.join()
+            if (!prefs.chatGptEnabled) return@launch
+            val account = runCatching { auth.currentAccount() }.getOrNull()
+            coroutineContext.ensureActive()
+            if (account == null) {
+                if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
+                    cancelResponse()
+                    launchPromptJob?.cancel()
+                    launchPromptJob = null
+                    titleJob?.cancel()
+                    titleJob = null
+                    clearAccountSession()
+                }
+                return@launch
+            }
             mutableUiState.update {
                 it.copy(
                     accountState = ChatGptAccountState.READY,
                     accountLabel = account.email ?: "Connected account",
                     planLabel = account.planType,
-                    statusMessage = null,
+                    statusMessage = if (refreshMetadata) null else it.statusMessage,
                 )
             }
-            refreshRemoteMetadata()
+            if (refreshMetadata) refreshRemoteMetadata()
             maybeStartMeetYourBot()
         }
     }
 
     private suspend fun refreshRemoteMetadata() {
         val available = runCatching { models.models() }.getOrDefault(CodexModelsRepository.FALLBACK_MODELS)
+        coroutineContext.ensureActive()
         modelMetadata = available
         // A resumed chat keeps using its pinned model/reasoning even if the id is
         // no longer advertised by the API (don't silently swap); a fresh chat
@@ -1234,6 +1280,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         val reasoning = pinnedReasoning ?: validReasoning(selected, prefs.chatGptReasoningEffort)
         if (!isPinnedSession && reasoning != prefs.chatGptReasoningEffort) prefs.chatGptReasoningEffort = reasoning
         val currentUsage = runCatching { usage.usage() }.getOrNull()
+        coroutineContext.ensureActive()
         mutableUiState.update {
             it.copy(
                 model = selected,

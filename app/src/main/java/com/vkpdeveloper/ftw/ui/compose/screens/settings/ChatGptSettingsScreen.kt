@@ -276,7 +276,6 @@ fun ChatGptSettingsScreen(
                             enabled = false
                             prefs.chatGptEnabled = false
                             onSignOut()
-                            onRefresh()
                         } else {
                             confirmSignOut = true
                         }

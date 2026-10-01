@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,49 +18,79 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal data class CodexCredentialSnapshot(val credentials: CodexCredentials?, val version: Long)
+
 class CodexCredentialStore(context: Context) {
     private val atomicFile = AtomicFile(File(context.noBackupFilesDir, CREDENTIAL_FILE))
-    private val mutex = Mutex()
 
-    suspend fun read(): CodexCredentials? = withContext(Dispatchers.IO) {
-        mutex.withLock { readUnlocked() }
+    suspend fun read(): CodexCredentials? = readSnapshot().credentials
+
+    internal suspend fun readSnapshot(): CodexCredentialSnapshot = withContext(Dispatchers.IO) {
+        mutex.withLock { CodexCredentialSnapshot(readUnlocked(), version) }
     }
 
     suspend fun write(credentials: CodexCredentials) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val plainText = JSONObject()
-                .put("access_token", credentials.accessToken)
-                .put("refresh_token", credentials.refreshToken)
-                .put("id_token", credentials.idToken)
-                .put("account_id", credentials.accountId)
-                .put("expires_at", credentials.expiresAtEpochMs)
-                .toString()
-                .toByteArray(Charsets.UTF_8)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-            val envelope = JSONObject()
-                .put("version", 1)
-                .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                .put("ciphertext", Base64.encodeToString(cipher.doFinal(plainText), Base64.NO_WRAP))
-                .toString()
-                .toByteArray(Charsets.UTF_8)
-            val output = atomicFile.startWrite()
-            try {
-                output.write(envelope)
-                atomicFile.finishWrite(output)
-            } catch (error: Throwable) {
-                atomicFile.failWrite(output)
-                throw error
-            }
+            writeUnlocked(credentials)
         }
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
+    internal suspend fun writeIfCurrent(
+        snapshot: CodexCredentialSnapshot,
+        credentials: CodexCredentials,
+    ): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            atomicFile.delete()
-            val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-            if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
+            if (snapshot.version != version) return@withLock false
+            writeUnlocked(credentials)
+            true
         }
+    }
+
+    suspend fun clear() = withContext(NonCancellable + Dispatchers.IO) {
+        mutex.withLock { clearUnlocked() }
+    }
+
+    internal suspend fun clearIfCurrent(snapshot: CodexCredentialSnapshot) =
+        withContext(NonCancellable + Dispatchers.IO) {
+            mutex.withLock {
+                if (snapshot.version == version) clearUnlocked()
+            }
+        }
+
+    private fun writeUnlocked(credentials: CodexCredentials) {
+        val plainText = JSONObject()
+            .put("access_token", credentials.accessToken)
+            .put("refresh_token", credentials.refreshToken)
+            .put("id_token", credentials.idToken)
+            .put("account_id", credentials.accountId)
+            .put("expires_at", credentials.expiresAtEpochMs)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val envelope = JSONObject()
+            .put("version", 1)
+            .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .put("ciphertext", Base64.encodeToString(cipher.doFinal(plainText), Base64.NO_WRAP))
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val output = atomicFile.startWrite()
+        try {
+            output.write(envelope)
+            atomicFile.finishWrite(output)
+            version++
+        } catch (error: Throwable) {
+            atomicFile.failWrite(output)
+            throw error
+        }
+    }
+
+    private fun clearUnlocked() {
+        version++
+        atomicFile.delete()
+        val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
+        check(!atomicFile.baseFile.exists()) { "ChatGPT credentials could not be removed" }
     }
 
     private fun readUnlocked(): CodexCredentials? {
@@ -80,6 +111,7 @@ class CodexCredentialStore(context: Context) {
                 expiresAtEpochMs = json.getLong("expires_at"),
             )
         }.getOrElse {
+            version++
             atomicFile.delete()
             null
         }
@@ -104,6 +136,9 @@ class CodexCredentialStore(context: Context) {
     }
 
     private companion object {
+        // Settings and chat have separate stores for the same file and key.
+        val mutex = Mutex()
+        var version = 0L
         const val CREDENTIAL_FILE = "chatgpt_credentials.enc"
         const val KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "ftw_chatgpt_credentials_v1"

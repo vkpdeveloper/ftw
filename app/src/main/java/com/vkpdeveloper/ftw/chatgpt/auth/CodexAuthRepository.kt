@@ -10,18 +10,16 @@ class CodexAuthRepository(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val api = CodexAuthApi(client)
-    private val refreshMutex = Mutex()
 
     fun startBrowserLogin(): BrowserAuthSession = api.startBrowserLogin()
 
     suspend fun completeBrowserLogin(session: BrowserAuthSession, timeoutMs: Long): CodexAccount {
+        val snapshot = credentialStore.readSnapshot()
         val tokens = api.completeBrowserLogin(session, timeoutMs)
-        return store(tokens)
-    }
-
-    private suspend fun store(tokens: TokenResponse): CodexAccount {
         val credentials = credentialsFrom(tokens, previous = null)
-        credentialStore.write(credentials)
+        if (!credentialStore.writeIfCurrent(snapshot, credentials)) {
+            throw CodexAuthException("ChatGPT sign in was cancelled because the account changed")
+        }
         return JwtClaims.account(credentials)
     }
 
@@ -31,26 +29,33 @@ class CodexAuthRepository(
         val existing = credentialStore.read() ?: throw CodexAuthException("Not signed in")
         if (!existing.isExpired(clock())) return existing
         return refreshMutex.withLock {
-            val latest = credentialStore.read() ?: throw CodexAuthException("Not signed in")
+            val snapshot = credentialStore.readSnapshot()
+            val latest = snapshot.credentials ?: throw CodexAuthException("Not signed in")
             if (!latest.isExpired(clock())) return@withLock latest
-            refreshUnlocked(latest)
+            refreshUnlocked(snapshot, latest)
         }
     }
 
     suspend fun refreshAfterUnauthorized(failedAccessToken: String): CodexCredentials = refreshMutex.withLock {
-        val latest = credentialStore.read() ?: throw CodexAuthException("Not signed in")
+        val snapshot = credentialStore.readSnapshot()
+        val latest = snapshot.credentials ?: throw CodexAuthException("Not signed in")
         if (latest.accessToken != failedAccessToken) return@withLock latest
-        refreshUnlocked(latest)
+        refreshUnlocked(snapshot, latest)
     }
 
     suspend fun logout() = credentialStore.clear()
 
-    private suspend fun refreshUnlocked(credentials: CodexCredentials): CodexCredentials = try {
+    private suspend fun refreshUnlocked(
+        snapshot: CodexCredentialSnapshot,
+        credentials: CodexCredentials,
+    ): CodexCredentials = try {
         val refreshed = credentialsFrom(api.refresh(credentials.refreshToken), credentials)
-        credentialStore.write(refreshed)
+        if (!credentialStore.writeIfCurrent(snapshot, refreshed)) {
+            throw CodexAuthException("ChatGPT account changed while refreshing the session")
+        }
         refreshed
     } catch (error: CodexRefreshException) {
-        if (error.isTerminal) credentialStore.clear()
+        if (error.isTerminal) credentialStore.clearIfCurrent(snapshot)
         throw error
     }
 
@@ -66,5 +71,9 @@ class CodexAuthRepository(
             accountId = accountId,
             expiresAtEpochMs = JwtClaims.expiryEpochMs(tokens.accessToken, clock()),
         )
+    }
+
+    private companion object {
+        val refreshMutex = Mutex()
     }
 }
