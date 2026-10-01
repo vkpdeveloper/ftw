@@ -2,8 +2,12 @@ package com.vkpdeveloper.ftw.chatgpt.network
 
 import android.content.Context
 import android.util.AtomicFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,84 +30,67 @@ class CodexModelsRepository(
 ) {
     private val cache = AtomicFile(File(context.noBackupFilesDir, "chatgpt_models_cache.json"))
 
-    suspend fun models(forceRefresh: Boolean = false): List<CodexModel> = withContext(Dispatchers.IO) {
-        val cached = readCache()
-        val compatibleCache = cached?.takeIf { it.clientVersion == clientVersion }
-        if (!forceRefresh && compatibleCache != null && !compatibleCache.isStale()) {
-            return@withContext compatibleCache.models
-        }
+    suspend fun models(forceRefresh: Boolean = false): List<CodexModel> = try {
+        refresh(forceRefresh)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        cachedModels()
+    }
 
-        val builder = Request.Builder()
-            .url("${CodexAuthenticatedClient.CODEX_BASE_URL}/models?client_version=$clientVersion")
-            .get()
-        compatibleCache?.etag?.let { builder.header("If-None-Match", it) }
-        runCatching {
+    suspend fun cachedModels(): List<CodexModel> = withContext(Dispatchers.IO) {
+        cacheMutex.withLock {
+            compatibleCache(authenticatedClient.accountId())?.models ?: FALLBACK_MODELS
+        }
+    }
+
+    suspend fun refresh(forceRefresh: Boolean = false): List<CodexModel> = withContext(Dispatchers.IO) {
+        cacheMutex.withLock {
+            val accountId = authenticatedClient.accountId() ?: throw CodexAuthException("Not signed in")
+            val cached = compatibleCache(accountId)
+            if (!forceRefresh && cached != null && !cached.isStale()) return@withLock cached.models
+
+            val builder = Request.Builder()
+                .url("${CodexAuthenticatedClient.CODEX_BASE_URL}/models?client_version=$clientVersion")
+                .get()
+            cached?.etag?.let { builder.header("If-None-Match", it) }
             authenticatedClient.execute(builder).use { response ->
-                if (response.code == 304 && compatibleCache != null) {
-                    writeCache(compatibleCache.copy(fetchedAtEpochMs = System.currentTimeMillis()))
-                    return@withContext compatibleCache.models
-                }
-                if (!response.isSuccessful) throw IOException("Model list request failed (${response.code})")
-                val models = parseModels(JSONObject(response.requireBodyText()))
-                if (models.isEmpty()) throw IOException("Model list was empty")
-                writeCache(
+                val updated = if (response.code == 304 && cached != null) {
+                    cached.copy(fetchedAtEpochMs = System.currentTimeMillis())
+                } else {
+                    if (!response.isSuccessful) throw IOException("Model list request failed (${response.code})")
+                    val models = parseCodexModels(JSONObject(response.requireBodyText()))
+                    if (models.isEmpty()) throw IOException("Model list was empty")
                     ModelCache(
                         models = models,
                         etag = response.header("ETag"),
                         fetchedAtEpochMs = System.currentTimeMillis(),
                         clientVersion = clientVersion,
-                    ),
-                )
-                return@withContext models
+                        accountId = accountId,
+                    )
+                }
+                if (authenticatedClient.accountId() != accountId) {
+                    throw CodexAuthException("ChatGPT account changed while refreshing models")
+                }
+                writeCache(updated)
+                updated.models
             }
         }
-        compatibleCache?.models ?: FALLBACK_MODELS
     }
 
-    private fun parseModels(root: JSONObject): List<CodexModel> {
-        val array = root.optJSONArray("models") ?: return emptyList()
-        return buildList {
-            for (index in 0 until array.length()) {
-                val json = array.optJSONObject(index) ?: continue
-                val id = json.optString("slug").takeIf(String::isNotBlank) ?: continue
-                if (!json.optBoolean("supported_in_api", true)) continue
-                val visibility = json.optString("visibility")
-                if (visibility.isNotBlank() && visibility != "list") continue
-                val efforts = json.optJSONArray("supported_reasoning_levels").toStringList { item ->
-                    when (item) {
-                        is JSONObject -> item.optString("effort").takeIf(String::isNotBlank)
-                        is String -> item
-                        else -> null
-                    }
-                }
-                add(
-                    CodexModel(
-                        id = id,
-                        displayName = json.optString("display_name", id),
-                        description = json.optString("description").takeIf(String::isNotBlank),
-                        defaultReasoningEffort = json.optString("default_reasoning_level")
-                            .takeIf(String::isNotBlank),
-                        supportedReasoningEfforts = efforts,
-                        contextWindow = json.optLong("context_window", 0L).takeIf { it > 0 },
-                    ),
-                )
-            }
-        }.sortedBy { model ->
-            val json = (0 until array.length())
-                .mapNotNull(array::optJSONObject)
-                .firstOrNull { it.optString("slug") == model.id }
-            json?.optInt("priority", Int.MAX_VALUE) ?: Int.MAX_VALUE
-        }
+    private fun compatibleCache(accountId: String?): ModelCache? = readCache()?.takeIf {
+        accountId != null && it.accountId == accountId && it.clientVersion == clientVersion && it.models.isNotEmpty()
     }
 
     private fun readCache(): ModelCache? = runCatching {
         if (!cache.baseFile.exists()) return null
         val json = cache.openRead().use { JSONObject(String(it.readBytes(), Charsets.UTF_8)) }
         ModelCache(
-            models = parseModels(JSONObject().put("models", json.getJSONArray("models"))),
+            models = parseCodexModels(JSONObject().put("models", json.getJSONArray("models"))),
             etag = json.optString("etag").takeIf(String::isNotBlank),
             fetchedAtEpochMs = json.getLong("fetched_at"),
             clientVersion = json.optString("client_version"),
+            accountId = json.optString("account_id"),
         )
     }.getOrNull()
 
@@ -124,6 +111,7 @@ class CodexModelsRepository(
             .put("etag", value.etag)
             .put("fetched_at", value.fetchedAtEpochMs)
             .put("client_version", value.clientVersion)
+            .put("account_id", value.accountId)
             .put("models", models)
             .toString()
             .toByteArray(Charsets.UTF_8)
@@ -142,29 +130,29 @@ class CodexModelsRepository(
         val etag: String?,
         val fetchedAtEpochMs: Long,
         val clientVersion: String,
+        val accountId: String,
     ) {
-        fun isStale(now: Long = System.currentTimeMillis()): Boolean = now - fetchedAtEpochMs > CACHE_TTL_MS
+        fun isStale(now: Long = System.currentTimeMillis()): Boolean =
+            fetchedAtEpochMs > now || now - fetchedAtEpochMs >= CACHE_TTL_MS
     }
 
     companion object {
+        const val CLIENT_VERSION = "0.159.0"
         const val DEFAULT_MODEL = "gpt-5.6-terra"
-        private const val CACHE_TTL_MS = 24 * 60 * 60_000L
+        internal const val CACHE_TTL_MS = 24 * 60 * 60_000L
+        private val cacheMutex = Mutex()
         val FALLBACK_MODELS = listOf(
-            CodexModel(
-                id = DEFAULT_MODEL,
-                displayName = "GPT-5.6 Terra",
-                description = null,
-                defaultReasoningEffort = "medium",
-                supportedReasoningEfforts = listOf("low", "medium"),
-                contextWindow = null,
-            ),
+            fallbackModel(DEFAULT_MODEL, "GPT-5.6 Terra", listOf("low", "medium")),
+            fallbackModel("gpt-6.1-sol", "GPT-6.1 Sol"),
+            fallbackModel("gpt-6-sol", "GPT-6 Sol"),
+            fallbackModel("gpt-6-astra", "GPT-6 Astra"),
+            fallbackModel("gpt-6-luna", "GPT-6 Luna"),
         )
-    }
-}
 
-private inline fun JSONArray?.toStringList(transform: (Any?) -> String?): List<String> {
-    if (this == null) return emptyList()
-    return buildList {
-        for (index in 0 until length()) transform(opt(index))?.let(::add)
+        private fun fallbackModel(
+            id: String,
+            name: String,
+            efforts: List<String> = listOf("low", "medium", "high", "xhigh"),
+        ) = CodexModel(id, name, null, "medium", efforts, null)
     }
 }

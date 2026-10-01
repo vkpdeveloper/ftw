@@ -10,6 +10,8 @@ class CodexAuthenticatedClient(
     private val client: OkHttpClient,
     private val authRepository: CodexAuthRepository,
 ) {
+    suspend fun accountId(): String? = authRepository.currentAccount()?.accountId
+
     suspend fun execute(builder: Request.Builder, retryUnauthorized: Boolean = true): Response {
         val credentials = authRepository.accessToken()
         val response = client.newCall(authorize(builder, credentials.accessToken, credentials.accountId).build()).await()

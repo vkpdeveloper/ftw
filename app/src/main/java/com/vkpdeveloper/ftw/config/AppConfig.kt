@@ -143,6 +143,8 @@ data class ChatGptConfig(
                     "low" -> "low"
                     "high" -> "high"
                     "xhigh" -> "xhigh"
+                    "max" -> "max"
+                    "ultra" -> "ultra"
                     else -> "medium"
                 },
                 botName = json.optString("botName", "Ponshi").trim().take(40).ifBlank { "Ponshi" },

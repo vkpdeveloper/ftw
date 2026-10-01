@@ -7,6 +7,8 @@ import android.util.AtomicFile
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -78,7 +80,7 @@ class CodexCredentialStore(context: Context) {
         try {
             output.write(envelope)
             atomicFile.finishWrite(output)
-            version++
+            changed()
         } catch (error: Throwable) {
             atomicFile.failWrite(output)
             throw error
@@ -86,7 +88,7 @@ class CodexCredentialStore(context: Context) {
     }
 
     private fun clearUnlocked() {
-        version++
+        changed()
         atomicFile.delete()
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
@@ -111,7 +113,7 @@ class CodexCredentialStore(context: Context) {
                 expiresAtEpochMs = json.getLong("expires_at"),
             )
         }.getOrElse {
-            version++
+            changed()
             atomicFile.delete()
             null
         }
@@ -135,13 +137,21 @@ class CodexCredentialStore(context: Context) {
         }
     }
 
-    private companion object {
+    companion object {
+        private val mutableChanges = MutableStateFlow(0L)
+        internal val changes = mutableChanges.asStateFlow()
+
+        private fun changed() {
+            version++
+            mutableChanges.value = version
+        }
+
         // Settings and chat have separate stores for the same file and key.
-        val mutex = Mutex()
-        var version = 0L
-        const val CREDENTIAL_FILE = "chatgpt_credentials.enc"
-        const val KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "ftw_chatgpt_credentials_v1"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private val mutex = Mutex()
+        private var version = 0L
+        private const val CREDENTIAL_FILE = "chatgpt_credentials.enc"
+        private const val KEYSTORE = "AndroidKeyStore"
+        private const val KEY_ALIAS = "ftw_chatgpt_credentials_v1"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

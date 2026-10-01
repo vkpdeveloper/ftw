@@ -18,6 +18,8 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
+import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsWorker
+import com.vkpdeveloper.ftw.chatgpt.network.codexMetadataHttpClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
@@ -229,15 +231,21 @@ data class ChatGptUiState(
     val starters: List<String> = emptyList(),
 )
 
-class ChatGptViewModel(application: Application) : AndroidViewModel(application) {
+class ChatGptViewModel internal constructor(
+    application: Application,
+    metadataClient: OkHttpClient,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, codexMetadataHttpClient())
+
     private val prefs = Prefs(application)
     private val httpClient = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
-    private val auth = CodexAuthRepository(CodexCredentialStore(application), httpClient)
+    private val auth = CodexAuthRepository(CodexCredentialStore(application), metadataClient)
     private val authenticatedClient = CodexAuthenticatedClient(httpClient, auth)
-    private val models = CodexModelsRepository(application, authenticatedClient, CODEX_PROTOCOL_VERSION)
-    private val usage = CodexUsageRepository(authenticatedClient)
+    private val metadataAuthenticatedClient = CodexAuthenticatedClient(metadataClient, auth)
+    private val models = CodexModelsRepository(application, metadataAuthenticatedClient, CodexModelsRepository.CLIENT_VERSION)
+    private val usage = CodexUsageRepository(metadataAuthenticatedClient)
     private val responses = CodexResponsesRepository(authenticatedClient)
     private val tools = ChatGptToolExecutor(application)
     private val history = ChatHistoryRepository(application)
@@ -260,6 +268,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private var meetYourBotRequested = false
     private var pendingPromptAfterOnboarding: String? = null
     private var personaBeforeMeet: ChatGptPersona? = null
+    private var restoredAccountId: String? = null
 
     /** A title the user typed. Never overwritten by generation. */
     private var titleIsUserChosen = false
@@ -310,11 +319,24 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     private var searchJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            CodexCredentialStore.changes.collect {
+                if (prefs.chatGptEnabled && mutableUiState.value.accountState != ChatGptAccountState.CONNECTING &&
+                    logoutJob?.isActive != true
+                ) {
+                    val account = auth.currentAccount()
+                    if (account?.accountId != restoredAccountId ||
+                        (account != null && mutableUiState.value.accountState != ChatGptAccountState.READY)
+                    ) restoreSession()
+                }
+            }
+        }
         if (prefs.chatGptEnabled) restoreSession()
     }
 
     fun refreshLocalSettings() {
         val enabled = prefs.chatGptEnabled
+        CodexModelsWorker.sync(getApplication())
         if (currentChatId == null && transcript.isEmpty() && mutableUiState.value.meetYourBotStage == null) {
             pinnedPersona = ChatGptPersona.fromPrefs(prefs)
         }
@@ -326,7 +348,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                     else -> it.accountState
                 },
                 model = pinnedModel ?: prefs.chatGptModel,
-                modelLabel = humanizeModelId(pinnedModel ?: prefs.chatGptModel),
+                modelLabel = modelLabel(pinnedModel ?: prefs.chatGptModel),
                 reasoningEffort = pinnedReasoning ?: prefs.chatGptReasoningEffort,
                 persona = pinnedPersona,
                 starters = currentStarters(),
@@ -338,10 +360,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             cancelResponse()
             titleJob?.cancel()
             titleJob = null
-        } else if (mutableUiState.value.accountState == ChatGptAccountState.SIGNED_OUT) {
+        } else if (mutableUiState.value.accountState != ChatGptAccountState.CONNECTING) {
             restoreSession()
-        } else if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
-            restoreSession(refreshMetadata = mutableUiState.value.availableModels.isEmpty())
         } else {
             maybeStartMeetYourBot()
         }
@@ -405,6 +425,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun finishAccountConnection(account: CodexAccount) {
+        restoredAccountId = account.accountId
         mutableUiState.update {
             it.copy(
                 accountState = ChatGptAccountState.READY,
@@ -414,7 +435,8 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         showToast("ChatGPT account connected")
-        refreshRemoteMetadata()
+        CodexModelsWorker.sync(getApplication())
+        refreshRemoteMetadata(forceModelsRefresh = true)
         maybeStartMeetYourBot()
     }
 
@@ -440,6 +462,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     fun disconnect() {
         prefs.chatGptEnabled = false
         prefs.assistantEnabled = false
+        CodexModelsWorker.sync(getApplication())
         com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(getApplication())
         if (logoutJob?.isActive == true) return
         restoreJob?.cancel()
@@ -468,6 +491,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun clearAccountSession() {
+        restoredAccountId = null
         transcript.clear()
         assistantBuffers.clear()
         pendingPromptAfterOnboarding = null
@@ -581,7 +605,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         mutableUiState.update {
             it.copy(
                 model = selected,
-                modelLabel = humanizeModelId(selected),
+                modelLabel = modelLabel(selected),
                 reasoningEffort = reasoning,
                 availableReasoningEfforts = reasoningEfforts(selected),
             )
@@ -933,6 +957,7 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 availableReasoningEfforts = reasoningEfforts(prefs.chatGptModel),
             )
         }
+        applyModelMetadata(modelMetadata)
     }
 
     fun cancelResponse() {
@@ -1234,15 +1259,21 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun restoreSession(refreshMetadata: Boolean = true) {
+    private fun restoreSession() {
         restoreJob?.cancel()
         restoreJob = viewModelScope.launch {
             logoutJob?.join()
             if (!prefs.chatGptEnabled) return@launch
-            val account = runCatching { auth.currentAccount() }.getOrNull()
+            val account = try {
+                auth.currentAccount()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
             coroutineContext.ensureActive()
             if (account == null) {
-                if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
+                if (mutableUiState.value.accountState != ChatGptAccountState.SIGNED_OUT) {
                     cancelResponse()
                     launchPromptJob?.cancel()
                     launchPromptJob = null
@@ -1252,42 +1283,45 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
                 }
                 return@launch
             }
+            restoredAccountId = account.accountId
             mutableUiState.update {
                 it.copy(
                     accountState = ChatGptAccountState.READY,
                     accountLabel = account.email ?: "Connected account",
                     planLabel = account.planType,
-                    statusMessage = if (refreshMetadata) null else it.statusMessage,
+                    statusMessage = null,
                 )
             }
-            if (refreshMetadata) refreshRemoteMetadata()
+            refreshRemoteMetadata()
             maybeStartMeetYourBot()
         }
     }
 
-    private suspend fun refreshRemoteMetadata() {
-        val available = runCatching { models.models() }.getOrDefault(CodexModelsRepository.FALLBACK_MODELS)
+    private suspend fun refreshRemoteMetadata(forceModelsRefresh: Boolean = false) {
+        applyModelMetadata(models.cachedModels())
+        applyModelMetadata(models.models(forceRefresh = forceModelsRefresh))
+        val account = auth.currentAccount()
         coroutineContext.ensureActive()
-        modelMetadata = available
-        // A resumed chat keeps using its pinned model/reasoning even if the id is
-        // no longer advertised by the API (don't silently swap); a fresh chat
-        // follows Prefs, falling back to the first advertised model.
-        val selected = pinnedModel
-            ?: prefs.chatGptModel.takeIf { id -> available.any { it.id == id } }
-            ?: available.firstOrNull()?.id
-            ?: CodexModelsRepository.DEFAULT_MODEL
-        if (!isPinnedSession && selected != prefs.chatGptModel) prefs.chatGptModel = selected
-        val reasoning = pinnedReasoning ?: validReasoning(selected, prefs.chatGptReasoningEffort)
-        if (!isPinnedSession && reasoning != prefs.chatGptReasoningEffort) prefs.chatGptReasoningEffort = reasoning
-        val currentUsage = runCatching { usage.usage() }.getOrNull()
+        if (account == null) {
+            cancelResponse()
+            clearAccountSession()
+            return
+        }
+        val currentUsage = try {
+            usage.usage()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         coroutineContext.ensureActive()
+        if (auth.currentAccount() == null) {
+            cancelResponse()
+            clearAccountSession()
+            return
+        }
         mutableUiState.update {
             it.copy(
-                model = selected,
-                modelLabel = humanizeModelId(selected),
-                availableModels = available.map { model -> ChatGptModelOption(model.id, humanizeModelId(model.id)) },
-                reasoningEffort = reasoning,
-                availableReasoningEfforts = reasoningEfforts(selected),
                 planLabel = currentUsage?.planType?.takeIf(String::isNotBlank) ?: it.planLabel,
                 usageLabel = currentUsage?.let { value ->
                     when {
@@ -1311,6 +1345,27 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
             )
         }
     }
+
+    private fun applyModelMetadata(available: List<CodexModel>) {
+        modelMetadata = available
+        val selected = pinnedModel
+            ?: prefs.chatGptModel.takeIf { id -> available.any { it.id == id } }
+            ?: available.firstOrNull()?.id
+            ?: CodexModelsRepository.DEFAULT_MODEL
+        val reasoning = pinnedReasoning ?: validReasoning(selected, prefs.chatGptReasoningEffort)
+        mutableUiState.update {
+            it.copy(
+                model = selected,
+                modelLabel = modelLabel(selected),
+                availableModels = available.map { model -> ChatGptModelOption(model.id, model.displayName) },
+                reasoningEffort = reasoning,
+                availableReasoningEfforts = reasoningEfforts(selected),
+            )
+        }
+    }
+
+    private fun modelLabel(id: String): String =
+        modelMetadata.firstOrNull { it.id == id }?.displayName ?: humanizeModelId(id)
 
     private suspend fun runConversationRound(round: Int, retryAttempt: Int = 0, setupUpdateApplied: Boolean = false) {
         if (round >= MAX_TOOL_ROUNDS) {
@@ -1894,6 +1949,5 @@ class ChatGptViewModel(application: Application) : AndroidViewModel(application)
         const val HISTORY_PAGE_SIZE = 30
         const val APPROVAL_TASK_PREVIEW_COUNT = 3
         const val SEARCH_DEBOUNCE_MS = 250L
-        const val CODEX_PROTOCOL_VERSION = "0.144.1"
     }
 }

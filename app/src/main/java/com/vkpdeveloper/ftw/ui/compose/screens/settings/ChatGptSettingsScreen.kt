@@ -56,7 +56,7 @@ fun ChatGptSettingsScreen(
     onSignOut: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(true) }
-    var enabled by remember { mutableStateOf(prefs.chatGptEnabled) }
+    var enabled by remember(state.accountState) { mutableStateOf(prefs.chatGptEnabled) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var assistantEnabled by remember { mutableStateOf(prefs.assistantEnabled) }
@@ -65,6 +65,7 @@ fun ChatGptSettingsScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                enabled = prefs.chatGptEnabled
                 assistantEnabled = prefs.assistantEnabled
                 defaultLauncher = context.isDefaultLauncher()
             }
@@ -76,8 +77,10 @@ fun ChatGptSettingsScreen(
     var showReasoningSelector by remember { mutableStateOf(false) }
     var showPersonaSelector by remember { mutableStateOf(false) }
     var showBotNameEditor by remember { mutableStateOf(false) }
-    var botName by remember { mutableStateOf(prefs.chatGptBotName) }
-    var customPersona by remember { mutableStateOf(prefs.chatGptCustomPersona) }
+    var botName by remember(state.persona.botName) { mutableStateOf(state.persona.botName) }
+    var customPersona by remember(state.persona.customInstructions) {
+        mutableStateOf(state.persona.customInstructions)
+    }
 
     // Signing out drops stored credentials, so it asks once rather than
     // acting on the tap that lands next to "Account".
@@ -153,7 +156,7 @@ fun ChatGptSettingsScreen(
                 label = "Model",
                 value = if (state.accountState == ChatGptAccountState.READY) state.modelLabel else "Connect first",
                 onClick = {
-                    if (enabled && state.availableModels.isNotEmpty()) {
+                    if (enabled && state.accountState == ChatGptAccountState.READY && state.availableModels.isNotEmpty()) {
                         showModelSelector = !showModelSelector
                         showReasoningSelector = false
                     }
@@ -196,8 +199,11 @@ fun ChatGptSettingsScreen(
 
             SettingsRow(
                 label = "Bot name",
-                value = prefs.chatGptBotName,
-                onClick = { showBotNameEditor = !showBotNameEditor },
+                value = state.persona.botName,
+                onClick = {
+                    botName = state.persona.botName
+                    showBotNameEditor = !showBotNameEditor
+                },
             )
             if (showBotNameEditor) {
                 CompactTextEditor(
@@ -213,7 +219,7 @@ fun ChatGptSettingsScreen(
                 )
             }
 
-            val selectedPersona = ChatGptPersonaPreset.fromId(prefs.chatGptPersonaPreset)
+            val selectedPersona = state.persona.preset
             SettingsRow(
                 label = "Voice",
                 value = selectedPersona.label,
