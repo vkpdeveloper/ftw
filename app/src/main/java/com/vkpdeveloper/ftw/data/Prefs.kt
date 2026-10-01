@@ -813,6 +813,8 @@ class Prefs(context: Context) {
             "low" -> "low"
             "high" -> "high"
             "xhigh" -> "xhigh"
+            "max" -> "max"
+            "ultra" -> "ultra"
             else -> "medium"
         }
         set(value) = prefs.edit {
@@ -824,6 +826,8 @@ class Prefs(context: Context) {
                     "low" -> "low"
                     "high" -> "high"
                     "xhigh" -> "xhigh"
+                    "max" -> "max"
+                    "ultra" -> "ultra"
                     else -> "medium"
                 },
             ).apply()

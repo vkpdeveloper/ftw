@@ -95,6 +95,11 @@ class SettingsFragment : Fragment() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        chatGptViewModel.refreshLocalSettings()
+    }
+
     override fun onDestroy() {
         // Ask MainActivity to run its seasonal-message check on the way back.
         // This used to go through a shared MainViewModel; now that settings has
