@@ -1,5 +1,14 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -18,7 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -182,14 +195,43 @@ fun AccordionSection(
                 style = FtwTheme.typography.textLarge,
                 modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
             )
-            FtwText(
-                text = if (expanded) "−" else "+",
-                style = FtwTheme.typography.textLarge,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            PlusMinus(
+                expanded = expanded,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
             )
         }
-        if (expanded) {
-            content()
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(ACCORDION_MS, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) +
+                fadeIn(tween(ACCORDION_MS - 80, delayMillis = 80)),
+            exit = shrinkVertically(tween(ACCORDION_MS - 40, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) +
+                fadeOut(tween(120)),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                content()
+            }
+        }
+    }
+}
+
+private const val ACCORDION_MS = 260
+
+/** The accordion's + spins a half turn and drops its upright stroke to become −, in step with the content. */
+@Composable
+private fun PlusMinus(expanded: Boolean, modifier: Modifier = Modifier) {
+    val progress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(ACCORDION_MS, easing = FastOutSlowInEasing),
+        label = "plusMinus",
+    )
+    val color = FtwTheme.colors.primary
+    Canvas(modifier = modifier.size(14.dp).rotate(180f * progress)) {
+        val stroke = 1.4.dp.toPx()
+        val half = size.minDimension / 2
+        drawLine(color, Offset(center.x - half, center.y), Offset(center.x + half, center.y), stroke, StrokeCap.Round)
+        val upright = half * (1f - progress)
+        if (upright > 0f) {
+            drawLine(color, Offset(center.x, center.y - upright), Offset(center.x, center.y + upright), stroke, StrokeCap.Round)
         }
     }
 }
