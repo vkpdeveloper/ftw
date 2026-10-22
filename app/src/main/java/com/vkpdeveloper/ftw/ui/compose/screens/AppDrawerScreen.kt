@@ -4,6 +4,9 @@ import android.content.res.Configuration
 import android.os.Process
 import android.view.Gravity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.basicMarquee
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
@@ -391,6 +395,7 @@ fun AppDrawerScreen(
                         AppHideMenu(
                             app = item,
                             menuHeight = appRowHeight,
+                            appLabelGravity = appLabelGravity,
                             onDelete = onAppLongClickDelete,
                             onRename = onAppLongClickRename,
                             onInfo = onAppLongClickInfo,
@@ -404,6 +409,13 @@ fun AppDrawerScreen(
                             modifier = Modifier.animateItem(
                                 fadeInSpec = null,
                                 fadeOutSpec = null,
+                                // Stiff enough that rows below an opening app menu
+                                // track its height as it expands, instead of
+                                // trailing behind and sliding under its actions.
+                                placementSpec = spring(
+                                    stiffness = Spring.StiffnessHigh,
+                                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                                ),
                             ),
                         ) {
                             ResultRow(

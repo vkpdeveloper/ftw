@@ -1,11 +1,14 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
 
+import android.view.Gravity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +41,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +63,7 @@ fun AppHideMenu(
     onSetAlias: (AppModel, List<String>) -> Unit,
     onClose: () -> Unit,
     menuHeight: Dp? = null,
+    appLabelGravity: Int = Gravity.START,
 ) {
     val context = LocalContext.current
     val appModel = remember(app) {
@@ -150,47 +156,70 @@ fun AppHideMenu(
             )
         }
     } else if (!showRename) {
+        // The label stays exactly where the row drew it, so the user can still
+        // see which app they pressed; the actions open out underneath instead
+        // of replacing it. Tapping the label again closes the menu.
         val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
-        AnimatedVisibility(
-            visibleState = visibleState,
-            enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.96f),
-            exit = fadeOut(tween(100)),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(FtwTheme.colors.primaryShadeDark),
         ) {
-            Row(
+            FtwText(
+                text = app.appLabel,
+                style = FtwTheme.typography.textLarge,
+                textAlign = when (appLabelGravity) {
+                    Gravity.END, Gravity.RIGHT -> TextAlign.End
+                    Gravity.CENTER, Gravity.CENTER_HORIZONTAL -> TextAlign.Center
+                    else -> TextAlign.Start
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (menuHeight != null) Modifier.height(menuHeight) else Modifier)
-                    .background(FtwTheme.colors.primaryShadeDark)
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(0.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
+            )
+            AnimatedVisibility(
+                visibleState = visibleState,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) +
+                    fadeIn(tween(180, delayMillis = 40)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(100)),
             ) {
-                MenuButton(
-                    text = "UNINSTALL",
-                    iconRes = R.drawable.ic_delete,
-                    alpha = if (isSystem) 0.5f else 1f,
-                    onClick = { onDelete(appModel) },
-                )
-                MenuButton(
-                    text = "RENAME",
-                    iconRes = R.drawable.ic_rename,
-                    onClick = { showRename = true },
-                )
-                MenuButton(
-                    text = "ALIAS",
-                    iconRes = R.drawable.ic_search,
-                    onClick = { showAlias = true },
-                )
-                MenuButton(
-                    text = "INFO",
-                    iconRes = R.drawable.ic_info,
-                    onClick = { onInfo(appModel) },
-                )
-                MenuButton(
-                    text = "CLOSE",
-                    iconRes = R.drawable.ic_close,
-                    onClick = onClose,
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MenuButton(
+                        text = "UNINSTALL",
+                        iconRes = R.drawable.ic_delete,
+                        alpha = if (isSystem) 0.5f else 1f,
+                        onClick = { onDelete(appModel) },
+                    )
+                    MenuButton(
+                        text = "RENAME",
+                        iconRes = R.drawable.ic_rename,
+                        onClick = { showRename = true },
+                    )
+                    MenuButton(
+                        text = "ALIAS",
+                        iconRes = R.drawable.ic_search,
+                        onClick = { showAlias = true },
+                    )
+                    MenuButton(
+                        text = "INFO",
+                        iconRes = R.drawable.ic_info,
+                        onClick = { onInfo(appModel) },
+                    )
+                    MenuButton(
+                        text = "CLOSE",
+                        iconRes = R.drawable.ic_close,
+                        onClick = onClose,
+                    )
+                }
             }
         }
     } else {
