@@ -34,6 +34,8 @@ import com.vkpdeveloper.ftw.finance.MonthlySpendReportReceiver
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportScheduler
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
+import com.vkpdeveloper.ftw.finance.amountInputText
+import com.vkpdeveloper.ftw.finance.promptSummary
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
 import com.vkpdeveloper.ftw.helper.hasBeenDays
 import com.vkpdeveloper.ftw.helper.hasBeenHours
@@ -68,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private var timerJob: Job? = null
     private var activePendingMoneyTransaction: PendingMoneyTransaction? = null
     private var selectedMoneyLogCategoryIndex = 0
+    private var moneyLogDiscardArmed = false
     private var moneyLogCategories: List<String> = com.vkpdeveloper.ftw.config.AppConfig.DEFAULT_CATEGORIES
     private var startupStartMs: Long = 0L
 
@@ -274,6 +277,9 @@ class MainActivity : AppCompatActivity() {
         }
         binding.moneyLogAction.setOnClickListener {
             saveActiveMoneyLog()
+        }
+        binding.moneyLogDiscard.setOnClickListener {
+            discardActiveMoneyLog()
         }
     }
 
@@ -501,7 +507,7 @@ class MainActivity : AppCompatActivity() {
             checkTheme()
     }
 
-    private fun showPendingMoneyLogIfNeeded() {
+    fun showPendingMoneyLogIfNeeded() {
         if (binding.moneyLogLayout.visibility == View.VISIBLE) return
         val pending = MoneyLogRepository(this).firstPending() ?: return
         if (canShowMoneyLogOverlay()) {
@@ -520,12 +526,7 @@ class MainActivity : AppCompatActivity() {
         selectedMoneyLogCategoryIndex = categoryIndexFor(pending)
         val isReconciliation = pending.source == "reconciliation"
         binding.moneyLogTitle.text = if (isReconciliation) "Day-end check" else "Log spend"
-        binding.moneyLogDetected.text = listOfNotNull(
-            if (isReconciliation) "Enter a missing spend, or save 0 if nothing is missing." else "${com.vkpdeveloper.ftw.finance.CurrencyController.resolve(prefs).symbol}${pending.detectedAmount}",
-            pending.bankName.takeIf { it.isNotBlank() },
-            pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
-            pending.merchant.takeIf { it.isNotBlank() }
-        ).joinToString("  ")
+        binding.moneyLogDetected.text = pending.promptSummary(prefs)
         binding.moneyLogAmountLabel.visibility = View.VISIBLE
         binding.moneyLogAmount.visibility = View.VISIBLE
         binding.moneyLogCategoryLabel.visibility = View.VISIBLE
@@ -534,11 +535,14 @@ class MainActivity : AppCompatActivity() {
         binding.moneyLogAccount.visibility = View.VISIBLE
         binding.moneyLogRemarkLabel.visibility = View.VISIBLE
         binding.moneyLogRemark.visibility = View.VISIBLE
-        binding.moneyLogAmount.setText(pending.amount.toString())
+        binding.moneyLogAmount.setText(pending.amountInputText())
         binding.moneyLogCategory.text = moneyLogCategories[selectedMoneyLogCategoryIndex]
         binding.moneyLogAccount.setText(pending.accountId)
         binding.moneyLogRemark.setText("")
         binding.moneyLogAction.text = "Save"
+        binding.moneyLogDiscard.visibility = if (isReconciliation) View.GONE else View.VISIBLE
+        moneyLogDiscardArmed = false
+        binding.moneyLogDiscard.text = "Discard"
         binding.moneyLogLayout.visibility = View.VISIBLE
     }
 
@@ -570,6 +574,24 @@ class MainActivity : AppCompatActivity() {
         }.onFailure {
             showToast(it.message ?: "Could not save money log")
         }
+    }
+
+    // Discarding can't be undone, so it takes a second tap within a few seconds.
+    private fun discardActiveMoneyLog() {
+        val pending = activePendingMoneyTransaction ?: return
+        if (!moneyLogDiscardArmed) {
+            moneyLogDiscardArmed = true
+            binding.moneyLogDiscard.text = "Tap again to discard"
+            binding.moneyLogDiscard.postDelayed({
+                moneyLogDiscardArmed = false
+                binding.moneyLogDiscard.text = "Discard"
+            }, 3000)
+            return
+        }
+        MoneyLogRepository(this).discardPending(pending)
+        binding.moneyLogLayout.visibility = View.GONE
+        activePendingMoneyTransaction = null
+        showPendingMoneyLogIfNeeded()
     }
 
     private fun categoryIndexFor(pending: PendingMoneyTransaction): Int {

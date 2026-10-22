@@ -167,7 +167,7 @@ class MoneyLogOverlayService : Service() {
         })
 
         panel.addView(label("Amount"))
-        amountInput = input(pending.amount.toString()).also { panel.addView(it) }
+        amountInput = input(pending.amountInputText()).also { panel.addView(it) }
 
         panel.addView(label("Category"))
         panel.addView(buildCategoryChips(pending))
@@ -181,12 +181,37 @@ class MoneyLogOverlayService : Service() {
             panel.addView(it)
         }
 
-        panel.addView(text("Save", bold = true).apply {
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 20.dp(), 0, 0)
+        }
+        if (!isReconciliation) {
+            // Discarding can't be undone, so it takes a second tap within a few seconds.
+            var armed = false
+            actions.addView(text("Discard", muted = true).apply {
+                setPadding(8.dp(), 8.dp(), 8.dp(), 8.dp())
+                setOnClickListener {
+                    if (armed) {
+                        discard()
+                    } else {
+                        armed = true
+                        text = "Tap again to discard"
+                        postDelayed({ armed = false; text = "Discard" }, 3000)
+                    }
+                }
+            })
+        }
+        actions.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+        actions.addView(text("Save", bold = true).apply {
             textSize = 18f
-            gravity = Gravity.END
-            setPadding(8.dp(), 20.dp(), 8.dp(), 8.dp())
+            setPadding(8.dp(), 8.dp(), 8.dp(), 8.dp())
             setOnClickListener { save() }
         })
+        panel.addView(actions, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
 
         return root
     }
@@ -287,16 +312,17 @@ class MoneyLogOverlayService : Service() {
                 }
             }
             removeOverlay()
-            val next = MoneyLogRepository(this).firstPending()
-            if (next == null) {
-                stopSelf()
-            } else {
-                activePending = next
-                prepareAndShow(next)
-            }
+            showNextOrStop()
         }.onFailure {
             showToast(it.message ?: "Could not save money log")
         }
+    }
+
+    private fun discard() {
+        val pending = activePending ?: return
+        MoneyLogRepository(this).discardPending(pending)
+        removeOverlay()
+        showNextOrStop()
     }
 
     private fun removeOverlay() {
@@ -306,12 +332,17 @@ class MoneyLogOverlayService : Service() {
         categoryChipRow = null
     }
 
-    private fun detectedText(pending: PendingMoneyTransaction): String = listOfNotNull(
-        if (pending.source == "reconciliation") "Enter a missing spend, or save 0 if nothing is missing." else "${CurrencyController.symbolFor(Prefs(this))}${pending.detectedAmount}",
-        pending.bankName.takeIf { it.isNotBlank() },
-        pending.accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
-        pending.merchant.takeIf { it.isNotBlank() }
-    ).joinToString("  ")
+    private fun showNextOrStop() {
+        val next = MoneyLogRepository(this).firstPending()
+        if (next == null) {
+            stopSelf()
+        } else {
+            activePending = next
+            prepareAndShow(next)
+        }
+    }
+
+    private fun detectedText(pending: PendingMoneyTransaction): String = pending.promptSummary(Prefs(this))
 
     private fun label(value: String): TextView = text(value, bold = true).apply {
         setPadding(0, 16.dp(), 0, 0)

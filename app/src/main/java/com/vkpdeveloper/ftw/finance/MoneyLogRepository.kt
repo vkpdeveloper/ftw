@@ -89,6 +89,15 @@ class MoneyLogRepository(private val context: Context) {
         enqueueWeekSync(week.first)
     }
 
+    /**
+     * Drops a prompt without logging it: a misread SMS or a mistyped quick log.
+     * Marked processed so the same message doesn't prompt again.
+     */
+    fun discardPending(pending: PendingMoneyTransaction) {
+        addProcessedHashes(pending)
+        savePending(pendingTransactions().filter { it.id != pending.id })
+    }
+
     fun enqueueNightlyReconciliationIfNeeded(now: Long = System.currentTimeMillis()): Boolean {
         val calendar = Calendar.getInstance().apply { timeInMillis = now }
         if (calendar.get(Calendar.HOUR_OF_DAY) < 23) return false
