@@ -1,9 +1,14 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
 
 import android.view.Gravity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,11 +37,77 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlinx.coroutines.delay
 
 private fun gravityToTextAlign(gravity: Int): TextAlign = when (gravity) {
     Gravity.END, Gravity.RIGHT -> TextAlign.End
     Gravity.CENTER, Gravity.CENTER_HORIZONTAL -> TextAlign.Center
     else -> TextAlign.Start
+}
+
+private const val COPIED_HINT_MS = 1400L
+
+/** Brief "copied" flag for result rows that copy on tap; clears itself. */
+@Composable
+private fun rememberCopiedFlag(): MutableState<Boolean> {
+    val flag = remember { mutableStateOf(false) }
+    LaunchedEffect(flag.value) {
+        if (flag.value) {
+            delay(COPIED_HINT_MS)
+            flag.value = false
+        }
+    }
+    return flag
+}
+
+@Composable
+private fun CopiedHint(visible: Boolean, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(250)),
+    ) {
+        FtwText(text = "copied", style = FtwTheme.typography.textSmall, alpha = 0.6f)
+    }
+}
+
+/**
+ * A single-line result that copies on tap (calculator, currency). "copied"
+ * fades in on the side away from the label's edge so the value never moves.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CopyResultRow(
+    text: String,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var copied by rememberCopiedFlag()
+    val align = gravityToTextAlign(appLabelGravity)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = { onClick(); copied = true }, onLongClick = {})
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalArrangement = when (align) {
+            TextAlign.End -> Arrangement.End
+            TextAlign.Center -> Arrangement.Center
+            else -> Arrangement.Start
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (align == TextAlign.End) CopiedHint(copied, Modifier.padding(end = 12.dp))
+        FtwText(
+            text = text,
+            style = FtwTheme.typography.textLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (align != TextAlign.End) CopiedHint(copied, Modifier.padding(start = 12.dp))
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -163,7 +240,6 @@ fun ContactRow(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CalculatorRow(
     calculator: SearchResult.Calculator,
@@ -171,20 +247,14 @@ fun CalculatorRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FtwText(
+    CopyResultRow(
         text = "= ${calculator.result}",
-        style = FtwTheme.typography.textLarge,
-        textAlign = gravityToTextAlign(appLabelGravity),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = {})
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+        appLabelGravity = appLabelGravity,
+        onClick = onClick,
+        modifier = modifier,
     )
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CurrencyRow(
     currency: SearchResult.Currency,
@@ -192,16 +262,11 @@ fun CurrencyRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FtwText(
+    CopyResultRow(
         text = "= ${currency.result} ${currency.toCurrency.uppercase()}",
-        style = FtwTheme.typography.textLarge,
-        textAlign = gravityToTextAlign(appLabelGravity),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = {})
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+        appLabelGravity = appLabelGravity,
+        onClick = onClick,
+        modifier = modifier,
     )
 }
 
@@ -214,18 +279,23 @@ fun TwoLineRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     iconRes: Int = 0,
+    copiesOnTap: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    var copied by rememberCopiedFlag()
     Column(
         horizontalAlignment = gravityToAlignment(appLabelGravity),
         modifier = modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(
+                onClick = { onClick(); if (copiesOnTap) copied = true },
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
         IconTitle(title = title, iconRes = iconRes, appLabelGravity = appLabelGravity)
         if (subtitle.isNotBlank()) {
-            Subtitle(text = subtitle, appLabelGravity = appLabelGravity)
+            Subtitle(text = if (copied) "copied" else subtitle, appLabelGravity = appLabelGravity)
         }
     }
 }

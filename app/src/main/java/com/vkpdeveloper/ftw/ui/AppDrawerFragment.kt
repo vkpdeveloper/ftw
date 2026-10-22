@@ -565,7 +565,8 @@ class AppDrawerFragment : Fragment() {
         val clipboard = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val clip = android.content.ClipData.newPlainText("Calculator Result", text)
         clipboard.setPrimaryClip(clip)
-        requireContext().showToast("Copied: $text")
+        // No toast: the tapped row shows "copied" itself, and Android 13+ adds
+        // its own clipboard confirmation on top, so a toast said it a third time.
     }
 
     private fun enqueueManualMoneyLog(query: String): Boolean {

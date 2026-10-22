@@ -542,12 +542,14 @@ private fun ResultRow(
             subtitle = "${item.inputTime} ${item.fromTz}",
             appLabelGravity = appLabelGravity,
             onClick = { onTimezoneClick(item) },
+            copiesOnTap = true,
         )
         is SearchResult.DateMath -> TwoLineRow(
             title = item.result,
             subtitle = if (item.hint.isNotBlank()) "${item.expression} · ${item.hint}" else item.expression,
             appLabelGravity = appLabelGravity,
             onClick = { onDateMathClick(item) },
+            copiesOnTap = true,
         )
         is SearchResult.SystemCommand -> TwoLineRow(
             title = item.title,
