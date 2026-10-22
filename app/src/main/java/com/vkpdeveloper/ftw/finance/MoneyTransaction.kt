@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.finance
 
+import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONObject
 
 data class PendingMoneyTransaction(
@@ -65,3 +66,21 @@ data class PendingMoneyTransaction(
         )
     }
 }
+
+/**
+ * The line under the spend prompt's title: "₹250 · HDFC · A/C 1234 · Swiggy".
+ * Manual quick logs have no bank, so their "MANUAL" placeholder is skipped.
+ */
+fun PendingMoneyTransaction.promptSummary(prefs: Prefs): String {
+    if (source == "reconciliation") return "Enter a missing spend, or save 0 if nothing is missing."
+    return listOfNotNull(
+        CurrencyController.format(prefs, detectedAmount, decimals = if (detectedAmount % 1.0 == 0.0) 0 else 2),
+        bankName.takeIf { it.isNotBlank() && source != "manual" },
+        accountLast4.takeIf { it.isNotBlank() }?.let { "A/C $it" },
+        merchant.takeIf { it.isNotBlank() },
+    ).joinToString("  ·  ")
+}
+
+/** Amount prefilled in the input the way a person would type it: 250, not 250.0. */
+fun PendingMoneyTransaction.amountInputText(): String =
+    if (amount % 1.0 == 0.0) amount.toLong().toString() else amount.toString()

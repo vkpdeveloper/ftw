@@ -4,9 +4,11 @@ import android.content.res.Configuration
 import android.os.Process
 import android.view.Gravity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,14 +37,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -56,6 +63,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
@@ -204,7 +212,11 @@ fun AppDrawerScreen(
         }
     }
 
-    val bgColor = Color.Transparent
+    // The drawer floats over the live wallpaper, so a light wallpaper under
+    // white ink (or a dark one under black ink) used to leave labels unreadable.
+    // Same layered dim as Settings' WallpaperBlur window background, drawn
+    // here because the drawer shares MainActivity's window with home.
+    val darkTheme = FtwTheme.colors.primaryInverse == Color.Black
 
     // Match search text alignment to the app label alignment so search and
     // results are visually anchored to the same edge.
@@ -222,7 +234,7 @@ fun AppDrawerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor)
+            .drawerScrim(darkTheme)
             // Swipe-down-to-close from anywhere in the drawer, including
             // the search bar and the empty area above the list.  The
             // gesture detector skips PointerInputChanges that the
@@ -349,9 +361,13 @@ fun AppDrawerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                // The window is edge-to-edge, so adjustResize no longer shrinks
+                // it; without this the list (and its bottom fade) runs on under
+                // the keyboard and rows are cut off by the IME's top edge.
+                .imePadding()
                 .padding(top = listTopMargin, bottom = 24.dp)
                 .padding(horizontal = horizontalPadding)
-                .fadingEdge(bgColor)
+                .fadingEdge()
         ) {
             LazyColumn(
                 state = listState,
@@ -379,6 +395,7 @@ fun AppDrawerScreen(
                         AppHideMenu(
                             app = item,
                             menuHeight = appRowHeight,
+                            appLabelGravity = appLabelGravity,
                             onDelete = onAppLongClickDelete,
                             onRename = onAppLongClickRename,
                             onInfo = onAppLongClickInfo,
@@ -392,6 +409,13 @@ fun AppDrawerScreen(
                             modifier = Modifier.animateItem(
                                 fadeInSpec = null,
                                 fadeOutSpec = null,
+                                // Stiff enough that rows below an opening app menu
+                                // track its height as it expands, instead of
+                                // trailing behind and sliding under its actions.
+                                placementSpec = spring(
+                                    stiffness = Spring.StiffnessHigh,
+                                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                                ),
                             ),
                         ) {
                             ResultRow(
@@ -518,12 +542,14 @@ private fun ResultRow(
             subtitle = "${item.inputTime} ${item.fromTz}",
             appLabelGravity = appLabelGravity,
             onClick = { onTimezoneClick(item) },
+            copiesOnTap = true,
         )
         is SearchResult.DateMath -> TwoLineRow(
             title = item.result,
             subtitle = if (item.hint.isNotBlank()) "${item.expression} · ${item.hint}" else item.expression,
             appLabelGravity = appLabelGravity,
             onClick = { onDateMathClick(item) },
+            copiesOnTap = true,
         )
         is SearchResult.SystemCommand -> TwoLineRow(
             title = item.title,
@@ -682,27 +708,60 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.WorkoutSuggestion -> "workoutsug:${item.exercise}"
 }
 
-private fun Modifier.fadingEdge(bgColor: Color): Modifier = this.drawWithContent {
-    drawContent()
-    val fadeHeight = 24.dp.toPx()
-    // Top fade
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(bgColor, Color.Transparent),
-            startY = 0f,
-            endY = fadeHeight,
-        ),
-        topLeft = Offset.Zero,
-        size = Size(size.width, fadeHeight),
-    )
-    // Bottom fade
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, bgColor),
-            startY = size.height - fadeHeight,
-            endY = size.height,
-        ),
-        topLeft = Offset(0f, size.height - fadeHeight),
-        size = Size(size.width, fadeHeight),
-    )
+private fun Modifier.drawerScrim(darkTheme: Boolean): Modifier = this.drawBehind {
+    if (darkTheme) {
+        drawRect(Color.Black.copy(alpha = 0.10f))
+        drawRect(
+            Brush.verticalGradient(
+                listOf(
+                    Color.Black.copy(alpha = 0.32f),
+                    Color.Black.copy(alpha = 0.41f),
+                    Color.Black.copy(alpha = 0.50f),
+                )
+            )
+        )
+    } else {
+        drawRect(Color.White.copy(alpha = 0.55f))
+        drawRect(
+            Brush.verticalGradient(
+                listOf(
+                    Color.Black.copy(alpha = 0.08f),
+                    Color.Black.copy(alpha = 0.12f),
+                    Color.Black.copy(alpha = 0.18f),
+                )
+            )
+        )
+    }
 }
+
+/**
+ * Fades the list out at its top and bottom edges. The list sits over the
+ * wallpaper, so painting a background-coloured gradient over it can't work;
+ * instead the content's own alpha is masked (DstIn) inside an offscreen layer.
+ */
+private fun Modifier.fadingEdge(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val fadeHeight = 32.dp.toPx()
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, Color.Black),
+                startY = 0f,
+                endY = fadeHeight,
+            ),
+            topLeft = Offset.Zero,
+            size = Size(size.width, fadeHeight),
+            blendMode = BlendMode.DstIn,
+        )
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Black, Color.Transparent),
+                startY = size.height - fadeHeight,
+                endY = size.height,
+            ),
+            topLeft = Offset(0f, size.height - fadeHeight),
+            size = Size(size.width, fadeHeight),
+            blendMode = BlendMode.DstIn,
+        )
+    }

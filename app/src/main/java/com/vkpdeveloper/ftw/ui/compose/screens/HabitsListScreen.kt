@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.habits.HabitDefinition
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -199,10 +198,9 @@ private fun HabitRow(
             HistoryGlyph()
         }
         Spacer(modifier = Modifier.width(4.dp))
-        Switch(
+        FtwSwitch(
             checked = habit.enabled,
             onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(),
         )
     }
 }

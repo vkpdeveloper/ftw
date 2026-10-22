@@ -13,11 +13,15 @@ import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.os.Build
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,6 +36,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,9 +70,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -90,6 +99,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitOnHome
 import com.vkpdeveloper.ftw.habits.HabitDayMark
+import com.vkpdeveloper.ftw.habits.HabitDisplayState
 import com.vkpdeveloper.ftw.habits.HabitHomeHistory
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
@@ -101,6 +111,7 @@ import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
 import com.vkpdeveloper.ftw.helper.getUserHandleFromString
 import com.vkpdeveloper.ftw.helper.hapticTick
+import com.vkpdeveloper.ftw.helper.isEinkDisplay
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
@@ -185,6 +196,12 @@ fun HomeScreen(
     // habit opted in. Holds the habit's (id, name) or null when hidden.
     var howItWentHabit by remember { mutableStateOf<Pair<String, String>?>(null) }
     val coroutineScope = rememberCoroutineScope()
+    // Vertical offset of the home content while a drag is in progress. It
+    // stays put when the drag opens the drawer, so the exit transition starts
+    // from where the finger left it; resume puts it back.
+    val dragLift = remember { Animatable(0f) }
+    val dragLiftMaxPx = with(LocalDensity.current) { HOME_DRAG_MAX.toPx() }
+    val followsFinger = remember { !context.isEinkDisplay() }
 
     val homeAlignment = homeAlignmentInt ?: prefs.homeAlignment
     // Reading refreshTrigger here subscribes the composable to it, so any
@@ -385,6 +402,7 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                coroutineScope.launch { dragLift.snapTo(0f) }
                 viewModel.isFtwDefault()
                 if (prefs.showStatusBar) showStatusBar(context) else hideStatusBar(context)
                 // Refresh glance parts on every resume so battery/alarm stay current
@@ -453,14 +471,34 @@ fun HomeScreen(
                 },
                 onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
                 onSwipeDown = { expandNotificationDrawer(context) },
+                onDrag = { travel ->
+                    if (followsFinger) {
+                        val y = if (abs(travel.y) > abs(travel.x)) travel.y else 0f
+                        val lift = (y * HOME_DRAG_RESISTANCE).coerceIn(-dragLiftMaxPx, dragLiftMaxPx)
+                        coroutineScope.launch { dragLift.snapTo(lift) }
+                    }
+                },
+                onDragEnd = { swipedUp ->
+                    if (!swipedUp) {
+                        coroutineScope.launch {
+                            dragLift.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                        }
+                    }
+                },
             )
         }
     }
 
+    // The gesture detector sits outside the layer so its coordinates don't
+    // move with the content it's moving.
     Box(
         modifier = Modifier
             .fillMaxSize()
             .ftwGestures(rootGestures)
+            .graphicsLayer {
+                translationY = dragLift.value
+                alpha = 1f - HOME_DRAG_FADE * (-dragLift.value / dragLiftMaxPx).coerceIn(0f, 1f)
+            }
     ) {
         // Dock mode is active only when enabled, charging, and the phone is
         // physically in landscape. If the system already rotated the UI to
@@ -535,23 +573,26 @@ fun HomeScreen(
                     )
                 }
                 if (habits.isNotEmpty() && !prefs.deepModeActive && homeContent != Constants.HomeContent.HABITS) {
-                    Row(
+                    val view = LocalView.current
+                    // Wraps instead of running off the edge once three or more
+                    // habits (or one long name) no longer fit on a single line.
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
                         modifier = Modifier.padding(top = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, horizontalAlignment),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        habits.forEachIndexed { index, item ->
-                            if (index > 0) {
-                                FtwText(
-                                    text = "  ·  ",
-                                    style = FtwTheme.typography.textSmall,
-                                    modifier = Modifier,
-                                    alpha = HABIT_ALPHA_SEPARATOR,
-                                )
-                            }
+                        habits.forEach { item ->
                             HabitChip(
                                 item = item,
                                 onTap = {
                                     if (item.display.canTapToday) {
+                                        if (!item.display.isDoneToday) {
+                                            view.performHapticFeedback(
+                                                if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
+                                                else HapticFeedbackConstants.CONTEXT_CLICK
+                                            )
+                                        }
                                         coroutineScope.launch {
                                             runCatching {
                                                 HabitsRepository(context.applicationContext)
@@ -566,6 +607,7 @@ fun HomeScreen(
                                 },
                                 onLongPress = {
                                     if (item.display.isDoneToday) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                         coroutineScope.launch {
                                             runCatching {
                                                 HabitsRepository(context.applicationContext)
@@ -695,7 +737,8 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
-                .padding(top = 112.dp, bottom = 48.dp)
+                // Keep the slots clear of the first-run tip that sits bottom-left.
+                .padding(top = 112.dp, bottom = if (prefs.firstSettingsOpen) 112.dp else 48.dp)
                 .alpha(appsAlpha * homeContentAlpha),
             verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
             horizontalAlignment = horizontalAlignment,
@@ -730,7 +773,8 @@ fun HomeScreen(
                         .ftwGestures(
                             FtwGestures(
                                 onClick = {
-                                    homeAppClicked(context, viewModel, prefs, location)
+                                    if (hasSelectedApp) homeAppClicked(context, viewModel, prefs, location)
+                                    else onNavigateToAppDrawer(flagForHomeApp(location), false)
                                 },
                                 onLongClick = {
                                     onNavigateToAppDrawer(
@@ -1014,9 +1058,14 @@ fun HomeScreen(
 
 @Composable
 private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> Unit) {
-    val alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING
+    val alpha = when {
+        item.display.isDoneToday -> HABIT_ALPHA_DONE
+        item.display.canTapToday -> HABIT_ALPHA_DUE
+        else -> HABIT_ALPHA_PENDING
+    }
+    val mark = if (item.display.isDoneToday) "✓ " else ""
     FtwText(
-        text = "${item.definition.name} ${item.display.doneDays}/${item.display.elapsedDays}",
+        text = mark + habitLabel(item.definition.name, item.display),
         style = FtwTheme.typography.textSmall,
         alpha = alpha,
         maxLines = 1,
@@ -1024,9 +1073,14 @@ private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> U
     )
 }
 
+/** Name + done/elapsed tally; a habit with no scheduled days behind it yet shows no "0/0". */
+private fun habitLabel(name: String, display: HabitDisplayState): String =
+    if (display.elapsedDays > 0) "$name ${display.doneDays}/${display.elapsedDays}" else name
+
 private const val HABIT_ALPHA_DONE = 0.9f
+// Due today but not marked: readable on any wallpaper. Not due today: quieter.
+private const val HABIT_ALPHA_DUE = 0.7f
 private const val HABIT_ALPHA_PENDING = 0.4f
-private const val HABIT_ALPHA_SEPARATOR = 0.35f
 
 // Dot history sizing + alphas for the home "habits" mode. Dots are drawn as
 // real circles (not font glyphs ●/○, whose filled vs hollow forms render at
@@ -1062,7 +1116,7 @@ private fun HabitHistoryRow(
         horizontalAlignment = horizontalAlignment,
     ) {
         FtwText(
-            text = "${item.definition.name} ${item.display.doneDays}/${item.display.elapsedDays}",
+            text = habitLabel(item.definition.name, item.display),
             style = FtwTheme.typography.textMedium,
             alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING,
             maxLines = 1,
@@ -1150,6 +1204,12 @@ private const val DOCK_FACE_ALPHA = 0.7f
 private const val DOCK_SUBTITLE_ALPHA = 0.55f
 private const val DOCK_FADE_MS = 600
 
+// Home follows a vertical drag at a quarter of the finger's travel, capped at
+// HOME_DRAG_MAX, and fades by up to HOME_DRAG_FADE as it lifts toward the drawer.
+private const val HOME_DRAG_RESISTANCE = 0.25f
+private val HOME_DRAG_MAX = 40.dp
+private const val HOME_DRAG_FADE = 0.4f
+
 private fun isChargingFromIntent(intent: Intent): Boolean {
     val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
     return status == BatteryManager.BATTERY_STATUS_CHARGING ||
@@ -1199,7 +1259,8 @@ private fun CountUpClock(
 private fun buildDateText(context: Context, prefs: Prefs): String {
     val dateFormat = SimpleDateFormat("EEE, d MMM", Locale.getDefault())
     var dateText = dateFormat.format(Date())
-    if (!prefs.showStatusBar) {
+    // The glance bar already shows battery when that item is on; don't say it twice.
+    if (!prefs.showStatusBar && !prefs.glanceShowBattery) {
         val battery = (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
             .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         if (battery > 0) {

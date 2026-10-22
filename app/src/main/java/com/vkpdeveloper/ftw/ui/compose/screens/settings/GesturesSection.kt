@@ -41,7 +41,7 @@ fun GesturesScreen(
     prefs: Prefs,
     viewModel: MainViewModel,
 ) {
-    var gesturesExpanded by remember { mutableStateOf(false) }
+    var gesturesExpanded by remember { mutableStateOf(true) }
     var aiExpanded by remember { mutableStateOf(false) }
 
     Column(
@@ -135,6 +135,7 @@ fun GesturesSection(
                     context.getString(R.string.notifications),
                     context.getString(R.string.search),
                 ),
+                selectedIndex = if (prefs.swipeDownAction == Constants.SwipeDownAction.NOTIFICATIONS) 0 else 1,
                 onSelect = { idx ->
                     val action = if (idx == 0) Constants.SwipeDownAction.NOTIFICATIONS else Constants.SwipeDownAction.SEARCH
                     prefs.swipeDownAction = action

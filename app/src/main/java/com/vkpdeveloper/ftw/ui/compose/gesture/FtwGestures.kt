@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -42,11 +43,20 @@ data class FtwGestures(
     val onSwipeDown: (() -> Unit)? = null,
     val onSwipeLeft: (() -> Unit)? = null,
     val onSwipeRight: (() -> Unit)? = null,
+    // Live travel of the unconsumed drag since touch-down, then its end (true
+    // when it fired onSwipeUp). Lets a surface follow the finger.
+    val onDrag: ((Offset) -> Unit)? = null,
+    val onDragEnd: ((swipedUp: Boolean) -> Unit)? = null,
 )
+
+private class PointerTravel {
+    var pastSlop = false
+}
 
 @Composable
 fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
     val updatedGestures = rememberUpdatedState(gestures)
+    val travel = remember { PointerTravel() }
     val density = LocalDensity.current
     val swipeDistancePx = remember(density) {
         with(density) { SWIPE_DISTANCE_DP.dp.toPx() }
@@ -58,13 +68,15 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
     return this
         .pointerInput(Unit) {
             // Tap, double tap and long press live in their own pointerInput
-            // so they cooperate properly with the swipe detector below —
-            // detectTapGestures cancels itself once movement exceeds touch
-            // slop, leaving the swipe handler to take over.
+            // so they cooperate with the swipe detector below. detectTapGestures
+            // only cancels on consumption, not on movement: a slow swipe still
+            // reached the long-press timeout, so swiping up on home opened
+            // Settings. Once the pointer passes touch slop it is a drag, and
+            // none of these fire.
             detectTapGestures(
-                onTap = { updatedGestures.value.onClick?.invoke() },
-                onDoubleTap = { updatedGestures.value.onDoubleClick?.invoke() },
-                onLongPress = { updatedGestures.value.onLongClick?.invoke() },
+                onTap = { if (!travel.pastSlop) updatedGestures.value.onClick?.invoke() },
+                onDoubleTap = { if (!travel.pastSlop) updatedGestures.value.onDoubleClick?.invoke() },
+                onLongPress = { if (!travel.pastSlop) updatedGestures.value.onLongClick?.invoke() },
             )
         }
         .pointerInput(Unit) {
@@ -75,6 +87,7 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val pointerId = down.id
                 val startPosition = down.position
+                travel.pastSlop = false
                 val tracker = VelocityTracker()
                 tracker.addPosition(down.uptimeMillis, down.position)
 
@@ -88,6 +101,10 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                     val change = event.changes.firstOrNull { it.id == pointerId }
                         ?: continue
 
+                    if ((change.position - startPosition).getDistance() > viewConfiguration.touchSlop) {
+                        travel.pastSlop = true
+                    }
+
                     if (!change.isConsumed) {
                         // Only feed unconsumed motion into the tracker.
                         // This is what lets a parent ftwGestures coexist
@@ -96,6 +113,7 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                         // are not.
                         tracker.addPosition(change.uptimeMillis, change.position)
                         lastUnconsumedPosition = change.position
+                        updatedGestures.value.onDrag?.invoke(change.position - startPosition)
                     }
 
                     if (!change.pressed) {
@@ -112,6 +130,7 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                         // the user travelled far enough OR flicked fast
                         // enough on that axis — matches the legacy fling
                         // behaviour and restores quick-flick detection.
+                        var swipedUp = false
                         if (dxAbs > dyAbs) {
                             if (dxAbs > swipeDistancePx || vxAbs > swipeVelocityPx) {
                                 if (totalDx > 0) updatedGestures.value.onSwipeRight?.invoke()
@@ -119,10 +138,14 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                             }
                         } else {
                             if (dyAbs > swipeDistancePx || vyAbs > swipeVelocityPx) {
-                                if (totalDy < 0) updatedGestures.value.onSwipeUp?.invoke()
-                                else updatedGestures.value.onSwipeDown?.invoke()
+                                if (totalDy < 0) {
+                                    updatedGestures.value.onSwipeUp?.let { it(); swipedUp = true }
+                                } else {
+                                    updatedGestures.value.onSwipeDown?.invoke()
+                                }
                             }
                         }
+                        updatedGestures.value.onDragEnd?.invoke(swipedUp)
                         break
                     }
                 }

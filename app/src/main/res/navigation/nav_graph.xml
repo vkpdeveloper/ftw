@@ -12,10 +12,10 @@
         <action
             android:id="@+id/action_mainFragment_to_appListFragment"
             app:destination="@id/appListFragment"
-            app:enterAnim="@anim/fade_enter"
-            app:exitAnim="@anim/slide_out_top"
-            app:popEnterAnim="@anim/slide_in_top"
-            app:popExitAnim="@anim/fade_exit" />
+            app:enterAnim="@animator/drawer_open_enter"
+            app:exitAnim="@animator/home_open_exit"
+            app:popEnterAnim="@animator/home_close_enter"
+            app:popExitAnim="@animator/drawer_close_exit" />
         <!-- Settings is SettingsActivity now, not a destination here. -->
     </fragment>
 

@@ -37,6 +37,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
 private sealed class SettingsSubScreen {
     object Main : SettingsSubScreen()
@@ -235,79 +236,83 @@ private fun SettingsMainMenu(
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
     ) {
-        Spacer(Modifier.height(8.dp))
-
-        MenuRow(
-            title = "Personalization",
-            subtitle = personalizationSub,
-            onClick = { onNavigate(SettingsSubScreen.Personalization) },
+        // Nine identical full-width cards gave no sense of where anything was
+        // and pushed Setup off the first screen. Grouped like the Setup hub:
+        // how the launcher looks and moves, what it tracks, and the plumbing.
+        FtwText(text = "Settings", style = FtwTheme.typography.textLarge)
+        Spacer(Modifier.height(4.dp))
+        FtwText(
+            text = "ftw ${com.vkpdeveloper.ftw.BuildConfig.VERSION_NAME}",
+            style = FtwTheme.typography.textSmall,
+            color = FtwTheme.colors.primaryTrans50,
         )
+        Spacer(Modifier.height(20.dp))
 
-        Spacer(Modifier.height(14.dp))
+        MenuGroup(title = "Launcher") {
+            MenuRow(
+                title = "Personalization",
+                subtitle = personalizationSub,
+                onClick = { onNavigate(SettingsSubScreen.Personalization) },
+            )
+            MenuDivider()
+            MenuRow(
+                title = "Gestures",
+                subtitle = gesturesSub,
+                onClick = { onNavigate(SettingsSubScreen.Gestures) },
+            )
+            MenuDivider()
+            MenuRow(
+                title = "Search",
+                subtitle = shortcutsSub,
+                onClick = { onNavigate(SettingsSubScreen.Search) },
+            )
+        }
 
-        MenuRow(
-            title = "Gestures",
-            subtitle = gesturesSub,
-            onClick = { onNavigate(SettingsSubScreen.Gestures) },
-        )
+        Spacer(Modifier.height(12.dp))
 
-        Spacer(Modifier.height(14.dp))
+        MenuGroup(title = "Life") {
+            MenuRow(
+                title = "Habits",
+                subtitle = "Daily tracking",
+                onClick = { onNavigateToHabits() },
+            )
+            MenuDivider()
+            MenuRow(
+                title = "Finance",
+                subtitle = financeSub,
+                onClick = { onNavigate(SettingsSubScreen.LifeOS) },
+            )
+            MenuDivider()
+            MenuRow(
+                title = "AI",
+                subtitle = if (prefs.chatGptEnabled) "Enabled" else "Not connected",
+                onClick = { onNavigate(SettingsSubScreen.AI) },
+            )
+        }
 
-        MenuRow(
-            title = "Search",
-            subtitle = shortcutsSub,
-            onClick = { onNavigate(SettingsSubScreen.Search) },
-        )
+        Spacer(Modifier.height(12.dp))
 
-        Spacer(Modifier.height(14.dp))
-
-        MenuRow(
-            title = "AI",
-            subtitle = if (prefs.chatGptEnabled) "Enabled" else "Not connected",
-            onClick = { onNavigate(SettingsSubScreen.AI) },
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        MenuRow(
-            title = "Finance",
-            subtitle = financeSub,
-            onClick = { onNavigate(SettingsSubScreen.LifeOS) },
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        MenuRow(
-            title = "Habits",
-            subtitle = "Daily tracking",
-            onClick = { onNavigateToHabits() },
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        MenuRow(
-            title = "System",
-            subtitle = systemSub,
-            onClick = { onNavigate(SettingsSubScreen.System) },
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        MenuRow(
-            title = "Backup",
-            // Read from the controller, not prefs: SharedPreferences reads don't
-            // recompose, so a just-finished backup would show a stale subtitle.
-            subtitle = com.vkpdeveloper.ftw.backup.BackupController.menuSubtitle(context),
-            onClick = { onNavigate(SettingsSubScreen.Backup) },
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        MenuRow(
-            title = "Setup",
-            subtitle = setupSub,
-            onClick = { onNavigateToSetup() },
-        )
+        MenuGroup(title = "Device") {
+            MenuRow(
+                title = "Setup",
+                subtitle = setupSub,
+                onClick = { onNavigateToSetup() },
+            )
+            MenuDivider()
+            MenuRow(
+                title = "Backup",
+                // Read from the controller, not prefs: SharedPreferences reads don't
+                // recompose, so a just-finished backup would show a stale subtitle.
+                subtitle = com.vkpdeveloper.ftw.backup.BackupController.menuSubtitle(context),
+                onClick = { onNavigate(SettingsSubScreen.Backup) },
+            )
+            MenuDivider()
+            MenuRow(
+                title = "System",
+                subtitle = systemSub,
+                onClick = { onNavigate(SettingsSubScreen.System) },
+            )
+        }
 
         Spacer(Modifier.height(64.dp))
     }

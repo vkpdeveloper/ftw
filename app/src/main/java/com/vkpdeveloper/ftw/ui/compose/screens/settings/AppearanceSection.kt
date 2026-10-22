@@ -172,6 +172,11 @@ fun AppearanceSection(
                     context.getString(R.string.dark),
                     context.getString(R.string.system_default),
                 ),
+                selectedIndex = when (prefs.appTheme) {
+                    AppCompatDelegate.MODE_NIGHT_NO -> 0
+                    AppCompatDelegate.MODE_NIGHT_YES -> 1
+                    else -> 2
+                },
                 onSelect = { idx ->
                     when (idx) {
                         0 -> updateTheme(AppCompatDelegate.MODE_NIGHT_NO)

@@ -20,6 +20,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
+import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
@@ -564,13 +565,17 @@ class AppDrawerFragment : Fragment() {
         val clipboard = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val clip = android.content.ClipData.newPlainText("Calculator Result", text)
         clipboard.setPrimaryClip(clip)
-        requireContext().showToast("Copied: $text")
+        // No toast: the tapped row shows "copied" itself, and Android 13+ adds
+        // its own clipboard confirmation on top, so a toast said it a third time.
     }
 
     private fun enqueueManualMoneyLog(query: String): Boolean {
         val transaction = SmsTransactionParser.parseManualSpend(query, System.currentTimeMillis()) ?: return false
         MoneyLogRepository(requireContext()).addPending(transaction)
-        requireContext().startService(Intent(requireContext(), MoneyLogOverlayService::class.java))
+        // Without overlay permission the service can't draw, so ask the activity
+        // to show its in-app prompt now rather than on the next resume.
+        (activity as? MainActivity)?.showPendingMoneyLogIfNeeded()
+            ?: requireContext().startService(Intent(requireContext(), MoneyLogOverlayService::class.java))
         return true
     }
 

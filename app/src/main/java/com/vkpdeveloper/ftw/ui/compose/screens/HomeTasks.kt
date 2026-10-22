@@ -1,9 +1,15 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
@@ -44,6 +51,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
@@ -61,6 +69,9 @@ private const val TASK_ALPHA_HINT = 0.3f
 
 /** How long the strike-through takes to sweep across a completed task. */
 private const val STRIKE_SWEEP_MS = 340
+
+/** A typed task grows into the list; a deleted one folds away before it goes. */
+private const val TASK_ROW_MS = 220
 
 private val STRIKE_THICKNESS = 1.5.dp
 
@@ -116,6 +127,7 @@ fun HomeTasksColumn(
     // focus means the user dismissed it.
     var hasFocused by remember(composing) { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
 
     // Dropping the field from composition doesn't reliably dismiss the IME, and
@@ -213,12 +225,32 @@ fun HomeTasksColumn(
                 // Keyed so a row keeps its identity (and therefore its strike
                 // animation state) across the reload that follows every write.
                 key(task.id) {
-                    TaskRow(
-                        task = task,
-                        textAlign = textAlign,
-                        onDoubleTap = { onToggle(task) },
-                        onLongPress = { onDelete(task) },
-                    )
+                    // Only rows that arrive while the composer is up grow in;
+                    // the list home opens with is simply there. A long-pressed
+                    // row folds away first and is deleted once it's gone.
+                    val shown = remember {
+                        MutableTransitionState(!composing).apply { targetState = true }
+                    }
+                    if (!shown.targetState && shown.isIdle) {
+                        LaunchedEffect(Unit) { onDelete(task) }
+                    }
+                    AnimatedVisibility(
+                        visibleState = shown,
+                        enter = expandVertically(tween(TASK_ROW_MS), expandFrom = Alignment.Top) +
+                            fadeIn(tween(TASK_ROW_MS)),
+                        exit = shrinkVertically(tween(TASK_ROW_MS), shrinkTowards = Alignment.Top) +
+                            fadeOut(tween(TASK_ROW_MS / 2)),
+                    ) {
+                        TaskRow(
+                            task = task,
+                            textAlign = textAlign,
+                            onDoubleTap = { onToggle(task) },
+                            onLongPress = {
+                                context.hapticTick()
+                                shown.targetState = false
+                            },
+                        )
+                    }
                 }
             }
 

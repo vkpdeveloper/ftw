@@ -128,6 +128,12 @@ fun HomeSection(
                     context.getString(R.string.home_tasks),
                     context.getString(R.string.off),
                 ),
+                selectedIndex = when (prefs.homeContent) {
+                    Constants.HomeContent.APPS -> 0
+                    Constants.HomeContent.HABITS -> 1
+                    Constants.HomeContent.TASKS -> 2
+                    else -> 3
+                },
                 onSelect = { idx ->
                     val selected = when (idx) {
                         0 -> Constants.HomeContent.APPS
@@ -167,6 +173,11 @@ fun HomeSection(
                     context.getString(R.string.off),
                     context.getString(R.string.date_only),
                 ),
+                selectedIndex = when (prefs.dateTimeVisibility) {
+                    Constants.DateTime.ON -> 0
+                    Constants.DateTime.OFF -> 1
+                    else -> 2
+                },
                 onSelect = { idx ->
                     val selected = when (idx) {
                         0 -> Constants.DateTime.ON
@@ -212,6 +223,11 @@ fun HomeSection(
                     context.getString(R.string.center),
                     context.getString(R.string.right),
                 ),
+                selectedIndex = when (prefs.homeAlignment) {
+                    Gravity.START -> 1
+                    Gravity.END -> 3
+                    else -> 2
+                },
                 onSelect = { idx ->
                     when (idx) {
                         0 -> {
@@ -251,6 +267,7 @@ fun HomeSection(
             if (showScreenTimeSelector) {
                 OptionSelector(
                     options = listOf(context.getString(R.string.on), context.getString(R.string.off)),
+                    selectedIndex = if (screenTimeEnabled) 0 else 1,
                     onSelect = { idx ->
                         screenTimeEnabled = idx == 0
                         prefs.screenTimeEnabled = screenTimeEnabled
