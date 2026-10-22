@@ -13,6 +13,7 @@ import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.os.Build
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
 import androidx.compose.animation.AnimatedContent
@@ -32,6 +33,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -90,6 +94,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitOnHome
 import com.vkpdeveloper.ftw.habits.HabitDayMark
+import com.vkpdeveloper.ftw.habits.HabitDisplayState
 import com.vkpdeveloper.ftw.habits.HabitHomeHistory
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
@@ -535,23 +540,26 @@ fun HomeScreen(
                     )
                 }
                 if (habits.isNotEmpty() && !prefs.deepModeActive && homeContent != Constants.HomeContent.HABITS) {
-                    Row(
+                    val view = LocalView.current
+                    // Wraps instead of running off the edge once three or more
+                    // habits (or one long name) no longer fit on a single line.
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
                         modifier = Modifier.padding(top = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp, horizontalAlignment),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        habits.forEachIndexed { index, item ->
-                            if (index > 0) {
-                                FtwText(
-                                    text = "  ·  ",
-                                    style = FtwTheme.typography.textSmall,
-                                    modifier = Modifier,
-                                    alpha = HABIT_ALPHA_SEPARATOR,
-                                )
-                            }
+                        habits.forEach { item ->
                             HabitChip(
                                 item = item,
                                 onTap = {
                                     if (item.display.canTapToday) {
+                                        if (!item.display.isDoneToday) {
+                                            view.performHapticFeedback(
+                                                if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
+                                                else HapticFeedbackConstants.CONTEXT_CLICK
+                                            )
+                                        }
                                         coroutineScope.launch {
                                             runCatching {
                                                 HabitsRepository(context.applicationContext)
@@ -566,6 +574,7 @@ fun HomeScreen(
                                 },
                                 onLongPress = {
                                     if (item.display.isDoneToday) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                         coroutineScope.launch {
                                             runCatching {
                                                 HabitsRepository(context.applicationContext)
@@ -1016,9 +1025,14 @@ fun HomeScreen(
 
 @Composable
 private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> Unit) {
-    val alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING
+    val alpha = when {
+        item.display.isDoneToday -> HABIT_ALPHA_DONE
+        item.display.canTapToday -> HABIT_ALPHA_DUE
+        else -> HABIT_ALPHA_PENDING
+    }
+    val mark = if (item.display.isDoneToday) "✓ " else ""
     FtwText(
-        text = "${item.definition.name} ${item.display.doneDays}/${item.display.elapsedDays}",
+        text = mark + habitLabel(item.definition.name, item.display),
         style = FtwTheme.typography.textSmall,
         alpha = alpha,
         maxLines = 1,
@@ -1026,9 +1040,14 @@ private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> U
     )
 }
 
+/** Name + done/elapsed tally; a habit with no scheduled days behind it yet shows no "0/0". */
+private fun habitLabel(name: String, display: HabitDisplayState): String =
+    if (display.elapsedDays > 0) "$name ${display.doneDays}/${display.elapsedDays}" else name
+
 private const val HABIT_ALPHA_DONE = 0.9f
+// Due today but not marked: readable on any wallpaper. Not due today: quieter.
+private const val HABIT_ALPHA_DUE = 0.7f
 private const val HABIT_ALPHA_PENDING = 0.4f
-private const val HABIT_ALPHA_SEPARATOR = 0.35f
 
 // Dot history sizing + alphas for the home "habits" mode. Dots are drawn as
 // real circles (not font glyphs ●/○, whose filled vs hollow forms render at
@@ -1064,7 +1083,7 @@ private fun HabitHistoryRow(
         horizontalAlignment = horizontalAlignment,
     ) {
         FtwText(
-            text = "${item.definition.name} ${item.display.doneDays}/${item.display.elapsedDays}",
+            text = habitLabel(item.definition.name, item.display),
             style = FtwTheme.typography.textMedium,
             alpha = if (item.display.isDoneToday) HABIT_ALPHA_DONE else HABIT_ALPHA_PENDING,
             maxLines = 1,
