@@ -28,6 +28,43 @@ import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
+/**
+ * One panel of related settings rows under a small caps label — the same
+ * shape the Setup hub uses, so the two screens read as one system.
+ */
+@Composable
+fun MenuGroup(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(FtwTheme.colors.primaryShade)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+    ) {
+        FtwText(
+            text = title.uppercase(),
+            style = FtwTheme.typography.textSmallBold,
+            color = FtwTheme.colors.primaryTrans80,
+            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+        )
+        content()
+    }
+}
+
+@Composable
+fun MenuDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(FtwTheme.colors.primaryShadeDark)
+    )
+}
+
 @Composable
 fun MenuRow(
     title: String,
@@ -35,20 +72,29 @@ fun MenuRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(FtwTheme.colors.primaryShade)
             .clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 18.dp)
+            .padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        FtwText(text = title, style = FtwTheme.typography.textLarge)
-        Spacer(Modifier.height(4.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            FtwText(text = title, style = FtwTheme.typography.textMedium)
+            Spacer(Modifier.height(2.dp))
+            FtwText(
+                text = subtitle,
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans50,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         FtwText(
-            text = subtitle,
-            style = FtwTheme.typography.textSmall,
+            text = "›",
+            style = FtwTheme.typography.textLarge,
             color = FtwTheme.colors.primaryTrans50,
+            modifier = Modifier.padding(start = 12.dp),
         )
     }
 }
