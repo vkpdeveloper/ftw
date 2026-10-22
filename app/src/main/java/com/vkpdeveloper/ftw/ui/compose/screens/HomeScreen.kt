@@ -695,7 +695,8 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
-                .padding(top = 112.dp, bottom = 48.dp)
+                // Keep the slots clear of the first-run tip that sits bottom-left.
+                .padding(top = 112.dp, bottom = if (prefs.firstSettingsOpen) 112.dp else 48.dp)
                 .alpha(appsAlpha * homeContentAlpha),
             verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
             horizontalAlignment = horizontalAlignment,
@@ -730,7 +731,8 @@ fun HomeScreen(
                         .ftwGestures(
                             FtwGestures(
                                 onClick = {
-                                    homeAppClicked(context, viewModel, prefs, location)
+                                    if (hasSelectedApp) homeAppClicked(context, viewModel, prefs, location)
+                                    else onNavigateToAppDrawer(flagForHomeApp(location), false)
                                 },
                                 onLongClick = {
                                     onNavigateToAppDrawer(
@@ -1199,7 +1201,8 @@ private fun CountUpClock(
 private fun buildDateText(context: Context, prefs: Prefs): String {
     val dateFormat = SimpleDateFormat("EEE, d MMM", Locale.getDefault())
     var dateText = dateFormat.format(Date())
-    if (!prefs.showStatusBar) {
+    // The glance bar already shows battery when that item is on; don't say it twice.
+    if (!prefs.showStatusBar && !prefs.glanceShowBattery) {
         val battery = (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
             .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         if (battery > 0) {
