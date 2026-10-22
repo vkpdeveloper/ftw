@@ -44,9 +44,14 @@ data class FtwGestures(
     val onSwipeRight: (() -> Unit)? = null,
 )
 
+private class PointerTravel {
+    var pastSlop = false
+}
+
 @Composable
 fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
     val updatedGestures = rememberUpdatedState(gestures)
+    val travel = remember { PointerTravel() }
     val density = LocalDensity.current
     val swipeDistancePx = remember(density) {
         with(density) { SWIPE_DISTANCE_DP.dp.toPx() }
@@ -58,13 +63,15 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
     return this
         .pointerInput(Unit) {
             // Tap, double tap and long press live in their own pointerInput
-            // so they cooperate properly with the swipe detector below —
-            // detectTapGestures cancels itself once movement exceeds touch
-            // slop, leaving the swipe handler to take over.
+            // so they cooperate with the swipe detector below. detectTapGestures
+            // only cancels on consumption, not on movement: a slow swipe still
+            // reached the long-press timeout, so swiping up on home opened
+            // Settings. Once the pointer passes touch slop it is a drag, and
+            // none of these fire.
             detectTapGestures(
-                onTap = { updatedGestures.value.onClick?.invoke() },
-                onDoubleTap = { updatedGestures.value.onDoubleClick?.invoke() },
-                onLongPress = { updatedGestures.value.onLongClick?.invoke() },
+                onTap = { if (!travel.pastSlop) updatedGestures.value.onClick?.invoke() },
+                onDoubleTap = { if (!travel.pastSlop) updatedGestures.value.onDoubleClick?.invoke() },
+                onLongPress = { if (!travel.pastSlop) updatedGestures.value.onLongClick?.invoke() },
             )
         }
         .pointerInput(Unit) {
@@ -75,6 +82,7 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val pointerId = down.id
                 val startPosition = down.position
+                travel.pastSlop = false
                 val tracker = VelocityTracker()
                 tracker.addPosition(down.uptimeMillis, down.position)
 
@@ -87,6 +95,10 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == pointerId }
                         ?: continue
+
+                    if ((change.position - startPosition).getDistance() > viewConfiguration.touchSlop) {
+                        travel.pastSlop = true
+                    }
 
                     if (!change.isConsumed) {
                         // Only feed unconsumed motion into the tracker.
