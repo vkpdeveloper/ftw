@@ -42,7 +42,7 @@ fun SystemScreen(
     viewModel: MainViewModel,
     onOpenPausedApps: () -> Unit,
 ) {
-    var systemExpanded by remember { mutableStateOf(false) }
+    var systemExpanded by remember { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
