@@ -166,6 +166,7 @@ fun ChatGptSettingsScreen(
                 state.availableModels.chunked(2).forEach { row ->
                     OptionSelector(
                         options = row.map { it.label },
+                        selectedIndex = row.indexOfFirst { it.label == state.modelLabel },
                         onSelect = { index ->
                             onSelectModel(row[index].id)
                             showModelSelector = false
@@ -190,6 +191,7 @@ fun ChatGptSettingsScreen(
                 val labels = values.map(::reasoningLabel)
                 OptionSelector(
                     options = labels,
+                    selectedIndex = values.indexOf(state.reasoningEffort),
                     onSelect = { index ->
                         onSelectReasoning(values[index])
                         showReasoningSelector = false
@@ -229,6 +231,7 @@ fun ChatGptSettingsScreen(
                 ChatGptPersonaPreset.settingsChoices.chunked(2).forEach { row ->
                     OptionSelector(
                         options = row.map { it.label },
+                        selectedIndex = row.indexOf(selectedPersona),
                         onSelect = { index ->
                             val selected = row[index]
                             prefs.chatGptPersonaPreset = selected.id

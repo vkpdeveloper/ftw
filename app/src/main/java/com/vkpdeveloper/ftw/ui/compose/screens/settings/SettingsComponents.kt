@@ -210,24 +210,31 @@ fun OptionSelector(
     options: List<String>,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    selectedIndex: Int = -1,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(FtwTheme.colors.primaryShadeDark)
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.End,
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         options.forEachIndexed { index, option ->
-            if (index > 0) Spacer(Modifier.width(24.dp))
+            val selected = index == selectedIndex
             FtwText(
                 text = option,
                 style = FtwTheme.typography.textSmallBold,
+                color = if (selected || selectedIndex < 0) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans80,
                 modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(
+                        if (selected) Modifier.background(FtwTheme.colors.primary.copy(alpha = 0.18f))
+                        else Modifier
+                    )
                     .clickable { onSelect(index) }
-                    .padding(vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
     }

@@ -139,6 +139,7 @@ fun SearchSection(
                     context.getString(R.string.all_apps),
                     context.getString(R.string.selected_apps),
                 ),
+                selectedIndex = if (shortcutScope == SearchConfig.SHORTCUT_SCOPE_ALL) 0 else 1,
                 onSelect = { idx ->
                     prefs.drawerShortcutScope = if (idx == 0) {
                         SearchConfig.SHORTCUT_SCOPE_ALL
