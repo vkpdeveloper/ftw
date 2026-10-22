@@ -81,31 +81,65 @@ fun SettingsRow(
     iconRes: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        horizontalAlignment = gravityToAlignment(appLabelGravity),
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = {})
             .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
     ) {
+        IconTitle(title = settings.settingsLabel, iconRes = iconRes, appLabelGravity = appLabelGravity)
+    }
+}
+
+private fun gravityToAlignment(gravity: Int): Alignment.Horizontal = when (gravity) {
+    Gravity.END, Gravity.RIGHT -> Alignment.End
+    Gravity.CENTER, Gravity.CENTER_HORIZONTAL -> Alignment.CenterHorizontally
+    else -> Alignment.Start
+}
+
+/** Secondary lines recede so the eye lands on the title first. */
+private const val SUBTITLE_ALPHA = 0.6f
+
+/**
+ * Title with its type icon sitting right next to it. The icon used to be pinned
+ * to the row's start edge, which with right-aligned labels left it a whole
+ * screen-width away from the text it described. Placed just before the label,
+ * the label's own edge still lines up with plain app rows.
+ */
+@Composable
+private fun IconTitle(title: String, iconRes: Int, appLabelGravity: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         if (iconRes != 0) {
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = null,
-                tint = FtwTheme.colors.primary,
+                tint = FtwTheme.colors.primary.copy(alpha = SUBTITLE_ALPHA),
                 modifier = Modifier.size(16.dp),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
         }
         FtwText(
-            text = settings.settingsLabel,
+            text = title,
             style = FtwTheme.typography.textLarge,
             textAlign = gravityToTextAlign(appLabelGravity),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f, fill = false),
         )
     }
+}
+
+@Composable
+private fun Subtitle(text: String, appLabelGravity: Int) {
+    FtwText(
+        text = text,
+        style = FtwTheme.typography.textSmall,
+        textAlign = gravityToTextAlign(appLabelGravity),
+        alpha = SUBTITLE_ALPHA,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -117,40 +151,15 @@ fun ContactRow(
     iconRes: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        horizontalAlignment = gravityToAlignment(appLabelGravity),
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = {})
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
-        if (iconRes != 0) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                tint = FtwTheme.colors.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            FtwText(
-                text = contact.name,
-                style = FtwTheme.typography.textLarge,
-                textAlign = gravityToTextAlign(appLabelGravity),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            FtwText(
-                text = contact.phoneNumber,
-                style = FtwTheme.typography.textSmall,
-                textAlign = gravityToTextAlign(appLabelGravity),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        IconTitle(title = contact.name, iconRes = iconRes, appLabelGravity = appLabelGravity)
+        Subtitle(text = contact.phoneNumber, appLabelGravity = appLabelGravity)
     }
 }
 
@@ -207,41 +216,16 @@ fun TwoLineRow(
     iconRes: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        horizontalAlignment = gravityToAlignment(appLabelGravity),
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
-        if (iconRes != 0) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                tint = FtwTheme.colors.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            FtwText(
-                text = title,
-                style = FtwTheme.typography.textLarge,
-                textAlign = gravityToTextAlign(appLabelGravity),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (subtitle.isNotBlank()) {
-                FtwText(
-                    text = subtitle,
-                    style = FtwTheme.typography.textSmall,
-                    textAlign = gravityToTextAlign(appLabelGravity),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+        IconTitle(title = title, iconRes = iconRes, appLabelGravity = appLabelGravity)
+        if (subtitle.isNotBlank()) {
+            Subtitle(text = subtitle, appLabelGravity = appLabelGravity)
         }
     }
 }
