@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,10 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -37,6 +39,7 @@ import com.vkpdeveloper.ftw.habits.HabitReminderScheduler
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SimpleTextField
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +89,7 @@ fun HabitEditorScreen(
         // Header
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             FtwText(
-                text = "EDIT HABIT",
+                text = if (existing == null) "NEW HABIT" else "EDIT HABIT",
                 style = FtwTheme.typography.textSmallBold,
                 modifier = Modifier.weight(1f),
             )
@@ -156,6 +159,8 @@ fun HabitEditorScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(2.dp))
+                .background(FtwTheme.colors.primaryShade)
                 .clickable {
                     showDatePicker(
                         context = context,
@@ -165,7 +170,7 @@ fun HabitEditorScreen(
                         onPicked = { startDate = it },
                     )
                 }
-                .padding(12.dp),
+                .padding(horizontal = 8.dp, vertical = 12.dp),
         ) {
             FtwText(text = startDate, style = FtwTheme.typography.textSmall)
         }
@@ -191,6 +196,8 @@ fun HabitEditorScreen(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(FtwTheme.colors.primaryShade)
                     .clickable {
                         showTimePicker(
                             context = context,
@@ -198,7 +205,7 @@ fun HabitEditorScreen(
                             onPicked = { doneBy = it },
                         )
                     }
-                    .padding(12.dp),
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
             ) {
                 FtwText(
                     text = doneBy ?: "no deadline",
@@ -231,7 +238,7 @@ fun HabitEditorScreen(
                 style = labelStyle,
                 modifier = Modifier.weight(1f),
             )
-            Switch(checked = askHowItWent, onCheckedChange = { askHowItWent = it })
+            FtwSwitch(checked = askHowItWent, onCheckedChange = { askHowItWent = it })
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -244,7 +251,7 @@ fun HabitEditorScreen(
                 style = labelStyle,
                 modifier = Modifier.weight(1f),
             )
-            Switch(checked = enabled, onCheckedChange = { enabled = it })
+            FtwSwitch(checked = enabled, onCheckedChange = { enabled = it })
         }
 
         message?.let {
@@ -272,22 +279,19 @@ private fun DaysOfWeekRow(
             val isOn = iso in selected
             Box(
                 modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(
+                        if (isOn) Modifier.background(FtwTheme.colors.primary.copy(alpha = 0.18f))
+                        else Modifier
+                    )
                     .clickable { onToggle(iso) }
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
             ) {
-                if (isOn) {
-                    FtwText(
-                        text = label,
-                        style = FtwTheme.typography.textSmallBold,
-                    )
-                } else {
-                    FtwText(
-                        text = label,
-                        style = FtwTheme.typography.textSmall,
-                        alpha = 0.4f,
-                        color = FtwTheme.colors.primaryTrans80,
-                    )
-                }
+                FtwText(
+                    text = label,
+                    style = FtwTheme.typography.textSmallBold,
+                    color = if (isOn) FtwTheme.colors.primary else FtwTheme.colors.primaryTrans50,
+                )
             }
         }
     }
