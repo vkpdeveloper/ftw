@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -42,6 +43,10 @@ data class FtwGestures(
     val onSwipeDown: (() -> Unit)? = null,
     val onSwipeLeft: (() -> Unit)? = null,
     val onSwipeRight: (() -> Unit)? = null,
+    // Live travel of the unconsumed drag since touch-down, then its end (true
+    // when it fired onSwipeUp). Lets a surface follow the finger.
+    val onDrag: ((Offset) -> Unit)? = null,
+    val onDragEnd: ((swipedUp: Boolean) -> Unit)? = null,
 )
 
 private class PointerTravel {
@@ -108,6 +113,7 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                         // are not.
                         tracker.addPosition(change.uptimeMillis, change.position)
                         lastUnconsumedPosition = change.position
+                        updatedGestures.value.onDrag?.invoke(change.position - startPosition)
                     }
 
                     if (!change.pressed) {
@@ -124,6 +130,7 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                         // the user travelled far enough OR flicked fast
                         // enough on that axis — matches the legacy fling
                         // behaviour and restores quick-flick detection.
+                        var swipedUp = false
                         if (dxAbs > dyAbs) {
                             if (dxAbs > swipeDistancePx || vxAbs > swipeVelocityPx) {
                                 if (totalDx > 0) updatedGestures.value.onSwipeRight?.invoke()
@@ -131,10 +138,14 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                             }
                         } else {
                             if (dyAbs > swipeDistancePx || vyAbs > swipeVelocityPx) {
-                                if (totalDy < 0) updatedGestures.value.onSwipeUp?.invoke()
-                                else updatedGestures.value.onSwipeDown?.invoke()
+                                if (totalDy < 0) {
+                                    updatedGestures.value.onSwipeUp?.let { it(); swipedUp = true }
+                                } else {
+                                    updatedGestures.value.onSwipeDown?.invoke()
+                                }
                             }
                         }
+                        updatedGestures.value.onDragEnd?.invoke(swipedUp)
                         break
                     }
                 }

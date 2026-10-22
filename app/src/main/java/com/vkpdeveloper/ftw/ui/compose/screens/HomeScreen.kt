@@ -18,7 +18,10 @@ import android.view.View
 import android.view.WindowInsets
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -67,9 +70,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
@@ -106,6 +111,7 @@ import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.expandNotificationDrawer
 import com.vkpdeveloper.ftw.helper.getUserHandleFromString
 import com.vkpdeveloper.ftw.helper.hapticTick
+import com.vkpdeveloper.ftw.helper.isEinkDisplay
 import com.vkpdeveloper.ftw.helper.isPackageInstalled
 import com.vkpdeveloper.ftw.helper.openAlarmApp
 import com.vkpdeveloper.ftw.helper.openCalendar
@@ -190,6 +196,12 @@ fun HomeScreen(
     // habit opted in. Holds the habit's (id, name) or null when hidden.
     var howItWentHabit by remember { mutableStateOf<Pair<String, String>?>(null) }
     val coroutineScope = rememberCoroutineScope()
+    // Vertical offset of the home content while a drag is in progress. It
+    // stays put when the drag opens the drawer, so the exit transition starts
+    // from where the finger left it; resume puts it back.
+    val dragLift = remember { Animatable(0f) }
+    val dragLiftMaxPx = with(LocalDensity.current) { HOME_DRAG_MAX.toPx() }
+    val followsFinger = remember { !context.isEinkDisplay() }
 
     val homeAlignment = homeAlignmentInt ?: prefs.homeAlignment
     // Reading refreshTrigger here subscribes the composable to it, so any
@@ -390,6 +402,7 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                coroutineScope.launch { dragLift.snapTo(0f) }
                 viewModel.isFtwDefault()
                 if (prefs.showStatusBar) showStatusBar(context) else hideStatusBar(context)
                 // Refresh glance parts on every resume so battery/alarm stay current
@@ -458,14 +471,34 @@ fun HomeScreen(
                 },
                 onSwipeUp = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
                 onSwipeDown = { expandNotificationDrawer(context) },
+                onDrag = { travel ->
+                    if (followsFinger) {
+                        val y = if (abs(travel.y) > abs(travel.x)) travel.y else 0f
+                        val lift = (y * HOME_DRAG_RESISTANCE).coerceIn(-dragLiftMaxPx, dragLiftMaxPx)
+                        coroutineScope.launch { dragLift.snapTo(lift) }
+                    }
+                },
+                onDragEnd = { swipedUp ->
+                    if (!swipedUp) {
+                        coroutineScope.launch {
+                            dragLift.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                        }
+                    }
+                },
             )
         }
     }
 
+    // The gesture detector sits outside the layer so its coordinates don't
+    // move with the content it's moving.
     Box(
         modifier = Modifier
             .fillMaxSize()
             .ftwGestures(rootGestures)
+            .graphicsLayer {
+                translationY = dragLift.value
+                alpha = 1f - HOME_DRAG_FADE * (-dragLift.value / dragLiftMaxPx).coerceIn(0f, 1f)
+            }
     ) {
         // Dock mode is active only when enabled, charging, and the phone is
         // physically in landscape. If the system already rotated the UI to
@@ -1170,6 +1203,12 @@ private val DOCK_CLOCK_FONT_SIZE = 120.sp
 private const val DOCK_FACE_ALPHA = 0.7f
 private const val DOCK_SUBTITLE_ALPHA = 0.55f
 private const val DOCK_FADE_MS = 600
+
+// Home follows a vertical drag at a quarter of the finger's travel, capped at
+// HOME_DRAG_MAX, and fades by up to HOME_DRAG_FADE as it lifts toward the drawer.
+private const val HOME_DRAG_RESISTANCE = 0.25f
+private val HOME_DRAG_MAX = 40.dp
+private const val HOME_DRAG_FADE = 0.4f
 
 private fun isChargingFromIntent(intent: Intent): Boolean {
     val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
