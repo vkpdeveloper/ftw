@@ -18,6 +18,11 @@ import java.util.Locale
 import java.util.TimeZone
 
 class MoneyLogRepository(private val context: Context) {
+    companion object {
+        /** Bumped whenever the waiting spends change, so open screens can refresh. */
+        val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    }
+
     private val prefs = Prefs(context)
     private val isoDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
         timeZone = TimeZone.getDefault()
@@ -39,7 +44,15 @@ class MoneyLogRepository(private val context: Context) {
         }
     }
 
-    fun firstPending(): PendingMoneyTransaction? = pendingTransactions().firstOrNull()
+    /** The next spend to pop up. Ones left for later wait in Notifications instead. */
+    fun firstPending(): PendingMoneyTransaction? = pendingTransactions().firstOrNull { !it.later }
+
+    /** Every spend not yet saved or discarded, oldest first. */
+    fun allPending(): List<PendingMoneyTransaction> = pendingTransactions()
+
+    fun leaveForLater(pending: PendingMoneyTransaction) {
+        savePending(pendingTransactions().map { if (it.id == pending.id) it.copy(later = true) else it })
+    }
 
     fun ensureFinanceDirectory(): Result<Unit> = runCatching { financeDirectory() }
 
@@ -86,6 +99,37 @@ class MoneyLogRepository(private val context: Context) {
 
         addProcessedHashes(pending)
         savePending(pendingTransactions().filter { it.id != pending.id })
+        enqueueWeekSync(week.first)
+    }
+
+    /**
+     * Takes back a save made moments ago: removes its entry from the week file
+     * and puts the spend back where it was waiting.
+     */
+    fun undoFinalize(pending: PendingMoneyTransaction): Result<Unit> = runCatching {
+        val week = weekRange(pending.smsReceivedAt)
+        val file = financeDirectory().findFile("${week.first}_${week.second}.json")
+            ?: error("Could not find the saved spend")
+        val json = context.contentResolver.openInputStream(file.uri)
+            ?.bufferedReader()
+            ?.use { JSONObject(it.readText()) }
+            ?: error("Could not read the saved spend")
+        val days = json.optJSONObject("days")
+        val dayKey = isoDate.format(Date(pending.smsReceivedAt))
+        val entries = days?.optJSONArray(dayKey) ?: error("Could not find the saved spend")
+        val index = (entries.length() - 1 downTo 0).firstOrNull { entries.getJSONObject(it).optString("id") == pending.id }
+            ?: error("Could not find the saved spend")
+        entries.remove(index)
+        if (entries.length() == 0) days.remove(dayKey)
+        context.contentResolver.openOutputStream(file.uri, "wt")?.use {
+            it.write(json.toString(2).toByteArray())
+        } ?: error("Could not write ${file.name}")
+
+        val hashes = setOf(pending.transactionHash, pending.sourceHash, pending.smsHash)
+        val kept = JSONArray()
+        processedTransactionHashes().filter { it !in hashes }.forEach { kept.put(it) }
+        prefs.processedMoneyTransactionsJson = kept.toString()
+        savePending(listOf(pending) + pendingTransactions().filter { it.id != pending.id })
         enqueueWeekSync(week.first)
     }
 
@@ -137,6 +181,7 @@ class MoneyLogRepository(private val context: Context) {
         val array = JSONArray()
         transactions.forEach { array.put(it.toJson()) }
         prefs.pendingMoneyTransactionsJson = array.toString()
+        changes.value++
     }
 
     private fun processedTransactionHashes(): Set<String> {

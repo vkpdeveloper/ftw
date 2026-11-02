@@ -199,6 +199,18 @@ interface SpentsDao {
 
     @Query(
         """
+        SELECT *
+        FROM spents_transactions
+        WHERE day BETWEEN :startDay AND :endDay AND type = 'debit'
+            AND LOWER(category) NOT IN ('investment', 'savings', 'self')
+        ORDER BY smsReceivedAt DESC
+        LIMIT :limit
+        """
+    )
+    fun observeRangeRecent(startDay: String, endDay: String, limit: Int): Flow<List<SpentTransactionEntity>>
+
+    @Query(
+        """
         SELECT merchant AS merchant, SUM(amount) AS total
         FROM spents_transactions
         WHERE day BETWEEN :startDay AND :endDay AND type = 'debit'

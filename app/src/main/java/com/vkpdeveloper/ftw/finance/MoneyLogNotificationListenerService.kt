@@ -5,10 +5,30 @@ import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.vkpdeveloper.ftw.notifications.NotifiedApps
 
+/**
+ * The app's only notification listener, so the one notification-access grant
+ * covers both spend detection and the home screen's Notifications view
+ * ([NotifiedApps]). Renaming this class would silently revoke that grant.
+ */
 class MoneyLogNotificationListenerService : NotificationListenerService() {
+    override fun onListenerConnected() {
+        NotifiedApps.onConnected(runCatching { activeNotifications }.getOrNull(), packageName)
+    }
+
+    override fun onListenerDisconnected() {
+        NotifiedApps.onDisconnected()
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        val notification = sbn ?: return
+        NotifiedApps.onRemoved(notification, runCatching { activeNotifications }.getOrNull(), packageName)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
+        NotifiedApps.onPosted(notification, packageName)
         if (notification.packageName != GMAIL_PACKAGE) return
         if (notification.isOngoing) return
 

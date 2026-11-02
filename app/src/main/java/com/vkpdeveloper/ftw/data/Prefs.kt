@@ -14,8 +14,7 @@ class Prefs(context: Context) {
     private val FIRST_OPEN = "FIRST_OPEN"
     private val FIRST_OPEN_TIME = "FIRST_OPEN_TIME"
     private val FIRST_SETTINGS_OPEN = "FIRST_SETTINGS_OPEN"
-    private val ONBOARDING_DONE = "ONBOARDING_DONE"
-    private val ONBOARDING_STEP = "ONBOARDING_STEP"
+    private val HOME_TOUR_STEP = "HOME_TOUR_STEP"
     private val PERMISSION_ASKED_AT_PREFIX = "PERMISSION_ASKED_AT_"
     private val USER_STATE = "USER_STATE"
     private val LOCK_MODE = "LOCK_MODE"
@@ -150,7 +149,6 @@ class Prefs(context: Context) {
     private val BACKUP_LAST_CONTENT_HASH = "BACKUP_LAST_CONTENT_HASH"
     private val BACKUP_LAST_DRIVE_FILE_ID = "BACKUP_LAST_DRIVE_FILE_ID"
     private val BACKUP_LAST_SUCCESS_DAY = "BACKUP_LAST_SUCCESS_DAY"
-    private val PENDING_MESSAGE_CHECK = "PENDING_MESSAGE_CHECK"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -201,21 +199,13 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putLong(FIRST_OPEN_TIME, value).apply() }
 
     /**
-     * True once the user has finished (or explicitly skipped through) the
-     * welcome flow. Existing users that updated from a build without
-     * onboarding are migrated to true on first launch in MainActivity.
+     * The home tour step still to show (a `TourStep` name), or null once it's
+     * done. Stored rather than held in memory: granting the home role
+     * relaunches home, and the tour has to pick up where it was.
      */
-    var onboardingDone: Boolean
-        get() = prefs.getBoolean(ONBOARDING_DONE, false)
-        set(value) = prefs.edit { putBoolean(ONBOARDING_DONE, value).apply() }
-
-    /**
-     * Index of the welcome card the user is currently on. Lets us resume
-     * if the user backs out mid-flow.
-     */
-    var onboardingStep: Int
-        get() = prefs.getInt(ONBOARDING_STEP, 0)
-        set(value) = prefs.edit { putInt(ONBOARDING_STEP, value).apply() }
+    var homeTourStep: String?
+        get() = prefs.getString(HOME_TOUR_STEP, null)
+        set(value) = prefs.edit { putString(HOME_TOUR_STEP, value).apply() }
 
     /**
      * Last time (epoch millis) we surfaced the just-in-time rationale for a
@@ -582,6 +572,27 @@ class Prefs(context: Context) {
         }
     }
 
+    /** Writes one home (Essentials) slot. Empty strings clear it. */
+    fun setHomeApp(location: Int, label: String, pkg: String, className: String, user: String) {
+        val keys = when (location) {
+            1 -> arrayOf(APP_NAME_1, APP_PACKAGE_1, APP_ACTIVITY_CLASS_NAME_1, APP_USER_1)
+            2 -> arrayOf(APP_NAME_2, APP_PACKAGE_2, APP_ACTIVITY_CLASS_NAME_2, APP_USER_2)
+            3 -> arrayOf(APP_NAME_3, APP_PACKAGE_3, APP_ACTIVITY_CLASS_NAME_3, APP_USER_3)
+            4 -> arrayOf(APP_NAME_4, APP_PACKAGE_4, APP_ACTIVITY_CLASS_NAME_4, APP_USER_4)
+            5 -> arrayOf(APP_NAME_5, APP_PACKAGE_5, APP_ACTIVITY_CLASS_NAME_5, APP_USER_5)
+            6 -> arrayOf(APP_NAME_6, APP_PACKAGE_6, APP_ACTIVITY_CLASS_NAME_6, APP_USER_6)
+            7 -> arrayOf(APP_NAME_7, APP_PACKAGE_7, APP_ACTIVITY_CLASS_NAME_7, APP_USER_7)
+            8 -> arrayOf(APP_NAME_8, APP_PACKAGE_8, APP_ACTIVITY_CLASS_NAME_8, APP_USER_8)
+            else -> return
+        }
+        prefs.edit()
+            .putString(keys[0], label)
+            .putString(keys[1], pkg)
+            .putString(keys[2], className)
+            .putString(keys[3], user)
+            .apply()
+    }
+
     fun getAppRenameLabel(appPackage: String): String = prefs.getString(appPackage, "").toString()
 
     fun setAppRenameLabel(appPackage: String, renameLabel: String) = prefs.edit().putString(appPackage, renameLabel).apply()
@@ -914,15 +925,6 @@ class Prefs(context: Context) {
     var backupLastSuccessDay: Int
         get() = prefs.getInt(BACKUP_LAST_SUCCESS_DAY, 0)
         set(value) = prefs.edit { putInt(BACKUP_LAST_SUCCESS_DAY, value).apply() }
-
-    /**
-     * Set when the user leaves Settings, so MainActivity runs its seasonal
-     * message check on resume. Settings lives in its own activity and can no
-     * longer reach MainActivity's MainViewModel to signal it directly.
-     */
-    var pendingMessageCheck: Boolean
-        get() = prefs.getBoolean(PENDING_MESSAGE_CHECK, false)
-        set(value) = prefs.edit { putBoolean(PENDING_MESSAGE_CHECK, value).apply() }
 
     fun isDrawerShortcutAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false

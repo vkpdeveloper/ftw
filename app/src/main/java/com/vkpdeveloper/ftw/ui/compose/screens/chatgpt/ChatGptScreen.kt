@@ -1,18 +1,48 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import android.os.Build
-import android.widget.Toast
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
+import com.vkpdeveloper.ftw.ui.compose.screens.home.isDarkInk
+import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwChip
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +50,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -32,9 +64,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -60,7 +90,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -73,10 +102,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
@@ -96,11 +124,11 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
 
-import androidx.compose.material3.Text as M3Text
 
 @Composable
 fun ChatGptScreen(
     state: ChatGptUiState,
+    onBack: () -> Unit,
     onConnect: () -> Unit,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -114,8 +142,13 @@ fun ChatGptScreen(
     onRetry: () -> Unit,
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
+    horizontalPadding: Dp = 18.dp,
+    // Opened by sending from search: the message that was just sent flies up
+    // from the composer and the keyboard stays where it was.
+    fromSearch: Boolean = false,
+    // When set, an empty composer's button closes instead of sitting disabled.
+    onClose: (() -> Unit)? = null,
 ) {
-    var headerVisible by remember { mutableStateOf(true) }
     var renaming by remember { mutableStateOf(false) }
     val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
     Column(
@@ -124,71 +157,45 @@ fun ChatGptScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .padding(horizontal = horizontalPadding)
+            .padding(top = 12.dp, bottom = DOCK_BOTTOM_MARGIN),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+        ChatTopBar(
+            onBack = onBack,
+            trailing = { RoundIconButton(R.drawable.ic_hi_plus, "New chat", onClick = onNewChat) },
         ) {
-            // Only the title collapses on scroll. "new" used to live inside the
-            // same AnimatedVisibility, which removed the sole new-chat control
-            // the moment you scrolled down.
-            AnimatedVisibility(
-                visible = headerVisible,
-                modifier = Modifier.weight(4f),
-                enter = slideInVertically { -it } + fadeIn(),
-                exit = slideOutVertically { -it } + fadeOut(),
-            ) {
-                if (renaming) {
-                    ChatTitleField(
-                        initial = chatHeaderTitle(state.chatTitle),
-                        onCommit = { title ->
-                            onRenameChat(title)
-                            renaming = false
-                        },
-                        onDismiss = { renaming = false },
-                    )
-                } else {
-                    FtwText(
-                        text = chatHeaderTitle(
-                            title = state.chatTitle,
-                            meetYourBot = state.meetYourBotStage != null,
-                        ),
-                        style = FtwTheme.typography.textSmallBold,
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(
-                                enabled = canRename,
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { renaming = true },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onNewChat,
-                    )
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
+            if (renaming) {
+                ChatTitleField(
+                    initial = chatHeaderTitle(state.chatTitle),
+                    onCommit = { title ->
+                        onRenameChat(title)
+                        renaming = false
+                    },
+                    onDismiss = { renaming = false },
+                )
+            } else {
                 FtwText(
-                    text = "new",
-                    style = FtwTheme.typography.textSmall,
-                    color = FtwTheme.colors.primaryTrans50,
+                    text = chatHeaderTitle(
+                        title = state.chatTitle,
+                        meetYourBot = state.meetYourBotStage != null,
+                    ),
+                    style = FtwTheme.typography.textSmallBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            enabled = canRename,
+                            onClickLabel = "Rename chat",
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { renaming = true }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(12.dp))
 
         when (state.accountState) {
             ChatGptAccountState.READY -> Conversation(
@@ -201,17 +208,82 @@ fun ChatGptScreen(
                 onKeepBotName = onKeepBotName,
                 onSelectPersona = onSelectPersona,
                 onSkipMeetYourBotStep = onSkipMeetYourBotStep,
-                onHeaderVisibilityChange = { headerVisible = it },
                 onRetry = onRetry,
                 onStarterSelected = onStarterSelected,
+                fromSearch = fromSearch,
+                onClose = onClose,
             )
 
-            ChatGptAccountState.DISABLED -> CenteredState("Enable AI from Settings to start a conversation")
+            ChatGptAccountState.DISABLED -> CenteredState("Turn on chat in Settings > AI")
             ChatGptAccountState.CONNECTING -> CenteredState(state.statusMessage ?: "Waiting for sign in")
             ChatGptAccountState.SIGNED_OUT,
             ChatGptAccountState.ERROR,
             -> SignedOutState(state.statusMessage, onConnect)
         }
+    }
+}
+
+/** Back on the left, a centred title, an optional round button on the right. */
+@Composable
+internal fun ChatTopBar(
+    onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+    title: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .size(44.dp)
+                .clip(CircleShape)
+                .clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_hi_back),
+                contentDescription = "Back",
+                tint = FtwTheme.colors.primary.copy(alpha = 0.7f),
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 56.dp),
+        ) { title() }
+        trailing?.let {
+            Box(modifier = Modifier.align(Alignment.CenterEnd)) { it() }
+        }
+    }
+}
+
+@Composable
+internal fun RoundIconButton(
+    @DrawableRes icon: Int,
+    label: String,
+    size: Dp = 40.dp,
+    filled: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (filled) FtwTheme.colors.primary else dockSurface())
+            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = label,
+            tint = if (filled) FtwTheme.colors.primaryInverse else FtwTheme.colors.primary.copy(alpha = if (enabled) 0.85f else 0.4f),
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -236,12 +308,11 @@ private fun ChatTitleField(
             onValueChange = { value = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 8.dp)
                 .focusRequester(focusRequester)
                 // Tapping away keeps the old title rather than committing a
                 // half-typed one.
                 .onFocusChanged { if (!it.isFocused) onDismiss() },
-            textStyle = FtwTheme.typography.textSmallBold.copy(color = FtwTheme.colors.primary),
+            textStyle = FtwTheme.typography.textSmallBold.copy(color = FtwTheme.colors.primary, textAlign = TextAlign.Center),
             cursorBrush = SolidColor(FtwTheme.colors.primary),
             singleLine = true,
             keyboardOptions = KeyboardOptions(
@@ -273,20 +344,20 @@ private fun ColumnScope.Conversation(
     onKeepBotName: () -> Unit,
     onSelectPersona: (ChatGptPersonaPreset) -> Unit,
     onSkipMeetYourBotStep: () -> Unit,
-    onHeaderVisibilityChange: (Boolean) -> Unit,
     onRetry: () -> Unit,
     onStarterSelected: (String) -> Unit,
+    fromSearch: Boolean,
+    onClose: (() -> Unit)?,
 ) {
     val listState = rememberLazyListState()
+    // Where the composer sits on screen, so a sent message can start there.
+    var composerTop by remember { mutableFloatStateOf(0f) }
     var followLatest by remember { mutableStateOf(true) }
     var composerFocusTick by remember { mutableIntStateOf(0) }
     val userScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) {
-                    followLatest = false
-                    onHeaderVisibilityChange(available.y > 0f)
-                }
+                if (source == NestedScrollSource.UserInput && available.y != 0f) followLatest = false
                 return Offset.Zero
             }
         }
@@ -298,7 +369,11 @@ private fun ColumnScope.Conversation(
     }
     ChatHaptics(state)
     val latestUserMessageId = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.id
-    val visibleItemCount = state.messages.size + if (state.responsePhase != null) 1 else 0
+    val rows = chatRows(state)
+    val visibleItemCount = rows.size
+    // Rows already on screen when the chat opens appear as they are; only
+    // what arrives afterwards rises in. From search everything is new.
+    val shownAtOpen = remember { if (fromSearch) HashSet() else rows.mapTo(HashSet()) { it.key } }
     // Any character anywhere changes the content height, not just a new item:
     // a streaming reply grows the item that is already last.
     val renderedTextLength = state.messages.sumOf { it.text.length }
@@ -323,7 +398,6 @@ private fun ColumnScope.Conversation(
     LaunchedEffect(composerFocusTick) {
         if (composerFocusTick == 0) return@LaunchedEffect
         followLatest = true
-        onHeaderVisibilityChange(false)
         repeat(IME_SETTLE_FRAMES) {
             listState.scrollToBottom(visibleItemCount, animate = false)
             delay(IME_SETTLE_STEP_MS)
@@ -346,16 +420,17 @@ private fun ColumnScope.Conversation(
                     .fillMaxSize()
                     .nestedScroll(userScrollConnection),
                 state = listState,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(state.messages, key = { it.id }) { message ->
-                    when (message.role) {
-                        ChatGptMessageUi.Role.TOOL -> ToolMessage(message)
-                        else -> ConversationMessage(message, state.persona.botName)
+                items(rows, key = { it.key }) { row ->
+                    val isNew = row.key !in shownAtOpen
+                    val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
+                    Box(modifier = if (sent) Modifier.flyUpFrom { composerTop } else Modifier.riseIn(isNew)) {
+                        when (row) {
+                            is ChatRow.Message -> ConversationMessage(row.message)
+                            is ChatRow.Work -> WorkBlock(row)
+                        }
                     }
-                }
-                state.responsePhase?.let { phase ->
-                    item(key = "response-phase") { ResponsePhase(phase, state.persona.botName) }
                 }
             }
             // Once following is off there is no way back to the live end of the
@@ -395,7 +470,7 @@ private fun ColumnScope.Conversation(
             // A failure that swallowed the message and offers no way forward is
             // the worst moment in the flow; retry re-sends the same message.
             if (state.canRetry) {
-                ChatAction("Retry") {
+                FtwChip("Retry") {
                     context.hapticTick()
                     onRetry()
                 }
@@ -419,6 +494,9 @@ private fun ColumnScope.Conversation(
                 onSend = sendWithHaptic,
                 onCancel = onCancel,
                 onFocused = { composerFocusTick++ },
+                autoFocus = fromSearch,
+                onClose = onClose,
+                onPlaced = { composerTop = it },
             )
         }
         MeetYourBotStage.BOT_NAME -> {
@@ -435,6 +513,9 @@ private fun ColumnScope.Conversation(
                 onSend = sendWithHaptic,
                 onCancel = onCancel,
                 onFocused = { composerFocusTick++ },
+                autoFocus = fromSearch,
+                onClose = onClose,
+                onPlaced = { composerTop = it },
             )
         }
         MeetYourBotStage.USER_NAME -> {
@@ -451,6 +532,9 @@ private fun ColumnScope.Conversation(
                 onSend = sendWithHaptic,
                 onCancel = onCancel,
                 onFocused = { composerFocusTick++ },
+                autoFocus = fromSearch,
+                onClose = onClose,
+                onPlaced = { composerTop = it },
             )
         }
         MeetYourBotStage.USER_AGE -> {
@@ -467,6 +551,9 @@ private fun ColumnScope.Conversation(
                 onSend = sendWithHaptic,
                 onCancel = onCancel,
                 onFocused = { composerFocusTick++ },
+                autoFocus = fromSearch,
+                onClose = onClose,
+                onPlaced = { composerTop = it },
             )
         }
         MeetYourBotStage.INTRO,
@@ -485,6 +572,9 @@ private fun ColumnScope.Conversation(
             onSend = sendWithHaptic,
             onCancel = onCancel,
             onFocused = { composerFocusTick++ },
+            autoFocus = fromSearch,
+            onClose = onClose,
+            onPlaced = { composerTop = it },
         )
     }
 }
@@ -517,19 +607,7 @@ private fun EmptyConversation(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                starters.forEach { starter ->
-                    FtwText(
-                        text = starter,
-                        style = FtwTheme.typography.textSmall,
-                        color = FtwTheme.colors.primaryTrans80,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(FtwTheme.colors.primaryShade)
-                            .clickable { onStarter(starter) }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                    )
-                }
+                starters.forEach { starter -> FtwChip(starter) { onStarter(starter) } }
             }
         }
     }
@@ -554,8 +632,8 @@ private fun BoxScope.JumpToLatest(visible: Boolean, isStreaming: Boolean, onClic
             color = FtwTheme.colors.primary,
             modifier = Modifier
                 .padding(bottom = 6.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(FtwTheme.colors.primaryShade)
+                .clip(CircleShape)
+                .background(raisedSurface())
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -618,197 +696,70 @@ private const val IME_SETTLE_STEP_MS = 40L
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ConversationMessage(message: ChatGptMessageUi, botName: String) {
+private fun ConversationMessage(message: ChatGptMessageUi) {
     val isUser = message.role == ChatGptMessageUi.Role.USER
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            // Text selection inside the bubble handles a partial copy; this is
-            // the whole-message copy, which is what people actually reach for.
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { },
-                onLongClick = {
-                    if (message.text.isNotBlank()) {
-                        clipboard.setText(AnnotatedString(message.text))
-                        context.hapticConfirm()
-                        // Android 13+ shows its own copy confirmation, so a
-                        // second toast here would be a duplicate.
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                },
-            ),
-    ) {
-        FtwText(
-            text = if (isUser) "you" else botName.lowercase(),
-            style = FtwTheme.typography.textSmallBold.copy(
-                fontSize = FtwTheme.typography.textSmall.fontSize * 0.76f,
-            ),
-            color = FtwTheme.colors.primaryTrans50,
-        )
-        Spacer(Modifier.height(3.dp))
+    // Text selection inside a message handles a partial copy; long-press
+    // copies the whole thing, which is what people actually reach for.
+    val copyOnLongPress = Modifier.combinedClickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = { },
+        onLongClick = {
+            if (message.text.isNotBlank()) {
+                clipboard.setText(AnnotatedString(message.text))
+                context.hapticConfirm()
+                // Android 13+ shows its own copy confirmation.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    context.showToast("Copied")
+                }
+            }
+        },
+    )
+    if (isUser) {
+        // Only as wide as the text, up to most of the row.
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            MarkdownText(
+                markdown = message.text,
+                color = FtwTheme.colors.primary,
+                modifier = Modifier
+                    .widthIn(max = maxWidth * USER_BUBBLE_MAX_WIDTH)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(dockSurface())
+                    .then(copyOnLongPress)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
+    } else {
         MarkdownText(
             markdown = message.text,
             color = FtwTheme.colors.primary,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
-@Composable
-private fun ResponsePhase(phase: ChatGptResponsePhase, botName: String) {
-    var dotCount by remember { mutableIntStateOf(0) }
-    // Elapsed time is counted across the whole wait, not per phase: a WAITING to
-    // THINKING flip mid-request must not restart the clock.
-    var elapsedSeconds by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(380)
-            dotCount = (dotCount + 1) % 4
-        }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1_000)
-            elapsedSeconds++
-        }
-    }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        FtwText(
-            text = botName.lowercase(),
-            style = FtwTheme.typography.textSmallBold.copy(
-                fontSize = FtwTheme.typography.textSmall.fontSize * 0.76f,
-            ),
-            color = FtwTheme.colors.primaryTrans50,
-        )
-        Spacer(Modifier.height(3.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ShimmerText(
-                text = (if (phase == ChatGptResponsePhase.THINKING) "Thinking" else "Waiting") +
-                    ".".repeat(dotCount),
-                style = FtwTheme.typography.textSmall,
-            )
-            // Only once the wait is long enough to feel like a hang. Shimmer and
-            // dots look identical at 2s and 40s, so this is the only signal that
-            // separates "working" from "stuck".
-            if (elapsedSeconds >= ELAPSED_VISIBLE_AFTER_SECONDS) {
-                Spacer(Modifier.width(8.dp))
-                FtwText(
-                    text = "${elapsedSeconds}s",
-                    style = FtwTheme.typography.textSmall.copy(
-                        fontSize = FtwTheme.typography.textSmall.fontSize * 0.76f,
-                    ),
-                    color = FtwTheme.colors.primaryTrans50,
-                )
-            }
-        }
-    }
-}
-
-private const val ELAPSED_VISIBLE_AFTER_SECONDS = 5
-
-@Composable
-private fun ToolMessage(message: ChatGptMessageUi) {
-    val text = buildString {
-        append(toolTitle(message.toolName))
-        when (message.toolStatus) {
-            ChatGptMessageUi.ToolStatus.FAILED -> append(" · Failed")
-            ChatGptMessageUi.ToolStatus.DENIED -> append(" · Declined")
-            else -> Unit
-        }
-    }
-    val style = FtwTheme.typography.textSmall.copy(
-        fontSize = FtwTheme.typography.textSmall.fontSize * 0.74f,
-        fontWeight = FontWeight.Normal,
-    )
-    AnimatedVisibility(
-        visible = !message.isCollapsing,
-        exit = slideOutVertically(
-            animationSpec = tween(durationMillis = 380),
-            targetOffsetY = { -it },
-        ) + shrinkVertically(
-            animationSpec = tween(durationMillis = 380),
-            shrinkTowards = Alignment.Top,
-        ) + fadeOut(animationSpec = tween(durationMillis = 300)),
-    ) {
-        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 2.dp),
-        ) {
-            if (message.toolStatus == ChatGptMessageUi.ToolStatus.RUNNING) {
-                ShimmerText(text = text, style = style)
-            } else {
-                FtwText(
-                    text = text,
-                    style = style,
-                    color = FtwTheme.colors.primaryTrans50,
-                )
-            }
-        }
+                .then(copyOnLongPress)
+                .padding(horizontal = 4.dp),
+        )
     }
 }
 
-@Composable
-private fun ShimmerText(text: String, style: TextStyle) {
-    val transition = rememberInfiniteTransition(label = "chat shimmer")
-    val offset by transition.animateFloat(
-        initialValue = -240f,
-        targetValue = 720f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_820),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "chat shimmer offset",
-    )
-    M3Text(
-        text = text,
-        style = style.copy(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    FtwTheme.colors.primaryTrans50,
-                    FtwTheme.colors.primary,
-                    FtwTheme.colors.primaryTrans50,
-                ),
-                start = Offset(offset, 0f),
-                end = Offset(offset + 180f, 0f),
-            ),
-        ),
-    )
-}
+private const val USER_BUBBLE_MAX_WIDTH = 0.8f
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PersonaChoices(
     enabled: Boolean,
     onSelect: (ChatGptPersonaPreset) -> Unit,
     onSkip: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ChatGptPersonaPreset.liveChoices.chunked(2).forEach { presets ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                presets.forEach { preset ->
-                    FtwText(
-                        text = preset.label,
-                        style = FtwTheme.typography.textSmallBold,
-                        color = FtwTheme.colors.primaryTrans80,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(FtwTheme.colors.primaryShade)
-                            .clickable(enabled = enabled) { onSelect(preset) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ChatGptPersonaPreset.liveChoices.forEach { preset ->
+            FtwChip(preset.label, enabled = enabled) { onSelect(preset) }
         }
-        ChatAction("Skip setup") { if (enabled) onSkip() }
+        FtwChip("Skip setup", dim = true, enabled = enabled, onClick = onSkip)
     }
 }
 
@@ -818,11 +769,15 @@ private fun OnboardingActions(
     secondary: Pair<String, () -> Unit>?,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ChatAction(primary.first, primary.second)
-        secondary?.let { ChatAction(it.first, it.second) }
+        FtwChip(primary.first, onClick = primary.second)
+        secondary?.let { FtwChip(it.first, dim = true, onClick = it.second) }
     }
 }
 
+/**
+ * The chat's dock: the same pill and circle as home, with the pill as the
+ * message field and the circle as send (or stop while a reply streams).
+ */
 @Composable
 private fun MessageComposer(
     value: String,
@@ -832,7 +787,14 @@ private fun MessageComposer(
     onSend: () -> Unit,
     onCancel: () -> Unit,
     onFocused: () -> Unit,
+    autoFocus: Boolean,
+    onClose: (() -> Unit)?,
+    onPlaced: (Float) -> Unit,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    // Takes focus over from the search field in the same frame it goes away,
+    // so the keyboard never drops and comes back.
+    LaunchedEffect(Unit) { if (autoFocus) runCatching { focusRequester.requestFocus() } }
     var fieldValue by remember {
         mutableStateOf(TextFieldValue(value, TextRange(value.length)))
     }
@@ -843,19 +805,24 @@ private fun MessageComposer(
         handleColor = FtwTheme.colors.primary,
         backgroundColor = FtwTheme.colors.primaryTrans50,
     )
+    val textStyle = FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.95f)
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { onPlaced(it.positionInRoot().y) },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(FtwTheme.colors.primaryShade)
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                    .heightIn(min = DOCK_HEIGHT)
+                    .clip(RoundedCornerShape(DOCK_HEIGHT / 2))
+                    .background(dockSurface())
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
                 BasicTextField(
                     value = fieldValue,
@@ -866,6 +833,7 @@ private fun MessageComposer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 144.dp)
+                        .focusRequester(focusRequester)
                         .onFocusChanged { if (it.isFocused) onFocused() }
                         // Hardware keyboards keep the familiar contract: Enter
                         // sends, Shift+Enter breaks the line.
@@ -880,13 +848,12 @@ private fun MessageComposer(
                         },
                     // Typing stays available while a reply streams: the send
                     // button is what waits, not the user's train of thought.
-                    textStyle = FtwTheme.typography.textSmall.copy(color = FtwTheme.colors.primary),
+                    textStyle = textStyle.copy(color = FtwTheme.colors.primary),
                     cursorBrush = SolidColor(FtwTheme.colors.primary),
                     minLines = 1,
                     maxLines = 6,
-                    // Enter inserts a newline instead of sending. With ImeAction.Send
-                    // the 6-line box was unreachable: every Enter submitted, so a
-                    // multi-line message could only be pasted. The arrow sends.
+                    // Enter inserts a newline; the send button sends. With
+                    // ImeAction.Send a multi-line message could only be pasted.
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Default,
@@ -895,8 +862,10 @@ private fun MessageComposer(
                         if (fieldValue.text.isEmpty()) {
                             FtwText(
                                 text = placeholder,
-                                style = FtwTheme.typography.textSmall,
-                                color = FtwTheme.colors.primaryTrans50,
+                                style = textStyle,
+                                color = FtwTheme.colors.primary.copy(alpha = 0.55f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         innerTextField()
@@ -905,31 +874,21 @@ private fun MessageComposer(
             }
         }
         val context = LocalContext.current
-        Box(
-            modifier = Modifier
-                .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(FtwTheme.colors.primaryShade)
-                .clickable(enabled = isResponding || value.isNotBlank()) {
-                    if (isResponding) {
-                        context.hapticTick()
-                        onCancel()
-                    } else {
-                        onSend()
-                    }
+        val canSend = value.isNotBlank()
+        val action = when {
+            isResponding -> ComposerAction.STOP
+            !canSend && onClose != null -> ComposerAction.CLOSE
+            else -> ComposerAction.SEND
+        }
+        ComposerButton(action = action, enabled = isResponding || canSend || action == ComposerAction.CLOSE) {
+            when (action) {
+                ComposerAction.STOP -> {
+                    context.hapticTick()
+                    onCancel()
                 }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            FtwText(
-                text = if (isResponding) "■" else "↑",
-                style = FtwTheme.typography.textSmallBold,
-                color = if (isResponding || value.isNotBlank()) {
-                    FtwTheme.colors.primary
-                } else {
-                    FtwTheme.colors.primaryTrans50
-                },
-            )
+                ComposerAction.CLOSE -> onClose?.invoke()
+                ComposerAction.SEND -> onSend()
+            }
         }
     }
 }
@@ -939,17 +898,17 @@ private fun ToolApproval(title: String, onApprove: () -> Unit, onDeny: () -> Uni
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(FtwTheme.colors.primaryShade)
-            .padding(12.dp),
+            .clip(RoundedCornerShape(20.dp))
+            .background(dockSurface())
+            .padding(16.dp),
     ) {
-        FtwText(text = "Allow this local write?", style = FtwTheme.typography.textSmallBold)
+        FtwText(text = "Allow this change?", style = FtwTheme.typography.textSmallBold)
         Spacer(Modifier.height(4.dp))
         FtwText(text = title, style = FtwTheme.typography.textSmall)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ChatAction("Allow", onApprove)
-            ChatAction("Deny", onDeny)
+            FtwChip("Allow", selected = true, onClick = onApprove)
+            FtwChip("Don't allow", onClick = onDeny)
         }
     }
 }
@@ -970,7 +929,7 @@ private fun SignedOutState(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
-        ChatAction("Connect ChatGPT", onConnect)
+        FtwChip("Connect ChatGPT", selected = true, onClick = onConnect)
     }
 }
 
@@ -985,27 +944,100 @@ private fun CenteredState(message: String) {
     }
 }
 
+/** Solid, so the pill stays readable over the messages scrolling under it. */
 @Composable
-private fun ChatAction(text: String, onClick: () -> Unit) {
-    FtwText(
-        text = text,
-        style = FtwTheme.typography.textSmallBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(FtwTheme.colors.primaryShade)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-    )
+private fun raisedSurface(): Color = if (isDarkInk()) Color(0xFF242424) else Color(0xFFE4E4E4)
+
+enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
+    CLOSE(R.drawable.ic_hi_close, "Close"),
+    SEND(R.drawable.ic_hi_arrow_up, "Send"),
+    STOP(R.drawable.ic_hi_stop, "Stop"),
 }
 
-private fun toolTitle(name: String?): String = when (name) {
-    "get_spend_summary" -> "Spend summary"
-    "list_transactions" -> "Transactions"
-    "get_budget_overview" -> "Budget"
-    "list_subscriptions" -> "Subscriptions"
-    "list_log_kinds", "read_logs" -> "Logs"
-    "list_habits", "get_habit_history" -> "Habits"
-    "append_log" -> "Write log"
-    null -> "FTW tool"
-    else -> name.replace('_', ' ').replaceFirstChar(Char::uppercase)
+/**
+ * The circle beside a composer, shared by search and chat. Close, send and
+ * stop are one button: the fill fades between grey and white while the old
+ * icon turns away and the new one turns in, so a change of role never reads
+ * as a different control.
+ */
+@Composable
+fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () -> Unit) {
+    val filled = enabled && action != ComposerAction.CLOSE
+    val fill by animateColorAsState(
+        if (filled) FtwTheme.colors.primary else dockSurface(),
+        tween(MORPH_MS),
+        label = "composerFill",
+    )
+    val tint by animateColorAsState(
+        when {
+            filled -> FtwTheme.colors.primaryInverse
+            enabled -> FtwTheme.colors.primary.copy(alpha = 0.85f)
+            else -> FtwTheme.colors.primary.copy(alpha = 0.4f)
+        },
+        tween(MORPH_MS),
+        label = "composerTint",
+    )
+    Box(
+        modifier = Modifier
+            .size(DOCK_HEIGHT)
+            .clip(CircleShape)
+            .background(fill)
+            .clickable(enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = action,
+            transitionSpec = {
+                (fadeIn(tween(MORPH_MS)) + scaleIn(tween(MORPH_MS), initialScale = 0.6f)) togetherWith
+                    (fadeOut(tween(MORPH_MS / 2)) + scaleOut(tween(MORPH_MS), targetScale = 0.6f)) using
+                    SizeTransform(clip = false)
+            },
+            label = "composerIcon",
+        ) { shown ->
+            val turn by transition.animateFloat(transitionSpec = { tween(MORPH_MS) }, label = "composerTurn") {
+                when (it) {
+                    EnterExitState.PreEnter -> -90f
+                    EnterExitState.Visible -> 0f
+                    EnterExitState.PostExit -> 90f
+                }
+            }
+            Icon(
+                painter = painterResource(shown.icon),
+                contentDescription = shown.label,
+                tint = tint,
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer { rotationZ = turn },
+            )
+        }
+    }
+}
+
+private const val MORPH_MS = 220
+
+/**
+ * A just-sent message starts where the composer is and settles into its
+ * place in the list. [composerTop] is read every frame, so the list scrolling
+ * under it during the flight doesn't make it jump. Position is taken outside
+ * the layer, so the flight itself never feeds back into it.
+ */
+private fun Modifier.flyUpFrom(composerTop: () -> Float): Modifier = composed {
+    val progress = remember { Animatable(0f) }
+    var top by remember { mutableStateOf<Float?>(null) }
+    val fallback = with(LocalDensity.current) { 12.dp.toPx() }
+    LaunchedEffect(Unit) {
+        snapshotFlow { top }.first { it != null }
+        progress.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
+    }
+    onGloballyPositioned { top = it.positionInRoot().y }
+        .graphicsLayer {
+            val start = top
+            if (start == null) {
+                alpha = 0f
+            } else {
+                val from = composerTop()
+                val distance = if (from > start) from - start else fallback
+                translationY = (1f - progress.value) * distance
+            }
+        }
 }

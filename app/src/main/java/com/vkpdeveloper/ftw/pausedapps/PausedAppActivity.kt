@@ -10,6 +10,7 @@ import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import androidx.activity.compose.setContent
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.background
@@ -72,6 +73,7 @@ class PausedAppActivity : AppCompatActivity() {
 
         setContent {
             FtwTheme {
+                ToastHost()
                 PausedAppScreen(
                     label = label,
                     store = store,

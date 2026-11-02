@@ -37,6 +37,8 @@ import androidx.appcompat.app.AppCompatDelegate
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -51,13 +53,14 @@ import java.util.Scanner
 import kotlin.math.pow
 import kotlin.math.sqrt
 
+/** Shows the app's toast pill ([com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast]). */
 fun Context.showToast(message: String?, duration: Int = Toast.LENGTH_SHORT) {
     if (message.isNullOrBlank()) return
-    Toast.makeText(this, message, duration).show()
+    FtwToast.show(this, ToastMessage(message, long = duration == Toast.LENGTH_LONG))
 }
 
 fun Context.showToast(stringResource: Int, duration: Int = Toast.LENGTH_SHORT) {
-    Toast.makeText(this, getString(stringResource), duration).show()
+    showToast(getString(stringResource), duration)
 }
 
 suspend fun getAppsList(context: Context): MutableList<AppModel> {

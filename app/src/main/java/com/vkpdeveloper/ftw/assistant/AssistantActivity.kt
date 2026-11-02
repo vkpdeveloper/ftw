@@ -22,6 +22,7 @@ import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -139,6 +140,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         setFinishOnTouchOutside(true)
         setContent {
             FtwTheme {
+                ToastHost()
                 val state by model.state.collectAsStateWithLifecycle()
                 BackHandler { finish() }
                 SideEffect { positionWindow() }

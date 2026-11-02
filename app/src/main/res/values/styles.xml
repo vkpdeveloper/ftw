@@ -13,14 +13,6 @@
         <item name="android:windowAnimationStyle">@null</item>
     </style>
 
-    <!-- Full-screen utility activities share one wallpaper and system-bar surface. -->
-    <style name="WallpaperScreenTheme" parent="AppTheme">
-        <item name="android:windowShowWallpaper">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:windowTranslucentStatus">false</item>
-        <item name="android:windowTranslucentNavigation">false</item>
-    </style>
-
     <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
 
         <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
@@ -32,8 +24,8 @@
         <item name="android:colorEdgeEffect">@android:color/transparent</item>
 
         <item name="android:fitsSystemWindows">false</item>
-        <item name="android:windowShowWallpaper">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:windowBackground">@android:color/white</item>
         <item name="android:windowFullscreen">false</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">true</item>
@@ -85,10 +77,6 @@
     <style name="TextDefault" parent="@android:style/TextAppearance.Large">
         <item name="android:textColor">@drawable/text_colors_default</item>
         <item name="android:textColorHint">?attr/primaryColorTrans80</item>
-        <item name="android:shadowColor">?attr/primaryTextShadowColor</item>
-        <item name="android:shadowDx">0</item>
-        <item name="android:shadowDy">2</item>
-        <item name="android:shadowRadius">4</item>
     </style>
 
     <style name="TextLarge" parent="TextDefault">

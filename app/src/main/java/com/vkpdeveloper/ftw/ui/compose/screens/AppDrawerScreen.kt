@@ -4,6 +4,18 @@ import android.content.res.Configuration
 import android.os.Process
 import android.view.Gravity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.platform.LocalContext
+import com.vkpdeveloper.ftw.helper.hapticTick
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ComposerAction
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ComposerButton
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
@@ -11,12 +23,32 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,7 +103,8 @@ import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
-import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppHideMenu
+import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CalculatorRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ContactRow
@@ -99,6 +132,8 @@ fun AppDrawerScreen(
     onQuerySubmit: (String) -> Unit,
     onRenameClick: (String) -> Unit,
     onAppClick: (AppModel) -> Unit,
+    essentialSlotOf: (AppModel) -> Int?,
+    onAppToggleEssential: (AppSheetTarget) -> Unit,
     onAppLongClickInfo: (AppModel) -> Unit,
     onAppLongClickDelete: (AppModel) -> Unit,
     onAppLongClickRename: (AppModel, String) -> Unit,
@@ -115,12 +150,8 @@ fun AppDrawerScreen(
     onClipboardBackClick: () -> Unit,
     onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
-    onAskAiClick: (SearchResult.AskAi) -> Unit,
     onChatGptNewChatClick: () -> Unit,
-    onChatGptPromptClick: (SearchResult.ChatGptPrompt) -> Unit,
     onChatGptHistoryClick: () -> Unit,
-    onAiBackClick: () -> Unit,
-    onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
     onPhoneCallClick: (SearchResult.PhoneCall) -> Unit,
@@ -129,8 +160,16 @@ fun AppDrawerScreen(
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
+    onAiSend: (String) -> Unit,
+    // Set once a message was sent to the AI: the chat takes over the page.
+    chat: (@Composable () -> Unit)?,
 ) {
     val results by state.searchResults.collectAsState()
+    val aiPromptReady by state.aiPromptReady.collectAsState()
+    // Set the moment a message goes to the AI. The field empties at once, so
+    // the text reads as leaving the bar for its bubble, and the button holds
+    // its send look while the chat fades in over it.
+    var sentToAi by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
@@ -138,12 +177,11 @@ fun AppDrawerScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    val topMargin = if (isLandscape) 24.dp else 88.dp
-    val listTopMargin = if (isLandscape) 80.dp else 180.dp
     val horizontalPadding = if (isLandscape) 56.dp else 0.dp
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    var expandedMenuIndex by remember { mutableIntStateOf(-1) }
-    var appRowHeight by remember { mutableStateOf<Dp?>(null) }
+    var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
+    BackHandler(enabled = sheetTarget != null) { sheetTarget = null }
 
     // TextFieldValue local state — mirrors the external `query` but keeps
     // the cursor at the end. Without this, the cursor resets to position 0
@@ -172,38 +210,29 @@ fun AppDrawerScreen(
         }
     }
 
-    // Scroll to top when results change
+    // Best match sits at index 0, which the reversed list draws right above
+    // the search bar; keep it in view as results change.
     LaunchedEffect(results) {
         if (results.isNotEmpty()) {
             listState.scrollToItem(0)
         }
-        expandedMenuIndex = -1
     }
 
-    // Keyboard hide on scroll to top, show on scroll to bottom
+    // Dragging the results means the user is browsing, not typing: make room.
     LaunchedEffect(listState) {
-        snapshotFlow {
-            Triple(
-                listState.isScrollInProgress,
-                listState.canScrollBackward,
-                listState.canScrollForward
-            )
-        }.distinctUntilChanged().collectLatest { (scrolling, canScrollBack, canScrollForward) ->
-            if (scrolling && !canScrollBack) {
-                keyboardController?.hide()
-            } else if (!scrolling && !canScrollForward && canScrollBack) {
-                keyboardController?.hide()
-            }
+        listState.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) keyboardController?.hide()
         }
     }
 
-    // Over-scroll-up to exit via NestedScrollConnection
+    // Pulling down once the list has nothing more above closes search. The
+    // list is reversed, so "more above" is the forward direction.
     val nestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput &&
                     available.y > 10f &&
-                    !listState.canScrollBackward
+                    !listState.canScrollForward
                 ) {
                     onOverScrollExit()
                 }
@@ -212,248 +241,296 @@ fun AppDrawerScreen(
         }
     }
 
-    // The drawer floats over the live wallpaper, so a light wallpaper under
-    // white ink (or a dark one under black ink) used to leave labels unreadable.
-    // Same layered dim as Settings' WallpaperBlur window background, drawn
-    // here because the drawer shares MainActivity's window with home.
-    val darkTheme = FtwTheme.colors.primaryInverse == Color.Black
-
-    // Match search text alignment to the app label alignment so search and
-    // results are visually anchored to the same edge.
-    val searchTextAlign = when (appLabelGravity) {
-        Gravity.START -> androidx.compose.ui.text.style.TextAlign.Start
-        Gravity.END -> androidx.compose.ui.text.style.TextAlign.End
-        else -> androidx.compose.ui.text.style.TextAlign.Center
-    }
-    val searchContentAlignment = when (appLabelGravity) {
-        Gravity.START -> Alignment.CenterStart
-        Gravity.END -> Alignment.CenterEnd
-        else -> Alignment.Center
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .drawerScrim(darkTheme)
-            // Swipe-down-to-close from anywhere in the drawer, including
-            // the search bar and the empty area above the list.  The
-            // gesture detector skips PointerInputChanges that the
-            // LazyColumn below has consumed, so list scrolls do not fire
-            // a spurious close on release.  The nested-scroll connection
-            // on the LazyColumn still handles the over-scroll-up case
-            // for in-list pulls.
-            //
-            // This modifier is applied unconditionally — it must NOT be
-            // gated on `listState.canScrollBackward` at the modifier level.
-            // Toggling a pointerInput modifier on/off as the list scrolls
-            // past the top edge tears down and rebuilds the gesture
-            // detector mid-drag, which cancels the in-progress scroll.
-            // That was the cause of the "first scroll is tiny, second
-            // scroll works" / "two scrollbars" feel.  Instead we keep the
-            // detector always on and gate the close action inside the
-            // callback: the swipe-down only closes when the list is at the
-            // top (cannot scroll up further), so a normal scroll-up never
-            // closes the drawer.  ftwGestures also only counts unconsumed
-            // motion, so active list scrolls don't reach this callback.
-            .ftwGestures(
-                FtwGestures(
-                    onSwipeDown = {
-                        // This callback only receives swipes whose motion was
-                        // NOT consumed by the LazyColumn (search bar / empty
-                        // header region). Active list scrolls are consumed and
-                        // never reach here, so close unconditionally — gating
-                        // on listState.canScrollBackward used to wrongly block
-                        // dismissal whenever the list was scrolled off the top.
-                        onOverScrollExit()
-                    }
-                )
-            )
+            // Plain black, same as home; search no longer shows the wallpaper.
+            .background(Color.Black)
+            // Swipe-down-to-close from anywhere the list doesn't consume:
+            // the search bar and, when results are short, the empty space
+            // above them. ftwGestures only counts unconsumed motion, so list
+            // scrolls never reach this; the nested-scroll connection above
+            // covers pulls that start inside the list. Off in a chat, where
+            // a pull at the top of a reply would throw it away mid-read.
+            .ftwGestures(FtwGestures(onSwipeDown = if (chat == null) onOverScrollExit else null))
     ) {
-        // Search bar
+        // The chat's composer sits exactly where the search bar was, so the
+        // swap reads as the same bar staying put while the page changes.
+        AnimatedContent(
+            targetState = chat,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { fadeIn(tween(CHAT_SWAP_MS)) togetherWith fadeOut(tween(CHAT_SWAP_MS)) using null },
+            contentKey = { it != null },
+            label = "searchToChat",
+        ) { chatContent ->
+            if (chatContent != null) {
+                chatContent()
+                return@AnimatedContent
+            }
+            if (showTip) {
+                FtwText(
+                    text = stringResource(R.string.app_drawer_tips),
+                    style = FtwTheme.typography.textSmall,
+                    color = FtwTheme.colors.primaryTrans80,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(start = 20.dp, top = statusTop + 20.dp, end = 4.dp)
+                        .basicMarquee(iterations = Int.MAX_VALUE),
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // Edge-to-edge window: lift the search bar above the keyboard,
+                    // or above the navigation bar when the keyboard is closed.
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(top = statusTop + if (showTip) 56.dp else 16.dp)
+                        .padding(horizontal = horizontalPadding)
+                        .fadingEdge()
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        reverseLayout = true,
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(nestedScrollConnection),
+                    ) {
+                        // Final safety net: drop any item whose composite LazyColumn
+                        // key has already been seen. The individual sources (apps,
+                        // shortcuts, deeplinks, system commands, ...) build their
+                        // own ids, but the drawer merges them all and a single
+                        // collision would crash the whole screen on draw. Cheaper
+                        // to filter here than to chase every upstream producer.
+                        val seenKeys = HashSet<Any>(results.size)
+                        val uniqueResults = results.filterIndexed { i, item ->
+                            seenKeys.add(itemKey(item, i))
+                        }
+                        itemsIndexed(
+                            items = uniqueResults,
+                            key = { index, item -> itemKey(item, index) },
+                        ) { index, item ->
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = true,
+                                enter = slideInVertically { it },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = null,
+                                    fadeOutSpec = null,
+                                    // Stiff enough that rows track list changes
+                                    // quickly, instead of
+                                    // trailing behind and sliding under its actions.
+                                    placementSpec = spring(
+                                        stiffness = Spring.StiffnessHigh,
+                                        visibilityThreshold = IntOffset.VisibilityThreshold,
+                                    ),
+                                ),
+                            ) {
+                                ResultRow(
+                                    item = item,
+                                    index = index,
+                                    appLabelGravity = appLabelGravity,
+                                    flag = flag,
+                                    onAppClick = onAppClick,
+                                    onAppLongClick = { app ->
+                                        keyboardController?.hide()
+                                        sheetTarget = AppSheetTarget(app, essentialSlotOf(app), fromEssentials = false)
+                                    },
+                                    onContactClick = onContactClick,
+                                    onCalculatorClick = onCalculatorClick,
+                                    onCurrencyClick = onCurrencyClick,
+                                    onTimezoneClick = onTimezoneClick,
+                                    onSettingsClick = onSettingsClick,
+                                    onDateMathClick = onDateMathClick,
+                                    onSystemCommandClick = onSystemCommandClick,
+                                    onAppActionClick = onAppActionClick,
+                                    onClipboardHistoryClick = onClipboardHistoryClick,
+                                    onClipboardBackClick = onClipboardBackClick,
+                                    onClipboardItemClick = onClipboardItemClick,
+                                    onClipboardItemDelete = onClipboardItemDelete,
+                                    onChatGptNewChatClick = onChatGptNewChatClick,
+                                    onChatGptHistoryClick = onChatGptHistoryClick,
+                                    onSubscriptionsClick = onSubscriptionsClick,
+                                    onSubscriptionsBackClick = onSubscriptionsBackClick,
+                                    onPhoneCallClick = onPhoneCallClick,
+                                    onWhatsAppClick = onWhatsAppClick,
+                                    onQuickLogClick = onQuickLogClick,
+                                    onWorkoutSuggestionClick = onWorkoutSuggestionClick,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SearchBar(
+                    value = textFieldValue,
+                    onValueChange = { newValue ->
+                        textFieldValue = newValue
+                        if (newValue.text != query) {
+                            onQueryChange(newValue.text)
+                        }
+                    },
+                    hint = when {
+                        sentToAi -> ""
+                        flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP -> "Search apps"
+                        else -> "Choose an app"
+                    },
+                    focusRequester = focusRequester,
+                    onFocusRequest = {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
+                    },
+                    onSubmit = { onQuerySubmit(textFieldValue.text) },
+                    renameLabel = if (canRename && textFieldValue.text.isNotBlank()) stringResource(R.string.rename) else null,
+                    onRename = { onRenameClick(textFieldValue.text) },
+                    onClose = onOverScrollExit,
+                    sendMode = sentToAi || (aiPromptReady && textFieldValue.text.isNotBlank()),
+                    onSend = {
+                        val prompt = textFieldValue.text.trim()
+                        sentToAi = true
+                        textFieldValue = TextFieldValue("")
+                        onAiSend(prompt)
+                    },
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp + horizontalPadding)
+                        .padding(top = 8.dp, bottom = DOCK_BOTTOM_MARGIN),
+                )
+            }
+
+        }
+
+        // Same long-press sheet as home. Drawn last so it covers the results
+        // and the search bar.
+        AnimatedContent(
+            targetState = sheetTarget,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
+            label = "appSheet",
+        ) { target ->
+            target?.let { current ->
+                val app = current.app
+                AppSheet(
+                    target = current,
+                    onDismiss = { sheetTarget = null },
+                    onToggleEssential = {
+                        onAppToggleEssential(current)
+                        sheetTarget = null
+                    },
+                    onRename = {
+                        onAppLongClickRename(app, it)
+                        sheetTarget = null
+                    },
+                    onInfo = {
+                        sheetTarget = null
+                        onAppLongClickInfo(app)
+                    },
+                    onUninstall = {
+                        sheetTarget = null
+                        onAppLongClickDelete(app)
+                    },
+                    onSetAliases = {
+                        onAppLongClickSetAlias(app, it)
+                        sheetTarget = null
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Same shape as the home dock's search pill, so opening search reads as the
+ * pill coming alive: search field on the left, a round close button beside it.
+ */
+@Composable
+private fun SearchBar(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    hint: String,
+    focusRequester: FocusRequester,
+    onFocusRequest: () -> Unit,
+    onSubmit: () -> Unit,
+    renameLabel: String?,
+    onRename: () -> Unit,
+    onClose: () -> Unit,
+    sendMode: Boolean,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val textStyle = FtwTheme.typography.textSmall
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = topMargin)
-                .padding(horizontal = if (isLandscape) horizontalPadding else 0.dp),
+                .weight(1f)
+                .height(DOCK_HEIGHT)
+                .clip(CircleShape)
+                .background(dockSurface())
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onFocusRequest,
+                )
+                .padding(start = 18.dp, end = if (renameLabel != null) 4.dp else 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_hi_search),
+                contentDescription = null,
+                tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
             BasicTextField(
-                value = textFieldValue,
-                onValueChange = { newValue ->
-                    textFieldValue = newValue
-                    if (newValue.text != query) {
-                        onQueryChange(newValue.text)
-                    }
-                },
+                value = value,
+                onValueChange = onValueChange,
                 singleLine = true,
-                textStyle = FtwTheme.typography.textLarge.copy(
-                    color = FtwTheme.colors.primary,
-                    textAlign = searchTextAlign,
-                ),
-                // Hide the cursor entirely — the drawer is meant to feel
-                // like floating text, not an input field.
-                cursorBrush = SolidColor(Color.Transparent),
+                textStyle = textStyle.copy(color = FtwTheme.colors.primary),
+                cursorBrush = SolidColor(FtwTheme.colors.primary),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Search,
                 ),
-                keyboardActions = KeyboardActions(onSearch = {
-                    onQuerySubmit(textFieldValue.text)
-                }),
+                keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 20.dp, end = 32.dp)
-                    .padding(vertical = 0.dp)
                     .focusRequester(focusRequester),
                 decorationBox = { innerTextField ->
-                    // contentAlignment anchors both the hint and the inner
-                    // text rendering to the chosen edge. Without this, the
-                    // typed text always grows from the left even though
-                    // textStyle.textAlign is End — because BasicTextField's
-                    // inner layout sizes to content, leaving the alignment
-                    // with nothing to align against.
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = searchContentAlignment,
-                    ) {
-                        if (textFieldValue.text.isEmpty()) {
-                            val hint = when {
-                                flag in com.vkpdeveloper.ftw.data.Constants.FLAG_SET_HOME_APP_1..com.vkpdeveloper.ftw.data.Constants.FLAG_SET_CALENDAR_APP ->
-                                    "Please select an app"
-                                else -> "___"
-                            }
-                            FtwText(
-                                text = hint,
-                                style = FtwTheme.typography.textLarge,
-                                color = FtwTheme.colors.primaryTrans50,
-                            )
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.text.isEmpty()) {
+                            FtwText(text = hint, style = textStyle, alpha = 0.55f, maxLines = 1)
                         }
                         innerTextField()
                     }
                 },
             )
-            if (canRename && textFieldValue.text.isNotBlank()) {
-                FtwText(
-                    text = stringResource(R.string.rename).uppercase(),
-                    style = FtwTheme.typography.textSmall,
+            if (renameLabel != null) {
+                Box(
                     modifier = Modifier
-                        .clickable { onRenameClick(textFieldValue.text) }
-                        .padding(end = 20.dp, top = FtwTheme.dimens.appPaddingVertical, bottom = FtwTheme.dimens.appPaddingVertical),
-                )
+                        .clip(CircleShape)
+                        .clickable(onClick = onRename)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    FtwText(text = renameLabel, style = FtwTheme.typography.textSmallBold, maxLines = 1)
+                }
             }
         }
-
-        // Tip text with marquee
-        if (showTip) {
-            FtwText(
-                text = stringResource(R.string.app_drawer_tips),
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans80,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(start = 20.dp, top = 52.dp, end = 4.dp)
-                    .basicMarquee(iterations = Int.MAX_VALUE),
-            )
-        }
-
-        // Results list with fading edges
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                // The window is edge-to-edge, so adjustResize no longer shrinks
-                // it; without this the list (and its bottom fade) runs on under
-                // the keyboard and rows are cut off by the IME's top edge.
-                .imePadding()
-                .padding(top = listTopMargin, bottom = 24.dp)
-                .padding(horizontal = horizontalPadding)
-                .fadingEdge()
-        ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(nestedScrollConnection),
-            ) {
-                // Final safety net: drop any item whose composite LazyColumn
-                // key has already been seen. The individual sources (apps,
-                // shortcuts, deeplinks, system commands, ...) build their
-                // own ids, but the drawer merges them all and a single
-                // collision would crash the whole screen on draw. Cheaper
-                // to filter here than to chase every upstream producer.
-                val seenKeys = HashSet<Any>(results.size)
-                val uniqueResults = results.filterIndexed { i, item ->
-                    seenKeys.add(itemKey(item, i))
-                }
-                itemsIndexed(
-                    items = uniqueResults,
-                    key = { index, item -> itemKey(item, index) },
-                ) { index, item ->
-                    val isMenuExpanded = expandedMenuIndex == index
-
-                    if (isMenuExpanded && item is SearchResult.App) {
-                        AppHideMenu(
-                            app = item,
-                            menuHeight = appRowHeight,
-                            appLabelGravity = appLabelGravity,
-                            onDelete = onAppLongClickDelete,
-                            onRename = onAppLongClickRename,
-                            onInfo = onAppLongClickInfo,
-                            onSetAlias = onAppLongClickSetAlias,
-                            onClose = { expandedMenuIndex = -1 },
-                        )
-                    } else {
-                        AnimatedVisibility(
-                            visible = true,
-                            enter = slideInVertically { it },
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = null,
-                                fadeOutSpec = null,
-                                // Stiff enough that rows below an opening app menu
-                                // track its height as it expands, instead of
-                                // trailing behind and sliding under its actions.
-                                placementSpec = spring(
-                                    stiffness = Spring.StiffnessHigh,
-                                    visibilityThreshold = IntOffset.VisibilityThreshold,
-                                ),
-                            ),
-                        ) {
-                            ResultRow(
-                                item = item,
-                                index = index,
-                                appLabelGravity = appLabelGravity,
-                                flag = flag,
-                                onAppClick = onAppClick,
-                                onAppLongClick = { expandedMenuIndex = index },
-                                onAppRowMeasured = { if (appRowHeight != it) appRowHeight = it },
-                                onContactClick = onContactClick,
-                                onCalculatorClick = onCalculatorClick,
-                                onCurrencyClick = onCurrencyClick,
-                                onTimezoneClick = onTimezoneClick,
-                                onSettingsClick = onSettingsClick,
-                                onDateMathClick = onDateMathClick,
-                                onSystemCommandClick = onSystemCommandClick,
-                                onAppActionClick = onAppActionClick,
-                                onClipboardHistoryClick = onClipboardHistoryClick,
-                                onClipboardBackClick = onClipboardBackClick,
-                                onClipboardItemClick = onClipboardItemClick,
-                                onClipboardItemDelete = onClipboardItemDelete,
-                                onAskAiClick = onAskAiClick,
-                                onChatGptNewChatClick = onChatGptNewChatClick,
-                                onChatGptPromptClick = onChatGptPromptClick,
-                                onChatGptHistoryClick = onChatGptHistoryClick,
-                                onAiBackClick = onAiBackClick,
-                                onAiFileClick = onAiFileClick,
-                                onSubscriptionsClick = onSubscriptionsClick,
-                                onSubscriptionsBackClick = onSubscriptionsBackClick,
-                                onPhoneCallClick = onPhoneCallClick,
-                                onWhatsAppClick = onWhatsAppClick,
-                                onQuickLogClick = onQuickLogClick,
-                                onWorkoutSuggestionClick = onWorkoutSuggestionClick,
-                            )
-                        }
-                    }
-                }
+        Spacer(Modifier.width(10.dp))
+        val context = LocalContext.current
+        ComposerButton(if (sendMode) ComposerAction.SEND else ComposerAction.CLOSE) {
+            if (sendMode) {
+                context.hapticTick()
+                onSend()
+            } else {
+                onClose()
             }
         }
     }
@@ -466,8 +543,7 @@ private fun ResultRow(
     appLabelGravity: Int,
     flag: Int,
     onAppClick: (AppModel) -> Unit,
-    onAppLongClick: () -> Unit,
-    onAppRowMeasured: (Dp) -> Unit = {},
+    onAppLongClick: (AppModel) -> Unit,
     onContactClick: (SearchResult.Contact) -> Unit,
     onCalculatorClick: (SearchResult.Calculator) -> Unit,
     onCurrencyClick: (SearchResult.Currency) -> Unit,
@@ -480,12 +556,8 @@ private fun ResultRow(
     onClipboardBackClick: () -> Unit,
     onClipboardItemClick: (SearchResult.ClipboardItem) -> Unit,
     onClipboardItemDelete: (SearchResult.ClipboardItem) -> Unit,
-    onAskAiClick: (SearchResult.AskAi) -> Unit,
     onChatGptNewChatClick: () -> Unit,
-    onChatGptPromptClick: (SearchResult.ChatGptPrompt) -> Unit,
     onChatGptHistoryClick: () -> Unit,
-    onAiBackClick: () -> Unit,
-    onAiFileClick: (SearchResult.AiFileItem) -> Unit,
     onSubscriptionsClick: (SearchResult.SubscriptionsList) -> Unit,
     onSubscriptionsBackClick: () -> Unit,
     onPhoneCallClick: (SearchResult.PhoneCall) -> Unit,
@@ -503,16 +575,12 @@ private fun ResultRow(
                 isNew = false,
                 user = item.user
             )
-            val density = LocalDensity.current
             AppRow(
                 app = item,
                 appLabelGravity = appLabelGravity,
                 isOtherProfile = item.user != Process.myUserHandle(),
                 onClick = { onAppClick(appModel) },
-                onLongClick = onAppLongClick,
-                modifier = Modifier.onSizeChanged {
-                    onAppRowMeasured(with(density) { it.height.toDp() })
-                },
+                onLongClick = { onAppLongClick(appModel) },
             )
         }
         is SearchResult.Contact -> ContactRow(
@@ -584,41 +652,17 @@ private fun ResultRow(
             onClick = { onClipboardItemClick(item) },
             onLongClick = { onClipboardItemDelete(item) },
         )
-        is SearchResult.AskAi -> TwoLineRow(
-            title = "Ask AI",
-            subtitle = "Habits, budget & deep work",
-            appLabelGravity = appLabelGravity,
-            onClick = { onAskAiClick(item) },
-        )
         is SearchResult.ChatGptNewChat -> TwoLineRow(
             title = "New Chat",
             subtitle = "AI · start a clean conversation",
             appLabelGravity = appLabelGravity,
             onClick = onChatGptNewChatClick,
         )
-        is SearchResult.ChatGptPrompt -> TwoLineRow(
-            title = "Start a chat",
-            subtitle = "AI · send this message",
-            appLabelGravity = appLabelGravity,
-            onClick = { onChatGptPromptClick(item) },
-        )
         is SearchResult.ChatGptHistory -> TwoLineRow(
             title = "History",
             subtitle = "AI · past conversations",
             appLabelGravity = appLabelGravity,
             onClick = onChatGptHistoryClick,
-        )
-        is SearchResult.AiBack -> TwoLineRow(
-            title = item.title,
-            subtitle = "",
-            appLabelGravity = appLabelGravity,
-            onClick = { onAiBackClick() },
-        )
-        is SearchResult.AiFileItem -> TwoLineRow(
-            title = item.fileLabel,
-            subtitle = "",
-            appLabelGravity = appLabelGravity,
-            onClick = { onAiFileClick(item) },
         )
         is SearchResult.SubscriptionsList -> TwoLineRow(
             title = "Subscriptions",
@@ -693,12 +737,8 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.ClipboardHistory -> "clipboard:history"
     is SearchResult.ClipboardBack -> "clipboard:back"
     is SearchResult.ClipboardItem -> "clipboard:item:${item.id}"
-    is SearchResult.AskAi -> "ai:ask"
     is SearchResult.ChatGptNewChat -> "chatgpt:new"
-    is SearchResult.ChatGptPrompt -> "chatgpt:prompt:${item.query}"
     is SearchResult.ChatGptHistory -> "chatgpt:history"
-    is SearchResult.AiBack -> "ai:back"
-    is SearchResult.AiFileItem -> "ai:file:${item.fileLabel}"
     is SearchResult.SubscriptionsList -> "subs:list"
     is SearchResult.SubscriptionsBack -> "subs:back"
     is SearchResult.SubscriptionItem -> "subs:item:${item.name}"
@@ -708,38 +748,14 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.WorkoutSuggestion -> "workoutsug:${item.exercise}"
 }
 
-private fun Modifier.drawerScrim(darkTheme: Boolean): Modifier = this.drawBehind {
-    if (darkTheme) {
-        drawRect(Color.Black.copy(alpha = 0.10f))
-        drawRect(
-            Brush.verticalGradient(
-                listOf(
-                    Color.Black.copy(alpha = 0.32f),
-                    Color.Black.copy(alpha = 0.41f),
-                    Color.Black.copy(alpha = 0.50f),
-                )
-            )
-        )
-    } else {
-        drawRect(Color.White.copy(alpha = 0.55f))
-        drawRect(
-            Brush.verticalGradient(
-                listOf(
-                    Color.Black.copy(alpha = 0.08f),
-                    Color.Black.copy(alpha = 0.12f),
-                    Color.Black.copy(alpha = 0.18f),
-                )
-            )
-        )
-    }
-}
-
 /**
  * Fades the list out at its top and bottom edges. The list sits over the
  * wallpaper, so painting a background-coloured gradient over it can't work;
  * instead the content's own alpha is masked (DstIn) inside an offscreen layer.
  */
-private fun Modifier.fadingEdge(): Modifier = this
+private const val CHAT_SWAP_MS = 180
+
+internal fun Modifier.fadingEdge(): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()

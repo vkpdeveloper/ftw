@@ -1,0 +1,64 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.home
+
+import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.data.Prefs
+
+/** One filled Essentials slot. */
+data class EssentialApp(
+    val slot: Int,
+    val label: String,
+    val pkg: String,
+    val className: String,
+    val user: String,
+)
+
+/**
+ * Essentials are the existing eight home-app slots, so settings, config.json
+ * and backups keep working unchanged. Only filled slots are shown; the
+ * "number of home apps" setting is the cap on how many slots count.
+ */
+object Essentials {
+    const val MAX = 8
+
+    fun list(prefs: Prefs): List<EssentialApp> = (1..prefs.homeAppsNum.coerceIn(0, MAX)).mapNotNull { slot ->
+        val pkg = prefs.getAppPackage(slot)
+        val label = prefs.getAppName(slot)
+        if (pkg.isEmpty() || label.isEmpty()) return@mapNotNull null
+        EssentialApp(slot, label, pkg, prefs.getAppActivityClassName(slot), prefs.getAppUser(slot))
+    }
+
+    fun contains(prefs: Prefs, app: AppModel): Boolean =
+        list(prefs).any { it.pkg == app.appPackage && it.user == app.user.toString() }
+
+    /**
+     * Puts [app] in the first free slot, growing the slot count when every
+     * counted slot is taken. Returns false when all [MAX] slots are full.
+     */
+    fun add(prefs: Prefs, app: AppModel): Boolean {
+        val counted = prefs.homeAppsNum.coerceIn(0, MAX)
+        val slot = (1..MAX).firstOrNull { it > counted || prefs.getAppPackage(it).isEmpty() } ?: return false
+        prefs.setHomeApp(slot, app.appLabel, app.appPackage, app.activityClassName.orEmpty(), app.user.toString())
+        if (slot > counted) prefs.homeAppsNum = slot
+        return true
+    }
+
+    /** Clears [slot] and shifts the later slots up so the order stays intact. */
+    fun remove(prefs: Prefs, slot: Int) {
+        val counted = prefs.homeAppsNum.coerceIn(0, MAX)
+        for (i in slot until counted) {
+            prefs.setHomeApp(
+                i,
+                prefs.getAppName(i + 1),
+                prefs.getAppPackage(i + 1),
+                prefs.getAppActivityClassName(i + 1),
+                prefs.getAppUser(i + 1),
+            )
+        }
+        prefs.setHomeApp(counted.coerceAtLeast(slot), "", "", "", "")
+    }
+
+    fun rename(prefs: Prefs, slot: Int, label: String) {
+        val app = list(prefs).firstOrNull { it.slot == slot } ?: return
+        prefs.setHomeApp(slot, label, app.pkg, app.className, app.user)
+    }
+}

@@ -109,6 +109,8 @@ data class FtwTypography(
     val textMedium: TextStyle,
     val textSmall: TextStyle,
     val textSmallBold: TextStyle,
+    /** App names on home, Library and Notifications: the font's emphasis weight. */
+    val appName: TextStyle,
     val timeText: TextStyle,
     val dateText: TextStyle,
 )
@@ -118,6 +120,8 @@ val LocalFtwTypography = staticCompositionLocalOf {
     ftwTypography(LightColors, DefaultDimens, FtwFont.SYSTEM)
 }
 val LocalFtwDimens = staticCompositionLocalOf { DefaultDimens }
+
+private const val APP_NAME_SIZE = 26
 
 private fun ftwTypography(colors: FtwColors, dimens: FtwDimens, font: FtwFont): FtwTypography {
     val family = font.family
@@ -149,6 +153,13 @@ private fun ftwTypography(colors: FtwColors, dimens: FtwDimens, font: FtwFont): 
             fontFamily = family,
             fontWeight = t.boldWeight,
             fontSize = size(dimens.textSmall),
+            letterSpacing = t.bodyTracking,
+            color = colors.primary,
+        ),
+        appName = TextStyle(
+            fontFamily = family,
+            fontWeight = t.boldWeight,
+            fontSize = size(APP_NAME_SIZE),
             letterSpacing = t.bodyTracking,
             color = colors.primary,
         ),

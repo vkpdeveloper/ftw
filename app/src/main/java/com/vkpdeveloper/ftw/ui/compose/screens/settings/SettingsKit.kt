@@ -1,0 +1,813 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.settings
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.vkpdeveloper.ftw.ui.compose.dialogs.popupColor
+import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
+import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
+
+/*
+ * Building blocks for every settings page: a big title, small caps group
+ * labels, and rounded cards of rows with the name on the left and the
+ * value, switch or button on the right. Pages should be made only of these,
+ * so the whole of Settings reads as one system.
+ */
+
+/**
+ * Space a settings page leaves at its top and bottom. Inside home the
+ * bottom clears the dock; on a standalone page it clears the system bars.
+ */
+val LocalSettingsInsets = staticCompositionLocalOf<PaddingValues?> { null }
+
+@Composable
+internal fun settingsInsets(): PaddingValues = LocalSettingsInsets.current ?: PaddingValues(
+    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
+    bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+)
+
+@Composable
+internal fun cardColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.07f)
+
+@Composable
+internal fun raisedColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.12f)
+
+@Composable
+internal fun dimColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.5f)
+
+/** Destructive rows only: Delete, Disconnect. */
+internal val DangerColor = Color(0xFFFF6B6B)
+
+/** Row text: a step smaller than the launcher's body text. */
+@Composable
+internal fun rowStyle(): TextStyle = FtwTheme.typography.textSmall.let { it.copy(fontSize = it.fontSize * 0.88f) }
+
+@Composable
+internal fun subStyle(): TextStyle = FtwTheme.typography.textSmall.let { it.copy(fontSize = it.fontSize * 0.72f) }
+
+@Composable
+private fun labelStyle(): TextStyle = FtwTheme.typography.textSmallBold.let {
+    it.copy(fontSize = it.fontSize * 0.64f, letterSpacing = it.fontSize * 0.08f)
+}
+
+/** Big number for snapshot cards and amount sheets. */
+@Composable
+fun bigNumberStyle(): TextStyle = FtwTheme.typography.textLarge.copy(fontWeight = FtwTheme.typography.appName.fontWeight)
+
+/**
+ * A scrolling settings page. [onBack] adds the back arrow before the title;
+ * the root page has none.
+ */
+@Composable
+fun SettingsPage(
+    title: String,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val insets = settingsInsets()
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp)
+            .padding(top = insets.calculateTopPadding() + 34.dp, bottom = insets.calculateBottomPadding() + 24.dp),
+    ) {
+        PageTitle(title, onBack)
+        Spacer(Modifier.height(14.dp))
+        content()
+    }
+}
+
+@Composable
+fun PageTitle(title: String, onBack: (() -> Unit)?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .then(
+                if (onBack != null) Modifier.clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
+                else Modifier,
+            )
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    ) {
+        if (onBack != null) {
+            FtwText(text = "‹", style = FtwTheme.typography.textLarge, color = dimColor())
+            Spacer(Modifier.width(12.dp))
+        }
+        FtwText(text = title, style = FtwTheme.typography.textLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Small caps label above a card. */
+@Composable
+fun GroupLabel(text: String, modifier: Modifier = Modifier) {
+    FtwText(
+        text = text.uppercase(),
+        style = labelStyle(),
+        color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+        modifier = modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp),
+    )
+}
+
+/**
+ * A rounded card of rows with a hairline between each pair. Rows that
+ * collapse to zero height (hidden by an AnimatedVisibility) get no line, so
+ * cards can hold conditional rows.
+ */
+@Composable
+fun SettingsCard(
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    content: @Composable () -> Unit,
+) {
+    if (label != null) GroupLabel(label) else Spacer(Modifier.height(10.dp))
+    val divider = FtwTheme.colors.primary.copy(alpha = 0.07f)
+    // Written during layout and read while drawing the same frame, so it
+    // needs no state: any change to the rows re-runs both.
+    val lines = remember { DividerPositions() }
+    Layout(
+        content = content,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(cardColor())
+            .drawWithContent {
+                drawContent()
+                val stroke = 1.dp.toPx()
+                lines.ys.forEach { y ->
+                    drawLine(divider, Offset(18.dp.toPx(), y), Offset(size.width, y), stroke)
+                }
+            },
+    ) { measurables, constraints ->
+        val rows = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
+        val height = rows.sumOf { it.height }
+        layout(constraints.maxWidth, height) {
+            val ys = ArrayList<Float>(rows.size)
+            var y = 0
+            var seenVisible = false
+            rows.forEach { row ->
+                if (row.height > 0) {
+                    if (seenVisible) ys += y.toFloat()
+                    seenVisible = true
+                }
+                row.placeRelative(0, y)
+                y += row.height
+            }
+            lines.ys = ys
+        }
+    }
+}
+
+private class DividerPositions {
+    var ys: List<Float> = emptyList()
+}
+
+/**
+ * The base row. [trailing] sits at the end (value, switch or button). Rows
+ * are at least 54dp tall so every one is an easy tap.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SettingsItem(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    titleColor: Color = FtwTheme.colors.primary,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .then(
+                if (onClick != null || onLongClick != null) {
+                    Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+                } else Modifier,
+            )
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            FtwText(text = title, style = rowStyle(), color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                FtwText(text = subtitle, style = subStyle(), color = FtwTheme.colors.primary.copy(alpha = 0.45f))
+            }
+        }
+        trailing()
+    }
+}
+
+/** Dim value on the right; amounts blur in privacy mode. */
+@Composable
+fun RowScope.TrailingValue(value: String, amount: Boolean = false, strong: Boolean = false) {
+    val privacyOn by LocalPrivacyMode.current
+    FtwText(
+        text = value,
+        style = if (strong) rowStyle().copy(fontWeight = FtwTheme.typography.textSmallBold.fontWeight) else rowStyle(),
+        color = if (strong) FtwTheme.colors.primary else dimColor(),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.End,
+        modifier = Modifier
+            .padding(start = 12.dp)
+            .widthIn(max = 190.dp)
+            .privacyBlur(amount && privacyOn),
+    )
+}
+
+@Composable
+internal fun Chevron() {
+    FtwText(
+        text = "›",
+        style = FtwTheme.typography.textMedium,
+        color = FtwTheme.colors.primary.copy(alpha = 0.3f),
+        modifier = Modifier.padding(start = 8.dp),
+    )
+}
+
+/** Opens another page. */
+@Composable
+fun NavRow(title: String, value: String? = null, subtitle: String? = null, onClick: () -> Unit) {
+    SettingsItem(title = title, subtitle = subtitle, onClick = onClick) {
+        if (value != null) TrailingValue(value)
+        Chevron()
+    }
+}
+
+/** A name and its value. Tappable when [onClick] is set (usually to edit). */
+@Composable
+fun ValueRow(
+    title: String,
+    value: String,
+    subtitle: String? = null,
+    amount: Boolean = false,
+    strong: Boolean = false,
+    // Before onClick so a trailing lambda is the tap.
+    onLongClick: (() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    SettingsItem(title = title, subtitle = subtitle, onClick = onClick, onLongClick = onLongClick) {
+        TrailingValue(value, amount = amount, strong = strong)
+    }
+}
+
+@Composable
+fun SwitchRow(title: String, checked: Boolean, subtitle: String? = null, onCheckedChange: (Boolean) -> Unit) {
+    SettingsItem(title = title, subtitle = subtitle, onClick = { onCheckedChange(!checked) }) {
+        Spacer(Modifier.width(12.dp))
+        FtwSwitch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/** A row with a small button on the right ("Turn on", "Run", "Pick"). */
+@Composable
+fun ActionRow(title: String, action: String, subtitle: String? = null, onClick: () -> Unit) {
+    SettingsItem(title = title, subtitle = subtitle, onClick = onClick) {
+        Spacer(Modifier.width(12.dp))
+        PillButton(action, onClick = onClick)
+    }
+}
+
+/** A dim row that adds something to the card above it ("Add payment"). */
+@Composable
+fun AddRow(title: String, onClick: () -> Unit) {
+    SettingsItem(title = title, titleColor = dimColor(), onClick = onClick)
+}
+
+@Composable
+fun PillButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    FtwText(
+        text = text,
+        style = subStyle().copy(fontSize = subStyle().fontSize * 1.05f),
+        maxLines = 1,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(raisedColor())
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    )
+}
+
+/** Full-width solid button, for the one main action on a page or sheet. */
+@Composable
+fun SolidButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (enabled) FtwTheme.colors.primary else raisedColor(), label = "solidBg")
+    val fg by animateColorAsState(
+        if (enabled) FtwTheme.colors.primaryInverse else FtwTheme.colors.primary.copy(alpha = 0.35f),
+        label = "solidFg",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        FtwText(text = text, style = FtwTheme.typography.textSmallBold, color = fg)
+    }
+}
+
+@Composable
+fun GhostButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(CircleShape)
+            .background(raisedColor())
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        FtwText(text = text, style = FtwTheme.typography.textSmallBold)
+    }
+}
+
+/** A row with a thin bar under it, for shares of a total. */
+@Composable
+fun BarRow(title: String, value: String, fraction: Float, onClick: (() -> Unit)? = null) {
+    val track = FtwTheme.colors.primary.copy(alpha = 0.1f)
+    val fill = FtwTheme.colors.primary.copy(alpha = 0.75f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FtwText(text = title, style = rowStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            TrailingValue(value, amount = true, strong = true)
+        }
+        Spacer(Modifier.height(8.dp))
+        ProgressBar(fraction, track = track, fill = fill, height = 3.dp)
+    }
+}
+
+@Composable
+fun ProgressBar(
+    fraction: Float,
+    modifier: Modifier = Modifier,
+    track: Color = FtwTheme.colors.primary.copy(alpha = 0.14f),
+    fill: Color = FtwTheme.colors.primary,
+    height: Dp = 8.dp,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+            .background(track),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .clip(CircleShape)
+                .background(fill),
+        )
+    }
+}
+
+/**
+ * A choice that opens in place: the row shows the current option, tapping
+ * it lists every option under it with a tick on the chosen one.
+ */
+@Composable
+fun ChoiceRow(
+    title: String,
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    subtitle: String? = null,
+    /** Restyles one option, e.g. a font name drawn in that font. */
+    optionStyle: (@Composable (Int) -> TextStyle)? = null,
+) {
+    var open by rememberSaveable(title) { mutableStateOf(false) }
+    Column {
+        SettingsItem(title = title, subtitle = subtitle, onClick = { open = !open }) {
+            FtwText(
+                text = options.getOrNull(selected) ?: "",
+                style = rowStyle(),
+                color = if (open) FtwTheme.colors.primary else dimColor(),
+                maxLines = 1,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+            Chevron()
+        }
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(160, delayMillis = 60)),
+            exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(100)),
+        ) {
+            Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+                options.forEachIndexed { index, option ->
+                    OptionLine(option, index == selected, style = optionStyle?.invoke(index)) {
+                        onSelect(index)
+                        open = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun OptionLine(text: String, selected: Boolean, style: TextStyle? = null, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (selected) raisedColor() else Color.Transparent, label = "optionBg")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FtwText(text = text, style = style ?: rowStyle(), color = style?.color?.takeIf { it != Color.Unspecified } ?: FtwTheme.colors.primary, modifier = Modifier.weight(1f))
+        if (selected) FtwText(text = "✓", style = rowStyle())
+    }
+}
+
+/** Two to four options side by side, one selected. */
+@Composable
+fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(cardColor())
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEachIndexed { index, option ->
+            val bg by animateColorAsState(if (index == selected) raisedColor() else Color.Transparent, label = "segBg")
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(bg)
+                    .clickable(role = Role.Tab) { onSelect(index) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                FtwText(
+                    text = option,
+                    style = subStyle().copy(fontSize = subStyle().fontSize * 1.1f),
+                    color = if (index == selected) FtwTheme.colors.primary else dimColor(),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** Dim explanatory line inside a page, used sparingly. */
+@Composable
+fun SettingsNote(text: String, modifier: Modifier = Modifier) {
+    FtwText(
+        text = text,
+        style = subStyle(),
+        color = FtwTheme.colors.primary.copy(alpha = 0.5f),
+        modifier = modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+    )
+}
+
+/**
+ * The app's bottom sheet: a floating rounded card like the pop-ups, inset from
+ * the screen edges so curved display corners never clip it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FtwBottomSheet(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Read before the sheet opens its own window, which would show the bar.
+    val hostView = LocalView.current
+    val statusBarHidden = remember {
+        ViewCompat.getRootWindowInsets(hostView)?.isVisible(WindowInsetsCompat.Type.statusBars()) == false
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        // The sheet itself is invisible; the card inside is what shows.
+        containerColor = Color.Transparent,
+        tonalElevation = 0.dp,
+        scrimColor = Color.Black.copy(alpha = 0.6f),
+        shape = RectangleShape,
+        dragHandle = null,
+        contentWindowInsets = { WindowInsets(0) },
+    ) {
+        if (statusBarHidden) HideStatusBarInDialog()
+        // The sheet is its own window, so toasts from inside it need their own host.
+        ToastHost()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(12.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(popupColor())
+                .verticalScroll(rememberScrollState())
+                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 10.dp, bottom = 12.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
+            )
+            if (title != null) {
+                FtwText(
+                    text = title,
+                    style = FtwTheme.typography.textMedium,
+                    modifier = Modifier.padding(start = 8.dp, bottom = 12.dp),
+                )
+            }
+            content()
+        }
+    }
+}
+
+/**
+ * The app's one chip: a pill, filled white when [selected]. Used for every
+ * choice or quick action laid out as chips, so they all look the same.
+ */
+@Composable
+fun FtwChip(
+    text: String,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier,
+    dim: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    FtwText(
+        text = text,
+        style = if (selected) rowStyle().copy(fontWeight = FontWeight.SemiBold) else rowStyle(),
+        color = when {
+            selected -> FtwTheme.colors.primaryInverse
+            dim -> FtwTheme.colors.primary.copy(alpha = 0.55f)
+            else -> FtwTheme.colors.primary.copy(alpha = 0.85f)
+        },
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(if (selected) FtwTheme.colors.primary else raisedColor())
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = 9.dp),
+    )
+}
+
+/** A row inside a sheet: one action, full width. */
+@Composable
+fun SheetAction(text: String, onClick: () -> Unit, leading: (@Composable () -> Unit)? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .heightIn(min = 54.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardColor())
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(14.dp))
+        }
+        FtwText(text = text, style = rowStyle())
+    }
+}
+
+/**
+ * Sheet for typing one value: a big centred field, Cancel and Save.
+ * [number] switches to the number pad and centres the value like an amount.
+ */
+@Composable
+fun EditValueSheet(
+    title: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+    number: Boolean = false,
+    prefix: String = "",
+    hint: String = "",
+    note: String? = null,
+    saveLabel: String = "Save",
+    extra: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    FtwBottomSheet(onDismiss = onDismiss, title = title) {
+        val style = if (number) {
+            bigNumberStyle().copy(color = FtwTheme.colors.primary)
+        } else {
+            FtwTheme.typography.textMedium.copy(color = FtwTheme.colors.primary)
+        }
+        val field: @Composable (Modifier) -> Unit = { fieldModifier ->
+            androidx.compose.foundation.text.BasicTextField(
+                value = value,
+                onValueChange = { value = it },
+                singleLine = true,
+                textStyle = style,
+                cursorBrush = SolidColor(FtwTheme.colors.primary),
+                keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text),
+                modifier = fieldModifier.focusRequester(focus),
+                decorationBox = { inner ->
+                    Box {
+                        if (value.text.isEmpty() && hint.isNotEmpty()) FtwText(text = hint, style = style, color = dimColor())
+                        inner()
+                    }
+                },
+            )
+        }
+        if (number) {
+            // Prefix and digits stay centred together as the amount grows.
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (prefix.isNotEmpty()) FtwText(text = prefix, style = style, color = FtwTheme.colors.primary, modifier = Modifier.padding(end = 4.dp))
+                field(Modifier.width(IntrinsicSize.Min).widthIn(min = 24.dp))
+            }
+        } else {
+            field(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(cardColor())
+                    .padding(16.dp),
+            )
+        }
+        if (note != null) {
+            FtwText(
+                text = note,
+                style = subStyle(),
+                color = dimColor(),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        extra?.invoke(this)
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GhostButton("Cancel", modifier = Modifier.weight(1f), onClick = onDismiss)
+            SolidButton(saveLabel, modifier = Modifier.weight(1f)) { onSave(value.text.trim()) }
+        }
+    }
+}
+
+/** A labelled text field for sheets that ask for more than one value. */
+@Composable
+fun SheetField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    hint: String,
+    modifier: Modifier = Modifier,
+    number: Boolean = false,
+) {
+    val style = FtwTheme.typography.textMedium.copy(color = FtwTheme.colors.primary)
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = style,
+        cursorBrush = SolidColor(FtwTheme.colors.primary),
+        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardColor())
+            .padding(16.dp),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) FtwText(text = hint, style = style, color = dimColor())
+                inner()
+            }
+        },
+    )
+}
+
+/**
+ * The sheet is its own window, and a new window shows the status bar again.
+ * Hide it there too so home doesn't jump down while a sheet is open.
+ */
+@Composable
+private fun HideStatusBarInDialog() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = generateSequence(view.parent) { it.parent }
+            .filterIsInstance<DialogWindowProvider>()
+            .firstOrNull()
+            ?.window
+        if (window != null) {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+        onDispose {}
+    }
+}

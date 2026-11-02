@@ -172,6 +172,9 @@ internal object CodexSseParser {
                 ?.let(CodexStreamEvent::TextDelta)
             "response.reasoning_summary_text.delta", "response.reasoning_text.delta" ->
                 json.optString("delta").takeIf(String::isNotEmpty)?.let(CodexStreamEvent::ReasoningDelta)
+            // Summary parts arrive back to back with nothing between them; keep
+            // each "**Title** body" part on its own so the chat can show it as a step.
+            "response.reasoning_summary_part.added" -> CodexStreamEvent.ReasoningDelta("\n\n")
             "response.output_item.done" -> parseOutputItem(json.optJSONObject("item"))
             "response.completed" -> parseCompleted(json.optJSONObject("response"))
             "response.failed", "response.incomplete" -> parseFailure(json.optJSONObject("response"))

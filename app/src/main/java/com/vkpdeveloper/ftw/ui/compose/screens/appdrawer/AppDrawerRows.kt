@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.ui.compose.screens.home.APP_ROW_PADDING
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
@@ -68,7 +69,7 @@ private fun CopiedHint(visible: Boolean, modifier: Modifier = Modifier) {
         enter = fadeIn(tween(120)),
         exit = fadeOut(tween(250)),
     ) {
-        FtwText(text = "copied", style = FtwTheme.typography.textSmall, alpha = 0.6f)
+        FtwText(text = "copied", style = FtwTheme.typography.textSmall, alpha = 0.6f, glow = true)
     }
 }
 
@@ -101,7 +102,8 @@ private fun CopyResultRow(
         if (align == TextAlign.End) CopiedHint(copied, Modifier.padding(end = 12.dp))
         FtwText(
             text = text,
-            style = FtwTheme.typography.textLarge,
+            glow = true,
+            style = FtwTheme.typography.appName,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
@@ -124,7 +126,8 @@ fun AppRow(
         val dotColor = FtwTheme.colors.primary
         FtwText(
             text = app.appLabel,
-            style = FtwTheme.typography.textLarge,
+            glow = true,
+            style = FtwTheme.typography.appName,
             textAlign = gravityToTextAlign(appLabelGravity),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -134,7 +137,7 @@ fun AppRow(
                     if (onLongClick == null) Modifier.clickable(onClick = onClick)
                     else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 )
-                .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
+                .padding(horizontal = 20.dp, vertical = APP_ROW_PADDING),
         )
         if (isOtherProfile) {
             Box(
@@ -198,7 +201,8 @@ private fun IconTitle(title: String, iconRes: Int, appLabelGravity: Int) {
         }
         FtwText(
             text = title,
-            style = FtwTheme.typography.textLarge,
+            glow = true,
+            style = FtwTheme.typography.appName,
             textAlign = gravityToTextAlign(appLabelGravity),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -211,6 +215,7 @@ private fun IconTitle(title: String, iconRes: Int, appLabelGravity: Int) {
 private fun Subtitle(text: String, appLabelGravity: Int) {
     FtwText(
         text = text,
+        glow = true,
         style = FtwTheme.typography.textSmall,
         textAlign = gravityToTextAlign(appLabelGravity),
         alpha = SUBTITLE_ALPHA,

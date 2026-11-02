@@ -14,11 +14,11 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.material3.Text as M3Text
 
 /**
- * Standard FTW text element. Mirrors the TextDefault style shadow:
- *  - shadowColor = ?attr/primaryTextShadowColor
- *  - shadowDx = 0, shadowDy = 2, shadowRadius = 4
+ * Standard FTW text element.
  *
- * The shadow is drawn so the text remains legible against any wallpaper.
+ * [glow] adds the soft halo from the old TextDefault style. Use it only for
+ * text drawn straight on the home or drawer background (app names, clock,
+ * date). On buttons, cards and pills it smudges the letters.
  */
 @Composable
 fun FtwText(
@@ -36,12 +36,17 @@ fun FtwText(
      * to know where each line starts and ends).
      */
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    glow: Boolean = false,
 ) {
-    val shadow = androidx.compose.ui.graphics.Shadow(
-        color = FtwTheme.colors.primaryTextShadow,
-        offset = androidx.compose.ui.geometry.Offset(0f, 2f),
-        blurRadius = 4f,
-    )
+    val shadow = if (glow) {
+        androidx.compose.ui.graphics.Shadow(
+            color = FtwTheme.colors.primaryTextShadow,
+            offset = androidx.compose.ui.geometry.Offset(0f, 2f),
+            blurRadius = 4f,
+        )
+    } else {
+        null
+    }
     val finalStyle = style.copy(
         color = color,
         shadow = shadow,

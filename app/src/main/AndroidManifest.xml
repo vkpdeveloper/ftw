@@ -123,17 +123,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Its own task affinity, like ChatGptActivity: MainActivity returns to
-             the home screen whenever the user leaves it, which is right for a
-             launcher and wrong for a settings screen that opens system dialogs. -->
-        <activity
-            android:name=".ui.SettingsActivity"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:taskAffinity=".settings"
-            android:theme="@style/WallpaperScreenTheme"
-            android:windowSoftInputMode="adjustResize" />
-
         <!-- Wait screen for paused apps. Own task so it can be raised over any
              app by the accessibility service and dismissed without disturbing
              the launcher's back stack. -->
@@ -144,14 +133,6 @@
             android:launchMode="singleTask"
             android:taskAffinity=".pausedapp"
             android:theme="@style/AppTheme" />
-
-        <activity
-            android:name=".chatgpt.ChatGptActivity"
-            android:exported="false"
-            android:theme="@style/WallpaperScreenTheme"
-            android:windowSoftInputMode="adjustResize"
-            android:taskAffinity=".chatgpt"
-            android:launchMode="singleTask" />
 
 <receiver
             android:name=".listener.DeviceAdmin"
@@ -173,22 +154,6 @@
         <!-- Hands files from the internal FTW Root to other apps (ACTION_SEND
              to an AI app). A custom SAF root already yields content:// Uris and
              does not go through here. -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-
-        <activity
-            android:name=".onboarding.OnboardingActivity"
-            android:exported="false"
-            android:theme="@style/AppTheme"
-            android:windowSoftInputMode="stateAlwaysHidden" />
-
         <activity
             android:name=".helper.HealthPermissionActivity"
             android:exported="false"

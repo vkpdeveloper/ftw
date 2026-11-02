@@ -48,41 +48,11 @@ class QuickLogRepository(private val context: Context) {
      * Week files for one kind as (dateRangeLabel, relative-path) pairs, newest
      * first. Label looks like "25 May – 31 May" from the `YYYY-Www` filename.
      */
-    fun weekFiles(kind: String): List<Pair<String, List<String>>> {
-        val dir = logsDir()?.findFile(kind)?.takeIf { it.isDirectory } ?: return emptyList()
-        return dir.listFiles()
-            .filter { it.isFile && isLogFile(it.name) }
-            .mapNotNull { file ->
-                val name = file.name ?: return@mapNotNull null
-                val week = name.substringBefore(".js")
-                (weekRangeLabel(week) ?: week) to listOf("logs", kind, name)
-            }
-            .sortedByDescending { it.second.last() }
-    }
-
     private fun isLogFile(name: String?): Boolean =
         name != null && (name.contains(".jsonl") || name.endsWith(".json"))
 
     private fun logsDir(): DocumentFile? =
         FtwRoot.dir(context)?.findFile("logs")?.takeIf { it.isDirectory }
-
-    /** "2026-W22" → "25 May – 31 May". */
-    private fun weekRangeLabel(week: String): String? {
-        val m = Regex("""^(\d{4})-W(\d{1,2})$""").find(week) ?: return null
-        val cal = Calendar.getInstance().apply {
-            firstDayOfWeek = Calendar.MONDAY
-            minimalDaysInFirstWeek = 4
-            clear()
-            set(Calendar.YEAR, m.groupValues[1].toInt())
-            set(Calendar.WEEK_OF_YEAR, m.groupValues[2].toInt())
-            set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-        }
-        val dayMonth = SimpleDateFormat("d MMM", Locale.US)
-        val start = dayMonth.format(cal.time)
-        cal.add(Calendar.DAY_OF_MONTH, 6)
-        val end = dayMonth.format(cal.time)
-        return "$start – $end"
-    }
 
     /** Returns the set number for workouts (1, 2, …), null for other kinds. */
     fun append(entry: QuickLogEntry, now: Long = System.currentTimeMillis()): Result<Int?> = runCatching {

@@ -22,7 +22,7 @@ import com.vkpdeveloper.ftw.storage.FtwRoot
  * the corresponding intent that walks the user to the right system page.
  *
  * Used by:
- *  - [OnboardingActivity] to render card states.
+ *  - [SetupPage] to render row states.
  *  - The Settings → System → Setup hub to render row states.
  *  - Just-in-time rationale dialogs at feature entry points.
  *

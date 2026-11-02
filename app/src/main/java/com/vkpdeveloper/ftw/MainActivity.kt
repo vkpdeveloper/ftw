@@ -33,9 +33,19 @@ import com.vkpdeveloper.ftw.finance.MonthlySpendReportGenerator
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportReceiver
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportScheduler
 import com.vkpdeveloper.ftw.config.AppConfigStore
-import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
-import com.vkpdeveloper.ftw.finance.amountInputText
-import com.vkpdeveloper.ftw.finance.promptSummary
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupCard
+import com.vkpdeveloper.ftw.ui.compose.dialogs.SpendQueue
+import com.vkpdeveloper.ftw.ui.compose.dialogs.leaveFirstSpendForLater
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
 import com.vkpdeveloper.ftw.helper.hasBeenDays
 import com.vkpdeveloper.ftw.helper.hasBeenHours
@@ -68,10 +78,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var viewModel: MainViewModel
     private lateinit var binding: ActivityMainBinding
     private var timerJob: Job? = null
-    private var activePendingMoneyTransaction: PendingMoneyTransaction? = null
-    private var selectedMoneyLogCategoryIndex = 0
-    private var moneyLogDiscardArmed = false
-    private var moneyLogCategories: List<String> = com.vkpdeveloper.ftw.config.AppConfig.DEFAULT_CATEGORIES
+    /** In-app spend pop-up, used when FTW can't draw over other apps. */
+    private var spendPopupOpen by mutableStateOf(false)
+    private var popupMessage by mutableStateOf<PopupMessage?>(null)
+
+    private data class PopupMessage(val title: String, val message: String, val action: String, val onAction: () -> Unit)
     private var startupStartMs: Long = 0L
 
     /** SAF tree picker for the money-log root folder. Result is null if cancelled. */
@@ -80,10 +91,16 @@ class MainActivity : AppCompatActivity() {
             handleRootFolderResult(uri)
         }
 
-    /** ROLE_HOME picker (Android 10+). We only care that the activity returned. */
+    /**
+     * ROLE_HOME picker (Android 10+). A cancel the user chose is respected;
+     * an instant one means the system won't show the dialog any more (denied
+     * too often), so fall back to the default-apps screen.
+     */
+    private var homeRoleAskedAt = 0L
     private val pickHomeRole: ActivityResultLauncher<Intent> =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode != Activity.RESULT_OK && !isDefaultLauncher())
+            val instant = SystemClock.elapsedRealtime() - homeRoleAskedAt < 1_000L
+            if (result.resultCode != Activity.RESULT_OK && instant && !isDefaultLauncher())
                 openHomeSettings()
         }
 
@@ -113,13 +130,13 @@ class MainActivity : AppCompatActivity() {
         // Backup-restore detection. Android's auto-backup restores our
         // SharedPreferences on a fresh install if the user signs in with
         // the same Google account. That makes a "new install" look like
-        // an upgrade and silently skips the welcome flow. We compare
+        // an upgrade and silently skips the home tour. We compare
         // firstOpenTime (a backed-up pref the previous install wrote)
         // against PackageInfo.firstInstallTime (native, reset on every
         // install). If the recorded firstOpenTime predates this install
         // by more than a minute, the prefs are from a different/previous
-        // install — reset the onboarding state so the user goes through
-        // the welcome flow again. None of the previously-granted system
+        // install — treat it as a first open so the home tour runs again.
+        // None of the previously-granted system
         // permissions (SAF root URI, ROLE_HOME, etc.) survive an uninstall
         // anyway, so the user genuinely needs to redo setup.
         val firstInstallTime = runCatching {
@@ -131,29 +148,6 @@ class MainActivity : AppCompatActivity() {
         if (backupRestored) {
             prefs.firstOpen = true
             prefs.firstOpenTime = 0L
-            prefs.onboardingDone = false
-            prefs.onboardingStep = 0
-        }
-
-        // Existing-user migration: anyone whose firstOpen has already
-        // flipped to false is treated as having completed onboarding so
-        // they don't get bounced into the welcome flow on update.
-        if (!prefs.firstOpen && !prefs.onboardingDone) {
-            prefs.onboardingDone = true
-        }
-
-        // Gate: brand-new users go through OnboardingActivity first. We
-        // start it before any UI/init work so the heavy MainActivity setup
-        // doesn't run for users who haven't even committed to making FTW
-        // their launcher yet.
-        if (!prefs.onboardingDone) {
-            super.onCreate(savedInstanceState)
-            startActivity(
-                Intent(this, com.vkpdeveloper.ftw.onboarding.OnboardingActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            )
-            finish()
-            return
         }
 
         super.onCreate(savedInstanceState)
@@ -164,36 +158,36 @@ class MainActivity : AppCompatActivity() {
         navController = this.findNavController(R.id.nav_host_fragment)
         viewModel = ViewModelProvider(this)[MainViewModel::class.java]
 
-        openSpendSetupIfRequested(intent)
-
         // Daily-wallpaper feature removed: turn it off for anyone who had it on
         // so the worker doesn't keep repainting wallpapers with no UI to stop it.
         if (prefs.dailyWallpaper) viewModel.cancelWallpaperWorker()
 
         val onBackPressedCallback = object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (binding.moneyLogLayout.visibility == View.VISIBLE) {
-                    return
-                } else if (navController.currentDestination?.id != R.id.mainFragment) {
+                if (navController.currentDestination?.id != R.id.mainFragment) {
                     // then we might want to finish the activity or disable this callback.
                     if (navController.popBackStack()) {
                         // Successfully popped back
                     } else {
                         // if you want other system/activity level handling
                     }
-                } else {
-                    binding.messageLayout.visibility = View.GONE
                 }
             }
         }
-        onBackPressedDispatcher.addCallback(this, onBackPressedCallback)
+        // No lifecycle owner on purpose: an owned callback is re-added on every
+        // ON_START, after the fragments', which puts this catch-all above every
+        // Compose BackHandler and swallows back after the app returns from the
+        // background. Added once here, it stays the lowest-priority fallback.
+        onBackPressedDispatcher.addCallback(onBackPressedCallback)
 
         if (prefs.firstOpen) {
             viewModel.firstOpen(true)
             prefs.firstOpen = false
             prefs.firstOpenTime = System.currentTimeMillis()
             viewModel.setDefaultClockApp()
-            viewModel.resetLauncherLiveData.call()
+            // No welcome screen: home opens with the tour, which asks for the
+            // home role in its second step.
+            prefs.homeTourStep = com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep.HOME.name
         }
 
         initClickListeners()
@@ -202,8 +196,7 @@ class MainActivity : AppCompatActivity() {
         // Permission requests for SMS, overlay, notification listener, and
         // battery optimisation are no longer fired here. They are now
         // requested just-in-time at money-log entry points and from the
-        // Settings → System → Setup hub. See OnboardingActivity for the
-        // first-run flow.
+        // Settings → System → Setup hub.
         binding.root.post { startDeferredInitialization() }
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -212,12 +205,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Settings runs in its own activity now, so it flags this rather than
-        // signalling through a shared view model.
-        if (prefs.pendingMessageCheck) {
-            prefs.pendingMessageCheck = false
-            checkForMessages()
-        }
         restartLauncherOrCheckTheme()
         MoneyLogRepository(this).enqueueNightlyReconciliationIfNeeded()
         showPendingMoneyLogIfNeeded()
@@ -247,17 +234,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onUserLeaveHint() {
-        // Skip the home-stack pop while a permission grant round trip is
-        // in flight (SetupFragment) — otherwise every system-settings
-        // grant kicks the user back to the home screen.
-        if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
+        // Only search snaps back to home when the user leaves. Settings and
+        // chat keep their place: this also fires for the system screens they
+        // open (account picker, permission grants, browser sign-in), and
+        // pressing home still returns home through onNewIntent.
+        if (navController.currentDestination?.id == R.id.appListFragment) backToHomeScreen()
         super.onUserLeaveHint()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (openSpendSetupIfRequested(intent)) return
         // Setting FTW as default launcher redelivers a HOME intent here;
         // same guard keeps SetupFragment on screen.
         if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
@@ -269,17 +256,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun initClickListeners() {
-        binding.ivClose.setOnClickListener {
-            binding.messageLayout.visibility = View.GONE
+        binding.toastHost.setContent {
+            com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme(darkTheme = prefs.appTheme != AppCompatDelegate.MODE_NIGHT_NO) {
+                com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost(aboveDock = true)
+            }
         }
-        binding.moneyLogCategory.setOnClickListener {
-            showMoneyLogCategoryPicker()
-        }
-        binding.moneyLogAction.setOnClickListener {
-            saveActiveMoneyLog()
-        }
-        binding.moneyLogDiscard.setOnClickListener {
-            discardActiveMoneyLog()
+        binding.popupHost.setContent {
+            com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme(darkTheme = prefs.appTheme != AppCompatDelegate.MODE_NIGHT_NO) {
+                LaunchedEffect(spendPopupOpen, popupMessage) {
+                    binding.popupHost.visibility = if (spendPopupOpen || popupMessage != null) View.VISIBLE else View.GONE
+                }
+                val message = popupMessage
+                if (spendPopupOpen) {
+                    BackHandler { leaveFirstSpendForLater(this@MainActivity) }
+                    SpendQueue(onEmpty = { spendPopupOpen = false })
+                } else if (message != null) {
+                    BackHandler { popupMessage = null }
+                    PopupCard(onDismiss = { popupMessage = null }) {
+                        FtwText(text = message.title, style = com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme.typography.textMedium)
+                        FtwText(
+                            text = message.message,
+                            style = com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle(),
+                            color = com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme.colors.primary.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        PopupButtons(ghost = null, solid = message.action) {
+                            message.onAction()
+                            popupMessage = null
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -318,7 +325,6 @@ class MainActivity : AppCompatActivity() {
                 com.vkpdeveloper.ftw.habits.HabitReminderScheduler.scheduleAll(this@MainActivity)
             }
             if (configChanged) viewModel.refreshHome(true)
-            moneyLogCategories = AppConfigStore.loadCategories(this@MainActivity)
             val budgetChanged = com.vkpdeveloper.ftw.config.BudgetStore.refreshIfChanged(this@MainActivity)
             if (!budgetChanged) com.vkpdeveloper.ftw.config.BudgetStore.ensureExists(this@MainActivity)
             withContext(Dispatchers.IO) {
@@ -397,14 +403,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMessageDialog(title: Int, message: Int, action: Int, clickListener: () -> Unit) {
-        binding.tvTitle.text = getString(title)
-        binding.tvMessage.text = getString(message)
-        binding.tvAction.text = getString(action)
-        binding.tvAction.setOnClickListener {
-            clickListener()
-            binding.messageLayout.visibility = View.GONE
-        }
-        binding.messageLayout.visibility = View.VISIBLE
+        popupMessage = PopupMessage(getString(title), getString(message), getString(action), clickListener)
     }
 
     private fun checkForMessages() {
@@ -466,31 +465,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun backToHomeScreen() {
-        binding.messageLayout.visibility = View.GONE
-        if (binding.moneyLogLayout.visibility != View.VISIBLE && navController.currentDestination?.id != R.id.mainFragment)
+        popupMessage = null
+        if (!spendPopupOpen && navController.currentDestination?.id != R.id.mainFragment)
             navController.popBackStack(R.id.mainFragment, false)
-    }
-
-    private fun openSpendSetupIfRequested(sourceIntent: Intent): Boolean {
-        if (!sourceIntent.getBooleanExtra(EXTRA_OPEN_SPEND_SETUP, false)) return false
-        sourceIntent.removeExtra(EXTRA_OPEN_SPEND_SETUP)
-        binding.root.post {
-            runCatching {
-                if (navController.currentDestination?.id != R.id.setupFragment) {
-                    navController.popBackStack(R.id.mainFragment, false)
-                    navController.navigate(
-                        R.id.setupFragment,
-                        androidx.core.os.bundleOf(
-                            com.vkpdeveloper.ftw.ui.SetupFragment.ARG_MODE to
-                                com.vkpdeveloper.ftw.ui.SetupFragment.MODE_SPEND,
-                        ),
-                    )
-                }
-            }.onFailure {
-                com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.end()
-            }
-        }
-        return true
     }
 
     private fun openLauncherChooser(resetFailed: Boolean) {
@@ -508,112 +485,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun showPendingMoneyLogIfNeeded() {
-        if (binding.moneyLogLayout.visibility == View.VISIBLE) return
-        val pending = MoneyLogRepository(this).firstPending() ?: return
+        if (spendPopupOpen || MoneyLogRepository(this).firstPending() == null) return
         if (canShowMoneyLogOverlay()) {
             startService(Intent(this, com.vkpdeveloper.ftw.finance.MoneyLogOverlayService::class.java))
-            return
+        } else {
+            spendPopupOpen = true
         }
-        showMoneyLogDialog(pending)
     }
 
     private fun canShowMoneyLogOverlay(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
-
-
-    private fun showMoneyLogDialog(pending: PendingMoneyTransaction) {
-        activePendingMoneyTransaction = pending
-        selectedMoneyLogCategoryIndex = categoryIndexFor(pending)
-        val isReconciliation = pending.source == "reconciliation"
-        binding.moneyLogTitle.text = if (isReconciliation) "Day-end check" else "Log spend"
-        binding.moneyLogDetected.text = pending.promptSummary(prefs)
-        binding.moneyLogAmountLabel.visibility = View.VISIBLE
-        binding.moneyLogAmount.visibility = View.VISIBLE
-        binding.moneyLogCategoryLabel.visibility = View.VISIBLE
-        binding.moneyLogCategory.visibility = View.VISIBLE
-        binding.moneyLogAccountLabel.visibility = View.VISIBLE
-        binding.moneyLogAccount.visibility = View.VISIBLE
-        binding.moneyLogRemarkLabel.visibility = View.VISIBLE
-        binding.moneyLogRemark.visibility = View.VISIBLE
-        binding.moneyLogAmount.setText(pending.amountInputText())
-        binding.moneyLogCategory.text = moneyLogCategories[selectedMoneyLogCategoryIndex]
-        binding.moneyLogAccount.setText(pending.accountId)
-        binding.moneyLogRemark.setText("")
-        binding.moneyLogAction.text = "Save"
-        binding.moneyLogDiscard.visibility = if (isReconciliation) View.GONE else View.VISIBLE
-        moneyLogDiscardArmed = false
-        binding.moneyLogDiscard.text = "Discard"
-        binding.moneyLogLayout.visibility = View.VISIBLE
-    }
-
-    private fun saveActiveMoneyLog() {
-        val pending = activePendingMoneyTransaction ?: return
-
-        val amount = binding.moneyLogAmount.text.toString().trim().toDoubleOrNull()
-        val accountId = binding.moneyLogAccount.text.toString().trim()
-        if (amount == null || (amount <= 0.0 && pending.source != "reconciliation")) {
-            showToast("Confirm the amount")
-            return
-        }
-        if (accountId.isBlank()) {
-            showToast("Select the bank account")
-            return
-        }
-
-        val result = MoneyLogRepository(this).finalizePending(
-            pending = pending,
-            amount = amount,
-            category = binding.moneyLogCategory.text.toString(),
-            accountId = accountId,
-            remark = binding.moneyLogRemark.text.toString().trim(),
-        )
-        result.onSuccess {
-            binding.moneyLogLayout.visibility = View.GONE
-            activePendingMoneyTransaction = null
-            showPendingMoneyLogIfNeeded()
-        }.onFailure {
-            showToast(it.message ?: "Could not save money log")
-        }
-    }
-
-    // Discarding can't be undone, so it takes a second tap within a few seconds.
-    private fun discardActiveMoneyLog() {
-        val pending = activePendingMoneyTransaction ?: return
-        if (!moneyLogDiscardArmed) {
-            moneyLogDiscardArmed = true
-            binding.moneyLogDiscard.text = "Tap again to discard"
-            binding.moneyLogDiscard.postDelayed({
-                moneyLogDiscardArmed = false
-                binding.moneyLogDiscard.text = "Discard"
-            }, 3000)
-            return
-        }
-        MoneyLogRepository(this).discardPending(pending)
-        binding.moneyLogLayout.visibility = View.GONE
-        activePendingMoneyTransaction = null
-        showPendingMoneyLogIfNeeded()
-    }
-
-    private fun categoryIndexFor(pending: PendingMoneyTransaction): Int {
-        val merchant = pending.merchant.trim()
-        val index = moneyLogCategories.indexOfFirst { it.equals(merchant, ignoreCase = true) }
-        return if (index >= 0) index else 0
-    }
-
-    private fun showMoneyLogCategoryPicker() {
-        if (moneyLogCategories.isEmpty()) return
-        val items = moneyLogCategories.toTypedArray()
-        val current = selectedMoneyLogCategoryIndex.coerceIn(0, items.size - 1)
-        AlertDialog.Builder(this)
-            .setTitle("Category")
-            .setSingleChoiceItems(items, current) { dialog, which ->
-                selectedMoneyLogCategoryIndex = which
-                binding.moneyLogCategory.text = moneyLogCategories[which]
-                dialog.dismiss()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
 
     private fun openMoneyLogDirectoryPicker() {
         // null hint = let the user choose any tree. SAF flags are
@@ -630,6 +511,7 @@ class MainActivity : AppCompatActivity() {
             val rm = getSystemService(Context.ROLE_SERVICE) as? RoleManager
             if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_HOME)) {
                 try {
+                    homeRoleAskedAt = SystemClock.elapsedRealtime()
                     pickHomeRole.launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME))
                     return
                 } catch (_: Exception) {
@@ -646,8 +528,6 @@ class MainActivity : AppCompatActivity() {
             is CustomRootAdopter.Outcome.Adopted -> {
                 showToast(CustomRootAdopter.summary(outcome))
                 CustomRootAdopter.syncStores(this)
-                binding.moneyLogLayout.visibility = View.GONE
-                activePendingMoneyTransaction = null
             }
             is CustomRootAdopter.Outcome.Failed -> showToast(outcome.message)
         }
@@ -663,10 +543,5 @@ class MainActivity : AppCompatActivity() {
             )
                 restartLauncherOrCheckTheme(true)
         }
-    }
-
-    companion object {
-        /** Set by OnboardingActivity when the user opts into the spending-tracker setup. */
-        const val EXTRA_OPEN_SPEND_SETUP = "extra_open_spend_setup"
     }
 }

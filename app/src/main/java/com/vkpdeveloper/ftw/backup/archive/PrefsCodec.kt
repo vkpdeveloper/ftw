@@ -73,6 +73,7 @@ object PrefsCodec {
         "FIRST_OPEN_TIME",
         "ONBOARDING_DONE",
         "ONBOARDING_STEP",
+        "HOME_TOUR_STEP",
         "CHAT_GPT_PERSONA_ONBOARDING_DONE",
         "MONEY_LOG_DIRECTORY_URI",
         // mirror change-detection markers

@@ -1,0 +1,71 @@
+package com.vkpdeveloper.ftw.chatgpt.network
+
+import android.content.Context
+import com.vkpdeveloper.ftw.BuildConfig
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.flow
+import java.io.File
+
+/**
+ * Debug builds only: a scripted stand-in for the Responses API so the chat UI
+ * (thinking, tool steps, streaming text) can be exercised without signing in.
+ * Turned on by an empty `files/chat_demo` file:
+ * `adb shell run-as com.vkpdeveloper.ftw.debug touch files/chat_demo`.
+ * Tool calls are real; only the model is faked.
+ */
+object DemoChatStream {
+
+    fun isOn(context: Context): Boolean =
+        BuildConfig.DEBUG && File(context.filesDir, "chat_demo").exists()
+
+    fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = flow {
+        if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
+            emit(CodexStreamEvent.TextDelta("Budget check"))
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
+        val last = request.input.lastOrNull()
+        val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
+        when {
+            last is CodexInputItem.ToolResult -> {
+                think("Comparing against your budget", "Spend is close to the monthly limit, savings goals are behind.")
+                write(
+                    "You've spent **₹1,30,488** this month, about **₹9,500** under your ₹1.4L target. " +
+                        "That leaves little room for goals: ₹20,000 invested against a ₹38,000 target.\n\n" +
+                        "November is at ₹2,154 so far, from two shopping payments.",
+                )
+            }
+            listOf("budget", "spend", "money").any { it in userText.lowercase() } -> {
+                think("Checking the budget", "Looking at this month's limits and what's been spent so far.")
+                emit(CodexStreamEvent.ReasoningDelta("\n\n"))
+                think("Pulling recent spending", "Reading the spend summary to compare month to date.")
+                emit(CodexStreamEvent.ToolCall("demo-1", "get_budget_overview", "{}"))
+                emit(CodexStreamEvent.ToolCall("demo-2", "get_spend_summary", "{}"))
+            }
+            else -> {
+                delay(900)
+                write("hey, what's up?")
+            }
+        }
+        emit(CodexStreamEvent.Completed(null, null, null))
+    }
+
+    private suspend fun FlowCollector<CodexStreamEvent>.think(title: String, body: String) {
+        delay(500)
+        emit(CodexStreamEvent.ReasoningDelta("**$title**\n\n"))
+        body.split(" ").forEach { word ->
+            delay(70)
+            emit(CodexStreamEvent.ReasoningDelta("$word "))
+        }
+        delay(600)
+    }
+
+    private suspend fun FlowCollector<CodexStreamEvent>.write(text: String) {
+        text.split(" ").forEachIndexed { index, word ->
+            delay(45)
+            emit(CodexStreamEvent.TextDelta(if (index == 0) word else " $word"))
+        }
+    }
+}

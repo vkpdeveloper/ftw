@@ -124,43 +124,14 @@ sealed class SearchResult {
         override val label: String = text
     }
 
-    /** Smart entry that switches the drawer into AI file-sharing mode. */
-    data class AskAi(
-        val appCount: Int,
-    ) : SearchResult() {
-        override val label: String = "Ask AI"
-    }
-
     /** Opens a clean AI conversation. */
     object ChatGptNewChat : SearchResult() {
         override val label: String = "New Chat"
     }
 
-    /** Starts a clean AI conversation by immediately sending [query]. */
-    data class ChatGptPrompt(
-        val query: String,
-    ) : SearchResult() {
-        override val label: String = "Start a chat"
-    }
-
     /** Opens the AI conversation history. */
     object ChatGptHistory : SearchResult() {
         override val label: String = "History"
-    }
-
-    /** Back row pinned at the top while in AI mode. */
-    data class AiBack(
-        val title: String = "← Apps",
-    ) : SearchResult() {
-        override val label: String = title
-    }
-
-    /** One AI-shareable file entry. */
-    data class AiFileItem(
-        val fileLabel: String,
-        val path: List<String>,
-    ) : SearchResult() {
-        override val label: String = fileLabel
     }
 
     /** Smart entry that switches the drawer into subscriptions mode. */

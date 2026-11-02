@@ -13,6 +13,9 @@ import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.chatgpt.ChatGptFragment
+import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsScreen
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
@@ -28,6 +31,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 class HomeFragment : Fragment() {
 
     private val viewModel: MainViewModel by activityViewModels()
+    private val chatGptViewModel: ChatGptViewModel by activityViewModels()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -36,16 +40,23 @@ class HomeFragment : Fragment() {
     ): View = ComposeView(requireContext()).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent {
-            FtwTheme {
+            FtwTheme(darkTheme = true) {
                 HomeScreen(
                     viewModel = viewModel,
                     onNavigateToAppDrawer = { flag, rename ->
                         showAppList(flag, rename)
                     },
-                    onNavigateToSettings = {
-                        runCatching { SettingsActivity.launch(requireContext()) }
-                    },
                     onDoubleTapToLock = ::lockOnDoubleTapIfEnabled,
+                    settings = { insets, showTour ->
+                        SettingsScreen(
+                            viewModel = viewModel,
+                            chatGptViewModel = chatGptViewModel,
+                            insets = insets,
+                            onShowTour = showTour,
+                            onOpenChat = { ChatGptFragment.open(findNavController()) },
+                            onMeetYourBot = { ChatGptFragment.open(findNavController(), meetYourBot = true) },
+                        )
+                    },
                 )
             }
         }
@@ -53,10 +64,7 @@ class HomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        // Settings now runs in its own activity, so it holds a different
-        // MainViewModel instance and its refreshHome / alignment signals can't
-        // reach this one. Everything it changes lands in Prefs, so re-read on
-        // the way back rather than trying to bridge two view models.
+        // Settings writes straight to Prefs; re-read whenever home comes back.
         viewModel.refreshHome(true)
         viewModel.isFtwDefault()
     }

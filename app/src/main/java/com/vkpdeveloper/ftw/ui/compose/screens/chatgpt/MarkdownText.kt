@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -84,7 +83,7 @@ fun MarkdownText(
 ) {
     val document = remember(markdown) { markdownParser.parse(markdown) }
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         RenderChildren(document, color)
@@ -258,7 +257,7 @@ private fun MarkdownInline(node: Node, style: TextStyle, color: Color, modifier:
     SelectionContainer {
         M3Text(
             text = inline,
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier,
             style = readableStyle(style.copy(lineHeight = style.fontSize * 1.38f), color),
         )
     }
@@ -278,15 +277,7 @@ private fun MarkdownInlineLiteral(
     )
 }
 
-@Composable
-private fun readableStyle(style: TextStyle, color: Color): TextStyle = style.copy(
-    color = color,
-    shadow = androidx.compose.ui.graphics.Shadow(
-        color = FtwTheme.colors.primaryTextShadow,
-        offset = Offset(0f, 1f),
-        blurRadius = 2f,
-    ),
-)
+private fun readableStyle(style: TextStyle, color: Color): TextStyle = style.copy(color = color)
 
 private fun buildInline(parent: Node, color: Color): AnnotatedString = buildAnnotatedString {
     appendInlineChildren(parent, color)

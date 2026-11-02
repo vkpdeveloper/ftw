@@ -254,6 +254,42 @@ class HabitsRepository(private val context: Context) {
     }
 
     /**
+     * Every habit, on home or off, with its tally and the last seven days
+     * ending today (oldest first), for the Habits list.
+     */
+    suspend fun overview(today: String = HabitDay.today()): List<HabitOverview> =
+        HabitsRegistry.snapshot().map { habit ->
+            val checkIns = dao.checkIns(habit.id)
+            val tapped = checkIns.filter { it.type == HabitCheckInEntity.TYPE_TAPPED }.map { it.date }.toSet()
+            val firstDone = tapped.minOrNull()
+            val week = (-6..0).map { habit.statusOn(HabitDay.addDays(today, it), tapped, firstDone, today) }
+            HabitOverview(habit, HabitProgress.evaluate(habit, checkIns, today), week)
+        }
+
+    /** Add [habit], or replace the one with its id, and re-arm its reminder. */
+    suspend fun save(habit: HabitDefinition): Boolean {
+        val current = HabitsRegistry.snapshot()
+        val next = if (current.any { it.id == habit.id }) {
+            current.map { if (it.id == habit.id) habit else it }
+        } else {
+            current + habit
+        }
+        val ok = HabitsRegistry.replaceAll(context, next)
+        if (ok) runCatching { HabitReminderScheduler.schedule(context, habit) }
+        return ok
+    }
+
+    /** Remove the habit along with its check-ins, notes and reminder. */
+    suspend fun delete(habitId: String): Boolean {
+        val next = HabitsRegistry.snapshot().filterNot { it.id == habitId }
+        if (!HabitsRegistry.replaceAll(context, next)) return false
+        dao.deleteCheckIns(habitId)
+        runCatching { HabitReminderScheduler.cancel(context, habitId) }
+        scheduleMirror()
+        return true
+    }
+
+    /**
      * Emits whenever any check-in changes. The home screen recomputes its
      * day-sentence on every emission. Distinct-only to avoid redundant
      * repaints.
@@ -290,4 +326,11 @@ data class HabitHomeHistory(
     val definition: HabitDefinition,
     val display: HabitDisplayState,
     val recent: List<HabitDayMark>,
+)
+
+/** One habit in the Habits list: tally plus the last seven days, oldest first. */
+data class HabitOverview(
+    val definition: HabitDefinition,
+    val display: HabitDisplayState,
+    val lastWeek: List<HabitDayStatus>,
 )

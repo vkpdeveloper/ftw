@@ -29,7 +29,11 @@ import kotlin.math.abs
  * Box that contains a scrollable child (e.g. the AppDrawer's `LazyColumn`),
  * the child consumes drag events while it scrolls.  Counting those would
  * make every list scroll fire a spurious swipe on release.  We only sum
- * deltas from changes that nobody else has consumed.
+ * deltas from changes that nobody else has consumed, and once a child has
+ * taken over the drag the gesture fires no swipe at all: the few unconsumed
+ * moves before the list passes its touch slop are fast enough to read as a
+ * flick, which pulled the notification shade down mid-scroll. Surfaces that
+ * want a pull at the top of a list use a nested-scroll connection instead.
  */
 
 private const val SWIPE_DISTANCE_DP = 48
@@ -92,6 +96,7 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                 tracker.addPosition(down.uptimeMillis, down.position)
 
                 var lastUnconsumedPosition = down.position
+                var childDragged = false
 
                 // Pump events for the *initial* pointer only.  Additional
                 // pointers from a second finger or palm touch are ignored
@@ -103,6 +108,13 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
 
                     if ((change.position - startPosition).getDistance() > viewConfiguration.touchSlop) {
                         travel.pastSlop = true
+                    }
+
+                    // A consumed move (not the down or up, which tap
+                    // detectors consume) means a child is scrolling or
+                    // dragging: the gesture is theirs.
+                    if (change.isConsumed && change.pressed && change.previousPressed) {
+                        childDragged = true
                     }
 
                     if (!change.isConsumed) {
@@ -131,18 +143,18 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                         // enough on that axis — matches the legacy fling
                         // behaviour and restores quick-flick detection.
                         var swipedUp = false
-                        if (dxAbs > dyAbs) {
+                        if (childDragged) {
+                            // Owned by a child; see the note at the top.
+                        } else if (dxAbs > dyAbs) {
                             if (dxAbs > swipeDistancePx || vxAbs > swipeVelocityPx) {
                                 if (totalDx > 0) updatedGestures.value.onSwipeRight?.invoke()
                                 else updatedGestures.value.onSwipeLeft?.invoke()
                             }
-                        } else {
-                            if (dyAbs > swipeDistancePx || vyAbs > swipeVelocityPx) {
-                                if (totalDy < 0) {
-                                    updatedGestures.value.onSwipeUp?.let { it(); swipedUp = true }
-                                } else {
-                                    updatedGestures.value.onSwipeDown?.invoke()
-                                }
+                        } else if (dyAbs > swipeDistancePx || vyAbs > swipeVelocityPx) {
+                            if (totalDy < 0) {
+                                updatedGestures.value.onSwipeUp?.let { it(); swipedUp = true }
+                            } else {
+                                updatedGestures.value.onSwipeDown?.invoke()
                             }
                         }
                         updatedGestures.value.onDragEnd?.invoke(swipedUp)

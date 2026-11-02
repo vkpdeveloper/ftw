@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.os.UserHandle
 import android.view.LayoutInflater
 import android.view.View
@@ -27,9 +28,13 @@ import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
-import com.vkpdeveloper.ftw.chatgpt.ChatGptActivity
+import com.vkpdeveloper.ftw.chatgpt.ChatGptFragment
+import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatGptScreen
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
@@ -51,6 +56,8 @@ import com.vkpdeveloper.ftw.ranker.RankerDatabase
 import com.vkpdeveloper.ftw.ranker.SelectionEvent
 import com.vkpdeveloper.ftw.ranker.SmartType
 import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerScreen
+import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
+import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.CoroutineScope
@@ -86,19 +93,20 @@ class AppDrawerFragment : Fragment() {
     }
 
     private val viewModel: MainViewModel by activityViewModels()
+    private val chatGptViewModel: ChatGptViewModel by activityViewModels()
     private var clipboardCollectJob: Job? = null
     private var queryFilterJob: Job? = null
     private var contactsLoaded = false
     private var contactsPermissionRequested = false
     private var clipboardLoaded = false
     private var subscriptionsLoaded = false
-    private var aiAppsLoaded = false
 
     // Compose state
     private var query by mutableStateOf("")
     private var showTip by mutableStateOf(false)
-    private var showAiPicker by mutableStateOf(false)
-    private var pendingAiUri by mutableStateOf<Uri?>(null)
+
+    /** True once a message was sent to the AI from here: the chat replaces the results. */
+    private var chatOpen by mutableStateOf(false)
     private var suppressAutoLaunch = false
 
     private val contactsPermissionLauncher = registerForActivityResult(
@@ -157,11 +165,13 @@ class AppDrawerFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                FtwTheme {
+                FtwTheme(darkTheme = true) {
                     AppDrawerScreen(
                         state = drawerState,
                         flag = flag,
-                        appLabelGravity = prefs.appLabelAlignment,
+                        // Always centred, matching home. The old alignment
+                        // pref is ignored so search never jumps to a side.
+                        appLabelGravity = Gravity.CENTER,
                         canRename = canRename,
                         showTip = showTip,
                         autoShowKeyboard = prefs.autoShowKeyboard,
@@ -170,6 +180,10 @@ class AppDrawerFragment : Fragment() {
                         onQuerySubmit = ::onQuerySubmit,
                         onRenameClick = ::onRenameClick,
                         onAppClick = ::onAppClick,
+                        essentialSlotOf = { app ->
+                            Essentials.list(prefs).firstOrNull { it.pkg == app.appPackage && it.user == app.user.toString() }?.slot
+                        },
+                        onAppToggleEssential = ::onToggleEssential,
                         onAppLongClickInfo = ::onAppInfo,
                         onAppLongClickDelete = ::onAppDelete,
                         onAppLongClickRename = ::onAppRename,
@@ -186,12 +200,8 @@ class AppDrawerFragment : Fragment() {
                         onClipboardBackClick = { exitClipboardMode() },
                         onClipboardItemClick = ::onClipboardItemClick,
                         onClipboardItemDelete = ::onClipboardItemDelete,
-                        onAskAiClick = { enterAiMode() },
                         onChatGptNewChatClick = ::openNewChatGpt,
-                        onChatGptPromptClick = { openChatGptPrompt(it.query) },
                         onChatGptHistoryClick = ::openChatGptHistory,
-                        onAiBackClick = { exitAiMode() },
-                        onAiFileClick = ::onAiFileClick,
                         onSubscriptionsClick = { enterSubscriptionsMode() },
                         onSubscriptionsBackClick = { exitSubscriptionsMode() },
                         onPhoneCallClick = { closeDrawerThenLaunch { makeCall(it.e164) } },
@@ -200,17 +210,11 @@ class AppDrawerFragment : Fragment() {
                         onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
                         onOverScrollExit = ::checkMessageAndExit,
                         onKeyboardHidden = {},
+                        onAiSend = ::sendToAi,
+                        chat = if (chatOpen) {
+                            { SearchChat() }
+                        } else null,
                     )
-                    if (showAiPicker && pendingAiUri != null) {
-                        com.vkpdeveloper.ftw.ui.compose.screens.settings.AiPickerDialog(
-                            onPick = { app ->
-                                showAiPicker = false
-                                launchAiApp(app, pendingAiUri!!)
-                                pendingAiUri = null
-                            },
-                            onDismiss = { showAiPicker = false; pendingAiUri = null },
-                        )
-                    }
                 }
             }
         }
@@ -380,6 +384,21 @@ class AppDrawerFragment : Fragment() {
         findNavController().popBackStack(R.id.mainFragment, false)
     }
 
+    private fun onToggleEssential(target: AppSheetTarget) {
+        val context = requireContext()
+        val label = target.app.appLabel
+        val slot = target.essentialSlot
+        if (slot != null) {
+            Essentials.remove(prefs, slot)
+            context.showToast("$label removed from Essentials")
+        } else if (Essentials.add(prefs, target.app)) {
+            context.showToast("$label added to Essentials")
+        } else {
+            context.showToast("Essentials holds ${Essentials.MAX} apps")
+        }
+        viewModel.refreshHome(false)
+    }
+
     private fun onAppDelete(appModel: AppModel) {
         requireContext().apply {
             if (isSystemApp(appModel.appPackage))
@@ -420,38 +439,50 @@ class AppDrawerFragment : Fragment() {
         lifecycleScope.launch { drawerState.filter("") }
     }
 
-    // ── AI mode ──
-
-    private fun enterAiMode() {
-        query = ""
-        drawerState.aiMode = true
-        drawerState.selectedLogKind = null
-        ensureAiAppsLoaded()
-        lifecycleScope.launch { drawerState.filter("") }
-    }
-
     private fun openNewChatGpt() {
-        ChatGptActivity.launch(requireContext(), newChat = true)
+        ChatGptFragment.open(findNavController(), newChat = true, backToHome = true)
     }
 
-    private fun openChatGptPrompt(prompt: String) {
-        ChatGptActivity.launch(requireContext(), initialPrompt = prompt)
+    /**
+     * Starts a new chat with [prompt] right here: the conversation takes over
+     * the page and is saved to history like any other, so closing search
+     * leaves it waiting on the chat page.
+     */
+    private fun sendToAi(prompt: String) {
+        if (prompt.isBlank()) return
+        chatGptViewModel.refreshLocalSettings()
+        chatGptViewModel.startNewChat(prompt)
+        chatOpen = true
+    }
+
+    @Composable
+    private fun SearchChat() {
+        val state = chatGptViewModel.uiState.collectAsStateWithLifecycle().value
+        ChatGptScreen(
+            state = state,
+            onBack = ::checkMessageAndExit,
+            onConnect = chatGptViewModel::connect,
+            onInputChange = chatGptViewModel::updateInput,
+            onSend = chatGptViewModel::sendMessage,
+            onCancel = chatGptViewModel::cancelResponse,
+            onApproveTool = chatGptViewModel::approvePendingTool,
+            onDenyTool = chatGptViewModel::denyPendingTool,
+            onNewChat = chatGptViewModel::newChat,
+            onKeepBotName = chatGptViewModel::keepCurrentBotName,
+            onSelectPersona = chatGptViewModel::selectMeetYourBotPersona,
+            onSkipMeetYourBotStep = chatGptViewModel::skipMeetYourBotStep,
+            onRetry = chatGptViewModel::retryLastMessage,
+            onRenameChat = chatGptViewModel::renameChat,
+            onStarterSelected = chatGptViewModel::sendStarter,
+            // Lines the composer up with the search bar it replaces.
+            horizontalPadding = 20.dp,
+            fromSearch = true,
+            onClose = ::checkMessageAndExit,
+        )
     }
 
     private fun openChatGptHistory() {
-        ChatGptActivity.launch(requireContext(), openHistory = true)
-    }
-
-    private fun exitAiMode() {
-        if (drawerState.selectedLogKind != null) {
-            drawerState.selectedLogKind = null
-            query = ""
-            lifecycleScope.launch { drawerState.filter("") }
-            return
-        }
-        drawerState.aiMode = false
-        query = ""
-        lifecycleScope.launch { drawerState.filter("") }
+        ChatGptFragment.open(findNavController(), openHistory = true, backToHome = true)
     }
 
     private fun enterSubscriptionsMode() {
@@ -465,46 +496,6 @@ class AppDrawerFragment : Fragment() {
         drawerState.subscriptionsMode = false
         query = ""
         lifecycleScope.launch { drawerState.filter("") }
-    }
-
-    private fun onAiFileClick(item: SearchResult.AiFileItem) {
-        if (item.path.firstOrNull() == "log-kind") {
-            drawerState.selectedLogKind = item.path.getOrNull(1)
-            query = ""
-            lifecycleScope.launch { drawerState.filter("") }
-            return
-        }
-        val context = requireContext()
-        var doc = FtwRoot.readableDir(context)
-        for (segment in item.path) { doc = doc?.findFile(segment) }
-        if (doc == null) { context.showToast("${item.path.last()} not found"); return }
-        val shareUri = FtwRoot.shareUri(context, doc)
-        if (shareUri == null) { context.showToast("Could not open ${item.path.last()}"); return }
-
-        val apps = com.vkpdeveloper.ftw.ai.AiAppDetector.installedAiApps
-        if (apps.size == 1) {
-            launchAiApp(apps.first(), shareUri)
-        } else {
-            pendingAiUri = shareUri
-            showAiPicker = true
-        }
-    }
-
-    private fun launchAiApp(app: com.vkpdeveloper.ftw.ai.AiApp, uri: Uri) {
-        val context = requireContext()
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            setPackage(app.packageName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (app.packageName == "com.openai.chatgpt") {
-                putExtra(Intent.EXTRA_STREAM, uri)
-            } else {
-                val text = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()?.use { it.readText() } ?: ""
-                putExtra(Intent.EXTRA_TEXT, text)
-            }
-        }
-        context.startActivity(intent)
     }
 
     private fun copyClipboardItem(text: String) {
@@ -623,9 +614,6 @@ class AppDrawerFragment : Fragment() {
         if (trimmed.isBlank()) return
         if (matchesClipboardTrigger(trimmed)) ensureClipboardLoaded()
         if (matchesSubscriptionsTrigger(trimmed)) ensureSubscriptionItemsLoaded()
-        if (matchesAiTrigger(trimmed)) {
-            ensureAiAppsLoaded()
-        }
         if (looksLikeContactQuery(trimmed)) {
             ensureContactsLoaded()
         }
@@ -692,12 +680,6 @@ class AppDrawerFragment : Fragment() {
         if (subscriptionsLoaded) return
         subscriptionsLoaded = true
         loadSubscriptionItems()
-    }
-
-    private fun ensureAiAppsLoaded() {
-        if (aiAppsLoaded) return
-        aiAppsLoaded = true
-        com.vkpdeveloper.ftw.ai.AiAppDetector.scan(requireContext())
     }
 
     // ── Neural ranker ──
@@ -828,12 +810,6 @@ class AppDrawerFragment : Fragment() {
         return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
 
-    private fun matchesAiTrigger(query: String): Boolean {
-        val q = query.trim().lowercase()
-        if (q.isBlank()) return false
-        return q == "ai" || q == "ask" || q == "ask ai" || "ask ai".startsWith(q) && q.length >= 4
-    }
-
     private fun matchesSubscriptionsTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.isBlank()) return false
@@ -885,12 +861,8 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.ClipboardHistory,
                 is SearchResult.ClipboardBack,
                 is SearchResult.ClipboardItem,
-                is SearchResult.AskAi,
                 is SearchResult.ChatGptNewChat,
-                is SearchResult.ChatGptPrompt,
                 is SearchResult.ChatGptHistory,
-                is SearchResult.AiBack,
-                is SearchResult.AiFileItem,
                 is SearchResult.SubscriptionsList,
                 is SearchResult.SubscriptionsBack,
                 is SearchResult.SubscriptionItem,
@@ -949,12 +921,8 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.ClipboardHistory -> "clipboard:history"
         is SearchResult.ClipboardBack -> "clipboard:back"
         is SearchResult.ClipboardItem -> "clipboard:item:$id"
-        is SearchResult.AskAi -> "ai:ask"
         is SearchResult.ChatGptNewChat -> "chatgpt:new"
-        is SearchResult.ChatGptPrompt -> "chatgpt:prompt:$query"
         is SearchResult.ChatGptHistory -> "chatgpt:history"
-        is SearchResult.AiBack -> "ai:back"
-        is SearchResult.AiFileItem -> "ai:file:$fileLabel"
         is SearchResult.SubscriptionsList -> "subs:list"
         is SearchResult.SubscriptionsBack -> "subs:back"
         is SearchResult.SubscriptionItem -> "subs:item:$name"

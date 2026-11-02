@@ -143,6 +143,22 @@ class ChatHistoryRepository(private val context: Context) {
         }
     }
 
+    /** Removes a chat's file. False when it was not found or could not be deleted. */
+    suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val dir = aiDirForRead() ?: return@withContext false
+            val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext false
+            if (!file.delete()) return@withContext false
+            synchronized(cacheLock) { fileIndex = null }
+            metaCache.remove(id)
+            searchCache.remove(id)
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to delete chat $id", t)
+            false
+        }
+    }
+
     // ── internals ────────────────────────────────────────────────────────────
 
     private fun index(): List<FileEntry> {
@@ -255,6 +271,7 @@ class ChatHistoryRepository(private val context: Context) {
                 id = UUID.randomUUID().toString(),
                 role = role,
                 text = obj.optString("text"),
+                createdAt = obj.optLong("createdAt", 0L),
                 toolName = obj.optString("toolName").takeIf { it.isNotBlank() },
                 toolStatus = obj.optString("toolStatus").takeIf { it.isNotBlank() }
                     ?.let { runCatching { ChatGptMessageUi.ToolStatus.valueOf(it) }.getOrNull() },
@@ -295,6 +312,7 @@ class ChatHistoryRepository(private val context: Context) {
                 JSONObject()
                     .put("role", message.role.name)
                     .put("text", message.text)
+                    .put("createdAt", message.createdAt)
                     .apply {
                         message.toolName?.let { put("toolName", it) }
                         message.toolStatus?.let { put("toolStatus", it.name) }

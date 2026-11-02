@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.os.Process
 import android.os.UserHandle
 import androidx.core.content.ContextCompat
-import com.vkpdeveloper.ftw.ai.AiAppDetector
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
@@ -55,9 +54,6 @@ class AppDrawerState(
     var clipboardMode: Boolean = false
     var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
 
-    var aiMode: Boolean = false
-    var selectedLogKind: String? = null
-
     var subscriptionsMode: Boolean = false
     var subscriptionItems: List<SearchResult.SubscriptionItem> = emptyList()
 
@@ -66,6 +62,13 @@ class AppDrawerState(
 
     private val _lastQuery = MutableStateFlow("")
     val lastQuery: StateFlow<String> = _lastQuery
+
+    /**
+     * True when the query reads as something to ask the AI. The search bar's
+     * close button becomes send while this holds.
+     */
+    private val _aiPromptReady = MutableStateFlow(false)
+    val aiPromptReady: StateFlow<Boolean> = _aiPromptReady
 
     fun setAppList(apps: MutableList<AppModel>) {
         this.appsList = apps
@@ -84,6 +87,16 @@ class AppDrawerState(
         }
         if (_lastQuery.value == rawQuery) {
             _searchResults.value = results
+            // Questions always qualify; anything else only when nothing in
+            // the drawer matched it.
+            _aiPromptReady.value = flag == Constants.FLAG_LAUNCH_APP &&
+                prefs.chatGptEnabled &&
+                !clipboardMode &&
+                !subscriptionsMode &&
+                rawQuery.isNotBlank() &&
+                !rawQuery.startsWith(" ") &&
+                results.none { it is SearchResult.Calculator || it is SearchResult.Currency || it is SearchResult.TimeZone || it is SearchResult.DateMath } &&
+                (DrawerQueryClassifier.isConversationalPrompt(rawQuery) || results.isEmpty())
         }
     }
 
@@ -132,27 +145,6 @@ class AppDrawerState(
             val results = mutableListOf<SearchResult>()
             results += SearchResult.SubscriptionsBack
             results += filtered
-            return results
-        }
-
-        if (aiMode) {
-            val repo = com.vkpdeveloper.ftw.logs.QuickLogRepository(context)
-            val results = mutableListOf<SearchResult>()
-            val kind = selectedLogKind
-            results += SearchResult.AiBack(if (kind != null) "← Logs" else "← Apps")
-            val items = if (kind != null) {
-                repo.weekFiles(kind).map { (label, path) -> SearchResult.AiFileItem(label, path) }
-            } else {
-                listOf(
-                    SearchResult.AiFileItem("Habits", listOf("habit.json")),
-                    SearchResult.AiFileItem("Budget", listOf("finance", "budget.json")),
-                    SearchResult.AiFileItem("Deep Work", listOf("deep-work.json")),
-                ) + repo.logKinds().map { k ->
-                    SearchResult.AiFileItem(k.replaceFirstChar { it.uppercase() }, listOf("log-kind", k))
-                }
-            }
-            val q = query.lowercase()
-            results += if (q.isBlank()) items else items.filter { it.fileLabel.lowercase().contains(q) }
             return results
         }
 
@@ -250,11 +242,6 @@ class AppDrawerState(
             query.isNotBlank() &&
             matchesClipboardTrigger(query)
 
-        val askAiHit = flag == Constants.FLAG_LAUNCH_APP &&
-            query.isNotBlank() &&
-            AiAppDetector.hasAny() &&
-            matchesAiTrigger(query)
-
         val chatGptHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
             query.isNotBlank() &&
@@ -265,11 +252,6 @@ class AppDrawerState(
             query.isNotBlank() &&
             matchesChatGptHistoryTrigger(query)
 
-        val chatGptPromptHit = flag == Constants.FLAG_LAUNCH_APP &&
-            prefs.chatGptEnabled &&
-            query.isNotBlank() &&
-            smartResults.isEmpty() &&
-            DrawerQueryClassifier.isConversationalPrompt(query)
 
         val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
             query.isNotBlank() &&
@@ -290,14 +272,8 @@ class AppDrawerState(
             results += SearchResult.PhoneCall(detectedPhone.e164, detectedPhone.display)
             results += SearchResult.WhatsApp(detectedPhone.e164, detectedPhone.display)
         }
-        if (askAiHit) {
-            results += SearchResult.AskAi(appCount = AiAppDetector.installedAiApps.size)
-        }
         if (chatGptHit) {
             results += SearchResult.ChatGptNewChat
-        }
-        if (chatGptPromptHit) {
-            results += SearchResult.ChatGptPrompt(query.trim())
         }
         if (chatGptHistoryHit) {
             results += SearchResult.ChatGptHistory
@@ -373,12 +349,6 @@ class AppDrawerState(
         if (q.isBlank()) return false
         val triggers = listOf("clipboard", "clip", "clipboard history")
         return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
-    }
-
-    private fun matchesAiTrigger(query: String): Boolean {
-        val q = query.trim().lowercase()
-        if (q.isBlank()) return false
-        return q == "ai" || q == "ask" || q == "ask ai" || "ask ai".startsWith(q) && q.length >= 4
     }
 
     private fun matchesChatGptTrigger(query: String): Boolean {
