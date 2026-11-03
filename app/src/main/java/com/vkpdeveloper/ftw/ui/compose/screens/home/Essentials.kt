@@ -57,6 +57,12 @@ object Essentials {
         prefs.setHomeApp(counted.coerceAtLeast(slot), "", "", "", "")
     }
 
+    /** Writes [apps] into slots 1..n in that order and clears any counted slot after them. */
+    fun reorder(prefs: Prefs, apps: List<EssentialApp>) {
+        apps.forEachIndexed { i, app -> prefs.setHomeApp(i + 1, app.label, app.pkg, app.className, app.user) }
+        for (slot in apps.size + 1..prefs.homeAppsNum.coerceIn(0, MAX)) prefs.setHomeApp(slot, "", "", "", "")
+    }
+
     fun rename(prefs: Prefs, slot: Int, label: String) {
         val app = list(prefs).firstOrNull { it.slot == slot } ?: return
         prefs.setHomeApp(slot, label, app.pkg, app.className, app.user)

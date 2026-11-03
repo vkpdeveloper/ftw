@@ -72,9 +72,9 @@ object LauncherTips {
         ),
         LauncherTip(
             id = "long-press-settings",
-            title = "Settings, hidden in plain sight",
-            body = "Long-press anywhere on the empty home screen to open Settings. " +
-                    "No icon clutter, no widgets, just a gesture.",
+            title = "Make home yours",
+            body = "Long-press an empty spot on home and tap Edit home page. " +
+                    "Then drag your apps into the order you want.",
         ),
         LauncherTip(
             id = "config-json",

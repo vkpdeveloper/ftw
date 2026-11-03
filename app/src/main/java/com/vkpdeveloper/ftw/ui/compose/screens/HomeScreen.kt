@@ -48,6 +48,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
+import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
+import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
+import com.vkpdeveloper.ftw.ui.compose.screens.home.ReorderableColumn
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeDock
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEmptyState
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
@@ -249,6 +252,10 @@ fun HomeScreen(
     var homeView by rememberSaveable { mutableStateOf(HomeView.ESSENTIALS) }
     var dockExpanded by remember { mutableStateOf(false) }
     var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
+    // A long-press on empty home space offers "Edit home page"; tapping it
+    // turns on editing, where names can be dragged into a new order.
+    var editPrompt by remember { mutableStateOf(false) }
+    var editingHome by rememberSaveable { mutableStateOf(false) }
     var tourStep by remember {
         mutableStateOf(prefs.homeTourStep?.let { name -> TourStep.entries.firstOrNull { it.name == name } })
     }
@@ -279,12 +286,16 @@ fun HomeScreen(
             homeView = HomeView.ESSENTIALS
             dockExpanded = false
             sheetTarget = null
+            editPrompt = false
+            editingHome = false
         }
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    BackHandler(enabled = sheetTarget != null || dockExpanded || homeView != HomeView.ESSENTIALS) {
+    BackHandler(enabled = sheetTarget != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
         when {
+            editingHome -> editingHome = false
+            editPrompt -> editPrompt = false
             sheetTarget != null -> sheetTarget = null
             dockExpanded -> dockExpanded = false
             else -> homeView = HomeView.ESSENTIALS
@@ -603,8 +614,8 @@ fun HomeScreen(
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
-    val rootGestures = remember(prefs, taskComposing, homeView, dockExpanded, sheetTarget) {
-        if (taskComposing) {
+    val rootGestures = remember(prefs, taskComposing, homeView, dockExpanded, sheetTarget, editPrompt, editingHome) {
+        if (taskComposing || editingHome) {
             FtwGestures()
         } else if (homeView == HomeView.SETTINGS) {
             // Settings rows own every touch; only a tap outside closes the dock.
@@ -612,15 +623,19 @@ fun HomeScreen(
         } else {
             FtwGestures(
                 onClick = {
-                    if (dockExpanded) dockExpanded = false
-                    else viewModel.checkForMessages.call()
+                    when {
+                        editPrompt -> editPrompt = false
+                        dockExpanded -> dockExpanded = false
+                        else -> viewModel.checkForMessages.call()
+                    }
                 },
                 onDoubleClick = onDoubleTapToLock,
                 // Only on Essentials: in the lists a long-press means an app.
                 onLongClick = if (homeView != HomeView.ESSENTIALS) null else {
                     {
-                        homeView = HomeView.SETTINGS
-                        viewModel.firstOpen(false)
+                        dockExpanded = false
+                        editPrompt = true
+                        context.hapticTick()
                     }
                 },
                 // With the app sheet up, a swipe down belongs to the sheet.
@@ -891,7 +906,14 @@ fun HomeScreen(
                         .alpha(appsAlpha * homeContentAlpha),
                 )
             } else {
-                Column(
+                ReorderableColumn(
+                    items = essentials,
+                    keyOf = { it.pkg to it.user },
+                    editing = editingHome,
+                    onReorder = { order ->
+                        Essentials.reorder(prefs, order)
+                        viewModel.refreshHome(false)
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 20.dp)
@@ -900,51 +922,47 @@ fun HomeScreen(
                         .alpha(appsAlpha * homeContentAlpha),
                     verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
                     horizontalAlignment = horizontalAlignment,
-                ) {
-                    essentials.forEachIndexed { index, app ->
-                        Box(
-                            modifier = Modifier
-                                .padding(vertical = APP_ROW_PADDING)
-                                .then(
-                                    if (index == 0) Modifier.onGloballyPositioned { firstNameBounds = it.boundsInRoot() }
-                                    else Modifier,
-                                )
-                                .ftwGestures(
-                                    FtwGestures(
-                                        onClick = { homeAppClicked(context, viewModel, prefs, app.slot) },
-                                        onLongClick = {
-                                            sheetTarget = AppSheetTarget(
-                                                app = AppModel(
-                                                    app.label,
-                                                    null,
-                                                    app.pkg,
-                                                    app.className,
-                                                    false,
-                                                    getUserHandleFromString(context, app.user),
-                                                ),
-                                                essentialSlot = app.slot,
-                                                fromEssentials = true,
-                                            )
-                                        },
-                                        onSwipeDown = { expandNotificationDrawer(context) },
-                                    )
-                                ),
-                        ) {
-                            FtwText(
-                                text = app.label,
-                                glow = true,
-                                style = FtwTheme.typography.appName,
-                                textAlign = textAlign,
+                    // The pill drawn while editing takes 6dp of the gap above and below each name.
+                    rowSpacing = APP_ROW_PADDING - 6.dp,
+                ) { app, index, rowModifier ->
+                    Box(
+                        modifier = rowModifier
+                            .then(
+                                if (index == 0) Modifier.onGloballyPositioned { firstNameBounds = it.boundsInRoot() }
+                                else Modifier,
                             )
-                            // Hangs left of the name so the name itself stays
-                            // lined up with the rows that have no dot.
-                            if (app.pkg in notified) {
-                                NotificationDot(
-                                    Modifier
-                                        .align(Alignment.CenterStart)
-                                        .offset(x = (-18).dp),
+                            .then(if (editingHome) Modifier else Modifier.ftwGestures(
+                                FtwGestures(
+                                    onClick = { homeAppClicked(context, viewModel, prefs, app.slot) },
+                                    onLongClick = {
+                                        sheetTarget = AppSheetTarget(
+                                            app = AppModel(
+                                                app.label,
+                                                null,
+                                                app.pkg,
+                                                app.className,
+                                                false,
+                                                getUserHandleFromString(context, app.user),
+                                            ),
+                                            essentialSlot = app.slot,
+                                            fromEssentials = true,
+                                        )
+                                    },
+                                    onSwipeDown = { expandNotificationDrawer(context) },
                                 )
-                            }
+                            ))
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                    ) {
+                        FtwText(
+                            text = app.label,
+                            glow = true,
+                            style = FtwTheme.typography.appName,
+                            textAlign = textAlign,
+                        )
+                        // Hangs left of the name (in the row's side padding) so the
+                        // name itself stays lined up with the rows that have no dot.
+                        if (app.pkg in notified && !editingHome) {
+                            NotificationDot(Modifier.align(Alignment.CenterStart))
                         }
                     }
                 }
@@ -1189,12 +1207,20 @@ fun HomeScreen(
 
         // Hidden while docked, and while typing (a task, a new habit): the
         // keyboard covers it anyway and its taps would land on the text.
-        if (!dockActive && !taskComposing && !imeVisible) {
+        if (editingHome && !dockActive) {
+            EditHomeDone(
+                onClick = { editingHome = false },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = navBottom + DOCK_BOTTOM_MARGIN),
+            )
+        } else if (!dockActive && !taskComposing && !imeVisible) {
             HomeDock(
                 current = homeView,
                 expanded = dockExpanded,
                 onExpandedChange = { dockExpanded = it },
                 onSelect = { view ->
+                    editPrompt = false
                     if (view != homeView) context.hapticTick()
                     homeView = view
                 },
@@ -1206,12 +1232,26 @@ fun HomeScreen(
             )
         }
 
+        AnimatedVisibility(
+            visible = editPrompt && !editingHome && homeView == HomeView.ESSENTIALS && !dockActive,
+            enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it / 3 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + 10.dp),
+        ) {
+            EditHomePrompt(onClick = {
+                editPrompt = false
+                editingHome = true
+            })
+        }
+
         // First-run tips OR set default launcher
         val showFirstRun = prefs.firstSettingsOpen
         val showSetDefault = !showFirstRun && tourStep == null && (isDefault == false) && !prefs.hideSetDefaultLauncher
 
-        if (dockActive || homeView != HomeView.ESSENTIALS) {
-            // nothing else on the home surface while docked or in the lists
+        if (dockActive || homeView != HomeView.ESSENTIALS || editPrompt || editingHome) {
+            // nothing else on the home surface while docked, in the lists or editing
         } else if (showFirstRun && !MINIMAL_HOME) {
             FtwText(
                 text = androidx.compose.ui.res.stringResource(R.string.swipe_up_for_apps),
