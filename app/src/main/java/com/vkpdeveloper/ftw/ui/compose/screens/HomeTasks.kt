@@ -1,6 +1,29 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -10,7 +33,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxSize
@@ -334,11 +356,13 @@ fun HomeTasksColumn(
 
 /**
  * The Tasks view on home: today's tasks, centred like the other home lists.
- * Tap marks a task done (or not), long-press folds it away and deletes it.
- * New tasks are typed into the dock, so rows that arrive after the list
- * first shows grow in where they land.
+ * Tapping a row or its checkbox marks the task done (or not); long-press
+ * deletes it. New tasks are typed into the dock.
+ *
+ * Motion follows the rest of the app: rows rise in one after another when the
+ * view opens, a new task springs up from below, a deleted one shrinks away
+ * while the rows under it glide up, and the checkbox pops as it fills.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeTasksList(
     tasks: List<TaskItem>,
@@ -350,82 +374,228 @@ fun HomeTasksList(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    if (tasks.isEmpty() && !planning) {
-        Box(modifier = modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset)) {
-            HomeEmptyState(
-                icon = R.drawable.ic_hi_tasks,
-                title = "No tasks yet",
-                modifier = Modifier.align(Alignment.Center),
-            )
-        }
-        return
-    }
-    // The first frame's rows are simply there; later ones grow in.
+    // Rows present when the view opens stagger in; later ones are new tasks.
     var settled by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { settled = true }
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = topInset, bottom = bottomInset)
-            .fadingEdge(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                // At least the viewport tall, so a short list sits centred.
-                .heightIn(min = maxHeight)
-                .padding(horizontal = 32.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+    Box(modifier = modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset)) {
+        AnimatedVisibility(
+            visible = tasks.isEmpty() && !planning,
+            enter = fadeIn(tween(220, delayMillis = 60)) + scaleIn(TASK_SPRING_SCALE, initialScale = 0.92f),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.Center),
         ) {
-            tasks.forEach { task ->
-                key(task.id) {
-                    val shown = remember {
-                        MutableTransitionState(!settled).apply { targetState = true }
-                    }
-                    if (!shown.targetState && shown.isIdle) {
-                        LaunchedEffect(Unit) { onDelete(task) }
-                    }
-                    AnimatedVisibility(
-                        visibleState = shown,
-                        enter = expandVertically(tween(TASK_ROW_MS), expandFrom = Alignment.Top) +
-                            fadeIn(tween(TASK_ROW_MS)),
-                        exit = shrinkVertically(tween(TASK_ROW_MS), shrinkTowards = Alignment.Top) +
-                            fadeOut(tween(TASK_ROW_MS / 2)),
-                    ) {
-                        // Same typeface and weight as the app names on home.
-                        TaskRow(
-                            task = task,
-                            textAlign = TextAlign.Center,
-                            style = FtwTheme.typography.appName,
-                            touch = Modifier.combinedClickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
+            HomeEmptyState(icon = R.drawable.ic_hi_tasks, title = "No tasks yet")
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().fadingEdge()) {
+            val rowMaxWidth = maxWidth - 48.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    // At least the viewport tall, so a short list sits centred.
+                    .heightIn(min = maxHeight)
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                tasks.forEachIndexed { index, task ->
+                    key(task.id) {
+                        val isNew = remember { settled }
+                        val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+                        if (!shown.targetState && shown.isIdle) {
+                            LaunchedEffect(Unit) { onDelete(task) }
+                        }
+                        val stagger = if (isNew) 0 else (index * TASK_STAGGER_MS).coerceAtMost(TASK_STAGGER_MAX_MS)
+                        AnimatedVisibility(
+                            visibleState = shown,
+                            enter = if (isNew) {
+                                expandVertically(TASK_SPRING_SIZE, expandFrom = Alignment.Top) +
+                                    slideInVertically(TASK_SPRING_OFFSET) { it } +
+                                    fadeIn(tween(200, delayMillis = 60))
+                            } else {
+                                slideInVertically(tween(360, stagger, FastOutSlowInEasing)) { it / 2 } +
+                                    fadeIn(tween(260, stagger))
+                            },
+                            exit = scaleOut(tween(200), targetScale = 0.9f) +
+                                fadeOut(tween(160)) +
+                                shrinkVertically(TASK_SPRING_SIZE, shrinkTowards = Alignment.CenterVertically),
+                        ) {
+                            TaskCheckRow(
+                                task = task,
+                                maxWidth = rowMaxWidth,
+                                onToggle = {
                                     context.hapticTick()
                                     onToggle(task)
                                 },
-                                onLongClick = {
+                                onLongPress = {
                                     context.hapticTick()
                                     shown.targetState = false
                                 },
-                            ),
-                        )
+                            )
+                        }
                     }
                 }
+                AnimatedVisibility(
+                    visible = planning,
+                    enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
+                    exit = fadeOut(tween(150)) + shrinkVertically(TASK_SPRING_SIZE),
+                ) {
+                    FtwText(
+                        text = stringResource(R.string.tasks_planning),
+                        style = FtwTheme.typography.textMedium,
+                        textAlign = TextAlign.Center,
+                        alpha = TASK_ALPHA_HINT,
+                        maxLines = 1,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
             }
-            if (planning) {
-                FtwText(
-                    text = stringResource(R.string.tasks_planning),
-                    style = FtwTheme.typography.textMedium,
-                    textAlign = TextAlign.Center,
-                    alpha = TASK_ALPHA_HINT,
-                    maxLines = 1,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
+        }
+    }
+}
+
+private const val TASK_STAGGER_MS = 40
+private const val TASK_STAGGER_MAX_MS = 240
+private val TASK_SPRING_SIZE = spring(
+    dampingRatio = 0.9f,
+    stiffness = Spring.StiffnessMediumLow,
+    visibilityThreshold = IntSize.VisibilityThreshold,
+)
+private val TASK_SPRING_OFFSET = spring(
+    dampingRatio = 0.82f,
+    stiffness = Spring.StiffnessMediumLow,
+    visibilityThreshold = IntOffset.VisibilityThreshold,
+)
+private val TASK_SPRING_SCALE = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+
+private val CHECK_SIZE = 24.dp
+private val CHECK_GAP = 14.dp
+
+/**
+ * A checkbox and the task beside it, centred as one. The whole row is the
+ * tap target, so the box and the words both toggle. Text uses the app name
+ * style so it matches every other list on home.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TaskCheckRow(
+    task: TaskItem,
+    maxWidth: Dp,
+    onToggle: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "taskPress",
+    )
+    val textAlpha by animateFloatAsState(
+        targetValue = if (task.done) TASK_ALPHA_DONE else TASK_ALPHA_PENDING,
+        animationSpec = tween(STRIKE_SWEEP_MS, easing = FastOutSlowInEasing),
+        label = "taskAlpha",
+    )
+    val strikeProgress by animateFloatAsState(
+        targetValue = if (task.done) 1f else 0f,
+        animationSpec = tween(STRIKE_SWEEP_MS, easing = FastOutSlowInEasing),
+        label = "taskStrike",
+    )
+    val strikeColor = FtwTheme.colors.primary.copy(alpha = textAlpha)
+    val strikeWidthPx = with(LocalDensity.current) { STRIKE_THICKNESS.toPx() }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    val textMaxPx = with(LocalDensity.current) { (maxWidth - CHECK_SIZE - CHECK_GAP).roundToPx() }
+    val style = rememberFittedStyle(task.text, FtwTheme.typography.appName, textMaxPx)
+
+    Row(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
             }
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Checkbox,
+                onClickLabel = if (task.done) "Mark not done" else "Mark done",
+                onClick = onToggle,
+                onLongClickLabel = "Delete",
+                onLongClick = onLongPress,
+            )
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TaskCheck(done = task.done)
+        Spacer(Modifier.width(CHECK_GAP))
+        FtwText(
+            text = task.text,
+            style = style,
+            textAlign = TextAlign.Start,
+            maxLines = TASK_MAX_LINES,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout = it },
+            modifier = Modifier
+                .widthIn(max = maxWidth - CHECK_SIZE - CHECK_GAP)
+                .graphicsLayer { alpha = textAlpha }
+                .drawWithContent {
+                    drawContent()
+                    val result = layout ?: return@drawWithContent
+                    if (strikeProgress <= 0f) return@drawWithContent
+                    drawStrike(result, strikeProgress, strikeColor, strikeWidthPx)
+                },
+        )
+    }
+}
+
+/**
+ * Round checkbox. Checking it fills the ring from the centre with a little
+ * overshoot, then draws the tick in; unchecking runs it back quickly.
+ */
+@Composable
+private fun TaskCheck(done: Boolean) {
+    val fill by animateFloatAsState(
+        targetValue = if (done) 1f else 0f,
+        animationSpec = if (done) spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow)
+        else tween(160, easing = FastOutSlowInEasing),
+        label = "checkFill",
+    )
+    val tick by animateFloatAsState(
+        targetValue = if (done) 1f else 0f,
+        animationSpec = if (done) tween(220, delayMillis = 90, easing = FastOutSlowInEasing) else tween(100),
+        label = "checkTick",
+    )
+    val ink = FtwTheme.colors.primary
+    val mark = FtwTheme.colors.primaryInverse
+    val tickPath = remember { Path() }
+    val tickPart = remember { Path() }
+    val measure = remember { PathMeasure() }
+    Canvas(modifier = Modifier.size(CHECK_SIZE)) {
+        val radius = size.minDimension / 2f
+        val ring = 1.5.dp.toPx()
+        drawCircle(
+            color = ink.copy(alpha = 0.45f * (1f - fill.coerceIn(0f, 1f))),
+            radius = radius - ring / 2f,
+            style = Stroke(ring),
+        )
+        if (fill > 0f) {
+            drawCircle(color = ink.copy(alpha = 0.6f), radius = radius * fill.coerceAtMost(1.12f))
+        }
+        if (tick > 0f) {
+            tickPath.reset()
+            tickPath.moveTo(size.width * 0.29f, size.height * 0.52f)
+            tickPath.lineTo(size.width * 0.44f, size.height * 0.66f)
+            tickPath.lineTo(size.width * 0.72f, size.height * 0.37f)
+            measure.setPath(tickPath, false)
+            tickPart.reset()
+            measure.getSegment(0f, measure.length * tick, tickPart, true)
+            drawPath(
+                path = tickPart,
+                color = mark,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
         }
     }
 }
@@ -440,7 +610,6 @@ private fun TaskRow(
     task: TaskItem,
     textAlign: TextAlign,
     touch: Modifier,
-    style: TextStyle = FtwTheme.typography.textMedium,
 ) {
     // A task already done when the row first composes renders fully struck
     // without replaying the sweep: animateFloatAsState seeds its animatable at
@@ -472,7 +641,7 @@ private fun TaskRow(
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val fitted = rememberFittedStyle(
                 text = task.text,
-                base = style,
+                base = FtwTheme.typography.textMedium,
                 maxWidthPx = constraints.maxWidth,
             )
             FtwText(
