@@ -2,6 +2,22 @@ package com.vkpdeveloper.ftw.ui.compose.screens.home
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.vkpdeveloper.ftw.tasks.TaskItem
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -39,13 +55,28 @@ import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
-/** The three surfaces of the home screen. */
+/** The surfaces of the home screen, in dock order. */
 enum class HomeView(@DrawableRes val icon: Int, val label: String) {
     ESSENTIALS(R.drawable.ic_hi_essentials, "Essentials"),
     NOTIFICATIONS(R.drawable.ic_hi_notifications, "Notifications"),
-    LIBRARY(R.drawable.ic_hi_library, "Library"),
+    TASKS(R.drawable.ic_hi_tasks, "Tasks"),
     SETTINGS(R.drawable.ic_hi_settings, "Settings"),
 }
+
+/**
+ * On Tasks the dock's search pill is a field for a new task instead. While it
+ * has focus ([typing]) the view button slides away and the field takes the
+ * whole width, growing upward when the task wraps.
+ */
+class DockTaskField(
+    val draft: String,
+    val placeholder: String,
+    val enabled: Boolean,
+    val typing: Boolean,
+    val onDraftChange: (String) -> Unit,
+    val onTypingChange: (Boolean) -> Unit,
+    val onSubmit: () -> Unit,
+)
 
 val DOCK_HEIGHT = 52.dp
 val DOCK_BOTTOM_MARGIN = 12.dp
@@ -79,12 +110,19 @@ fun HomeDock(
     onSelect: (HomeView) -> Unit,
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
+    taskField: DockTaskField? = null,
 ) {
     // 0 = search pill + view circle, 1 = search circle + switcher pill.
     val progress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
         label = "homeDockMorph",
+    )
+    // 0 = field beside the view button, 1 = field alone across the dock.
+    val typing by animateFloatAsState(
+        targetValue = if (taskField?.typing == true) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+        label = "homeDockTyping",
     )
 
     BoxWithConstraints(
@@ -94,27 +132,51 @@ fun HomeDock(
     ) {
         // The spring may overshoot; clamp so the circles never squash into ovals.
         val shape = progress.coerceIn(0f, 1f)
+        val type = typing.coerceIn(0f, 1f)
         val wideWidth = maxWidth - DOCK_HEIGHT - DOCK_GAP
-        val switcherWidth = lerp(DOCK_HEIGHT, wideWidth, shape)
-        val searchWidth = lerp(wideWidth, DOCK_HEIGHT, shape)
+        // Typing hands the view button's width and the gap to the field.
+        val switcherWidth = lerp(lerp(DOCK_HEIGHT, wideWidth, shape), 0.dp, type)
+        val searchWidth = lerp(lerp(wideWidth, DOCK_HEIGHT, shape), maxWidth, type)
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SearchShape(
-                progress = shape,
-                expanded = expanded,
-                onClick = { if (expanded) onExpandedChange(false) else onSearch() },
-                modifier = Modifier.width(searchWidth),
-            )
-            Spacer(Modifier.width(DOCK_GAP))
-            SwitcherShape(
-                current = current,
-                expanded = expanded,
-                progress = shape,
-                contentWidth = wideWidth,
-                onExpand = { onExpandedChange(true) },
-                onSelect = { onSelect(it); onExpandedChange(false) },
-                modifier = Modifier.width(switcherWidth),
-            )
+        // Bottom-aligned so a field that grows to more lines grows upward.
+        Row(verticalAlignment = Alignment.Bottom) {
+            if (taskField != null) {
+                TaskFieldShape(
+                    field = taskField,
+                    progress = shape,
+                    expanded = expanded,
+                    // Laid out at least as wide as the resting pill, so the
+                    // morph into the close circle clips the text, never re-wraps it.
+                    layoutWidth = maxOf(searchWidth, wideWidth),
+                    onClose = { onExpandedChange(false) },
+                    modifier = Modifier.width(searchWidth),
+                )
+            } else {
+                SearchShape(
+                    progress = shape,
+                    expanded = expanded,
+                    onClick = { if (expanded) onExpandedChange(false) else onSearch() },
+                    modifier = Modifier.width(searchWidth),
+                )
+            }
+            if (type < 1f) {
+                Spacer(Modifier.width(DOCK_GAP * (1f - type)))
+                SwitcherShape(
+                    current = current,
+                    expanded = expanded,
+                    progress = shape,
+                    contentWidth = wideWidth,
+                    onExpand = { onExpandedChange(true) },
+                    onSelect = { onSelect(it); onExpandedChange(false) },
+                    modifier = Modifier
+                        .width(switcherWidth)
+                        .graphicsLayer {
+                            alpha = 1f - type
+                            scaleX = 1f - 0.3f * type
+                            scaleY = 1f - 0.3f * type
+                        },
+                )
+            }
         }
     }
 }
@@ -180,6 +242,124 @@ private fun SearchShape(progress: Float, expanded: Boolean, onClick: () -> Unit,
     }
 }
 
+/**
+ * The search pill's Tasks face: a field for a new task. It grows a line at a
+ * time as the task wraps (up to [TASK_FIELD_MAX_LINES], then scrolls) and
+ * turns into the same close button as search when the switcher opens.
+ */
+@Composable
+private fun TaskFieldShape(
+    field: DockTaskField,
+    progress: Float,
+    expanded: Boolean,
+    layoutWidth: Dp,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val density = LocalDensity.current
+    var fieldHeight by remember { mutableStateOf(0.dp) }
+    val grown by animateDpAsState(
+        targetValue = maxOf(DOCK_HEIGHT, fieldHeight + TASK_FIELD_VERTICAL_PADDING * 2),
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium),
+        label = "taskFieldHeight",
+    )
+    val textStyle = FtwTheme.typography.textSmall.copy(color = FtwTheme.colors.primary)
+    val iconStart = (DOCK_HEIGHT - SEARCH_ICON_SIZE) / 2
+
+    Box(
+        modifier = modifier
+            // The close circle is always dock height, however tall the draft.
+            .height(lerp(grown, DOCK_HEIGHT, progress))
+            .clip(RoundedCornerShape(DOCK_HEIGHT / 2))
+            .background(dockSurface())
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = expanded || field.enabled,
+                onClickLabel = if (expanded) "Close" else field.placeholder,
+                role = Role.Button,
+                onClick = { if (expanded) onClose() else focusRequester.requestFocus() },
+            ),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            modifier = Modifier
+                .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                .padding(start = iconStart),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.size(SEARCH_ICON_SIZE)) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_hi_plus),
+                    contentDescription = null,
+                    tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            alpha = 1f - progress
+                            rotationZ = 90f * progress
+                        },
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_hi_close),
+                    contentDescription = if (expanded) "Close" else null,
+                    tint = FtwTheme.colors.primary.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            alpha = progress
+                            rotationZ = -90f * (1f - progress)
+                        },
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                value = field.draft,
+                onValueChange = { value ->
+                    // Enter from a keyboard that ignores Done (hardware ones
+                    // do) arrives as a single typed line break: treat it as
+                    // Done. A pasted line break just becomes a space.
+                    val enter = '\n' in value && value.length == field.draft.length + 1
+                    val clean = if (enter) value.replace("\n", "") else value.replace('\n', ' ')
+                    field.onDraftChange(clean.take(TaskItem.MAX_TEXT_LENGTH))
+                    if (enter) field.onSubmit()
+                },
+                enabled = field.enabled && !expanded,
+                textStyle = textStyle,
+                cursorBrush = SolidColor(FtwTheme.colors.primary),
+                maxLines = TASK_FIELD_MAX_LINES,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { field.onSubmit() }),
+                modifier = Modifier
+                    .width(layoutWidth - iconStart - SEARCH_ICON_SIZE - 10.dp - 20.dp)
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { field.onTypingChange(it.isFocused) }
+                    .onSizeChanged { fieldHeight = with(density) { it.height.toDp() } }
+                    .graphicsLayer { alpha = 1f - progress },
+                decorationBox = { inner ->
+                    Box {
+                        if (field.draft.isEmpty()) {
+                            FtwText(
+                                text = field.placeholder,
+                                style = textStyle,
+                                alpha = 0.55f,
+                                maxLines = 1,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+        }
+    }
+}
+
+private const val TASK_FIELD_MAX_LINES = 4
+private val TASK_FIELD_VERTICAL_PADDING = 15.dp
 private val SEARCH_ICON_SIZE = 20.dp
 private val SWITCHER_BUBBLE = 44.dp
 

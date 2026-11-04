@@ -52,6 +52,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
 import com.vkpdeveloper.ftw.ui.compose.screens.home.ReorderableColumn
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeDock
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DockTaskField
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalFocusManager
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEmptyState
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
@@ -247,8 +250,8 @@ fun HomeScreen(
     var howItWentHabit by remember { mutableStateOf<Pair<String, String>?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
-    // Essentials / Notifications / Library all live on this one screen; the
-    // dock at the bottom switches between them.
+    // Essentials / Notifications / Tasks / Settings all live on this one
+    // screen; the dock at the bottom switches between them.
     var homeView by rememberSaveable { mutableStateOf(HomeView.ESSENTIALS) }
     var dockExpanded by remember { mutableStateOf(false) }
     var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
@@ -256,6 +259,10 @@ fun HomeScreen(
     // turns on editing, where names can be dragged into a new order.
     var editPrompt by remember { mutableStateOf(false) }
     var editingHome by rememberSaveable { mutableStateOf(false) }
+    // On Tasks the dock's pill is a field for a new task; typing is its focus.
+    var taskDraft by rememberSaveable { mutableStateOf("") }
+    var taskTyping by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     var tourStep by remember {
         mutableStateOf(prefs.homeTourStep?.let { name -> TourStep.entries.firstOrNull { it.name == name } })
     }
@@ -283,6 +290,7 @@ fun HomeScreen(
             // Android redelivers HOME after some permission grants; that
             // must not throw the user out of Setup.
             if (PermissionFlowGuard.isActive) return@Consumer
+            focusManager.clearFocus()
             homeView = HomeView.ESSENTIALS
             dockExpanded = false
             sheetTarget = null
@@ -292,8 +300,9 @@ fun HomeScreen(
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    BackHandler(enabled = sheetTarget != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
+    BackHandler(enabled = taskTyping || sheetTarget != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
         when {
+            taskTyping -> focusManager.clearFocus()
             editingHome -> editingHome = false
             editPrompt -> editPrompt = false
             sheetTarget != null -> sheetTarget = null
@@ -306,6 +315,10 @@ fun HomeScreen(
     // message check, as closing the old settings page did.
     var previousView by remember { mutableStateOf(homeView) }
     LaunchedEffect(homeView) {
+        if (homeView != HomeView.TASKS) {
+            focusManager.clearFocus()
+            taskTyping = false
+        }
         if (previousView == HomeView.SETTINGS && homeView != HomeView.SETTINGS) {
             viewModel.refreshHome(true)
             viewModel.checkForMessages.call()
@@ -333,7 +346,6 @@ fun HomeScreen(
             viewModel.refreshHome(false)
         }
     }
-    val libraryApps = remember(appList) { appList.orEmpty().sorted() }
     val notifiedApps = remember(notified, appList) {
         val byPackage = appList.orEmpty().groupBy { it.appPackage }
         notified.entries
@@ -505,6 +517,12 @@ fun HomeScreen(
     // has to know when a field is focused.
     var taskComposing by remember { mutableStateOf(false) }
     val imeVisible = ComposeInsets.isImeVisible
+    // The system spends the first back press hiding the keyboard without
+    // telling us, so a keyboard going away is what ends typing a task.
+    LaunchedEffect(imeVisible) {
+        if (!imeVisible && taskTyping) focusManager.clearFocus()
+    }
+    val imeBottom = ComposeInsets.ime.asPaddingValues().calculateBottomPadding()
     LaunchedEffect(taskPlanner) {
         taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
     }
@@ -614,9 +632,12 @@ fun HomeScreen(
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
-    val rootGestures = remember(prefs, taskComposing, homeView, dockExpanded, sheetTarget, editPrompt, editingHome) {
+    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, editPrompt, editingHome) {
         if (taskComposing || editingHome) {
             FtwGestures()
+        } else if (taskTyping) {
+            // A tap outside the field puts the keyboard away; nothing else fires.
+            FtwGestures(onClick = { focusManager.clearFocus() })
         } else if (homeView == HomeView.SETTINGS) {
             // Settings rows own every touch; only a tap outside closes the dock.
             FtwGestures(onClick = { if (dockExpanded) dockExpanded = false })
@@ -899,8 +920,8 @@ fun HomeScreen(
                 HomeEmptyState(
                     icon = R.drawable.ic_hi_essentials,
                     title = "No essentials yet",
-                    action = "Open Library",
-                    onAction = { homeView = HomeView.LIBRARY },
+                    action = "Find apps",
+                    onAction = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
                     modifier = Modifier
                         .align(Alignment.Center)
                         .alpha(appsAlpha * homeContentAlpha),
@@ -1117,30 +1138,26 @@ fun HomeScreen(
             }
         }
 
-        // Library and Notifications fade in where Essentials fades out.
+        // Tasks and Notifications fade in where Essentials fades out.
         AnimatedVisibility(
-            visible = homeView == HomeView.LIBRARY && !dockActive,
+            visible = homeView == HomeView.TASKS && !dockActive,
             enter = fadeIn(tween(VIEW_FADE_MS)),
             exit = fadeOut(tween(VIEW_FADE_MS)),
         ) {
-            AppNameList(
-                apps = libraryApps,
-                horizontalAlignment = horizontalAlignment,
-                textAlign = textAlign,
-                bottomAligned = bottomAlignment,
+            HomeTasksList(
+                tasks = tasks,
+                planning = taskPlanning,
                 topInset = statusTop + 24.dp,
-                bottomInset = dockTop + 8.dp,
-                onOpen = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
-                onLongPress = { app ->
-                    sheetTarget = AppSheetTarget(
-                        app = app,
-                        essentialSlot = essentials.firstOrNull {
-                            it.pkg == app.appPackage && it.user == app.user.toString()
-                        }?.slot,
-                        fromEssentials = false,
-                    )
+                // Clears the dock, and while typing the keyboard plus a field
+                // that may have grown a few lines.
+                bottomInset = if (taskTyping) maxOf(imeBottom, navBottom) + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + 64.dp
+                else maxOf(imeBottom, navBottom) + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + 8.dp,
+                onToggle = { task ->
+                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
                 },
-                onPullDownAtTop = { expandNotificationDrawer(context) },
+                onDelete = { task ->
+                    coroutineScope.launch { runCatching { tasksRepo.delete(task.id) } }
+                },
             )
         }
         AnimatedVisibility(
@@ -1205,8 +1222,9 @@ fun HomeScreen(
             settings(PaddingValues(top = statusTop, bottom = dockTop + 8.dp), showTour)
         }
 
-        // Hidden while docked, and while typing (a task, a new habit): the
-        // keyboard covers it anyway and its taps would land on the text.
+        // Hidden while docked, and while typing elsewhere (a new habit): the
+        // keyboard covers it anyway and its taps would land on the text. On
+        // Tasks the dock holds the field, so it stays and rides the keyboard.
         if (editingHome && !dockActive) {
             EditHomeDone(
                 onClick = { editingHome = false },
@@ -1214,7 +1232,8 @@ fun HomeScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBottom + DOCK_BOTTOM_MARGIN),
             )
-        } else if (!dockActive && !taskComposing && !imeVisible) {
+        } else if (!dockActive && !taskComposing && (!imeVisible || homeView == HomeView.TASKS)) {
+            val tasksFull = tasks.size >= TasksRepository.MAX_TASKS_PER_DAY
             HomeDock(
                 current = homeView,
                 expanded = dockExpanded,
@@ -1225,9 +1244,31 @@ fun HomeScreen(
                     homeView = view
                 },
                 onSearch = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                taskField = if (homeView != HomeView.TASKS) null else DockTaskField(
+                    draft = taskDraft,
+                    placeholder = if (tasksFull) "Finish a task to add more" else "Type your task",
+                    enabled = !tasksFull && !taskPlanning,
+                    typing = taskTyping,
+                    onDraftChange = { taskDraft = it },
+                    onTypingChange = { typing ->
+                        taskTyping = typing
+                        if (typing) dockExpanded = false
+                    },
+                    onSubmit = {
+                        val text = taskDraft.trim()
+                        if (text.isEmpty()) {
+                            // An empty Done is how you say you're finished adding.
+                            focusManager.clearFocus()
+                        } else {
+                            taskDraft = ""
+                            coroutineScope.launch { addTypedTask(text) }
+                        }
+                    },
+                ),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBottom + DOCK_BOTTOM_MARGIN)
+                    // Rides on the keyboard's edge, up and back down with it.
+                    .padding(bottom = maxOf(imeBottom, navBottom) + DOCK_BOTTOM_MARGIN)
                     .onGloballyPositioned { dockBounds = it.boundsInRoot() },
             )
         }
@@ -1617,7 +1658,7 @@ private const val DOCK_SUBTITLE_ALPHA = 0.55f
 private const val DOCK_FADE_MS = 600
 private const val VIEW_FADE_MS = 220
 
-/** Plain black home with nothing but Essentials, Notifications and Library. */
+/** Plain black home with nothing but Essentials, Notifications and Tasks. */
 private const val MINIMAL_HOME = true
 
 

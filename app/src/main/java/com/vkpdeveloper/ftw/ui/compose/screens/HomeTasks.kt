@@ -10,6 +10,13 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.Dp
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEmptyState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -244,11 +251,15 @@ fun HomeTasksColumn(
                         TaskRow(
                             task = task,
                             textAlign = textAlign,
-                            onDoubleTap = { onToggle(task) },
-                            onLongPress = {
-                                context.hapticTick()
-                                shown.targetState = false
-                            },
+                            touch = Modifier.ftwGestures(
+                                FtwGestures(
+                                    onDoubleClick = { onToggle(task) },
+                                    onLongClick = {
+                                        context.hapticTick()
+                                        shown.targetState = false
+                                    },
+                                )
+                            ),
                         )
                     }
                 }
@@ -322,6 +333,102 @@ fun HomeTasksColumn(
 }
 
 /**
+ * The Tasks view on home: today's tasks, centred like the other home lists.
+ * Tap marks a task done (or not), long-press folds it away and deletes it.
+ * New tasks are typed into the dock, so rows that arrive after the list
+ * first shows grow in where they land.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HomeTasksList(
+    tasks: List<TaskItem>,
+    planning: Boolean,
+    topInset: Dp,
+    bottomInset: Dp,
+    onToggle: (TaskItem) -> Unit,
+    onDelete: (TaskItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    if (tasks.isEmpty() && !planning) {
+        Box(modifier = modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset)) {
+            HomeEmptyState(
+                icon = R.drawable.ic_hi_tasks,
+                title = "No tasks yet",
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        return
+    }
+    // The first frame's rows are simply there; later ones grow in.
+    var settled by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { settled = true }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(top = topInset, bottom = bottomInset)
+            .fadingEdge(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                // At least the viewport tall, so a short list sits centred.
+                .heightIn(min = maxHeight)
+                .padding(horizontal = 32.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            tasks.forEach { task ->
+                key(task.id) {
+                    val shown = remember {
+                        MutableTransitionState(!settled).apply { targetState = true }
+                    }
+                    if (!shown.targetState && shown.isIdle) {
+                        LaunchedEffect(Unit) { onDelete(task) }
+                    }
+                    AnimatedVisibility(
+                        visibleState = shown,
+                        enter = expandVertically(tween(TASK_ROW_MS), expandFrom = Alignment.Top) +
+                            fadeIn(tween(TASK_ROW_MS)),
+                        exit = shrinkVertically(tween(TASK_ROW_MS), shrinkTowards = Alignment.Top) +
+                            fadeOut(tween(TASK_ROW_MS / 2)),
+                    ) {
+                        TaskRow(
+                            task = task,
+                            textAlign = TextAlign.Center,
+                            touch = Modifier.combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    context.hapticTick()
+                                    onToggle(task)
+                                },
+                                onLongClick = {
+                                    context.hapticTick()
+                                    shown.targetState = false
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+            if (planning) {
+                FtwText(
+                    text = stringResource(R.string.tasks_planning),
+                    style = FtwTheme.typography.textMedium,
+                    textAlign = TextAlign.Center,
+                    alpha = TASK_ALPHA_HINT,
+                    maxLines = 1,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
  * One task. Renders in at most [TASK_MAX_LINES] lines by shrinking the font
  * until it fits (see [rememberFittedStyle]) and draws its own strike-through
  * so the line can animate; [TextDecoration.LineThrough] can only be on or off.
@@ -330,8 +437,7 @@ fun HomeTasksColumn(
 private fun TaskRow(
     task: TaskItem,
     textAlign: TextAlign,
-    onDoubleTap: () -> Unit,
-    onLongPress: () -> Unit,
+    touch: Modifier,
 ) {
     // A task already done when the row first composes renders fully struck
     // without replaying the sweep: animateFloatAsState seeds its animatable at
@@ -357,12 +463,7 @@ private fun TaskRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
-            .ftwGestures(
-                FtwGestures(
-                    onDoubleClick = onDoubleTap,
-                    onLongClick = onLongPress,
-                )
-            ),
+            .then(touch),
         horizontalAlignment = alignmentFor(textAlign),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
