@@ -15,6 +15,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.vkpdeveloper.ftw.tasks.TaskItem
@@ -234,7 +235,7 @@ private fun SearchShape(progress: Float, expanded: Boolean, onClick: () -> Unit,
             Spacer(Modifier.width(10.dp))
             FtwText(
                 text = "Search apps",
-                style = FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.9f),
+                style = searchLabelStyle(),
                 alpha = 0.55f * (1f - progress),
                 maxLines = 1,
             )
@@ -264,7 +265,8 @@ private fun TaskFieldShape(
         animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium),
         label = "taskFieldHeight",
     )
-    val textStyle = FtwTheme.typography.textSmall.copy(color = FtwTheme.colors.primary)
+    // Same size as the "Search apps" label it stands in for.
+    val textStyle = searchLabelStyle().copy(color = FtwTheme.colors.primary)
     val iconStart = (DOCK_HEIGHT - SEARCH_ICON_SIZE) / 2
 
     Box(
@@ -357,6 +359,10 @@ private fun TaskFieldShape(
         }
     }
 }
+
+@Composable
+private fun searchLabelStyle(): TextStyle =
+    FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.9f)
 
 private const val TASK_FIELD_MAX_LINES = 4
 private val TASK_FIELD_VERTICAL_PADDING = 15.dp

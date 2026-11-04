@@ -395,9 +395,11 @@ fun HomeTasksList(
                         exit = shrinkVertically(tween(TASK_ROW_MS), shrinkTowards = Alignment.Top) +
                             fadeOut(tween(TASK_ROW_MS / 2)),
                     ) {
+                        // Same typeface and weight as the app names on home.
                         TaskRow(
                             task = task,
                             textAlign = TextAlign.Center,
+                            style = FtwTheme.typography.appName,
                             touch = Modifier.combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -438,6 +440,7 @@ private fun TaskRow(
     task: TaskItem,
     textAlign: TextAlign,
     touch: Modifier,
+    style: TextStyle = FtwTheme.typography.textMedium,
 ) {
     // A task already done when the row first composes renders fully struck
     // without replaying the sweep: animateFloatAsState seeds its animatable at
@@ -467,14 +470,14 @@ private fun TaskRow(
         horizontalAlignment = alignmentFor(textAlign),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val style = rememberFittedStyle(
+            val fitted = rememberFittedStyle(
                 text = task.text,
-                base = FtwTheme.typography.textMedium,
+                base = style,
                 maxWidthPx = constraints.maxWidth,
             )
             FtwText(
                 text = task.text,
-                style = style,
+                style = fitted,
                 textAlign = textAlign,
                 alpha = textAlpha,
                 maxLines = TASK_MAX_LINES,
@@ -566,7 +569,7 @@ private fun rememberFittedStyle(
 ): TextStyle {
     val measurer = rememberTextMeasurer()
     val baseSize = base.fontSize
-    return remember(text, baseSize, maxWidthPx, base.fontFamily, base.letterSpacing) {
+    return remember(text, base, maxWidthPx) {
         if (maxWidthPx <= 0 || baseSize == TextUnit.Unspecified) return@remember base
         val floorSp = baseSize.value * TASK_MIN_SIZE_FRACTION
         var size = baseSize.value
