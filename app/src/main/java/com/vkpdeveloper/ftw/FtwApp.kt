@@ -12,5 +12,6 @@ class FtwApp : Application() {
         Prefs(this).dropRetiredHiddenAppKeys()
         AppIndex.start(this)
         CodexModelsWorker.sync(this)
+        com.vkpdeveloper.ftw.profiles.ProfileAuto.start(this)
     }
 }

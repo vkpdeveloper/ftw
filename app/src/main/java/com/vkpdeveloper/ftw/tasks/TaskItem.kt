@@ -24,6 +24,8 @@ data class TaskItem(
     val rolledTo: String? = null,
     /** "HH:mm" when the task was typed with a time; the day is the file it lives in. */
     val time: String? = null,
+    /** Profile the task was typed in; null is Personal. */
+    val profile: String? = null,
 ) {
     /** Rows carried forward are kept for the record but never rendered. */
     val isActive: Boolean get() = rolledTo == null
@@ -38,6 +40,7 @@ data class TaskItem(
         .put("rolledFrom", rolledFrom ?: JSONObject.NULL)
         .put("rolledTo", rolledTo ?: JSONObject.NULL)
         .apply { if (time != null) put("time", time) }
+        .apply { if (profile != null) put("profile", profile) }
 
     companion object {
         const val MAX_TEXT_LENGTH = 200
@@ -56,6 +59,7 @@ data class TaskItem(
                 rolledFrom = json.optString("rolledFrom").takeIf { it.isNotBlank() && !json.isNull("rolledFrom") },
                 rolledTo = json.optString("rolledTo").takeIf { it.isNotBlank() && !json.isNull("rolledTo") },
                 time = json.optString("time").takeIf { TIME_PATTERN.matches(it) },
+                profile = json.optString("profile").takeIf { it.isNotBlank() && !json.isNull("profile") },
             )
         }
     }

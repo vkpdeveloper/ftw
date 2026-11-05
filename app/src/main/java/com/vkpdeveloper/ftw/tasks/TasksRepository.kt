@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.tasks
 
 import android.content.Context
+import com.vkpdeveloper.ftw.profiles.ProfileTasks
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -29,13 +30,42 @@ class TasksRepository(context: Context) {
     /** How far back rollover scans for unfinished work. */
     private val rolloverLookbackDays = 14
 
+    /** Tasks belong to the profile they were typed in; lists show the active one's. */
+    private val owner: String? get() = ProfileTasks.owner(appContext)
+
     suspend fun todayTasks(today: String = TaskDay.today()): List<TaskItem> = withContext(Dispatchers.IO) {
         rollOverInto(today)
-        TasksStore.read(appContext, today).filter { it.isActive }
+        ProfileTasks.owned(TasksStore.read(appContext, today), owner)
     }
 
     suspend fun tasksOn(date: String): List<TaskItem> = withContext(Dispatchers.IO) {
-        TasksStore.read(appContext, date).filter { it.isActive }
+        ProfileTasks.owned(TasksStore.read(appContext, date), owner)
+    }
+
+    /** Other profiles' open tasks for today, by profile id (null is Personal). */
+    suspend fun otherProfilesToday(today: String = TaskDay.today()): Map<String?, List<TaskItem>> =
+        withContext(Dispatchers.IO) {
+            val mine = owner
+            TasksStore.read(appContext, today)
+                .filter { it.isActive && !it.done && it.profile != mine }
+                .groupBy { it.profile }
+        }
+
+    /** Moves every task of profile [from] to [to], on every day. Used when a profile is deleted. */
+    suspend fun moveProfileTasks(from: String, to: String?) = withContext(Dispatchers.IO) {
+        var movedAny = false
+        for (date in TasksStore.dates(appContext)) {
+            val tasks = TasksStore.read(appContext, date)
+            val moved = ProfileTasks.reassign(tasks, from, to)
+            if (moved != tasks) {
+                TasksStore.write(appContext, date, moved)
+                movedAny = true
+            }
+        }
+        if (movedAny) {
+            scheduleMirror()
+            bump()
+        }
     }
 
     suspend fun add(
@@ -58,7 +88,7 @@ class TasksRepository(context: Context) {
     suspend fun laterTasks(today: String = TaskDay.today()): List<Pair<String, List<TaskItem>>> =
         withContext(Dispatchers.IO) {
             TasksStore.dates(appContext).filter { it > today }.sorted()
-                .map { date -> date to TasksStore.read(appContext, date).filter { it.isActive } }
+                .map { date -> date to ProfileTasks.owned(TasksStore.read(appContext, date), owner) }
                 .filter { (_, tasks) -> tasks.isNotEmpty() }
         }
 
@@ -71,10 +101,11 @@ class TasksRepository(context: Context) {
         if (clean.isEmpty()) return@withContext emptyList()
 
         val existing = TasksStore.read(appContext, date)
+        val profile = owner
         // A day holds at most MAX_TASKS_PER_DAY. Overflow is dropped rather
         // than rejected wholesale so a bulk add still lands what it can; the
         // caller compares the returned size against what it asked for.
-        val room = MAX_TASKS_PER_DAY - existing.count { it.isActive }
+        val room = MAX_TASKS_PER_DAY - ProfileTasks.owned(existing, profile).size
         if (room <= 0) return@withContext emptyList()
 
         var nextOrder = (existing.maxOfOrNull { it.order } ?: -1) + 1
@@ -86,6 +117,7 @@ class TasksRepository(context: Context) {
                 createdAt = now,
                 order = nextOrder++,
                 time = time,
+                profile = profile,
             )
         }
         persist(date, existing + added)
@@ -135,7 +167,7 @@ class TasksRepository(context: Context) {
     suspend fun restore(task: TaskItem, date: String = TaskDay.today()): Boolean = withContext(Dispatchers.IO) {
         val tasks = TasksStore.read(appContext, date)
         if (tasks.any { it.id == task.id }) return@withContext false
-        if (tasks.count { it.isActive } >= MAX_TASKS_PER_DAY) return@withContext false
+        if (ProfileTasks.owned(tasks, task.profile).size >= MAX_TASKS_PER_DAY) return@withContext false
         val shifted = tasks.map { if (it.order >= task.order) it.copy(order = it.order + 1) else it }
         persist(date, shifted + task)
         true
@@ -146,7 +178,8 @@ class TasksRepository(context: Context) {
         texts: List<String>,
         date: String = TaskDay.today(),
     ): List<TaskItem> = withContext(Dispatchers.IO) {
-        val previous = TasksStore.read(appContext, date).filter { it.isActive }
+        val profile = owner
+        val previous = ProfileTasks.owned(TasksStore.read(appContext, date), profile)
         val byText = previous.associateBy { it.text }
         val now = System.currentTimeMillis()
         val replaced = texts.map { it.trim() }
@@ -160,9 +193,10 @@ class TasksRepository(context: Context) {
                         text = capped,
                         createdAt = now,
                         order = index,
+                        profile = profile,
                     )
             }
-        val history = TasksStore.read(appContext, date).filterNot { it.isActive }
+        val history = TasksStore.read(appContext, date).filterNot { it.isActive && it.profile == profile }
         persist(date, history + replaced)
         replaced
     }
@@ -187,9 +221,11 @@ class TasksRepository(context: Context) {
             // its original day — no rolledTo stamp — so it is still pending and
             // gets carried forward again once today has room. Dropping it to
             // honour the cap would lose work the user never finished.
-            val room = MAX_TASKS_PER_DAY - todayTasks.count { it.isActive }
-            if (room <= 0) break
-            val pending = dayTasks.filter { it.isActive && !it.done }.take(room)
+            val pending = ProfileTasks.fitting(
+                dayTasks.filter { it.isActive && !it.done },
+                todayTasks,
+                MAX_TASKS_PER_DAY,
+            )
             if (pending.isEmpty()) continue
 
             val pendingIds = pending.mapTo(mutableSetOf()) { it.id }

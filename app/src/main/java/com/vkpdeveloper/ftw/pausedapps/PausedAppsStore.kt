@@ -10,6 +10,7 @@ import androidx.core.content.edit
  * change without touching the main [com.vkpdeveloper.ftw.data.Prefs].
  */
 class PausedAppsStore(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("paused_apps", Context.MODE_PRIVATE)
 
@@ -35,7 +36,9 @@ class PausedAppsStore(context: Context) {
     val waitMillis: Long get() = PausedAppGate.waitMillis(waitMinutes)
     val openMillis: Long get() = PausedAppGate.openMillis(openMinutes)
 
-    fun isPaused(packageName: String): Boolean = packageName in packages
+    /** Profiles other than Personal pause their own list instead. */
+    fun isPaused(packageName: String): Boolean =
+        com.vkpdeveloper.ftw.profiles.ProfileStore.pausedApps(appContext)?.contains(packageName) ?: (packageName in packages)
 
     fun pause(packageName: String) {
         applyDueChanges()
@@ -46,7 +49,7 @@ class PausedAppsStore(context: Context) {
     /** Asks for the app to leave the list once the wait has passed. */
     fun requestUnpause(packageName: String, now: Long = System.currentTimeMillis()) {
         applyDueChanges(now)
-        if (!isPaused(packageName)) return
+        if (packageName !in packages) return
         prefs.edit { putLong(unpauseKey(packageName), now) }
     }
 

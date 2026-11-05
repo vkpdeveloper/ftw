@@ -37,6 +37,8 @@ data class AppConfig(
     val tips: TipsConfig = TipsConfig(),
     val chatGpt: ChatGptConfig = ChatGptConfig(),
     val habits: HabitsConfig = HabitsConfig(),
+    /** Null when no profile was ever made, so the file reads as it did before profiles. */
+    val profiles: List<com.vkpdeveloper.ftw.profiles.Profile>? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -53,6 +55,7 @@ data class AppConfig(
         .put("tips", tips.toJson())
         .put("chatGpt", chatGpt.toJson())
         .put("habits", habits.toJson())
+        .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -106,6 +109,7 @@ data class AppConfig(
                 tips = TipsConfig.fromJson(json.optJSONObject("tips")),
                 chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
+                profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
             )
         }
     }

@@ -201,7 +201,11 @@ class HabitsRepository(private val context: Context) {
      */
     suspend fun snapshotForHome(today: String = HabitDay.today()): List<HabitOnHome> {
         val todayWeekday = HabitDay.isoWeekday(today)
-        return evaluateAll(today)
+        // A profile can pick its own habits for home; Personal shows the ones marked Show on home.
+        val chosen = com.vkpdeveloper.ftw.profiles.ProfileStore.homeHabitIds(context)?.mapNotNull { id ->
+            HabitsRegistry.byId(id)?.let { h -> h to HabitProgress.evaluate(h, dao.checkIns(h.id), today) }
+        }
+        return (chosen ?: evaluateAll(today))
             .filter { (def, _) ->
                 today >= def.startDate && todayWeekday in def.daysOfWeek
             }

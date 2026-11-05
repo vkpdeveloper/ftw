@@ -105,6 +105,8 @@ dependencies {
     // accepts custom-scheme redirects for Android OAuth clients, so the token
     // flow has to go through Play Services rather than a browser round trip.
     implementation 'com.google.android.gms:play-services-auth:21.6.0'
+    // Profiles: place rules use Android geofencing. 21.4.0 needs Kotlin 2.3.
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
     // Task.await(). Arrives transitively via play-services-auth, but this code
     // imports it directly, so declare it rather than depend on that staying true.
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.0'

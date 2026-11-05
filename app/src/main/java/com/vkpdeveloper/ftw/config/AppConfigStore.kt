@@ -60,6 +60,7 @@ object AppConfigStore {
         "APP_CURRENCY",
         "APP_ALIASES",
         "SAVED_LINKS",
+        "PROFILES",
         "AUTO_SHOW_KEYBOARD",
         // gestures
         "SWIPE_LEFT_ENABLED",
@@ -390,7 +391,10 @@ object AppConfigStore {
         pendingWrite.set(job)
     }
 
-    private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig = AppConfig(
+    private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig =
+        com.vkpdeveloper.ftw.profiles.ProfileStore.foldIntoConfig(context, snapshotLiveFromPrefs(context, prefs))
+
+    private fun snapshotLiveFromPrefs(context: Context, prefs: Prefs): AppConfig = AppConfig(
         version = AppConfig.CURRENT_VERSION,
         // Categories are not yet round-tripped through Prefs — keep whatever is
         // already in the file (callers like ensureExists() will pass through
@@ -578,6 +582,8 @@ object AppConfigStore {
         com.vkpdeveloper.ftw.helper.AppAliasController.applyFromConfig(context, prefs, config.appAliases)
         com.vkpdeveloper.ftw.helper.AppIndex.onAliasesChanged(context)
         config.links?.let { LinkController.applyFromConfig(prefs, it) }
+        // After the top-level home is applied: puts the active profile's layer back on top of it.
+        com.vkpdeveloper.ftw.profiles.ProfileStore.applyFromConfig(context, prefs, config.profiles)
     }
 
     private fun writeConfigFile(
@@ -689,6 +695,7 @@ object AppConfigStore {
             home = home,
             // Habits are not derived from Prefs; preserve disk state.
             habits = existingConfig.habits,
+            profiles = next.profiles ?: existingConfig.profiles,
         )
     }
 

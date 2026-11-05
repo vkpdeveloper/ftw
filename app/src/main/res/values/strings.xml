@@ -213,4 +213,5 @@
     <string name="backup_failed_generic">Something went wrong. We\'ll try again later today.</string>
     <string name="backup_alert_channel_name">Backup problems</string>
     <string name="backup_alert_channel_description">Told only when a backup needs you to fix something</string>
+    <string name="profile_tile">Profile</string>
 </resources>

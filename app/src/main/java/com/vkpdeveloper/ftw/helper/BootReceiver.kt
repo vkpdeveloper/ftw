@@ -24,6 +24,7 @@ class BootReceiver : BroadcastReceiver() {
                 SubscriptionReminderScheduler.schedule(appContext)
                 HabitsRegistry.reload(appContext)
                 HabitReminderScheduler.scheduleAll(appContext)
+                com.vkpdeveloper.ftw.profiles.ProfileAuto.onBoot(appContext)
             } finally {
                 pending.finish()
             }
