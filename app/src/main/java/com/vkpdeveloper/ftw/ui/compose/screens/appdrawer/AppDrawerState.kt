@@ -15,6 +15,9 @@ import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.DateMathHelper
 import com.vkpdeveloper.ftw.helper.DayOfWeekHelper
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.links.LinkUrls
+import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.logs.QuickLogParser
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.PerfLog
@@ -42,6 +45,9 @@ class AppDrawerState(
 
     var appsList: MutableList<AppModel> = mutableListOf()
     private var allContacts: List<SearchResult.Contact> = emptyList()
+
+    /** Saved links, listed and searched alongside apps in the launch drawer. */
+    var links: List<SavedLink> = emptyList()
 
     var neuralRanker: NeuralRanker? = null
     var selectionCount: Int = 0
@@ -171,6 +177,10 @@ class AppDrawerState(
             }
         }
 
+        val linkResults = if (flag == Constants.FLAG_LAUNCH_APP) {
+            links.filter { query.isBlank() || linkMatchScore(it, query) > 0 }.map { SearchResult.Link(it) }
+        } else emptyList()
+
         if (query.isNotBlank()) {
             if (hasContactsPermission()) {
                 val contactQuery = stripContactVerb(query) ?: query
@@ -224,12 +234,14 @@ class AppDrawerState(
         allRankable.addAll(appActionResults)
         allRankable.addAll(systemCommandResults)
         allRankable.addAll(appResults)
+        allRankable.addAll(linkResults)
         allRankable.addAll(contactResults)
         allRankable.addAll(settingsResults)
 
         val ranked = rankResults(allRankable, query) { sr ->
             when (sr) {
                 is SearchResult.App -> appMatchScore(sr.appLabel, query)
+                is SearchResult.Link -> linkMatchScore(sr.link, query)
                 is SearchResult.Contact -> contactMatchScore(sr, query)
                 is SearchResult.Settings -> SearchMatcher.matchScore(query, sr.settingsLabel)
                 is SearchResult.SystemCommand -> SearchMatcher.matchScore(query, sr.title)
@@ -267,7 +279,14 @@ class AppDrawerState(
             PhoneNumberHelper.detect(query, context)
         } else null
 
+        val offerSaveLink = flag == Constants.FLAG_LAUNCH_APP &&
+            LinkUrls.isUrl(query) &&
+            links.none { LinkUrls.same(it.url, query) }
+
         val results = mutableListOf<SearchResult>()
+        if (offerSaveLink) {
+            results += SearchResult.SaveLink(LinkUrls.normalize(query))
+        }
         if (detectedPhone != null) {
             results += SearchResult.PhoneCall(detectedPhone.e164, detectedPhone.display)
             results += SearchResult.WhatsApp(detectedPhone.e164, detectedPhone.display)
@@ -310,6 +329,7 @@ class AppDrawerState(
             val lexicalScore = if (query.isBlank()) 0 else lexicalScoreProvider(sr)
             val frecency = when (sr) {
                 is SearchResult.App -> prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
+                is SearchResult.Link -> prefs.getAppOpenCount(LinkController.essentialKey(sr.link.id)).toFloat() / maxCount.coerceAtLeast(1)
                 else -> 0f
             }
             val di = toDrawerItem(sr)
@@ -333,8 +353,10 @@ class AppDrawerState(
                 prefs.getTimeBucketAffinity(sr.appPackage, bucket)
             } else 0f
 
+            // Work-profile apps sit just below personal apps and links on ties.
+            val personal = (sr is SearchResult.App && sr.user == myUserHandle) || sr is SearchResult.Link
             val finalScore = lexicalScore * 100f + behavioralScore * 10f + contextBoost * 2f +
-                if (sr is SearchResult.App && sr.user == myUserHandle) 0.1f else 0f
+                if (personal) 0.1f else 0f
             Pair(sr, finalScore)
         }
 
@@ -406,6 +428,21 @@ class AppDrawerState(
             displayText = sr.title
         )
         else -> null
+    }
+
+    /**
+     * A link matches by name, by domain ("github", "github.com"), or, for
+     * longer queries, by any part of its address.
+     */
+    private fun linkMatchScore(link: SavedLink, query: String): Int {
+        val compactQuery = SearchMatcher.compact(query)
+        val inAddress = compactQuery.length >= 4 &&
+            SearchMatcher.compact(link.url.substringAfter("://")).contains(compactQuery)
+        return maxOf(
+            SearchMatcher.matchScore(query, link.name),
+            SearchMatcher.matchScore(query, LinkUrls.host(link.url)),
+            if (inAddress) 72 else 0,
+        )
     }
 
     private fun appMatchScore(appLabel: String, query: String): Int =

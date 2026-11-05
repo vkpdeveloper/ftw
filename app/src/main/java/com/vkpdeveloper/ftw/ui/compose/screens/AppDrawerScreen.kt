@@ -105,6 +105,10 @@ import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
+import com.vkpdeveloper.ftw.ui.compose.screens.home.LinkSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.SaveLinkSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.LinkRow
+import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CalculatorRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ContactRow
@@ -158,6 +162,9 @@ fun AppDrawerScreen(
     onWhatsAppClick: (SearchResult.WhatsApp) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
+    onLinkClick: (SavedLink) -> Unit,
+    /** A link was saved, edited, deleted or moved on or off home. */
+    onLinksChanged: () -> Unit,
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
     onAiSend: (String) -> Unit,
@@ -181,7 +188,13 @@ fun AppDrawerScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
-    BackHandler(enabled = sheetTarget != null) { sheetTarget = null }
+    var linkSheet by remember { mutableStateOf<SavedLink?>(null) }
+    var saveLinkUrl by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = sheetTarget != null || linkSheet != null || saveLinkUrl != null) {
+        sheetTarget = null
+        linkSheet = null
+        saveLinkUrl = null
+    }
 
     // TextFieldValue local state — mirrors the external `query` but keeps
     // the cursor at the end. Without this, the cursor resets to position 0
@@ -362,6 +375,12 @@ fun AppDrawerScreen(
                                     onWhatsAppClick = onWhatsAppClick,
                                     onQuickLogClick = onQuickLogClick,
                                     onWorkoutSuggestionClick = onWorkoutSuggestionClick,
+                                    onLinkClick = onLinkClick,
+                                    onLinkLongClick = {
+                                        keyboardController?.hide()
+                                        linkSheet = it
+                                    },
+                                    onSaveLinkClick = { saveLinkUrl = it.url },
                                 )
                             }
                         }
@@ -437,6 +456,35 @@ fun AppDrawerScreen(
                     onSetAliases = {
                         onAppLongClickSetAlias(app, it)
                         sheetTarget = null
+                    },
+                )
+            }
+        }
+
+        AnimatedContent(
+            targetState = linkSheet,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
+            label = "linkSheet",
+        ) { target ->
+            target?.let { link ->
+                LinkSheet(link = link, onDismiss = { linkSheet = null }, onHomeChanged = onLinksChanged)
+            }
+        }
+
+        AnimatedContent(
+            targetState = saveLinkUrl,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
+            label = "saveLinkSheet",
+        ) { target ->
+            target?.let { url ->
+                SaveLinkSheet(
+                    url = url,
+                    onDismiss = { saveLinkUrl = null },
+                    onSaved = {
+                        saveLinkUrl = null
+                        onLinksChanged()
                     },
                 )
             }
@@ -564,8 +612,24 @@ private fun ResultRow(
     onWhatsAppClick: (SearchResult.WhatsApp) -> Unit,
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
+    onLinkClick: (SavedLink) -> Unit,
+    onLinkLongClick: (SavedLink) -> Unit,
+    onSaveLinkClick: (SearchResult.SaveLink) -> Unit,
 ) {
     when (item) {
+        is SearchResult.Link -> LinkRow(
+            link = item.link,
+            appLabelGravity = appLabelGravity,
+            onClick = { onLinkClick(item.link) },
+            onLongClick = { onLinkLongClick(item.link) },
+        )
+        is SearchResult.SaveLink -> TwoLineRow(
+            title = "Save as link",
+            subtitle = item.url.substringAfter("://"),
+            appLabelGravity = appLabelGravity,
+            onClick = { onSaveLinkClick(item) },
+            iconRes = R.drawable.ic_link,
+        )
         is SearchResult.App -> {
             val appModel = AppModel(
                 appLabel = item.appLabel,
@@ -715,6 +779,8 @@ private fun ResultRow(
 private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.App -> "app:${item.appPackage}|${item.user}"
     is SearchResult.Contact -> "contact:${item.phoneNumber}"
+    is SearchResult.Link -> "link:${item.link.id}"
+    is SearchResult.SaveLink -> "savelink"
     is SearchResult.Calculator -> "calc:${item.expression}"
     is SearchResult.Currency -> "curr:${item.fromCurrency}:${item.toCurrency}:${item.fromAmount}"
     is SearchResult.Settings -> "settings:${item.settingsLabel}"

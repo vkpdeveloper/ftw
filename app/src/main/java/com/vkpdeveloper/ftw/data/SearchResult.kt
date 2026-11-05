@@ -15,6 +15,19 @@ sealed class SearchResult {
         override val label: String = appLabel
     }
 
+    data class Link(
+        val link: com.vkpdeveloper.ftw.links.SavedLink,
+    ) : SearchResult() {
+        override val label: String = link.name
+    }
+
+    /** The query is a URL that isn't saved yet: offer to save it. */
+    data class SaveLink(
+        val url: String,
+    ) : SearchResult() {
+        override val label: String = "Save as link"
+    }
+
     data class Contact(
         val name: String,
         val phoneNumber: String,

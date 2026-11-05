@@ -44,6 +44,9 @@ import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.ContactsHelper
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.links.LinkOpener
+import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openSearch
 import com.vkpdeveloper.ftw.helper.isSystemApp
@@ -208,6 +211,8 @@ class AppDrawerFragment : Fragment() {
                         onWhatsAppClick = { openWhatsApp(it.e164) },
                         onQuickLogClick = ::onQuickLogClick,
                         onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
+                        onLinkClick = ::onLinkClick,
+                        onLinksChanged = { viewModel.refreshHome(false) },
                         onOverScrollExit = ::checkMessageAndExit,
                         onKeyboardHidden = {},
                         onAiSend = ::sendToAi,
@@ -325,6 +330,10 @@ class AppDrawerFragment : Fragment() {
             parentFragmentManager.executePendingTransactions()
         }
         launch()
+    }
+
+    private fun onLinkClick(link: SavedLink) {
+        closeDrawerThenLaunch { LinkOpener.open(requireContext(), link) }
     }
 
     private fun onContactClick(contact: SearchResult.Contact) {
@@ -606,6 +615,13 @@ class AppDrawerFragment : Fragment() {
                 lifecycleScope.launch { drawerState.filter(query) }
             }
         }
+        LinkController.ensureLoaded(requireContext())
+        viewLifecycleOwner.lifecycleScope.launch {
+            LinkController.links.collect { links ->
+                drawerState.links = links
+                drawerState.filter(query)
+            }
+        }
     }
 
     private fun maybePrimeOptionalData(query: String) {
@@ -868,6 +884,8 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.SubscriptionItem,
                 is SearchResult.QuickLog,
                 is SearchResult.WorkoutSuggestion,
+                is SearchResult.Link,
+                is SearchResult.SaveLink,
                 is SearchResult.PhoneCall,
                 is SearchResult.WhatsApp -> null
             }
@@ -911,6 +929,8 @@ class AppDrawerFragment : Fragment() {
     private fun SearchResult.toDrawerItemId(): String = when (this) {
         is SearchResult.App -> appItemId(appPackage, user)
         is SearchResult.Contact -> "contact:$phoneNumber"
+        is SearchResult.Link -> "link:${link.id}"
+        is SearchResult.SaveLink -> "savelink"
         is SearchResult.Calculator -> "smart:${SmartType.CALCULATOR.name}"
         is SearchResult.Currency -> "smart:${SmartType.CURRENCY.name}"
         is SearchResult.TimeZone -> "smart:${SmartType.TIMEZONE.name}"

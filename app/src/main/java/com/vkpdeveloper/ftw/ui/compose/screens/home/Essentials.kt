@@ -2,6 +2,8 @@ package com.vkpdeveloper.ftw.ui.compose.screens.home
 
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.links.SavedLink
 
 /** One filled Essentials slot. */
 data class EssentialApp(
@@ -10,7 +12,10 @@ data class EssentialApp(
     val pkg: String,
     val className: String,
     val user: String,
-)
+) {
+    /** Set when this slot holds a saved link rather than an app. */
+    val linkId: String? get() = LinkController.idFromEssentialKey(pkg)
+}
 
 /**
  * Essentials are the existing eight home-app slots, so settings, config.json
@@ -34,10 +39,18 @@ object Essentials {
      * Puts [app] in the first free slot, growing the slot count when every
      * counted slot is taken. Returns false when all [MAX] slots are full.
      */
-    fun add(prefs: Prefs, app: AppModel): Boolean {
+    fun add(prefs: Prefs, app: AppModel): Boolean =
+        add(prefs, app.appLabel, app.appPackage, app.activityClassName.orEmpty(), app.user.toString())
+
+    fun addLink(prefs: Prefs, link: SavedLink): Boolean =
+        add(prefs, link.name, LinkController.essentialKey(link.id), "", "")
+
+    fun slotOfLink(prefs: Prefs, linkId: String): Int? = list(prefs).firstOrNull { it.linkId == linkId }?.slot
+
+    private fun add(prefs: Prefs, label: String, pkg: String, className: String, user: String): Boolean {
         val counted = prefs.homeAppsNum.coerceIn(0, MAX)
         val slot = (1..MAX).firstOrNull { it > counted || prefs.getAppPackage(it).isEmpty() } ?: return false
-        prefs.setHomeApp(slot, app.appLabel, app.appPackage, app.activityClassName.orEmpty(), app.user.toString())
+        prefs.setHomeApp(slot, label, pkg, className, user)
         if (slot > counted) prefs.homeAppsNum = slot
         return true
     }

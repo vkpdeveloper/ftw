@@ -64,7 +64,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppAliasController
+import com.vkpdeveloper.ftw.helper.UrlTitleHelper
+import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.links.LinkNames
+import com.vkpdeveloper.ftw.links.LinkUrls
+import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -109,7 +118,7 @@ fun AnimatedVisibilityScope.AppSheet(
                     onSave = { text -> onSetAliases(text.split(",").map(String::trim).filter(String::isNotEmpty)) },
                 )
             }
-            null -> {
+            Editing.LINK, null -> {
                 SheetAction(
                     icon = R.drawable.ic_hi_essentials,
                     label = if (target.essentialSlot != null) "Remove from Essentials" else "Add to Essentials",
@@ -123,6 +132,118 @@ fun AnimatedVisibilityScope.AppSheet(
         }
     }
 }
+
+/**
+ * Long-press sheet for a saved link, from the drawer or from home. It does
+ * the work itself; [onHomeChanged] lets the host refresh Essentials.
+ */
+@Composable
+fun AnimatedVisibilityScope.LinkSheet(
+    link: SavedLink,
+    onDismiss: () -> Unit,
+    onHomeChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    var editing by remember(link) { mutableStateOf<Editing?>(null) }
+    val homeSlot = remember(link) { Essentials.slotOfLink(prefs, link.id) }
+    SheetScaffold(title = link.name, titleMaxLines = 1, onDismiss = onDismiss) {
+        when (editing) {
+            Editing.RENAME -> EditRow(
+                initial = link.name,
+                maxLength = LinkNames.MAX_LENGTH,
+                capitalization = KeyboardCapitalization.Words,
+                onSave = { name ->
+                    if (name.isNotEmpty()) {
+                        LinkController.update(context, link.copy(name = name))
+                        onHomeChanged()
+                        onDismiss()
+                    }
+                },
+            )
+            Editing.LINK -> EditRow(
+                initial = link.url,
+                capitalization = KeyboardCapitalization.None,
+                keyboardType = KeyboardType.Uri,
+                onSave = { url ->
+                    if (LinkUrls.isUrl(url)) {
+                        LinkController.update(context, link.copy(url = url))
+                        onDismiss()
+                    } else {
+                        context.showToast("That's not a link")
+                    }
+                },
+            )
+            Editing.ALIAS, null -> {
+                SheetAction(
+                    icon = R.drawable.ic_hi_essentials,
+                    label = if (homeSlot != null) "Remove from home" else "Add to home",
+                    onClick = {
+                        when {
+                            homeSlot != null -> {
+                                Essentials.remove(prefs, homeSlot)
+                                context.showToast("${link.name} removed from home")
+                            }
+                            Essentials.addLink(prefs, link) -> context.showToast("${link.name} added to home")
+                            else -> context.showToast("Home holds ${Essentials.MAX} apps and links")
+                        }
+                        onHomeChanged()
+                        onDismiss()
+                    },
+                )
+                SheetAction(icon = R.drawable.ic_hi_rename, label = "Rename", onClick = { editing = Editing.RENAME })
+                SheetAction(icon = R.drawable.ic_link, label = "Edit link", onClick = { editing = Editing.LINK })
+                SheetAction(
+                    icon = R.drawable.ic_hi_delete,
+                    label = "Delete",
+                    onClick = {
+                        LinkController.delete(context, link.id)
+                        homeSlot?.let { Essentials.remove(prefs, it) }
+                        context.showToast("${link.name} deleted")
+                        onHomeChanged()
+                        onDismiss()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The name step of "Save as link". Starts from a name read off the URL, then
+ * swaps in the page's title once it loads, unless the user already typed.
+ */
+@Composable
+fun AnimatedVisibilityScope.SaveLinkSheet(
+    url: String,
+    onDismiss: () -> Unit,
+    onSaved: (SavedLink) -> Unit,
+) {
+    val context = LocalContext.current
+    var name by remember(url) { mutableStateOf(selectAll(LinkNames.detect(url, null))) }
+    var typed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        val title = UrlTitleHelper(context.applicationContext).fetchTitle(url)
+        if (!typed) name = selectAll(LinkNames.detect(url, title))
+    }
+    SheetScaffold(title = url.substringAfter("://"), titleMaxLines = 2, onDismiss = onDismiss) {
+        EditField(
+            value = name,
+            onValueChange = {
+                if (it.text != name.text) typed = true
+                if (it.text.length <= LinkNames.MAX_LENGTH) name = it
+            },
+            capitalization = KeyboardCapitalization.Words,
+            hint = "Name",
+            onSave = {
+                val trimmed = name.text.trim()
+                if (trimmed.isNotEmpty()) onSaved(LinkController.add(context, trimmed, url))
+            },
+        )
+    }
+}
+
+private fun selectAll(text: String) = TextFieldValue(text, selection = TextRange(0, text.length))
 
 /**
  * Long-press sheet for a task on the Tasks view, titled with the task itself.
@@ -254,7 +375,7 @@ private fun SheetAction(@DrawableRes icon: Int, label: String, onClick: () -> Un
     }
 }
 
-private enum class Editing { RENAME, ALIAS }
+private enum class Editing { RENAME, ALIAS, LINK }
 
 /** Inline text field with Save, used for rename and other names. Empty input saves as empty. */
 @Composable
@@ -264,13 +385,32 @@ private fun EditRow(
     onSave: (String) -> Unit,
     hint: String? = null,
     maxLength: Int = Int.MAX_VALUE,
+    keyboardType: KeyboardType = KeyboardType.Text,
 ) {
-    var value by remember {
-        mutableStateOf(TextFieldValue(initial, selection = TextRange(0, initial.length)))
-    }
+    var value by remember { mutableStateOf(selectAll(initial)) }
+    EditField(
+        value = value,
+        onValueChange = { if (it.text.length <= maxLength) value = it },
+        capitalization = capitalization,
+        onSave = { onSave(value.text.trim()) },
+        hint = hint,
+        keyboardType = keyboardType,
+    )
+}
+
+/** The field and Save button behind [EditRow], for callers that own the text. */
+@Composable
+private fun EditField(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    capitalization: KeyboardCapitalization,
+    onSave: () -> Unit,
+    hint: String? = null,
+    keyboardType: KeyboardType = KeyboardType.Text,
+) {
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    val save = { onSave(value.text.trim()) }
+    val save = onSave
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -282,11 +422,15 @@ private fun EditRow(
     ) {
         BasicTextField(
             value = value,
-            onValueChange = { if (it.text.length <= maxLength) value = it },
+            onValueChange = onValueChange,
             singleLine = true,
             textStyle = FtwTheme.typography.textSmall.copy(color = FtwTheme.colors.primary),
             cursorBrush = SolidColor(FtwTheme.colors.primary),
-            keyboardOptions = KeyboardOptions(capitalization = capitalization, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(
+                capitalization = capitalization,
+                keyboardType = keyboardType,
+                imeAction = ImeAction.Done,
+            ),
             keyboardActions = KeyboardActions(onDone = { save() }),
             decorationBox = { inner ->
                 if (value.text.isEmpty() && hint != null) {

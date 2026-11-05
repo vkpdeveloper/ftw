@@ -45,6 +45,10 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppNameList
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
+import com.vkpdeveloper.ftw.ui.compose.screens.home.LinkSheet
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.links.LinkOpener
+import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TaskSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
@@ -265,6 +269,7 @@ fun HomeScreen(
     var homeView by rememberSaveable { mutableStateOf(HomeView.ESSENTIALS) }
     var dockExpanded by remember { mutableStateOf(false) }
     var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
+    var linkSheet by remember { mutableStateOf<SavedLink?>(null) }
     // A long-press on empty home space offers "Edit home page"; tapping it
     // turns on editing, where names can be dragged into a new order.
     var editPrompt by remember { mutableStateOf(false) }
@@ -322,6 +327,7 @@ fun HomeScreen(
             homeView = HomeView.ESSENTIALS
             dockExpanded = false
             sheetTarget = null
+            linkSheet = null
             taskSheet = null
             editPrompt = false
             editingHome = false
@@ -329,13 +335,14 @@ fun HomeScreen(
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    BackHandler(enabled = taskTyping || sheetTarget != null || taskSheet != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
+    BackHandler(enabled = taskTyping || sheetTarget != null || linkSheet != null || taskSheet != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
         when {
             taskSheet != null -> taskSheet = null
             taskTyping -> focusManager.clearFocus()
             editingHome -> editingHome = false
             editPrompt -> editPrompt = false
             sheetTarget != null -> sheetTarget = null
+            linkSheet != null -> linkSheet = null
             dockExpanded -> dockExpanded = false
             else -> homeView = HomeView.ESSENTIALS
         }
@@ -368,12 +375,22 @@ fun HomeScreen(
     // Reading refreshTrigger here subscribes the composable to it, so any
     // prefs read (Essentials, alignment, etc.) re-runs when settings change.
     val savedEssentials = remember(refreshTrigger, appList) { Essentials.list(prefs) }
-    val essentials = remember(savedEssentials) {
-        savedEssentials.filter { isPackageInstalled(context, it.pkg, it.user) }
+    LinkController.ensureLoaded(context)
+    val savedLinks by LinkController.links.collectAsStateWithLifecycle()
+    // A link slot shows the link's current name, so renaming it anywhere shows on home.
+    val essentials = remember(savedEssentials, savedLinks) {
+        savedEssentials.mapNotNull { slot ->
+            val linkId = slot.linkId
+            if (linkId == null) {
+                slot.takeIf { isPackageInstalled(context, it.pkg, it.user) }
+            } else {
+                savedLinks.firstOrNull { it.id == linkId }?.let { slot.copy(label = it.name) }
+            }
+        }
     }
-    // An uninstalled app leaves its slot behind; drop it so the rest close up.
-    LaunchedEffect(savedEssentials) {
-        val stale = savedEssentials - essentials.toSet()
+    // An uninstalled app or deleted link leaves its slot behind; drop it so the rest close up.
+    LaunchedEffect(savedEssentials, essentials) {
+        val stale = savedEssentials.filter { saved -> essentials.none { it.slot == saved.slot } }
         if (stale.isNotEmpty()) {
             stale.sortedByDescending { it.slot }.forEach { Essentials.remove(prefs, it.slot) }
             viewModel.refreshHome(false)
@@ -702,7 +719,7 @@ fun HomeScreen(
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
-    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, editPrompt, editingHome) {
+    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, editPrompt, editingHome) {
         if (taskComposing || editingHome) {
             FtwGestures()
         } else if (taskTyping) {
@@ -730,7 +747,7 @@ fun HomeScreen(
                     }
                 },
                 // With the app sheet up, a swipe down belongs to the sheet.
-                onSwipeDown = if (sheetTarget != null) null else {
+                onSwipeDown = if (sheetTarget != null || linkSheet != null) null else {
                     { expandNotificationDrawer(context) }
                 },
             )
@@ -1024,20 +1041,29 @@ fun HomeScreen(
                             )
                             .then(if (editingHome) Modifier else Modifier.ftwGestures(
                                 FtwGestures(
-                                    onClick = { homeAppClicked(context, viewModel, prefs, app.slot) },
+                                    onClick = {
+                                        val link = app.linkId?.let { id -> savedLinks.firstOrNull { it.id == id } }
+                                        if (link != null) LinkOpener.open(context, link)
+                                        else homeAppClicked(context, viewModel, prefs, app.slot)
+                                    },
                                     onLongClick = {
-                                        sheetTarget = AppSheetTarget(
-                                            app = AppModel(
-                                                app.label,
-                                                null,
-                                                app.pkg,
-                                                app.className,
-                                                false,
-                                                getUserHandleFromString(context, app.user),
-                                            ),
-                                            essentialSlot = app.slot,
-                                            fromEssentials = true,
-                                        )
+                                        val link = app.linkId?.let { id -> savedLinks.firstOrNull { it.id == id } }
+                                        if (link != null) {
+                                            linkSheet = link
+                                        } else {
+                                            sheetTarget = AppSheetTarget(
+                                                app = AppModel(
+                                                    app.label,
+                                                    null,
+                                                    app.pkg,
+                                                    app.className,
+                                                    false,
+                                                    getUserHandleFromString(context, app.user),
+                                                ),
+                                                essentialSlot = app.slot,
+                                                fromEssentials = true,
+                                            )
+                                        }
                                     },
                                     onSwipeDown = { expandNotificationDrawer(context) },
                                 )
@@ -1635,6 +1661,17 @@ fun HomeScreen(
                         sheetTarget = null
                     },
                 )
+            }
+        }
+
+        AnimatedContent(
+            targetState = linkSheet,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
+            label = "linkSheet",
+        ) { target ->
+            target?.let { link ->
+                LinkSheet(link = link, onDismiss = { linkSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
             }
         }
 

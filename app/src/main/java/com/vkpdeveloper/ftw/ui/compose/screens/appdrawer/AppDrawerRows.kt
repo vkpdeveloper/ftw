@@ -34,7 +34,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.links.LinkPlatforms
+import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.ui.compose.screens.home.APP_ROW_PADDING
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -151,6 +154,56 @@ fun AppRow(
         }
     }
 }
+
+/**
+ * A saved link among the apps: same text and height as [AppRow], with the
+ * platform's icon (or a plain link glyph) just before the name. A matching
+ * gap after a centred name keeps the name itself centred.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun LinkRow(
+    link: SavedLink,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val icon = remember(link.url) { LinkPlatforms.forUrl(link.url)?.icon ?: R.drawable.ic_link }
+    val align = gravityToTextAlign(appLabelGravity)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 20.dp, vertical = APP_ROW_PADDING),
+        horizontalArrangement = when (align) {
+            TextAlign.End -> Arrangement.End
+            TextAlign.Center -> Arrangement.Center
+            else -> Arrangement.Start
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = FtwTheme.colors.primary.copy(alpha = SUBTITLE_ALPHA),
+            modifier = Modifier.size(LINK_ICON_SIZE),
+        )
+        Spacer(Modifier.width(LINK_ICON_GAP))
+        FtwText(
+            text = link.name,
+            glow = true,
+            style = FtwTheme.typography.appName,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (align == TextAlign.Center) Spacer(Modifier.width(LINK_ICON_SIZE + LINK_ICON_GAP))
+    }
+}
+
+private val LINK_ICON_SIZE = 16.dp
+private val LINK_ICON_GAP = 10.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
