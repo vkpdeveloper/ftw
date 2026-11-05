@@ -65,6 +65,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     BACKUP(MAIN),
     SYSTEM(MAIN),
     PAUSED_APPS(SYSTEM),
+    PROFILES(MAIN),
+    PROFILE(PROFILES),
 }
 
 /**
@@ -89,6 +91,7 @@ fun SettingsScreen(
     var pane by rememberSaveable { mutableStateOf(SettingsPane.MAIN) }
     // The habit HABIT and HABIT_HISTORY show.
     var habitId by rememberSaveable { mutableStateOf("") }
+    var profileId by rememberSaveable { mutableStateOf("") }
     val chatGptState by chatGptViewModel.uiState.collectAsStateWithLifecycle()
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -213,6 +216,11 @@ fun SettingsScreen(
                         },
                     )
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onBack = up)
+                    SettingsPane.PROFILES -> ProfilesPage(onBack = up, onOpen = {
+                        profileId = it
+                        pane = SettingsPane.PROFILE
+                    })
+                    SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onBack = up)
                 }
             }
         }
@@ -239,6 +247,7 @@ private fun SettingsRoot(
     }
     SettingsPage(title = "Settings", onBack = null) {
         SettingsCard(label = "Launcher") {
+            NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
             NavRow("Appearance", value = FtwFontController.selected.displayName) { onOpen(SettingsPane.APPEARANCE) }
             NavRow("Search") { onOpen(SettingsPane.SEARCH) }
             SwitchRow("Double-tap to lock", lockOn) { on ->
