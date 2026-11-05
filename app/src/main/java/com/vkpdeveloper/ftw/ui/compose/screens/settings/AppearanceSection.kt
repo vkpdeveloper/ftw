@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.nowplaying.NowPlayingRow
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
@@ -35,7 +37,12 @@ private val TEXT_SIZES = listOf(
 )
 
 @Composable
-fun AppearancePage(prefs: Prefs, viewModel: MainViewModel, onBack: () -> Unit) {
+fun AppearancePage(
+    prefs: Prefs,
+    viewModel: MainViewModel,
+    onBack: () -> Unit,
+    onEnable: (PermissionStatus.Capability) -> Unit,
+) {
     val context = LocalContext.current
     var font by remember { mutableStateOf(FtwFontController.selected) }
     var ink by remember { mutableStateOf(FtwInkController.selected) }
@@ -122,6 +129,7 @@ fun AppearancePage(prefs: Prefs, viewModel: MainViewModel, onBack: () -> Unit) {
         SettingsCard {
             SwitchRow("Status bar", statusBar) { setStatusBar(it) }
             SwitchRow("Keyboard opens with search", keyboard) { setKeyboard(it) }
+            NowPlayingRow(prefs, onEnable)
         }
     }
 }
