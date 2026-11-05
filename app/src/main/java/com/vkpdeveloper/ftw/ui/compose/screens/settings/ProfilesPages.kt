@@ -7,7 +7,6 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -464,17 +463,8 @@ private fun PlaceRuleSheet(initial: ProfileRule.Place?, onDismiss: () -> Unit, o
             !background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
                 SettingsNote("FTW also needs location while it's closed, so it can switch when you arrive. Choose \"Allow all the time\".")
                 Spacer(Modifier.height(12.dp))
-                SolidButton("Allow all the time") {
-                    // Android 11+ only grants this from the app's settings page.
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    } else {
-                        askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                    }
-                }
+                // Android 11+ answers this by opening the app's location page.
+                SolidButton("Allow all the time") { askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
                 return@FtwBottomSheet
             }
         }

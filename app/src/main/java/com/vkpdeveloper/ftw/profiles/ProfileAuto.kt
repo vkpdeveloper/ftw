@@ -3,8 +3,10 @@ package com.vkpdeveloper.ftw.profiles
 import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
@@ -62,6 +64,19 @@ object ProfileAuto {
         ProfileStore.ensureLoaded(app)
         runCatching { watchWifi(app) }
         runCatching { watchAudio(app) }
+        // Android drops geofences when location is switched off or app data is
+        // cleared, so register them again on every start.
+        runCatching { ProfileGeofences.sync(app) }
+        // Time alarms are inexact and can land late while the screen is off;
+        // checking again on unlock keeps the profile right when it is seen.
+        ContextCompat.registerReceiver(
+            app,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = evaluate(context)
+            },
+            IntentFilter(Intent.ACTION_USER_PRESENT),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         main.post { evaluate(app) }
     }
 
@@ -127,7 +142,6 @@ object ProfileAuto {
     /** After a reboot nothing is connected yet and geofences are gone. */
     fun onBoot(context: Context) {
         state(context).edit { remove(BLUETOOTH).remove(PLACES) }
-        ProfileGeofences.sync(context)
         evaluate(context)
     }
 
@@ -141,7 +155,9 @@ object ProfileAuto {
     /** The Wi-Fi network name, or null when not on Wi-Fi or location access is missing. */
     fun currentSsid(context: Context): String? {
         if (!hasLocation(context)) return null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return ssid
+        // The watcher's name stays hidden when it was registered before location
+        // was allowed, so fall back to asking Wi-Fi directly.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ssid?.let { return it }
         @Suppress("DEPRECATION")
         val info = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).connectionInfo
         return cleanSsid(info?.ssid)
@@ -171,6 +187,10 @@ object ProfileAuto {
         val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
         val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+                override fun onAvailable(network: Network) {
+                    main.post { evaluate(context) }
+                }
+
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     val next = cleanSsid((caps.transportInfo as? WifiInfo)?.ssid)
                     if (next != ssid) {

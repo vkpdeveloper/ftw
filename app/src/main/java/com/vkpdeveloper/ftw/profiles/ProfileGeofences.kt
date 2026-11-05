@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingRequest
@@ -45,7 +46,10 @@ object ProfileGeofences {
                     },
                 )
                 .build()
-            runCatching { client.addGeofences(request, intent) }
+            runCatching {
+                client.addGeofences(request, intent)
+                    .addOnFailureListener { Log.w(TAG, "Place rules not watched", it) }
+            }
         }
     }
 
@@ -55,4 +59,6 @@ object ProfileGeofences {
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
         return PendingIntent.getBroadcast(context, 0, Intent(context, ProfileGeofenceReceiver::class.java), flags)
     }
+
+    private const val TAG = "ProfileGeofences"
 }
