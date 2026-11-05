@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple Icons: Miro (CC0 1.0, simpleicons.org) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 17.392 0 H 13.9 L 17 4.808 10.444 0 H 6.949 l 3.102 6.3 L 3.494 0 H 0 l 3.05 8.131 L 0 24 h 3.494 L 10.05 6.985 6.949 24 h 3.494 L 17 5.494 13.899 24 h 3.493 L 24 3.672 17.392 0 z" />
+</vector>

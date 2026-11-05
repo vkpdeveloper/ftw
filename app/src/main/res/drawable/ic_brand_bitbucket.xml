@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple Icons: Bitbucket (CC0 1.0, simpleicons.org) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 0.778 1.213 a 0.768 0.768 0 0 0 -0.768 0.892 l 3.263 19.81 c 0.084 0.5 0.515 0.868 1.022 0.873 H 19.95 a 0.772 0.772 0 0 0 0.77 -0.646 l 3.27 -20.03 a 0.768 0.768 0 0 0 -0.768 -0.891 z M 14.52 15.53 H 9.522 L 8.17 8.466 h 7.561 z" />
+</vector>
