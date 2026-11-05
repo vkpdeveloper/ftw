@@ -305,6 +305,8 @@ data class AppearanceConfig(
     val font: String = "system",
     /** Launcher-wide text color ("ink") id, e.g. "paper", "rose", "matrix". */
     val ink: String = "paper",
+    /** The music line above home's dock. Off until turned on in Appearance. */
+    val nowPlaying: Boolean = false,
     /** Display currency (code + symbol + name). Blank code = detect from locale. */
     val currency: CurrencyConfig = CurrencyConfig(),
 ) {
@@ -314,6 +316,7 @@ data class AppearanceConfig(
         .put("autoShowKeyboard", autoShowKeyboard)
         .put("font", font)
         .put("ink", ink)
+        .put("nowPlaying", nowPlaying)
         .put("currency", currency.toJson())
 
     companion object {
@@ -325,6 +328,7 @@ data class AppearanceConfig(
                 autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
                 font = json.optString("font", "system").ifBlank { "system" },
                 ink = json.optString("ink", "paper").ifBlank { "paper" },
+                nowPlaying = json.optBoolean("nowPlaying", false),
                 currency = CurrencyConfig.fromJson(json.opt("currency")),
             )
         }

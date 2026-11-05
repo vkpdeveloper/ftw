@@ -21,6 +21,7 @@ class Prefs(context: Context) {
     private val HOME_APPS_NUM = "HOME_APPS_NUM"
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
     private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
+    private val NOW_PLAYING = "NOW_PLAYING"
     private val DAILY_WALLPAPER = "DAILY_WALLPAPER"
     private val DAILY_WALLPAPER_URL = "DAILY_WALLPAPER_URL"
     private val HOME_ALIGNMENT = "HOME_ALIGNMENT"
@@ -240,6 +241,11 @@ class Prefs(context: Context) {
     var keyboardMessageShown: Boolean
         get() = prefs.getBoolean(KEYBOARD_MESSAGE, false)
         set(value) = prefs.edit { putBoolean(KEYBOARD_MESSAGE, value).apply() }
+
+    /** Home's music line above the dock. Mirrored to config.json as appearance.nowPlaying. */
+    var nowPlayingEnabled: Boolean
+        get() = prefs.getBoolean(NOW_PLAYING, false)
+        set(value) = prefs.edit { putBoolean(NOW_PLAYING, value).apply() }
 
     var dailyWallpaper: Boolean
         get() = prefs.getBoolean(DAILY_WALLPAPER, false)

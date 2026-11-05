@@ -62,6 +62,7 @@ object AppConfigStore {
         "SAVED_LINKS",
         "PROFILES",
         "AUTO_SHOW_KEYBOARD",
+        "NOW_PLAYING",
         // gestures
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
@@ -421,6 +422,7 @@ object AppConfigStore {
             autoShowKeyboard = prefs.autoShowKeyboard,
             font = prefs.appFont,
             ink = prefs.appInk,
+            nowPlaying = prefs.nowPlayingEnabled,
             currency = com.vkpdeveloper.ftw.finance.CurrencyController.resolve(prefs).let {
                 CurrencyConfig(code = it.code, symbol = it.symbol, name = it.displayName)
             },
@@ -543,6 +545,7 @@ object AppConfigStore {
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
+        prefs.nowPlayingEnabled = config.appearance.nowPlaying
         if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
