@@ -38,7 +38,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -142,6 +144,8 @@ fun HomeDock(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     taskField: DockTaskField? = null,
+    views: List<HomeView> = HomeView.entries,
+    onLongPress: (() -> Unit)? = null,
 ) {
     // 0 = search pill + view circle, 1 = search circle + switcher pill.
     val progress by animateFloatAsState(
@@ -201,6 +205,8 @@ fun HomeDock(
                         contentWidth = wideWidth,
                         onExpand = { onExpandedChange(true) },
                         onSelect = { onSelect(it); onExpandedChange(false) },
+                        views = views,
+                        onLongPress = onLongPress,
                         modifier = Modifier
                             .width(switcherWidth)
                             .graphicsLayer {
@@ -486,6 +492,7 @@ private val TASK_FIELD_VERTICAL_PADDING = 15.dp
 private val SEARCH_ICON_SIZE = 20.dp
 private val SWITCHER_BUBBLE = 44.dp
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SwitcherShape(
     current: HomeView,
@@ -494,6 +501,8 @@ private fun SwitcherShape(
     contentWidth: Dp,
     onExpand: () -> Unit,
     onSelect: (HomeView) -> Unit,
+    views: List<HomeView>,
+    onLongPress: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -512,7 +521,12 @@ private fun SwitcherShape(
                     .graphicsLayer { alpha = (1f - progress * 3f).coerceAtLeast(0f) }
                     .then(
                         if (expanded) Modifier
-                        else Modifier.clickable(onClickLabel = current.label, role = Role.Button, onClick = onExpand),
+                        else Modifier.combinedClickable(
+                            onClickLabel = current.label,
+                            role = Role.Button,
+                            onLongClick = onLongPress,
+                            onClick = onExpand,
+                        ),
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -536,7 +550,7 @@ private fun SwitcherShape(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                HomeView.entries.forEach { view ->
+                views.forEach { view ->
                     SwitcherIcon(view.icon, view.label, selected = view == current, enabled = expanded, onClick = { onSelect(view) })
                 }
             }

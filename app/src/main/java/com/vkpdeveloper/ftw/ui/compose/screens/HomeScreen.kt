@@ -57,6 +57,13 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
+import com.vkpdeveloper.ftw.ui.compose.screens.home.ProfileOverlays
+import com.vkpdeveloper.ftw.ui.compose.screens.home.dockViews
+import com.vkpdeveloper.ftw.ui.compose.screens.home.neighbour
+import com.vkpdeveloper.ftw.ui.compose.screens.home.otherProfileTasks
+import com.vkpdeveloper.ftw.profiles.Profile
+import com.vkpdeveloper.ftw.profiles.ProfileAuto
+import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.ui.compose.screens.home.ReorderableColumn
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeDock
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DockTaskField
@@ -233,6 +240,7 @@ fun HomeScreen(
     var recentHabits by remember { mutableStateOf<List<HabitHomeHistory>>(emptyList()) }
     var tasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
     var laterTasks by remember { mutableStateOf<List<Pair<String, List<TaskItem>>>>(emptyList()) }
+    var otherTasks by remember { mutableStateOf<List<Pair<String, List<TaskItem>>>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
     var timeText by remember { mutableStateOf(buildTimeText(context)) }
     var dockSubtitle by remember { mutableStateOf(buildDockSubtitle(context)) }
@@ -315,6 +323,10 @@ fun HomeScreen(
     val notified by NotifiedApps.packages.collectAsStateWithLifecycle()
     var notificationAccess by remember { mutableStateOf(PermissionStatus.isNotificationListenerEnabled(context)) }
     LaunchedEffect(Unit) { if (viewModel.appList.value == null) viewModel.getAppList() }
+    ProfileStore.ensureLoaded(context)
+    val profileState by ProfileStore.state.collectAsStateWithLifecycle()
+    val dockViews = remember(profileState) { profileState.active.dockViews() }
+    var profileSheet by remember { mutableStateOf(false) }
 
     // Pressing home while already home goes back to Essentials, like any launcher.
     DisposableEffect(context) {
@@ -396,11 +408,15 @@ fun HomeScreen(
             viewModel.refreshHome(false)
         }
     }
-    val notifiedApps = remember(notified, appList) {
+    val notifiedApps = remember(notified, appList, profileState, essentials) {
         val byPackage = appList.orEmpty().groupBy { it.appPackage }
         notified.entries
             .sortedByDescending { it.value }
             .mapNotNull { byPackage[it.key]?.firstOrNull() }
+            // A profile can list only its Essentials' notifications.
+            .filter { app ->
+                profileState.active.notifications == Profile.NOTIFICATIONS_ALL || essentials.any { it.pkg == app.appPackage }
+            }
     }
     // Essentials is app names only for now: habits and tasks modes, the
     // clock, date, habit chips, screen time and glance bar stay wired but
@@ -559,6 +575,7 @@ fun HomeScreen(
         tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList()).sortedWith(byTime)
         laterTasks = runCatching { tasksRepo.laterTasks() }.getOrDefault(emptyList())
             .map { (date, dayTasks) -> date to dayTasks.sortedWith(byTime) }
+        otherTasks = otherProfileTasks(context, tasksRepo)
     }
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     // "8/11" is read in the phone's own day and month order.
@@ -642,12 +659,24 @@ fun HomeScreen(
         // as the initial load; no separate priming read is needed.
         TasksRepository.changes.collect { reloadTasks() }
     }
+    // A switch swaps Essentials, ink, tasks and habits under home.
+    LaunchedEffect(profileState.activeId) {
+        viewModel.refreshHome(false)
+        reloadTasks()
+        habits = runCatching { HabitsRepository(context.applicationContext).snapshotForHome() }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(dockViews) {
+        if (homeView !in dockViews) homeView = HomeView.ESSENTIALS
+    }
+    // Rules wait while a task is being typed.
+    LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }
 
     // React to lifecycle resume — populate screen, status bar, default launcher check
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.isFtwDefault()
+                ProfileAuto.evaluate(context)
                 // Picks up installs, uninstalls and renames made while away.
                 viewModel.getAppList()
                 notificationAccess = PermissionStatus.isNotificationListenerEnabled(context)
@@ -719,7 +748,7 @@ fun HomeScreen(
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
-    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, editPrompt, editingHome) {
+    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, editPrompt, editingHome, profileState) {
         if (taskComposing || editingHome) {
             FtwGestures()
         } else if (taskTyping) {
@@ -749,6 +778,13 @@ fun HomeScreen(
                 // With the app sheet up, a swipe down belongs to the sheet.
                 onSwipeDown = if (sheetTarget != null || linkSheet != null) null else {
                     { expandNotificationDrawer(context) }
+                },
+                // Sideways moves between profiles, when there is more than one.
+                onSwipeLeft = if (!profileState.multiple) null else {
+                    { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(1).id) }
+                },
+                onSwipeRight = if (!profileState.multiple) null else {
+                    { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(-1).id) }
                 },
             )
         }
@@ -1262,6 +1298,10 @@ fun HomeScreen(
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done, date) } }
                 },
                 onLaterHold = { task, date -> taskSheet = HeldTask(task, date) },
+                others = otherTasks,
+                onOtherToggle = { task ->
+                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
+                },
                 onLeft = { task ->
                     val leave = leavingTasks[task.id]
                     coroutineScope.launch {
@@ -1383,6 +1423,14 @@ fun HomeScreen(
                     homeView = view
                 },
                 onSearch = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                views = dockViews,
+                onLongPress = if (!profileState.multiple) null else {
+                    {
+                        context.hapticTick()
+                        dockExpanded = false
+                        profileSheet = true
+                    }
+                },
                 taskField = if (homeView != HomeView.TASKS) null else DockTaskField(
                     draft = taskDraft,
                     placeholder = if (tasksFull) "Finish a task to add more" else "Type your task",
@@ -1445,6 +1493,14 @@ fun HomeScreen(
                 editingHome = true
             })
         }
+
+        ProfileOverlays(
+            sheetOpen = profileSheet,
+            onSheetOpenChange = { profileSheet = it },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = statusTop + 28.dp),
+        )
 
         // First-run tips OR set default launcher
         val showFirstRun = prefs.firstSettingsOpen

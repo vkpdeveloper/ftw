@@ -432,6 +432,9 @@ fun HomeTasksList(
     onLaterToggle: (TaskItem, String) -> Unit,
     onLaterHold: (TaskItem, String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Other profiles' open tasks for today, by profile name. */
+    others: List<Pair<String, List<TaskItem>>> = emptyList(),
+    onOtherToggle: (TaskItem) -> Unit = {},
 ) {
     val context = LocalContext.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
@@ -462,6 +465,8 @@ fun HomeTasksList(
     var doneCount by remember { mutableIntStateOf(0) }
     if (doneTasks.isNotEmpty()) doneCount = doneTasks.size
     val laterCount = later.sumOf { it.second.size }
+    val othersCount = others.sumOf { it.second.size }
+    var othersOpen by rememberSaveable { mutableStateOf(false) }
     var laterShownCount by remember { mutableIntStateOf(0) }
     if (laterCount > 0) laterShownCount = laterCount
 
@@ -520,7 +525,7 @@ fun HomeTasksList(
         ) {
             // Qualified: inside the page Column the scoped overload would be picked.
             androidx.compose.animation.AnimatedVisibility(
-                visible = tasks.isEmpty() && later.isEmpty() && !planning,
+                visible = tasks.isEmpty() && later.isEmpty() && others.isEmpty() && !planning,
                 enter = fadeIn(tween(220, delayMillis = 60)) + scaleIn(TASK_SPRING_SCALE, initialScale = 0.92f),
                 exit = fadeOut(tween(120)),
                 modifier = Modifier.align(Alignment.Center),
@@ -725,6 +730,76 @@ fun HomeTasksList(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                OtherProfilesFold(
+                    others = others,
+                    count = othersCount,
+                    open = othersOpen,
+                    onOpenChange = { othersOpen = it },
+                    labelStyle = labelStyle,
+                    editingId = editingId,
+                    is24Hour = is24Hour,
+                    onToggle = { task ->
+                        context.hapticTick()
+                        onOtherToggle(task)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Other profiles' open tasks for today, closed by default and grouped by profile. */
+@Composable
+private fun OtherProfilesFold(
+    others: List<Pair<String, List<TaskItem>>>,
+    count: Int,
+    open: Boolean,
+    onOpenChange: (Boolean) -> Unit,
+    labelStyle: TextStyle,
+    editingId: String?,
+    is24Hour: Boolean,
+    onToggle: (TaskItem) -> Unit,
+) {
+    var shownCount by remember { mutableIntStateOf(0) }
+    if (count > 0) shownCount = count
+    Column {
+        AnimatedVisibility(
+            visible = count > 0,
+            enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
+            exit = fadeOut(tween(150)) + shrinkVertically(TASK_SPRING_SIZE),
+        ) {
+            FoldToggle(label = "Other profiles $shownCount", expanded = open, onClick = { onOpenChange(!open) })
+        }
+        AnimatedVisibility(
+            visible = open && count > 0,
+            enter = expandVertically(TASK_SPRING_SIZE, expandFrom = Alignment.Top) + fadeIn(tween(200)),
+            exit = shrinkVertically(TASK_SPRING_SIZE, shrinkTowards = Alignment.Top) + fadeOut(tween(150)),
+        ) {
+            Column(modifier = Modifier.graphicsLayer { alpha = LATER_ALPHA }) {
+                others.forEach { (name, profileTasks) ->
+                    key(name) {
+                        FtwText(
+                            text = name,
+                            style = labelStyle,
+                            alpha = 0.6f,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = FOLD_START, top = 14.dp, bottom = 2.dp),
+                        )
+                        profileTasks.forEach { task ->
+                            key(task.id) {
+                                TaskCheckRow(
+                                    task = task,
+                                    now = false,
+                                    editing = task.id == editingId,
+                                    time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                    onToggle = { onToggle(task) },
+                                    onLongPress = {},
+                                )
                             }
                         }
                     }
