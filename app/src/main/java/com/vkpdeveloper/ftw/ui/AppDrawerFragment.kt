@@ -46,6 +46,7 @@ import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkOpener
+import com.vkpdeveloper.ftw.links.LinkUrls
 import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openSearch
@@ -100,7 +101,6 @@ class AppDrawerFragment : Fragment() {
     private var clipboardCollectJob: Job? = null
     private var queryFilterJob: Job? = null
     private var contactsLoaded = false
-    private var contactsPermissionRequested = false
     private var clipboardLoaded = false
     private var subscriptionsLoaded = false
 
@@ -630,7 +630,7 @@ class AppDrawerFragment : Fragment() {
         if (trimmed.isBlank()) return
         if (matchesClipboardTrigger(trimmed)) ensureClipboardLoaded()
         if (matchesSubscriptionsTrigger(trimmed)) ensureSubscriptionItemsLoaded()
-        if (looksLikeContactQuery(trimmed)) {
+        if (looksLikeContactQuery(trimmed) && !LinkUrls.isUrl(trimmed)) {
             ensureContactsLoaded()
         }
     }
@@ -641,8 +641,8 @@ class AppDrawerFragment : Fragment() {
             ContextCompat.checkSelfPermission(
                 requireContext(), Manifest.permission.READ_CONTACTS
             ) == PackageManager.PERMISSION_GRANTED -> loadContacts()
-            !contactsPermissionRequested -> {
-                contactsPermissionRequested = true
+            !prefs.contactsPermissionAsked -> {
+                prefs.contactsPermissionAsked = true
                 contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
             }
         }
