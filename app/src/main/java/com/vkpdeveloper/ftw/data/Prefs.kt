@@ -42,6 +42,7 @@ class Prefs(context: Context) {
     private val APP_INK = "APP_INK"
     private val APP_CURRENCY = "APP_CURRENCY"
     private val APP_ALIASES = "APP_ALIASES"
+    private val SAVED_LINKS = "SAVED_LINKS"
     private val PRO_MESSAGE_SHOWN = "PRO_MESSAGE_SHOWN"
     private val HIDE_SET_DEFAULT_LAUNCHER = "HIDE_SET_DEFAULT_LAUNCHER"
     private val SCREEN_TIME_ENABLED = "SCREEN_TIME_ENABLED"
@@ -319,6 +320,15 @@ class Prefs(context: Context) {
     var appAliasesJson: String
         get() = prefs.getString(APP_ALIASES, "").orEmpty()
         set(value) = prefs.edit { putString(APP_ALIASES, value).apply() }
+
+    /**
+     * Saved links as a JSON array of `{ id, name, url }`, owned by
+     * [com.vkpdeveloper.ftw.links.LinkController] and mirrored to `config.json`.
+     * Blank means links were never touched.
+     */
+    var savedLinksJson: String
+        get() = prefs.getString(SAVED_LINKS, "").orEmpty()
+        set(value) = prefs.edit { putString(SAVED_LINKS, value).apply() }
 
     var proMessageShown: Boolean
         get() = prefs.getBoolean(PRO_MESSAGE_SHOWN, false)

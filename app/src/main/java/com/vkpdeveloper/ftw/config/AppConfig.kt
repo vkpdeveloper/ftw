@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.config
 
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.links.SavedLink
+
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
 import com.vkpdeveloper.ftw.data.Constants
@@ -24,6 +27,8 @@ data class AppConfig(
     val merchantCategories: Map<String, String> = emptyMap(),
     val renamedApps: Map<String, String> = emptyMap(),
     val appAliases: Map<String, List<String>> = emptyMap(),
+    /** Null when the file predates links, so loading it leaves saved links alone. */
+    val links: List<SavedLink>? = null,
     val home: HomeConfig = HomeConfig(),
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
@@ -39,6 +44,7 @@ data class AppConfig(
         .put("merchantCategories", JSONObject().apply { merchantCategories.forEach { (k, v) -> put(k, v) } })
         .put("renamedApps", JSONObject().apply { renamedApps.forEach { (k, v) -> put(k, v) } })
         .put("appAliases", JSONObject().apply { appAliases.forEach { (k, v) -> put(k, JSONArray(v)) } })
+        .apply { links?.let { put("links", LinkController.toJson(it)) } }
         .put("home", home.toJson())
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
@@ -91,6 +97,7 @@ data class AppConfig(
                 merchantCategories = merchantCats,
                 renamedApps = renames,
                 appAliases = aliases,
+                links = json.optJSONArray("links")?.let(LinkController::fromJson),
                 home = HomeConfig.fromJson(json.optJSONObject("home")),
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),

@@ -7,6 +7,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,7 @@ object AppConfigStore {
         "APP_INK",
         "APP_CURRENCY",
         "APP_ALIASES",
+        "SAVED_LINKS",
         "AUTO_SHOW_KEYBOARD",
         // gestures
         "SWIPE_LEFT_ENABLED",
@@ -397,6 +399,7 @@ object AppConfigStore {
         categories = AppConfig.DEFAULT_CATEGORIES,
         renamedApps = collectRenamedApps(context, installedPackages(context)),
         appAliases = com.vkpdeveloper.ftw.helper.AppAliasController.parse(prefs.appAliasesJson),
+        links = LinkController.parse(prefs.savedLinksJson),
         home = HomeConfig(
             appsNum = prefs.homeAppsNum,
             alignment = HomeConfig.gravityToString(prefs.homeAlignment),
@@ -462,7 +465,8 @@ object AppConfigStore {
         if (apps.isEmpty()) return
         for (app in apps) {
             if (app.slot !in 1..8) continue
-            if (installed.isNotEmpty() && app.pkg !in installed) continue
+            val isLink = LinkController.idFromEssentialKey(app.pkg) != null
+            if (!isLink && installed.isNotEmpty() && app.pkg !in installed) continue
             setHomeSlot(prefs, app.slot, app.label, app.pkg, app.className, app.user)
         }
     }
@@ -573,6 +577,7 @@ object AppConfigStore {
         // Aliases: write through to Prefs + Room + memory, then re-index.
         com.vkpdeveloper.ftw.helper.AppAliasController.applyFromConfig(context, prefs, config.appAliases)
         com.vkpdeveloper.ftw.helper.AppIndex.onAliasesChanged(context)
+        config.links?.let { LinkController.applyFromConfig(prefs, it) }
     }
 
     private fun writeConfigFile(
@@ -679,6 +684,8 @@ object AppConfigStore {
             merchantCategories = existingConfig.merchantCategories,
             renamedApps = mergedRenames,
             appAliases = mergedAliases,
+            // Live links win once they've been touched; until then keep the file's.
+            links = if (Prefs(context).savedLinksJson.isBlank()) existingConfig.links else next.links,
             home = home,
             // Habits are not derived from Prefs; preserve disk state.
             habits = existingConfig.habits,

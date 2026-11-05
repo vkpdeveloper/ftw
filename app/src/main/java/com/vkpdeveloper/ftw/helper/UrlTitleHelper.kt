@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.helper
 import android.content.Context
 import android.os.Build
 import android.webkit.WebSettings
+import com.vkpdeveloper.ftw.links.LinkUrls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -13,16 +14,6 @@ import java.util.concurrent.TimeUnit
 class UrlTitleHelper(private val context: Context) {
 
     companion object {
-        private val URL_WITH_PROTOCOL_REGEX = Regex(
-            "^https?://[\\w\\-\\.]+(:\\d+)?(/.*)?$",
-            RegexOption.IGNORE_CASE
-        )
-
-        private val URL_WITHOUT_PROTOCOL_REGEX = Regex(
-            "^(www\\.)?[\\w\\-\\.]+(\\.\\w+)+(/.*)?$",
-            RegexOption.IGNORE_CASE
-        )
-
         private const val MAX_REDIRECTS = 3
     }
 
@@ -37,27 +28,13 @@ class UrlTitleHelper(private val context: Context) {
         WebSettings.getDefaultUserAgent(context)
     }
 
-    fun isUrl(query: String): Boolean {
-        val trimmed = query.trim()
-        return URL_WITH_PROTOCOL_REGEX.matches(trimmed) || URL_WITHOUT_PROTOCOL_REGEX.matches(trimmed)
-    }
-
-    fun normalizeUrl(query: String): String {
-        val trimmed = query.trim()
-        return if (URL_WITH_PROTOCOL_REGEX.matches(trimmed)) {
-            trimmed
-        } else {
-            "https://$trimmed"
-        }
-    }
-
     fun getCachedTitle(url: String): String? {
-        val normalized = normalizeUrl(url)
+        val normalized = LinkUrls.normalize(url)
         return titleCache.get(normalized)
     }
 
     suspend fun fetchTitle(url: String): String = withContext(Dispatchers.IO) {
-        val normalizedUrl = normalizeUrl(url)
+        val normalizedUrl = LinkUrls.normalize(url)
         try {
             titleCache.get(normalizedUrl)?.let { return@withContext it }
 
