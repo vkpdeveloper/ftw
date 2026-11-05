@@ -52,6 +52,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import android.text.format.DateFormat
+import com.vkpdeveloper.ftw.tasks.TaskWhen
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -405,6 +409,8 @@ private val ROW_INSET = 12.dp
  * to show what's finished. Holding a task hands it to [onHold] (the sheet);
  * tasks in [leaving] shrink away and are passed to [onLeft] once gone, so
  * the caller can delete or move them after the motion.
+ *
+ * Tasks on later days sit in a "Later N" fold under Done, grouped by day.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -420,9 +426,24 @@ fun HomeTasksList(
     onHold: (TaskItem) -> Unit,
     onLeft: (TaskItem) -> Unit,
     onHabitToggle: (HabitOnHome) -> Unit,
+    later: List<Pair<String, List<TaskItem>>>,
+    laterOpen: Boolean,
+    onLaterOpenChange: (Boolean) -> Unit,
+    onLaterToggle: (TaskItem, String) -> Unit,
+    onLaterHold: (TaskItem, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val scroll = rememberScrollState()
+    // Opening Later grows the list under the fold; follow it down while it
+    // expands so the days come into view.
+    LaunchedEffect(laterOpen) {
+        if (!laterOpen) return@LaunchedEffect
+        withTimeoutOrNull(700) {
+            snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) }
+        }
+    }
     val scope = rememberCoroutineScope()
     // Rows present when the view opens stagger in; later ones are new tasks.
     var settled by remember { mutableStateOf(false) }
@@ -440,6 +461,9 @@ fun HomeTasksList(
     val nowId = tasks.firstOrNull { !it.done && it.id !in leaving }?.id
     var doneCount by remember { mutableIntStateOf(0) }
     if (doneTasks.isNotEmpty()) doneCount = doneTasks.size
+    val laterCount = later.sumOf { it.second.size }
+    var laterShownCount by remember { mutableIntStateOf(0) }
+    if (laterCount > 0) laterShownCount = laterCount
 
     val labelStyle = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.75f) }
 
@@ -496,7 +520,7 @@ fun HomeTasksList(
         ) {
             // Qualified: inside the page Column the scoped overload would be picked.
             androidx.compose.animation.AnimatedVisibility(
-                visible = tasks.isEmpty() && !planning,
+                visible = tasks.isEmpty() && later.isEmpty() && !planning,
                 enter = fadeIn(tween(220, delayMillis = 60)) + scaleIn(TASK_SPRING_SCALE, initialScale = 0.92f),
                 exit = fadeOut(tween(120)),
                 modifier = Modifier.align(Alignment.Center),
@@ -507,7 +531,7 @@ fun HomeTasksList(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scroll)
                     // At least the viewport tall, so the list sits on the dock.
                     .heightIn(min = maxHeight)
                     .padding(vertical = 24.dp),
@@ -561,6 +585,7 @@ fun HomeTasksList(
                                 task = task,
                                 now = task.id == nowId,
                                 editing = task.id == editingId,
+                                time = task.time?.let { TaskWhen.time(it, is24Hour) },
                                 onToggle = {
                                     context.hapticTick()
                                     if (!task.done) {
@@ -605,8 +630,8 @@ fun HomeTasksList(
                     enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
                     exit = fadeOut(tween(150)) + shrinkVertically(TASK_SPRING_SIZE),
                 ) {
-                    DoneToggle(
-                        count = doneCount,
+                    FoldToggle(
+                        label = "Done $doneCount",
                         expanded = doneExpanded,
                         onClick = { doneExpanded = !doneExpanded },
                     )
@@ -638,6 +663,7 @@ fun HomeTasksList(
                                         task = task,
                                         now = false,
                                         editing = task.id == editingId,
+                                        time = task.time?.let { TaskWhen.time(it, is24Hour) },
                                         onToggle = {
                                             context.hapticTick()
                                             onToggle(task)
@@ -647,6 +673,57 @@ fun HomeTasksList(
                                             onHold(task)
                                         },
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = laterCount > 0,
+                    enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
+                    exit = fadeOut(tween(150)) + shrinkVertically(TASK_SPRING_SIZE),
+                ) {
+                    FoldToggle(
+                        label = "Later $laterShownCount",
+                        expanded = laterOpen,
+                        onClick = { onLaterOpenChange(!laterOpen) },
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = laterOpen && laterCount > 0,
+                    enter = expandVertically(TASK_SPRING_SIZE, expandFrom = Alignment.Top) + fadeIn(tween(200)),
+                    exit = shrinkVertically(TASK_SPRING_SIZE, shrinkTowards = Alignment.Top) + fadeOut(tween(150)),
+                ) {
+                    // Dimmer than today's: in view, but not today's work.
+                    Column(modifier = Modifier.graphicsLayer { alpha = LATER_ALPHA }) {
+                        later.forEach { (date, dayTasks) ->
+                            key(date) {
+                                FtwText(
+                                    text = remember(date, day) { TaskWhen.day(date, day) },
+                                    style = labelStyle,
+                                    alpha = 0.6f,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(start = FOLD_START, top = 14.dp, bottom = 2.dp),
+                                )
+                                dayTasks.forEach { task ->
+                                    key(task.id) {
+                                        TaskCheckRow(
+                                            task = task,
+                                            now = false,
+                                            editing = task.id == editingId,
+                                            time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                            onToggle = {
+                                                context.hapticTick()
+                                                onLaterToggle(task, date)
+                                            },
+                                            onLongPress = {
+                                                context.hapticTick()
+                                                onLaterHold(task, date)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -663,9 +740,9 @@ private fun dayLabel(isoDay: String): String {
     return SimpleDateFormat("EEEE, d MMM", Locale.getDefault()).format(date)
 }
 
-/** "Done 3" with a chevron that turns as the finished tasks open and close. */
+/** "Done 3" or "Later 2", with a chevron that turns as the fold opens and closes. */
 @Composable
-private fun DoneToggle(count: Int, expanded: Boolean, onClick: () -> Unit) {
+private fun FoldToggle(label: String, expanded: Boolean, onClick: () -> Unit) {
     val turn by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
@@ -678,14 +755,14 @@ private fun DoneToggle(count: Int, expanded: Boolean, onClick: () -> Unit) {
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClickLabel = if (expanded) "Hide done tasks" else "Show done tasks",
+                onClickLabel = if (expanded) "Hide $label" else "Show $label",
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(start = ROW_INSET + CHECK_SIZE + CHECK_GAP, end = ROW_INSET, top = 12.dp, bottom = 8.dp),
+            .padding(start = FOLD_START, end = ROW_INSET, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FtwText(text = "Done $count", style = style, alpha = 0.45f, maxLines = 1)
+        FtwText(text = label, style = style, alpha = 0.45f, maxLines = 1)
         Spacer(Modifier.width(6.dp))
         Icon(
             painter = painterResource(R.drawable.ic_hi_chevron_down),
@@ -763,6 +840,9 @@ private val TASK_SPRING_SCALE = spring<Float>(dampingRatio = 0.82f, stiffness = 
 
 private val CHECK_SIZE = 24.dp
 private val CHECK_GAP = 14.dp
+/** Fold lines and day headings start where task text does. */
+private val FOLD_START = ROW_INSET + CHECK_SIZE + CHECK_GAP
+private const val LATER_ALPHA = 0.7f
 
 /**
  * A checkbox and the task beside it, left aligned so every box sits in one
@@ -780,6 +860,7 @@ private fun TaskCheckRow(
     task: TaskItem,
     now: Boolean,
     editing: Boolean,
+    time: String?,
     onToggle: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -862,6 +943,17 @@ private fun TaskCheckRow(
                     drawStrike(result, strikeProgress, strikeColor, strikeWidthPx)
                 },
         )
+        if (time != null) {
+            FtwText(
+                text = time,
+                style = style.copy(fontSize = style.fontSize * 0.62f),
+                maxLines = 1,
+                modifier = Modifier
+                    .padding(start = 10.dp)
+                    .alignBy(FirstBaseline)
+                    .graphicsLayer { alpha = textAlpha * 0.55f },
+            )
+        }
     }
 }
 

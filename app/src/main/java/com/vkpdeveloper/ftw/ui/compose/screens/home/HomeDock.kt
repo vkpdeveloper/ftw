@@ -20,6 +20,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.LaunchedEffect
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import androidx.compose.animation.core.animateFloatAsState
@@ -78,6 +90,10 @@ enum class HomeView(@DrawableRes val icon: Int, val label: String) {
  * whole width, growing upward when the task wraps. [editing] means the draft
  * is an existing task being changed: the field takes focus with the cursor at
  * the end, and shows a pencil instead of the plus.
+ *
+ * [highlights] are the ranges of the draft read as a day or time, and
+ * [whenLabel] says where the task will land ("Tomorrow, 9 pm"). It sits just
+ * above the field with Keep as text, which [onKeepAsText] handles.
  */
 class DockTaskField(
     val draft: String,
@@ -88,6 +104,9 @@ class DockTaskField(
     val onDraftChange: (String) -> Unit,
     val onTypingChange: (Boolean) -> Unit,
     val onSubmit: () -> Unit,
+    val highlights: List<IntRange> = emptyList(),
+    val whenLabel: String? = null,
+    val onKeepAsText: () -> Unit = {},
 )
 
 val DOCK_HEIGHT = 52.dp
@@ -150,45 +169,86 @@ fun HomeDock(
         val switcherWidth = lerp(lerp(DOCK_HEIGHT, wideWidth, shape), 0.dp, type)
         val searchWidth = lerp(lerp(wideWidth, DOCK_HEIGHT, shape), maxWidth, type)
 
-        // Bottom-aligned so a field that grows to more lines grows upward.
-        Row(verticalAlignment = Alignment.Bottom) {
-            if (taskField != null) {
-                TaskFieldShape(
-                    field = taskField,
-                    progress = shape,
-                    expanded = expanded,
-                    // Laid out at least as wide as the resting pill, so the
-                    // morph into the close circle clips the text, never re-wraps it.
-                    layoutWidth = maxOf(searchWidth, wideWidth),
-                    onClose = { onExpandedChange(false) },
-                    modifier = Modifier.width(searchWidth),
-                )
-            } else {
-                SearchShape(
-                    progress = shape,
-                    expanded = expanded,
-                    onClick = { if (expanded) onExpandedChange(false) else onSearch() },
-                    modifier = Modifier.width(searchWidth),
-                )
+        Column {
+            if (taskField != null) WhenLabel(label = taskField.whenLabel, onKeepAsText = taskField.onKeepAsText)
+            // Bottom-aligned so a field that grows to more lines grows upward.
+            Row(verticalAlignment = Alignment.Bottom) {
+                if (taskField != null) {
+                    TaskFieldShape(
+                        field = taskField,
+                        progress = shape,
+                        expanded = expanded,
+                        // Laid out at least as wide as the resting pill, so the
+                        // morph into the close circle clips the text, never re-wraps it.
+                        layoutWidth = maxOf(searchWidth, wideWidth),
+                        onClose = { onExpandedChange(false) },
+                        modifier = Modifier.width(searchWidth),
+                    )
+                } else {
+                    SearchShape(
+                        progress = shape,
+                        expanded = expanded,
+                        onClick = { if (expanded) onExpandedChange(false) else onSearch() },
+                        modifier = Modifier.width(searchWidth),
+                    )
+                }
+                if (type < 1f) {
+                    Spacer(Modifier.width(DOCK_GAP * (1f - type)))
+                    SwitcherShape(
+                        current = current,
+                        expanded = expanded,
+                        progress = shape,
+                        contentWidth = wideWidth,
+                        onExpand = { onExpandedChange(true) },
+                        onSelect = { onSelect(it); onExpandedChange(false) },
+                        modifier = Modifier
+                            .width(switcherWidth)
+                            .graphicsLayer {
+                                alpha = 1f - type
+                                scaleX = 1f - 0.3f * type
+                                scaleY = 1f - 0.3f * type
+                            },
+                    )
+                }
             }
-            if (type < 1f) {
-                Spacer(Modifier.width(DOCK_GAP * (1f - type)))
-                SwitcherShape(
-                    current = current,
-                    expanded = expanded,
-                    progress = shape,
-                    contentWidth = wideWidth,
-                    onExpand = { onExpandedChange(true) },
-                    onSelect = { onSelect(it); onExpandedChange(false) },
-                    modifier = Modifier
-                        .width(switcherWidth)
-                        .graphicsLayer {
-                            alpha = 1f - type
-                            scaleX = 1f - 0.3f * type
-                            scaleY = 1f - 0.3f * type
-                        },
-                )
-            }
+        }
+    }
+}
+
+/**
+ * Where a typed task will land, in a small filled pill above the field, with
+ * a way out when a word was misread as a day.
+ */
+@Composable
+private fun WhenLabel(label: String?, onKeepAsText: () -> Unit) {
+    // Holds the last label so it can fade out with its text still showing.
+    var shown by remember { mutableStateOf("") }
+    if (label != null) shown = label
+    val ink = FtwTheme.colors.primary
+    val style = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.8f) }
+    AnimatedVisibility(
+        visible = label != null,
+        enter = fadeIn(tween(160)) + expandVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)),
+        exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(start = 8.dp, bottom = 10.dp)
+                .clip(CircleShape)
+                .background(ink.copy(alpha = ink.alpha * 0.92f))
+                .padding(start = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(text = shown, style = style, color = FtwTheme.colors.primaryInverse, maxLines = 1)
+            FtwText(
+                text = "Keep as text",
+                style = style,
+                color = FtwTheme.colors.primaryInverse.copy(alpha = 0.55f),
+                maxLines = 1,
+                modifier = Modifier
+                    .clickable(onClickLabel = "Keep as text", role = Role.Button, onClick = onKeepAsText)
+                    .padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            )
         }
     }
 }
@@ -282,6 +342,8 @@ private fun TaskFieldShape(
     // Held as a TextFieldValue so a draft set from outside (a task put in for
     // editing) lands with the cursor at its end rather than its start.
     var value by remember { mutableStateOf(TextFieldValue(field.draft, TextRange(field.draft.length))) }
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val highlight = FtwTheme.colors.primary.copy(alpha = 0.2f)
     if (value.text != field.draft) value = TextFieldValue(field.draft, TextRange(field.draft.length))
     LaunchedEffect(field.editing) {
         if (field.editing) focusRequester.requestFocus()
@@ -356,6 +418,7 @@ private fun TaskFieldShape(
                     imeAction = ImeAction.Done,
                 ),
                 keyboardActions = KeyboardActions(onDone = { field.onSubmit() }),
+                onTextLayout = { textLayout = it },
                 modifier = Modifier
                     .width(layoutWidth - iconStart - SEARCH_ICON_SIZE - 10.dp - 20.dp)
                     .focusRequester(focusRequester)
@@ -370,6 +433,11 @@ private fun TaskFieldShape(
                     }
                     .onFocusChanged { field.onTypingChange(it.isFocused) }
                     .onSizeChanged { fieldHeight = with(density) { it.height.toDp() } }
+                    .drawBehind {
+                        val layout = textLayout ?: return@drawBehind
+                        if (layout.layoutInput.text.text != field.draft) return@drawBehind
+                        field.highlights.forEach { drawHighlight(layout, it, highlight) }
+                    }
                     .graphicsLayer { alpha = 1f - progress },
                 decorationBox = { inner ->
                     Box {
@@ -386,6 +454,26 @@ private fun TaskFieldShape(
                 },
             )
         }
+    }
+}
+
+/** A soft rounded mark behind [range], one box per line it spans. */
+private fun DrawScope.drawHighlight(layout: TextLayoutResult, range: IntRange, color: Color) {
+    val end = range.last + 1
+    if (range.first < 0 || end > layout.layoutInput.text.length || range.isEmpty()) return
+    val padX = 4.dp.toPx()
+    val padY = 1.dp.toPx()
+    val firstLine = layout.getLineForOffset(range.first)
+    val lastLine = layout.getLineForOffset(range.last)
+    for (line in firstLine..lastLine) {
+        val left = if (line == firstLine) layout.getHorizontalPosition(range.first, true) else layout.getLineLeft(line)
+        val right = if (line == lastLine) layout.getHorizontalPosition(end, true) else layout.getLineRight(line)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(left - padX, layout.getLineTop(line) + padY),
+            size = Size(right - left + padX * 2, layout.getLineBottom(line) - layout.getLineTop(line) - padY * 2),
+            cornerRadius = CornerRadius(6.dp.toPx()),
+        )
     }
 }
 

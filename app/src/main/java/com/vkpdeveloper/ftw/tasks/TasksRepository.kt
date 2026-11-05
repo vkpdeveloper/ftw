@@ -11,7 +11,8 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
- * Today-only task list backed by per-day JSON files ([TasksStore]).
+ * Task lists backed by per-day JSON files ([TasksStore]). Home shows today,
+ * plus later days as a fold.
  *
  * Rollover is unconditional for now: any task left undone when the day turns
  * is carried onto today the first time [todayTasks] runs. The old row keeps a
@@ -40,16 +41,33 @@ class TasksRepository(context: Context) {
     suspend fun add(
         text: String,
         date: String = TaskDay.today(),
-    ): TaskItem? = addAll(listOf(text), date).firstOrNull()
+        time: String? = null,
+    ): TaskItem? = insert(listOf(text to time), date).firstOrNull()
 
     /** Bulk insert, used by the AI day-planning flow. */
     suspend fun addAll(
         texts: List<String>,
         date: String = TaskDay.today(),
+    ): List<TaskItem> = insert(texts.map { it to null }, date)
+
+    /**
+     * Every day after [today] that has open tasks, soonest first. Rollover
+     * never touches these files, so a day's tasks show up as "today" on the
+     * morning they're due.
+     */
+    suspend fun laterTasks(today: String = TaskDay.today()): List<Pair<String, List<TaskItem>>> =
+        withContext(Dispatchers.IO) {
+            TasksStore.dates(appContext).filter { it > today }.sorted()
+                .map { date -> date to TasksStore.read(appContext, date).filter { it.isActive } }
+                .filter { (_, tasks) -> tasks.isNotEmpty() }
+        }
+
+    private suspend fun insert(
+        entries: List<Pair<String, String?>>,
+        date: String,
     ): List<TaskItem> = withContext(Dispatchers.IO) {
-        val clean = texts.map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { it.take(TaskItem.MAX_TEXT_LENGTH) }
+        val clean = entries.map { (text, time) -> text.trim().take(TaskItem.MAX_TEXT_LENGTH) to time }
+            .filter { it.first.isNotEmpty() }
         if (clean.isEmpty()) return@withContext emptyList()
 
         val existing = TasksStore.read(appContext, date)
@@ -61,12 +79,13 @@ class TasksRepository(context: Context) {
 
         var nextOrder = (existing.maxOfOrNull { it.order } ?: -1) + 1
         val now = System.currentTimeMillis()
-        val added = clean.take(room).map { text ->
+        val added = clean.take(room).map { (text, time) ->
             TaskItem(
                 id = UUID.randomUUID().toString(),
                 text = text,
                 createdAt = now,
                 order = nextOrder++,
+                time = time,
             )
         }
         persist(date, existing + added)
@@ -87,16 +106,18 @@ class TasksRepository(context: Context) {
         true
     }
 
+    /** Changes the text, and the time too when [time] is given. */
     suspend fun rename(
         id: String,
         text: String,
         date: String = TaskDay.today(),
+        time: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
         val trimmed = text.trim().take(TaskItem.MAX_TEXT_LENGTH)
         if (trimmed.isEmpty()) return@withContext false
         val tasks = TasksStore.read(appContext, date)
         if (tasks.none { it.id == id }) return@withContext false
-        persist(date, tasks.map { if (it.id == id) it.copy(text = trimmed) else it })
+        persist(date, tasks.map { if (it.id == id) it.copy(text = trimmed, time = time ?: it.time) else it })
         true
     }
 
@@ -183,6 +204,8 @@ class TasksRepository(context: Context) {
                     order = nextOrder++,
                     rolledFrom = task.rolledFrom ?: date,
                     rolledTo = null,
+                    // A time on a day that has passed means nothing on the next.
+                    time = null,
                 )
             }
             movedAny = true

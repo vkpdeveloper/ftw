@@ -124,18 +124,22 @@ fun AnimatedVisibilityScope.AppSheet(
     }
 }
 
-/** Long-press sheet for a task on the Tasks view, titled with the task itself. */
+/**
+ * Long-press sheet for a task on the Tasks view, titled with the task itself.
+ * [moveLabel] is "Move to tomorrow" for today's tasks, "Move to today" for later ones.
+ */
 @Composable
 fun AnimatedVisibilityScope.TaskSheet(
     task: TaskItem,
+    moveLabel: String,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
-    onMoveToTomorrow: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
     SheetScaffold(title = task.text, titleMaxLines = 3, onDismiss = onDismiss) {
         SheetAction(icon = R.drawable.ic_hi_rename, label = "Edit", onClick = onEdit)
-        SheetAction(icon = R.drawable.ic_hi_arrow_right, label = "Move to tomorrow", onClick = onMoveToTomorrow)
+        SheetAction(icon = R.drawable.ic_hi_arrow_right, label = moveLabel, onClick = onMove)
         SheetAction(icon = R.drawable.ic_hi_delete, label = "Delete", onClick = onDelete)
     }
 }

@@ -175,6 +175,10 @@ import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TaskPlanner
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.tasks.TaskDay
+import com.vkpdeveloper.ftw.tasks.TaskLine
+import com.vkpdeveloper.ftw.tasks.TaskLineParser
+import com.vkpdeveloper.ftw.tasks.TaskWhen
+import android.text.format.DateFormat
 import com.vkpdeveloper.ftw.tips.LauncherTip
 import com.vkpdeveloper.ftw.tips.LauncherTips
 import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialog
@@ -224,6 +228,7 @@ fun HomeScreen(
     var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
     var recentHabits by remember { mutableStateOf<List<HabitHomeHistory>>(emptyList()) }
     var tasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
+    var laterTasks by remember { mutableStateOf<List<Pair<String, List<TaskItem>>>>(emptyList()) }
     var dateText by remember { mutableStateOf(buildDateText(context, prefs)) }
     var timeText by remember { mutableStateOf(buildTimeText(context)) }
     var dockSubtitle by remember { mutableStateOf(buildDockSubtitle(context)) }
@@ -269,8 +274,12 @@ fun HomeScreen(
     var taskTyping by remember { mutableStateOf(false) }
     // A held task's sheet, and the task whose text is in the field for editing.
     // What was being typed before Edit is put back when editing ends.
-    var taskSheet by remember { mutableStateOf<TaskItem?>(null) }
+    var taskSheet by remember { mutableStateOf<HeldTask?>(null) }
     var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingDate by rememberSaveable { mutableStateOf("") }
+    // "Keep as text" on the label: this draft's day words stay plain words.
+    var keepAsText by remember { mutableStateOf(false) }
+    var laterOpen by remember { mutableStateOf(false) }
     var draftBeforeEdit by rememberSaveable { mutableStateOf("") }
     fun endTaskEdit() {
         if (editingTaskId == null) return
@@ -340,6 +349,7 @@ fun HomeScreen(
             focusManager.clearFocus()
             taskTyping = false
             taskSheet = null
+            laterOpen = false
             endTaskEdit()
         }
         if (previousView == HomeView.SETTINGS && homeView != HomeView.SETTINGS) {
@@ -526,8 +536,17 @@ fun HomeScreen(
     // Observe today's tasks. `TasksRepository.changes` is app-wide, so edits
     // made anywhere (home, or the AI day-planning tools) land here too.
     val tasksRepo = remember(context) { TasksRepository(context.applicationContext) }
+    // Timed tasks lead, earliest first; untimed ones keep the order they were added.
+    val byTime = compareBy<TaskItem, String?>(nullsLast()) { it.time }
     suspend fun reloadTasks() {
-        tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList())
+        tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList()).sortedWith(byTime)
+        laterTasks = runCatching { tasksRepo.laterTasks() }.getOrDefault(emptyList())
+            .map { (date, dayTasks) -> date to dayTasks.sortedWith(byTime) }
+    }
+    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    // "8/11" is read in the phone's own day and month order.
+    val dayFirst = remember(context) {
+        DateFormat.getDateFormatOrder(context).let { it.indexOf('d') < it.indexOf('M') }
     }
 
     // Whether the composer may hand a description of a day to the model. Checked
@@ -556,10 +575,11 @@ fun HomeScreen(
      * that reads like a description of a day is worth a model call, and if that
      * call fails the local split still lands so the typing isn't lost.
      */
-    suspend fun addTypedTask(text: String) {
-        when (val plan = TaskInputClassifier.classify(text, taskAiAvailable)) {
-            is TaskInputPlan.Single -> runCatching { tasksRepo.add(plan.text) }
-            is TaskInputPlan.LocalSplit -> runCatching { tasksRepo.addAll(plan.texts) }
+    suspend fun addTypedTask(text: String, line: TaskLine?, readDays: Boolean) {
+        val plan = TaskInputClassifier.classify(line?.text ?: text, taskAiAvailable)
+        val texts = when (plan) {
+            is TaskInputPlan.Single -> listOf(plan.text)
+            is TaskInputPlan.LocalSplit -> plan.texts
             is TaskInputPlan.AiSplit -> {
                 // The model's output is never shown for editing — it is parsed
                 // into tasks and added. A tick marks the moment they appear,
@@ -567,10 +587,37 @@ fun HomeScreen(
                 taskPlanning = true
                 val planned = taskPlanner.plan(plan.text).getOrNull()?.takeIf { it.isNotEmpty() }
                 taskPlanning = false
-                val added = runCatching { tasksRepo.addAll(planned ?: plan.fallback) }
-                    .getOrDefault(emptyList())
-                if (added.isNotEmpty()) context.hapticTick()
+                planned ?: plan.fallback
             }
+        }
+        val today = TaskDay.today()
+        // A day typed on the line covers every task it splits into; tasks the
+        // model wrote out are read one by one.
+        val entries = texts.map { task ->
+            when {
+                line != null -> TaskLine(task, line.date, line.time)
+                readDays && plan is TaskInputPlan.AiSplit -> TaskLineParser.parse(task, dayFirst = dayFirst)
+                else -> TaskLine(task)
+            }
+        }
+        val added = entries.filter { entry ->
+            runCatching { tasksRepo.add(entry.text, entry.date ?: today, entry.time) }.getOrNull() != null
+        }
+        if (plan is TaskInputPlan.AiSplit && added.isNotEmpty()) context.hapticTick()
+        entries.firstOrNull { it !in added }?.let { missed ->
+            val day = TaskWhen.day(missed.date ?: today, today)
+            context.showToast("$day already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
+        }
+        // Tasks for another day don't appear in today's list, so say where they went.
+        val elsewhere = added.filter { (it.date ?: today) != today }
+        if (elsewhere.isNotEmpty()) {
+            val message = elsewhere.singleOrNull()
+                ?.let { "Added to ${whereLabel(it.date!!, it.time, is24Hour)}" }
+                ?: "Added ${elsewhere.size} tasks to later days"
+            FtwToast.show(context, ToastMessage(message, action = "View", onAction = {
+                focusManager.clearFocus()
+                laterOpen = true
+            }))
         }
     }
     LaunchedEffect(tasksRepo) {
@@ -1083,7 +1130,7 @@ fun HomeScreen(
                     coroutineScope.launch { runCatching { tasksRepo.delete(task.id) } }
                 },
                 onAdd = { text ->
-                    coroutineScope.launch { addTypedTask(text) }
+                    coroutineScope.launch { addTypedTask(text, line = null, readDays = false) }
                 },
             )
         }
@@ -1181,13 +1228,23 @@ fun HomeScreen(
                 onToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
                 },
-                onHold = { task -> taskSheet = task },
+                onHold = { task -> taskSheet = HeldTask(task, TaskDay.today()) },
+                later = laterTasks,
+                laterOpen = laterOpen,
+                onLaterOpenChange = { laterOpen = it },
+                onLaterToggle = { task, date ->
+                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done, date) } }
+                },
+                onLaterHold = { task, date -> taskSheet = HeldTask(task, date) },
                 onLeft = { task ->
                     val leave = leavingTasks[task.id]
                     coroutineScope.launch {
                         when (leave) {
-                            TaskLeave.DELETE -> deleteTask(context, tasksRepo, task, coroutineScope)
-                            TaskLeave.TOMORROW -> moveTaskToTomorrow(context, tasksRepo, task, coroutineScope)
+                            TaskLeave.DELETE -> deleteTask(context, tasksRepo, task, TaskDay.today(), coroutineScope)
+                            TaskLeave.TOMORROW -> {
+                                val today = TaskDay.today()
+                                moveTask(context, tasksRepo, task, today, TaskDay.addDays(today, 1), coroutineScope, is24Hour)
+                            }
                             null -> Unit
                         }
                         leavingTasks = leavingTasks - task.id
@@ -1287,6 +1344,9 @@ fun HomeScreen(
             )
         } else if (!dockActive && !taskComposing && (!imeVisible || homeView == HomeView.TASKS)) {
             val tasksFull = tasks.size >= TasksRepository.MAX_TASKS_PER_DAY
+            val draftLine = remember(taskDraft, keepAsText, dayFirst) {
+                if (keepAsText) null else TaskLineParser.parse(taskDraft, dayFirst = dayFirst).takeIf { it.hasWhen }
+            }
             HomeDock(
                 current = homeView,
                 expanded = dockExpanded,
@@ -1303,7 +1363,13 @@ fun HomeScreen(
                     enabled = editingTaskId != null || (!tasksFull && !taskPlanning),
                     typing = taskTyping,
                     editing = editingTaskId != null,
-                    onDraftChange = { taskDraft = it },
+                    onDraftChange = {
+                        taskDraft = it
+                        if (it.isBlank()) keepAsText = false
+                    },
+                    highlights = draftLine?.spans.orEmpty(),
+                    whenLabel = if (taskTyping) draftLine?.let { TaskWhen.label(it.date!!, it.time, is24Hour) } else null,
+                    onKeepAsText = { keepAsText = true },
                     onTypingChange = { typing ->
                         taskTyping = typing
                         if (typing) dockExpanded = false
@@ -1312,11 +1378,15 @@ fun HomeScreen(
                     },
                     onSubmit = {
                         val text = taskDraft.trim()
+                        val line = draftLine
+                        val readDays = !keepAsText
+                        keepAsText = false
                         val editing = editingTaskId
                         if (editing != null) {
+                            val from = editingDate
                             endTaskEdit()
                             if (text.isNotEmpty()) {
-                                coroutineScope.launch { runCatching { tasksRepo.rename(editing, text) } }
+                                coroutineScope.launch { saveTaskEdit(context, tasksRepo, editing, from, text, line, is24Hour) }
                             }
                             focusManager.clearFocus()
                         } else if (text.isEmpty()) {
@@ -1324,7 +1394,7 @@ fun HomeScreen(
                             focusManager.clearFocus()
                         } else {
                             taskDraft = ""
-                            coroutineScope.launch { addTypedTask(text) }
+                            coroutineScope.launch { addTypedTask(text, line, readDays) }
                         }
                     },
                 ),
@@ -1574,18 +1644,29 @@ fun HomeScreen(
             transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
             label = "taskSheet",
         ) { target ->
-            target?.let { task ->
+            target?.let { held ->
+                val task = held.task
+                val onToday = held.date == TaskDay.today()
                 TaskSheet(
                     task = task,
+                    moveLabel = if (onToday) "Move to tomorrow" else "Move to today",
                     onDismiss = { taskSheet = null },
                     onEdit = {
                         taskSheet = null
                         if (editingTaskId == null) draftBeforeEdit = taskDraft
                         taskDraft = task.text
                         editingTaskId = task.id
+                        editingDate = held.date
                     },
-                    onMoveToTomorrow = {
+                    onMove = {
                         taskSheet = null
+                        // Later rows have no leaving motion; the fold just updates.
+                        if (!onToday) {
+                            coroutineScope.launch {
+                                moveTask(context, tasksRepo, task, held.date, TaskDay.today(), coroutineScope, is24Hour)
+                            }
+                            return@TaskSheet
+                        }
                         coroutineScope.launch {
                             val tomorrow = TaskDay.addDays(TaskDay.today(), 1)
                             val full = runCatching {
@@ -1600,7 +1681,11 @@ fun HomeScreen(
                     },
                     onDelete = {
                         taskSheet = null
-                        leavingTasks = leavingTasks + (task.id to TaskLeave.DELETE)
+                        if (onToday) {
+                            leavingTasks = leavingTasks + (task.id to TaskLeave.DELETE)
+                        } else {
+                            coroutineScope.launch { deleteTask(context, tasksRepo, task, held.date, coroutineScope) }
+                        }
                     },
                 )
             }
@@ -1611,34 +1696,79 @@ fun HomeScreen(
 /** Why a task is leaving today's list. */
 private enum class TaskLeave { DELETE, TOMORROW }
 
-private suspend fun deleteTask(context: Context, repo: TasksRepository, task: TaskItem, scope: CoroutineScope) {
-    if (!runCatching { repo.delete(task.id) }.getOrDefault(false)) return
+/** A held task and the day it lives on. */
+private data class HeldTask(val task: TaskItem, val date: String)
+
+private suspend fun deleteTask(context: Context, repo: TasksRepository, task: TaskItem, date: String, scope: CoroutineScope) {
+    if (!runCatching { repo.delete(task.id, date) }.getOrDefault(false)) return
     FtwToast.show(context, ToastMessage("Task deleted", action = "Undo", onAction = {
-        scope.launch { restoreTask(context, repo, task) }
+        scope.launch { restoreTask(context, repo, task, date) }
     }))
 }
 
-/** Adds the task to tomorrow, then takes it off today. Undo reverses both. */
-private suspend fun moveTaskToTomorrow(context: Context, repo: TasksRepository, task: TaskItem, scope: CoroutineScope) {
-    val tomorrow = TaskDay.addDays(TaskDay.today(), 1)
-    val moved = runCatching { repo.add(task.text, tomorrow) }.getOrNull()
+/** Adds the task to [to], then takes it off [from]. Undo reverses both. */
+private suspend fun moveTask(
+    context: Context,
+    repo: TasksRepository,
+    task: TaskItem,
+    from: String,
+    to: String,
+    scope: CoroutineScope,
+    is24Hour: Boolean,
+) {
+    val moved = runCatching { repo.add(task.text, to, task.time) }.getOrNull()
     if (moved == null) {
-        context.showToast("Tomorrow already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
+        context.showToast("${TaskWhen.day(to)} already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
         return
     }
-    runCatching { repo.delete(task.id) }
-    FtwToast.show(context, ToastMessage("Moved to tomorrow", action = "Undo", onAction = {
+    runCatching { repo.delete(task.id, from) }
+    FtwToast.show(context, ToastMessage("Moved to ${whereLabel(to, null, is24Hour)}", action = "Undo", onAction = {
         scope.launch {
-            runCatching { repo.delete(moved.id, tomorrow) }
-            restoreTask(context, repo, task)
+            runCatching { repo.delete(moved.id, to) }
+            restoreTask(context, repo, task, from)
         }
     }))
 }
 
-private suspend fun restoreTask(context: Context, repo: TasksRepository, task: TaskItem) {
-    if (!runCatching { repo.restore(task) }.getOrDefault(false)) {
-        context.showToast("Today already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
+private suspend fun restoreTask(context: Context, repo: TasksRepository, task: TaskItem, date: String) {
+    if (!runCatching { repo.restore(task, date) }.getOrDefault(false)) {
+        context.showToast("${TaskWhen.day(date)} already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
     }
+}
+
+/**
+ * Saves an edited task. A day typed into the edit moves the task there,
+ * keeping its time unless a new one was typed.
+ */
+private suspend fun saveTaskEdit(
+    context: Context,
+    repo: TasksRepository,
+    id: String,
+    from: String,
+    text: String,
+    line: TaskLine?,
+    is24Hour: Boolean,
+) {
+    val to = line?.date
+    if (line == null || to == null || to == from) {
+        runCatching { repo.rename(id, line?.text ?: text, from, line?.time) }
+        return
+    }
+    val task = runCatching { repo.tasksOn(from) }.getOrDefault(emptyList()).firstOrNull { it.id == id } ?: return
+    val moved = runCatching { repo.add(line.text, to, line.time ?: task.time) }.getOrNull()
+    if (moved == null) {
+        context.showToast("${TaskWhen.day(to)} already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
+        return
+    }
+    runCatching { repo.delete(id, from) }
+    FtwToast.show(context, ToastMessage("Moved to ${whereLabel(to, moved.time, is24Hour)}"))
+}
+
+/** "tomorrow, 9 pm" or "Sun 8 Nov", to sit inside a sentence. */
+private fun whereLabel(date: String, time: String?, is24Hour: Boolean): String {
+    val today = TaskDay.today()
+    val day = TaskWhen.day(date, today).let { if (TaskDay.daysBetween(today, date) in 0..1) it.lowercase() else it }
+    return listOfNotNull(day, time?.let { TaskWhen.time(it, is24Hour) }).joinToString(", ")
 }
 
 @Composable
