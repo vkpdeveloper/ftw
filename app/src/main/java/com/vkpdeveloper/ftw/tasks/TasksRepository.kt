@@ -107,6 +107,19 @@ class TasksRepository(context: Context) {
         true
     }
 
+    /**
+     * Put back a task removed from [date] (Undo after delete or move), at the
+     * position it held. Rows from its old slot onwards shift down one.
+     */
+    suspend fun restore(task: TaskItem, date: String = TaskDay.today()): Boolean = withContext(Dispatchers.IO) {
+        val tasks = TasksStore.read(appContext, date)
+        if (tasks.any { it.id == task.id }) return@withContext false
+        if (tasks.count { it.isActive } >= MAX_TASKS_PER_DAY) return@withContext false
+        val shifted = tasks.map { if (it.order >= task.order) it.copy(order = it.order + 1) else it }
+        persist(date, shifted + task)
+        true
+    }
+
     /** Replace today's list wholesale, preserving ids where the text matches. */
     suspend fun replaceAll(
         texts: List<String>,

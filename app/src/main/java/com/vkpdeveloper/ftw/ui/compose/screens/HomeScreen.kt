@@ -45,6 +45,9 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppNameList
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
+import com.vkpdeveloper.ftw.ui.compose.screens.home.TaskSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
@@ -171,6 +174,7 @@ import com.vkpdeveloper.ftw.tasks.TaskInputPlan
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TaskPlanner
 import com.vkpdeveloper.ftw.tasks.TasksRepository
+import com.vkpdeveloper.ftw.tasks.TaskDay
 import com.vkpdeveloper.ftw.tips.LauncherTip
 import com.vkpdeveloper.ftw.tips.LauncherTips
 import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialog
@@ -183,6 +187,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.SimpleTextField
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.HabitNoteSheet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -262,6 +267,20 @@ fun HomeScreen(
     // On Tasks the dock's pill is a field for a new task; typing is its focus.
     var taskDraft by rememberSaveable { mutableStateOf("") }
     var taskTyping by remember { mutableStateOf(false) }
+    // A held task's sheet, and the task whose text is in the field for editing.
+    // What was being typed before Edit is put back when editing ends.
+    var taskSheet by remember { mutableStateOf<TaskItem?>(null) }
+    var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftBeforeEdit by rememberSaveable { mutableStateOf("") }
+    fun endTaskEdit() {
+        if (editingTaskId == null) return
+        editingTaskId = null
+        taskDraft = draftBeforeEdit
+        draftBeforeEdit = ""
+    }
+    // Tasks shrinking out of the list after Delete or Move to tomorrow; the
+    // write happens once the row is gone.
+    var leavingTasks by remember { mutableStateOf(emptyMap<String, TaskLeave>()) }
     val focusManager = LocalFocusManager.current
     var tourStep by remember {
         mutableStateOf(prefs.homeTourStep?.let { name -> TourStep.entries.firstOrNull { it.name == name } })
@@ -294,14 +313,16 @@ fun HomeScreen(
             homeView = HomeView.ESSENTIALS
             dockExpanded = false
             sheetTarget = null
+            taskSheet = null
             editPrompt = false
             editingHome = false
         }
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    BackHandler(enabled = taskTyping || sheetTarget != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
+    BackHandler(enabled = taskTyping || sheetTarget != null || taskSheet != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
         when {
+            taskSheet != null -> taskSheet = null
             taskTyping -> focusManager.clearFocus()
             editingHome -> editingHome = false
             editPrompt -> editPrompt = false
@@ -318,6 +339,8 @@ fun HomeScreen(
         if (homeView != HomeView.TASKS) {
             focusManager.clearFocus()
             taskTyping = false
+            taskSheet = null
+            endTaskEdit()
         }
         if (previousView == HomeView.SETTINGS && homeView != HomeView.SETTINGS) {
             viewModel.refreshHome(true)
@@ -1146,7 +1169,10 @@ fun HomeScreen(
         ) {
             HomeTasksList(
                 tasks = tasks,
+                habits = habits,
                 planning = taskPlanning,
+                editingId = editingTaskId,
+                leaving = leavingTasks.keys,
                 topInset = statusTop + 24.dp,
                 // Clears the dock, and while typing the keyboard plus a field
                 // that may have grown a few lines.
@@ -1155,8 +1181,35 @@ fun HomeScreen(
                 onToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
                 },
-                onDelete = { task ->
-                    coroutineScope.launch { runCatching { tasksRepo.delete(task.id) } }
+                onHold = { task -> taskSheet = task },
+                onLeft = { task ->
+                    val leave = leavingTasks[task.id]
+                    coroutineScope.launch {
+                        when (leave) {
+                            TaskLeave.DELETE -> deleteTask(context, tasksRepo, task, coroutineScope)
+                            TaskLeave.TOMORROW -> moveTaskToTomorrow(context, tasksRepo, task, coroutineScope)
+                            null -> Unit
+                        }
+                        leavingTasks = leavingTasks - task.id
+                    }
+                },
+                onHabitToggle = { item ->
+                    coroutineScope.launch {
+                        val repo = HabitsRepository(context.applicationContext)
+                        runCatching {
+                            if (item.display.isDoneToday) {
+                                repo.unmarkToday(item.definition.id)
+                            } else if (item.display.canTapToday) {
+                                val state = repo.markToday(item.definition.id)
+                                if (state?.isDoneToday == true && item.definition.askHowItWent) {
+                                    howItWentHabit = item.definition.id to item.definition.name
+                                }
+                            }
+                            // The change ticks follow the newest check-in, so
+                            // unmarking an older one would not be noticed.
+                            habits = repo.snapshotForHome()
+                        }
+                    }
                 },
             )
         }
@@ -1247,16 +1300,26 @@ fun HomeScreen(
                 taskField = if (homeView != HomeView.TASKS) null else DockTaskField(
                     draft = taskDraft,
                     placeholder = if (tasksFull) "Finish a task to add more" else "Type your task",
-                    enabled = !tasksFull && !taskPlanning,
+                    enabled = editingTaskId != null || (!tasksFull && !taskPlanning),
                     typing = taskTyping,
+                    editing = editingTaskId != null,
                     onDraftChange = { taskDraft = it },
                     onTypingChange = { typing ->
                         taskTyping = typing
                         if (typing) dockExpanded = false
+                        // Back or a tap outside drops focus: that cancels an edit.
+                        else endTaskEdit()
                     },
                     onSubmit = {
                         val text = taskDraft.trim()
-                        if (text.isEmpty()) {
+                        val editing = editingTaskId
+                        if (editing != null) {
+                            endTaskEdit()
+                            if (text.isNotEmpty()) {
+                                coroutineScope.launch { runCatching { tasksRepo.rename(editing, text) } }
+                            }
+                            focusManager.clearFocus()
+                        } else if (text.isEmpty()) {
                             // An empty Done is how you say you're finished adding.
                             focusManager.clearFocus()
                         } else {
@@ -1504,6 +1567,77 @@ fun HomeScreen(
                 )
             }
         }
+
+        AnimatedContent(
+            targetState = taskSheet,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
+            label = "taskSheet",
+        ) { target ->
+            target?.let { task ->
+                TaskSheet(
+                    task = task,
+                    onDismiss = { taskSheet = null },
+                    onEdit = {
+                        taskSheet = null
+                        if (editingTaskId == null) draftBeforeEdit = taskDraft
+                        taskDraft = task.text
+                        editingTaskId = task.id
+                    },
+                    onMoveToTomorrow = {
+                        taskSheet = null
+                        coroutineScope.launch {
+                            val tomorrow = TaskDay.addDays(TaskDay.today(), 1)
+                            val full = runCatching {
+                                tasksRepo.tasksOn(tomorrow).size >= TasksRepository.MAX_TASKS_PER_DAY
+                            }.getOrDefault(false)
+                            if (full) {
+                                context.showToast("Tomorrow already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
+                            } else {
+                                leavingTasks = leavingTasks + (task.id to TaskLeave.TOMORROW)
+                            }
+                        }
+                    },
+                    onDelete = {
+                        taskSheet = null
+                        leavingTasks = leavingTasks + (task.id to TaskLeave.DELETE)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Why a task is leaving today's list. */
+private enum class TaskLeave { DELETE, TOMORROW }
+
+private suspend fun deleteTask(context: Context, repo: TasksRepository, task: TaskItem, scope: CoroutineScope) {
+    if (!runCatching { repo.delete(task.id) }.getOrDefault(false)) return
+    FtwToast.show(context, ToastMessage("Task deleted", action = "Undo", onAction = {
+        scope.launch { restoreTask(context, repo, task) }
+    }))
+}
+
+/** Adds the task to tomorrow, then takes it off today. Undo reverses both. */
+private suspend fun moveTaskToTomorrow(context: Context, repo: TasksRepository, task: TaskItem, scope: CoroutineScope) {
+    val tomorrow = TaskDay.addDays(TaskDay.today(), 1)
+    val moved = runCatching { repo.add(task.text, tomorrow) }.getOrNull()
+    if (moved == null) {
+        context.showToast("Tomorrow already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
+        return
+    }
+    runCatching { repo.delete(task.id) }
+    FtwToast.show(context, ToastMessage("Moved to tomorrow", action = "Undo", onAction = {
+        scope.launch {
+            runCatching { repo.delete(moved.id, tomorrow) }
+            restoreTask(context, repo, task)
+        }
+    }))
+}
+
+private suspend fun restoreTask(context: Context, repo: TasksRepository, task: TaskItem) {
+    if (!runCatching { repo.restore(task) }.getOrDefault(false)) {
+        context.showToast("Today already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
     }
 }
 

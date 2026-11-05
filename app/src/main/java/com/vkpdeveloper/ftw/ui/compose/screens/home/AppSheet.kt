@@ -25,6 +25,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.helper.AppAliasController
+import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
@@ -78,12 +80,7 @@ data class AppSheetTarget(
     val fromEssentials: Boolean,
 )
 
-/**
- * Long-press sheet. Called inside the host's AnimatedContent so the scrim can
- * fade while the panel slides up from the bottom edge. Dragging anywhere pulls
- * the panel down; let go past [DISMISS_DRAG] or with a downward flick and it
- * closes.
- */
+/** Long-press sheet for an app. */
 @Composable
 fun AnimatedVisibilityScope.AppSheet(
     target: AppSheetTarget,
@@ -95,6 +92,67 @@ fun AnimatedVisibilityScope.AppSheet(
     onSetAliases: (List<String>) -> Unit,
 ) {
     var editing by remember(target) { mutableStateOf<Editing?>(null) }
+    SheetScaffold(title = target.app.appLabel, titleMaxLines = 1, onDismiss = onDismiss) {
+        when (editing) {
+            Editing.RENAME -> EditRow(
+                initial = target.app.appLabel,
+                maxLength = 30,
+                capitalization = KeyboardCapitalization.Words,
+                onSave = { it.takeIf(String::isNotEmpty)?.let(onRename) },
+            )
+            Editing.ALIAS -> {
+                val initial = remember(target) { AppAliasController.aliasesFor(target.app.appPackage).joinToString(", ") }
+                EditRow(
+                    initial = initial,
+                    hint = "Other names, comma separated",
+                    capitalization = KeyboardCapitalization.None,
+                    onSave = { text -> onSetAliases(text.split(",").map(String::trim).filter(String::isNotEmpty)) },
+                )
+            }
+            null -> {
+                SheetAction(
+                    icon = R.drawable.ic_hi_essentials,
+                    label = if (target.essentialSlot != null) "Remove from Essentials" else "Add to Essentials",
+                    onClick = onToggleEssential,
+                )
+                SheetAction(icon = R.drawable.ic_hi_rename, label = "Rename", onClick = { editing = Editing.RENAME })
+                SheetAction(icon = R.drawable.ic_hi_search, label = "Other names", onClick = { editing = Editing.ALIAS })
+                SheetAction(icon = R.drawable.ic_hi_info, label = "App info", onClick = onInfo)
+                SheetAction(icon = R.drawable.ic_hi_delete, label = "Uninstall", onClick = onUninstall)
+            }
+        }
+    }
+}
+
+/** Long-press sheet for a task on the Tasks view, titled with the task itself. */
+@Composable
+fun AnimatedVisibilityScope.TaskSheet(
+    task: TaskItem,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onMoveToTomorrow: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    SheetScaffold(title = task.text, titleMaxLines = 3, onDismiss = onDismiss) {
+        SheetAction(icon = R.drawable.ic_hi_rename, label = "Edit", onClick = onEdit)
+        SheetAction(icon = R.drawable.ic_hi_arrow_right, label = "Move to tomorrow", onClick = onMoveToTomorrow)
+        SheetAction(icon = R.drawable.ic_hi_delete, label = "Delete", onClick = onDelete)
+    }
+}
+
+/**
+ * The floating sheet itself: scrim, panel and drag to dismiss. Called inside
+ * the host's AnimatedContent so the scrim can fade while the panel slides up
+ * from the bottom edge. Dragging anywhere pulls the panel down; let go past
+ * [DISMISS_DRAG] or with a downward flick and it closes.
+ */
+@Composable
+private fun AnimatedVisibilityScope.SheetScaffold(
+    title: String,
+    titleMaxLines: Int,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val dragOffset = remember { Animatable(0f) }
     val density = LocalDensity.current
@@ -158,40 +216,13 @@ fun AnimatedVisibilityScope.AppSheet(
                     .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
             )
             FtwText(
-                text = target.app.appLabel,
+                text = title,
                 style = FtwTheme.typography.textLarge,
-                maxLines = 1,
+                maxLines = titleMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 12.dp, bottom = 8.dp, start = 4.dp),
             )
-            when (editing) {
-                Editing.RENAME -> EditRow(
-                    initial = target.app.appLabel,
-                    maxLength = 30,
-                    capitalization = KeyboardCapitalization.Words,
-                    onSave = { it.takeIf(String::isNotEmpty)?.let(onRename) },
-                )
-                Editing.ALIAS -> {
-                    val initial = remember(target) { AppAliasController.aliasesFor(target.app.appPackage).joinToString(", ") }
-                    EditRow(
-                        initial = initial,
-                        hint = "Other names, comma separated",
-                        capitalization = KeyboardCapitalization.None,
-                        onSave = { text -> onSetAliases(text.split(",").map(String::trim).filter(String::isNotEmpty)) },
-                    )
-                }
-                null -> {
-                    SheetAction(
-                        icon = R.drawable.ic_hi_essentials,
-                        label = if (target.essentialSlot != null) "Remove from Essentials" else "Add to Essentials",
-                        onClick = onToggleEssential,
-                    )
-                    SheetAction(icon = R.drawable.ic_hi_rename, label = "Rename", onClick = { editing = Editing.RENAME })
-                    SheetAction(icon = R.drawable.ic_hi_search, label = "Other names", onClick = { editing = Editing.ALIAS })
-                    SheetAction(icon = R.drawable.ic_hi_info, label = "App info", onClick = onInfo)
-                    SheetAction(icon = R.drawable.ic_hi_delete, label = "Uninstall", onClick = onUninstall)
-                }
-            }
+            content()
         }
     }
 }

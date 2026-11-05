@@ -79,6 +79,32 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.res.painterResource
+import com.vkpdeveloper.ftw.habits.HabitOnHome
+import com.vkpdeveloper.ftw.tasks.TaskDay
+import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
+import java.text.SimpleDateFormat
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.tasks.TaskItem
@@ -354,69 +380,178 @@ fun HomeTasksColumn(
     }
 }
 
+/** Open tasks behind the current one sit a step back. */
+private const val TASK_ALPHA_OPEN = 0.75f
+
+/** The task whose text is in the dock field while it is being edited. */
+private const val TASK_ALPHA_EDITING = 0.3f
+
 /**
- * The Tasks view on home: today's tasks, centred like the other home lists.
- * Tapping a row or its checkbox marks the task done (or not); long-press
- * deletes it. New tasks are typed into the dock.
- *
- * Motion follows the rest of the app: rows rise in one after another when the
- * view opens, a new task springs up from below, a deleted one shrinks away
- * while the rows under it glide up, and the checkbox pops as it fills.
+ * A task just checked stays where it is this long, so its tick and strike
+ * play out before it folds into the Done group.
  */
+private const val DONE_LINGER_MS = 650L
+
+/** Rows and the Done line share this inset; the Now highlight fills it. */
+private val ROW_INSET = 12.dp
+
+/**
+ * The Tasks view on home, the whole day on one page: the date, today's
+ * habits as pills, then today's tasks anchored just above the dock so a new
+ * task lands next to the field it was typed in.
+ *
+ * The first open task is the current one and is lifted quietly in place. A
+ * checked task strikes through, then folds into a "Done N" line that opens
+ * to show what's finished. Holding a task hands it to [onHold] (the sheet);
+ * tasks in [leaving] shrink away and are passed to [onLeft] once gone, so
+ * the caller can delete or move them after the motion.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeTasksList(
     tasks: List<TaskItem>,
+    habits: List<HabitOnHome>,
     planning: Boolean,
+    editingId: String?,
+    leaving: Set<String>,
     topInset: Dp,
     bottomInset: Dp,
     onToggle: (TaskItem) -> Unit,
-    onDelete: (TaskItem) -> Unit,
+    onHold: (TaskItem) -> Unit,
+    onLeft: (TaskItem) -> Unit,
+    onHabitToggle: (HabitOnHome) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     // Rows present when the view opens stagger in; later ones are new tasks.
     var settled by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { settled = true }
+    var lingering by remember { mutableStateOf(emptySet<String>()) }
+    var doneExpanded by rememberSaveable { mutableStateOf(false) }
+    val day by produceState(TaskDay.today()) {
+        while (true) {
+            delay(60_000)
+            value = TaskDay.today()
+        }
+    }
 
-    Box(modifier = modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset)) {
+    val doneTasks = tasks.filter { it.done && it.id !in lingering }
+    val nowId = tasks.firstOrNull { !it.done && it.id !in leaving }?.id
+    var doneCount by remember { mutableIntStateOf(0) }
+    if (doneTasks.isNotEmpty()) doneCount = doneTasks.size
+
+    val labelStyle = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.75f) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(top = topInset, bottom = bottomInset)
+            .padding(horizontal = 24.dp - ROW_INSET),
+    ) {
+        FtwText(
+            text = remember(day) { dayLabel(day) },
+            style = FtwTheme.typography.textSmall.let { it.copy(fontSize = it.fontSize * 0.85f) },
+            alpha = 0.5f,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = ROW_INSET),
+        )
         AnimatedVisibility(
-            visible = tasks.isEmpty() && !planning,
-            enter = fadeIn(tween(220, delayMillis = 60)) + scaleIn(TASK_SPRING_SCALE, initialScale = 0.92f),
-            exit = fadeOut(tween(120)),
-            modifier = Modifier.align(Alignment.Center),
+            visible = habits.isNotEmpty(),
+            enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
+            exit = fadeOut(tween(150)) + shrinkVertically(TASK_SPRING_SIZE),
         ) {
-            HomeEmptyState(icon = R.drawable.ic_hi_tasks, title = "No tasks yet")
+            Column(modifier = Modifier.padding(horizontal = ROW_INSET)) {
+                FtwText(
+                    text = "Habits",
+                    style = labelStyle,
+                    alpha = 0.4f,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 22.dp, bottom = 10.dp),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    habits.forEach { habit ->
+                        key(habit.definition.id) {
+                            HabitPill(
+                                item = habit,
+                                onClick = {
+                                    context.hapticTick()
+                                    onHabitToggle(habit)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().fadingEdge()) {
-            val rowMaxWidth = maxWidth - 48.dp
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .fadingEdge(),
+        ) {
+            // Qualified: inside the page Column the scoped overload would be picked.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = tasks.isEmpty() && !planning,
+                enter = fadeIn(tween(220, delayMillis = 60)) + scaleIn(TASK_SPRING_SCALE, initialScale = 0.92f),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                HomeEmptyState(icon = R.drawable.ic_hi_tasks, title = "No tasks yet")
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    // At least the viewport tall, so a short list sits centred.
+                    // At least the viewport tall, so the list sits on the dock.
                     .heightIn(min = maxHeight)
-                    .padding(horizontal = 24.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(vertical = 24.dp),
+                verticalArrangement = Arrangement.Bottom,
             ) {
+                AnimatedVisibility(
+                    visible = tasks.isNotEmpty() || planning,
+                    enter = fadeIn(tween(200)),
+                    exit = fadeOut(tween(150)),
+                ) {
+                    FtwText(
+                        text = "Tasks",
+                        style = labelStyle,
+                        alpha = 0.4f,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = ROW_INSET, bottom = 4.dp),
+                    )
+                }
+
                 tasks.forEachIndexed { index, task ->
                     key(task.id) {
-                        val isNew = remember { settled }
-                        val shown = remember { MutableTransitionState(false).apply { targetState = true } }
-                        if (!shown.targetState && shown.isIdle) {
-                            LaunchedEffect(Unit) { onDelete(task) }
+                        val open = !task.done || task.id in lingering
+                        val visible = open && task.id !in leaving
+                        val shown = remember { MutableTransitionState(false) }
+                        shown.targetState = visible
+                        // Only rows on screen as the view opens stagger in;
+                        // anything that appears later springs in instead.
+                        var staggered by remember { mutableStateOf(!settled && visible) }
+                        if (staggered && shown.isIdle && shown.currentState) {
+                            SideEffect { staggered = false }
                         }
-                        val stagger = if (isNew) 0 else (index * TASK_STAGGER_MS).coerceAtMost(TASK_STAGGER_MAX_MS)
+                        if (task.id in leaving && open && shown.isIdle && !shown.currentState) {
+                            LaunchedEffect(Unit) { onLeft(task) }
+                        }
+                        val stagger = (index * TASK_STAGGER_MS).coerceAtMost(TASK_STAGGER_MAX_MS)
                         AnimatedVisibility(
                             visibleState = shown,
-                            enter = if (isNew) {
+                            enter = if (staggered) {
+                                slideInVertically(tween(360, stagger, FastOutSlowInEasing)) { it / 2 } +
+                                    fadeIn(tween(260, stagger))
+                            } else {
                                 expandVertically(TASK_SPRING_SIZE, expandFrom = Alignment.Top) +
                                     slideInVertically(TASK_SPRING_OFFSET) { it } +
                                     fadeIn(tween(200, delayMillis = 60))
-                            } else {
-                                slideInVertically(tween(360, stagger, FastOutSlowInEasing)) { it / 2 } +
-                                    fadeIn(tween(260, stagger))
                             },
                             exit = scaleOut(tween(200), targetScale = 0.9f) +
                                 fadeOut(tween(160)) +
@@ -424,19 +559,33 @@ fun HomeTasksList(
                         ) {
                             TaskCheckRow(
                                 task = task,
-                                maxWidth = rowMaxWidth,
+                                now = task.id == nowId,
+                                editing = task.id == editingId,
                                 onToggle = {
                                     context.hapticTick()
+                                    if (!task.done) {
+                                        lingering = lingering + task.id
+                                        scope.launch {
+                                            delay(DONE_LINGER_MS)
+                                            lingering = lingering - task.id
+                                        }
+                                    }
                                     onToggle(task)
                                 },
                                 onLongPress = {
                                     context.hapticTick()
-                                    shown.targetState = false
+                                    onHold(task)
                                 },
                             )
                         }
+                        // A done task held from an expanded Done group, which
+                        // then closed: nothing is left on screen to animate.
+                        if (task.id in leaving && !open && !doneExpanded) {
+                            LaunchedEffect(Unit) { onLeft(task) }
+                        }
                     }
                 }
+
                 AnimatedVisibility(
                     visible = planning,
                     enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
@@ -445,14 +594,156 @@ fun HomeTasksList(
                     FtwText(
                         text = stringResource(R.string.tasks_planning),
                         style = FtwTheme.typography.textMedium,
-                        textAlign = TextAlign.Center,
                         alpha = TASK_ALPHA_HINT,
                         maxLines = 1,
-                        modifier = Modifier.padding(vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = ROW_INSET, vertical = 8.dp),
                     )
+                }
+
+                AnimatedVisibility(
+                    visible = doneTasks.isNotEmpty(),
+                    enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
+                    exit = fadeOut(tween(150)) + shrinkVertically(TASK_SPRING_SIZE),
+                ) {
+                    DoneToggle(
+                        count = doneCount,
+                        expanded = doneExpanded,
+                        onClick = { doneExpanded = !doneExpanded },
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = doneExpanded && doneTasks.isNotEmpty(),
+                    enter = expandVertically(TASK_SPRING_SIZE, expandFrom = Alignment.Top) + fadeIn(tween(200)),
+                    exit = shrinkVertically(TASK_SPRING_SIZE, shrinkTowards = Alignment.Top) + fadeOut(tween(150)),
+                ) {
+                    Column {
+                        tasks.forEach { task ->
+                            key(task.id) {
+                                val inDone = task.done && task.id !in lingering
+                                val shown = remember { MutableTransitionState(inDone) }
+                                shown.targetState = inDone && task.id !in leaving
+                                if (task.id in leaving && inDone && shown.isIdle && !shown.currentState) {
+                                    LaunchedEffect(Unit) { onLeft(task) }
+                                }
+                                AnimatedVisibility(
+                                    visibleState = shown,
+                                    enter = expandVertically(TASK_SPRING_SIZE, expandFrom = Alignment.Top) +
+                                        fadeIn(tween(200, delayMillis = 60)),
+                                    exit = scaleOut(tween(200), targetScale = 0.9f) +
+                                        fadeOut(tween(160)) +
+                                        shrinkVertically(TASK_SPRING_SIZE, shrinkTowards = Alignment.CenterVertically),
+                                ) {
+                                    TaskCheckRow(
+                                        task = task,
+                                        now = false,
+                                        editing = task.id == editingId,
+                                        onToggle = {
+                                            context.hapticTick()
+                                            onToggle(task)
+                                        },
+                                        onLongPress = {
+                                            context.hapticTick()
+                                            onHold(task)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/** "Wednesday, 5 Nov" for an ISO task day. */
+private fun dayLabel(isoDay: String): String {
+    val date = runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(isoDay) }.getOrNull() ?: return ""
+    return SimpleDateFormat("EEEE, d MMM", Locale.getDefault()).format(date)
+}
+
+/** "Done 3" with a chevron that turns as the finished tasks open and close. */
+@Composable
+private fun DoneToggle(count: Int, expanded: Boolean, onClick: () -> Unit) {
+    val turn by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        label = "doneChevron",
+    )
+    val style = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.85f) }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClickLabel = if (expanded) "Hide done tasks" else "Show done tasks",
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(start = ROW_INSET + CHECK_SIZE + CHECK_GAP, end = ROW_INSET, top = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FtwText(text = "Done $count", style = style, alpha = 0.45f, maxLines = 1)
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            painter = painterResource(R.drawable.ic_hi_chevron_down),
+            contentDescription = null,
+            tint = FtwTheme.colors.primary.copy(alpha = 0.45f),
+            modifier = Modifier
+                .size(16.dp)
+                .graphicsLayer { rotationZ = turn },
+        )
+    }
+}
+
+/**
+ * A habit scheduled today. Outlined until marked, then filled with the ink
+ * colour; the fill blends in so the change reads as one motion.
+ */
+@Composable
+private fun HabitPill(item: HabitOnHome, onClick: () -> Unit) {
+    val done = item.display.isDoneToday
+    val fill by animateFloatAsState(
+        targetValue = if (done) 1f else 0f,
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "habitFill",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "habitPress",
+    )
+    val ink = FtwTheme.colors.primary
+    val style = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.85f) }
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(CircleShape)
+            .background(ink.copy(alpha = ink.alpha * fill))
+            .border(1.5.dp, ink.copy(alpha = 0.28f * (1f - fill)), CircleShape)
+            .toggleable(
+                value = done,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Checkbox,
+                onValueChange = { onClick() },
+            )
+            .padding(horizontal = 15.dp, vertical = 9.dp),
+    ) {
+        FtwText(
+            text = item.definition.name,
+            style = style,
+            color = lerp(ink.copy(alpha = 0.85f), FtwTheme.colors.primaryInverse, fill),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -474,15 +765,21 @@ private val CHECK_SIZE = 24.dp
 private val CHECK_GAP = 14.dp
 
 /**
- * A checkbox and the task beside it, centred as one. The whole row is the
- * tap target, so the box and the words both toggle. Text uses the app name
- * style so it matches every other list on home.
+ * A checkbox and the task beside it, left aligned so every box sits in one
+ * column. The whole row is the tap target, so the box and the words both
+ * toggle. Text is always the app name style at its own size (two lines, then
+ * an ellipsis) so tasks read like every other list on home and follow the
+ * font setting.
+ *
+ * [now] marks the current task: full ink on a soft surface, faded in and out
+ * so the highlight glides from one row to the next as tasks are checked.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TaskCheckRow(
     task: TaskItem,
-    maxWidth: Dp,
+    now: Boolean,
+    editing: Boolean,
     onToggle: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -494,9 +791,19 @@ private fun TaskCheckRow(
         label = "taskPress",
     )
     val textAlpha by animateFloatAsState(
-        targetValue = if (task.done) TASK_ALPHA_DONE else TASK_ALPHA_PENDING,
+        targetValue = when {
+            editing -> TASK_ALPHA_EDITING
+            task.done -> TASK_ALPHA_DONE
+            now -> 1f
+            else -> TASK_ALPHA_OPEN
+        },
         animationSpec = tween(STRIKE_SWEEP_MS, easing = FastOutSlowInEasing),
         label = "taskAlpha",
+    )
+    val highlight by animateFloatAsState(
+        targetValue = if (now) 1f else 0f,
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "taskNow",
     )
     val strikeProgress by animateFloatAsState(
         targetValue = if (task.done) 1f else 0f,
@@ -504,31 +811,38 @@ private fun TaskCheckRow(
         label = "taskStrike",
     )
     val strikeColor = FtwTheme.colors.primary.copy(alpha = textAlpha)
-    val strikeWidthPx = with(LocalDensity.current) { STRIKE_THICKNESS.toPx() }
+    val density = LocalDensity.current
+    val strikeWidthPx = with(density) { STRIKE_THICKNESS.toPx() }
+    val style = FtwTheme.typography.appName
+    // The box centres on the first line: cap height is about 0.7em, so the
+    // middle of a capital sits 0.35em above the baseline.
+    val capMiddlePx = with(density) { (style.fontSize.toPx() * 0.35f).roundToInt() }
+    val surface = dockSurface()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-
-    val textMaxPx = with(LocalDensity.current) { (maxWidth - CHECK_SIZE - CHECK_GAP).roundToPx() }
-    val style = rememberFittedStyle(task.text, FtwTheme.typography.appName, textMaxPx)
 
     Row(
         modifier = Modifier
+            .fillMaxWidth()
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
             }
+            .clip(RoundedCornerShape(18.dp))
+            .background(surface.copy(alpha = surface.alpha * highlight))
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Checkbox,
                 onClickLabel = if (task.done) "Mark not done" else "Mark done",
                 onClick = onToggle,
-                onLongClickLabel = "Delete",
+                onLongClickLabel = "Options",
                 onLongClick = onLongPress,
             )
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = ROW_INSET, vertical = 10.dp),
     ) {
-        TaskCheck(done = task.done)
+        Box(modifier = Modifier.alignBy { it.measuredHeight / 2 + capMiddlePx }) {
+            TaskCheck(done = task.done)
+        }
         Spacer(Modifier.width(CHECK_GAP))
         FtwText(
             text = task.text,
@@ -538,7 +852,8 @@ private fun TaskCheckRow(
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { layout = it },
             modifier = Modifier
-                .widthIn(max = maxWidth - CHECK_SIZE - CHECK_GAP)
+                .weight(1f)
+                .alignBy(FirstBaseline)
                 .graphicsLayer { alpha = textAlpha }
                 .drawWithContent {
                     drawContent()

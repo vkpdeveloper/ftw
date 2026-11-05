@@ -18,6 +18,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.runtime.LaunchedEffect
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -44,6 +47,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,13 +75,16 @@ enum class HomeView(@DrawableRes val icon: Int, val label: String) {
 /**
  * On Tasks the dock's search pill is a field for a new task instead. While it
  * has focus ([typing]) the view button slides away and the field takes the
- * whole width, growing upward when the task wraps.
+ * whole width, growing upward when the task wraps. [editing] means the draft
+ * is an existing task being changed: the field takes focus with the cursor at
+ * the end, and shows a pencil instead of the plus.
  */
 class DockTaskField(
     val draft: String,
     val placeholder: String,
     val enabled: Boolean,
     val typing: Boolean,
+    val editing: Boolean,
     val onDraftChange: (String) -> Unit,
     val onTypingChange: (Boolean) -> Unit,
     val onSubmit: () -> Unit,
@@ -268,6 +279,13 @@ private fun TaskFieldShape(
     // Same size as the "Search apps" label it stands in for.
     val textStyle = searchLabelStyle().copy(color = FtwTheme.colors.primary)
     val iconStart = (DOCK_HEIGHT - SEARCH_ICON_SIZE) / 2
+    // Held as a TextFieldValue so a draft set from outside (a task put in for
+    // editing) lands with the cursor at its end rather than its start.
+    var value by remember { mutableStateOf(TextFieldValue(field.draft, TextRange(field.draft.length))) }
+    if (value.text != field.draft) value = TextFieldValue(field.draft, TextRange(field.draft.length))
+    LaunchedEffect(field.editing) {
+        if (field.editing) focusRequester.requestFocus()
+    }
 
     Box(
         modifier = modifier
@@ -293,7 +311,7 @@ private fun TaskFieldShape(
         ) {
             Box(modifier = Modifier.size(SEARCH_ICON_SIZE)) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_hi_plus),
+                    painter = painterResource(if (field.editing) R.drawable.ic_hi_rename else R.drawable.ic_hi_plus),
                     contentDescription = null,
                     tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
                     modifier = Modifier
@@ -317,14 +335,16 @@ private fun TaskFieldShape(
             }
             Spacer(Modifier.width(10.dp))
             BasicTextField(
-                value = field.draft,
-                onValueChange = { value ->
+                value = value,
+                onValueChange = { next ->
                     // Enter from a keyboard that ignores Done (hardware ones
                     // do) arrives as a single typed line break: treat it as
                     // Done. A pasted line break just becomes a space.
-                    val enter = '\n' in value && value.length == field.draft.length + 1
-                    val clean = if (enter) value.replace("\n", "") else value.replace('\n', ' ')
-                    field.onDraftChange(clean.take(TaskItem.MAX_TEXT_LENGTH))
+                    val enter = '\n' in next.text && next.text.length == field.draft.length + 1
+                    val clean = if (enter) next.text.replace("\n", "") else next.text.replace('\n', ' ')
+                    val capped = clean.take(TaskItem.MAX_TEXT_LENGTH)
+                    value = if (capped == next.text) next else TextFieldValue(capped, TextRange(capped.length))
+                    field.onDraftChange(capped)
                     if (enter) field.onSubmit()
                 },
                 enabled = field.enabled && !expanded,
@@ -339,6 +359,15 @@ private fun TaskFieldShape(
                 modifier = Modifier
                     .width(layoutWidth - iconStart - SEARCH_ICON_SIZE - 10.dp - 20.dp)
                     .focusRequester(focusRequester)
+                    // A hardware Enter submits on release and both halves are
+                    // swallowed. Submitting on press lets submit drop focus,
+                    // and the stray release then clicks whatever takes focus
+                    // next (a habit pill, a task row).
+                    .onPreviewKeyEvent { event ->
+                        if (event.key != Key.Enter && event.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyUp) field.onSubmit()
+                        true
+                    }
                     .onFocusChanged { field.onTypingChange(it.isFocused) }
                     .onSizeChanged { fieldHeight = with(density) { it.height.toDp() } }
                     .graphicsLayer { alpha = 1f - progress },
