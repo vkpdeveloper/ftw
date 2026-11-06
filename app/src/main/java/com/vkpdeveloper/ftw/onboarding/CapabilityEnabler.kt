@@ -141,7 +141,7 @@ fun AccessibilityOffSheet(onDismiss: () -> Unit) {
     PermissionSheet(
         title = "Turn off accessibility",
         lines = listOf(
-            "Only Android can turn it off. Double-tap to lock stops, and paused and locked apps can be opened from outside ftw again.",
+            "Only Android can turn it off. Double-tap to lock stops, and apps that are paused, locked or blocked in deep mode can be opened from outside ftw again.",
             "On the next screen, choose $name and turn it off.",
         ),
         action = "Open settings",
@@ -190,7 +190,7 @@ private fun Capability.title(): String = when (this) {
 private fun Capability.disclosure(): String? = when (this) {
     Capability.ACCESSIBILITY ->
         "FTW uses Android's Accessibility API only for features you turn on: double-tap to lock, paused apps, " +
-            "app lock, plus lock and screenshot commands from search. It never reads your screen, collects " +
+            "app lock, deep mode, plus lock and screenshot commands from search. It never reads your screen, collects " +
             "nothing, and nothing leaves your device."
     else -> null
 }
