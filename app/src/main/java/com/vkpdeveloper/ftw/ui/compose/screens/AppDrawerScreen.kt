@@ -30,13 +30,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -90,6 +88,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -103,6 +102,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.SearchResult
@@ -263,13 +263,13 @@ fun AppDrawerScreen(
     val close: () -> Unit = {
         if (closingFrom == null) {
             closingFrom = keyboard.lift(density)
-            if (keyboard.targetLift(density) > 0) keyboardController?.hide()
+            if (keyboard.isUp(density)) keyboardController?.hide()
         }
     }
     // The keyboard would take Back for itself and leave search open behind
     // it. While it's up (or riding down), Back closes search in one go.
     val keyboardHeadingUp by remember(keyboard, density) {
-        derivedStateOf { keyboard.targetLift(density) > 0 }
+        derivedStateOf { keyboard.isUp(density) }
     }
     val backClosesSearch = chat == null && !sheetOpen && (keyboardHeadingUp || closingFrom != null)
     LaunchedEffect(closingFrom) {
@@ -361,7 +361,12 @@ fun AppDrawerScreen(
                     // always exactly as tall as the room left: the best match
                     // stays on the bar and the top rows slide under the top
                     // fade as the keyboard rises, however late it starts.
-                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .layout { measurable, constraints ->
+                        val lift = keyboard.lift(this)
+                        val placeable = measurable.measure(constraints.offset(vertical = -lift))
+                        layout(placeable.width, placeable.height + lift) { placeable.place(0, 0) }
+                    },
             ) {
                 Box(
                     modifier = Modifier
