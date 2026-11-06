@@ -138,12 +138,7 @@ class AppLockActivity : AppCompatActivity() {
     private fun showPrompt() {
         if (promptShowing || unlocked) return
         promptShowing = true
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock $label")
-            .setAllowedAuthenticators(AppLock.authenticators)
-            .setConfirmationRequired(false)
-            .build()
-        prompt.authenticate(info)
+        prompt.authenticate(AppLock.promptInfo("Unlock $label"))
     }
 
     private val callback = object : BiometricPrompt.AuthenticationCallback() {

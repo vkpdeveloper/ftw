@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.MainViewModel
@@ -22,11 +23,17 @@ private const val NEEDS_SCREEN_LOCK = "Set a screen lock or fingerprint first"
  * Settings > System > App lock. Turning it on needs a fingerprint or screen
  * lock to check against, and the accessibility service to see locked apps
  * opened from anywhere other than the drawer.
+ *
+ * Turning it off or unlocking an app asks for that fingerprint or screen
+ * lock first, once per Settings visit ([confirmed]). Turning it on and
+ * locking more apps never ask.
  */
 @Composable
 fun AppLockPage(
     viewModel: MainViewModel,
     prefs: Prefs,
+    confirmed: Boolean,
+    onConfirmed: () -> Unit,
     onEnable: (PermissionStatus.Capability) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -51,6 +58,21 @@ fun AppLockPage(
     val alwaysOpen = remember { AppLock.alwaysOpen(context) }
     val apps = rememberAppList(viewModel)
 
+    // With no fingerprint or screen lock nothing is locked, so there is
+    // nothing to protect and nothing to ask with.
+    fun confirmFirst(change: () -> Unit) {
+        if (confirmed || !canUnlock) {
+            change()
+            return
+        }
+        (context as? FragmentActivity)?.let { activity ->
+            AppLock.confirm(activity, "Confirm it's you") {
+                onConfirmed()
+                change()
+            }
+        }
+    }
+
     SettingsPage(title = "App lock", onBack = onBack) {
         SettingsCard {
             SwitchRow(
@@ -59,7 +81,7 @@ fun AppLockPage(
                 subtitle = if (canUnlock) null else NEEDS_SCREEN_LOCK,
             ) { on ->
                 when {
-                    !on -> {
+                    !on -> confirmFirst {
                         prefs.appLockEnabled = false
                         enabled = false
                     }
@@ -87,8 +109,16 @@ fun AppLockPage(
             selected = locked,
             exclude = alwaysOpen,
             onToggle = { app ->
-                locked = if (app.appPackage in locked) locked - app.appPackage else locked + app.appPackage
-                prefs.appLockPackages = locked
+                val pkg = app.appPackage
+                if (pkg in locked) {
+                    confirmFirst {
+                        locked = locked - pkg
+                        prefs.appLockPackages = locked
+                    }
+                } else {
+                    locked = locked + pkg
+                    prefs.appLockPackages = locked
+                }
             },
         )
     }

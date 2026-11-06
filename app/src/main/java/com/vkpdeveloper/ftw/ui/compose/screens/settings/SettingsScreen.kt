@@ -95,6 +95,10 @@ fun SettingsScreen(
     var habitId by rememberSaveable { mutableStateOf("") }
     var profileId by rememberSaveable { mutableStateOf("") }
     val chatGptState by chatGptViewModel.uiState.collectAsStateWithLifecycle()
+    // One fingerprint check covers every App lock change for the rest of this
+    // Settings visit. Leaving FTW or turning the screen off ends the visit.
+    var appLockConfirmed by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { appLockConfirmed = false }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -223,7 +227,14 @@ fun SettingsScreen(
                         },
                     )
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onBack = up)
-                    SettingsPane.APP_LOCK -> AppLockPage(viewModel, prefs, onEnable = enable, onBack = up)
+                    SettingsPane.APP_LOCK -> AppLockPage(
+                        viewModel = viewModel,
+                        prefs = prefs,
+                        confirmed = appLockConfirmed,
+                        onConfirmed = { appLockConfirmed = true },
+                        onEnable = enable,
+                        onBack = up,
+                    )
                     SettingsPane.OFFERS -> OffersPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.PROFILES -> ProfilesPage(onBack = up, onOpen = {
                         profileId = it

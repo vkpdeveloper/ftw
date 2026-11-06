@@ -11,6 +11,9 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import java.io.File
@@ -72,6 +75,23 @@ object AppLock {
         } else {
             BIOMETRIC_STRONG or DEVICE_CREDENTIAL
         }
+
+    fun promptInfo(title: String): BiometricPrompt.PromptInfo = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(title)
+        .setAllowedAuthenticators(authenticators)
+        .setConfirmationRequired(false)
+        .build()
+
+    /**
+     * Asks for the fingerprint or screen lock, then runs [onSuccess].
+     * Cancelling or failing runs nothing, so what it guards stays as it was.
+     */
+    fun confirm(activity: FragmentActivity, title: String, onSuccess: () -> Unit) {
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+        }
+        BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback).authenticate(promptInfo(title))
+    }
 
     fun canAuthenticate(context: Context): Boolean =
         BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
