@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -32,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.data.Constants
@@ -95,10 +97,25 @@ fun SettingsScreen(
     var habitId by rememberSaveable { mutableStateOf("") }
     var profileId by rememberSaveable { mutableStateOf("") }
     val chatGptState by chatGptViewModel.uiState.collectAsStateWithLifecycle()
-    // One fingerprint check covers every App lock change for the rest of this
-    // Settings visit. Leaving FTW or turning the screen off ends the visit.
+    // Changes that could unlock apps ask for the fingerprint or screen lock
+    // first. One success covers the rest of this Settings visit; leaving FTW
+    // or turning the screen off ends the visit. With no screen lock nothing is
+    // locked, so there is nothing to protect and nothing to ask with.
     var appLockConfirmed by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { appLockConfirmed = false }
+    fun confirmFirst(change: () -> Unit) {
+        if (appLockConfirmed || !AppLock.canAuthenticate(context)) return change()
+        (context as? FragmentActivity)?.let { activity ->
+            AppLock.confirm(activity, "Confirm it's you") {
+                appLockConfirmed = true
+                change()
+            }
+        }
+    }
+    // Reloading or restoring config.json can turn App lock off or unlock apps.
+    fun confirmWhileLocked(change: () -> Unit) {
+        if (prefs.appLockEnabled) confirmFirst(change) else change()
+    }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -208,6 +225,7 @@ fun SettingsScreen(
                     SettingsPane.SPEND_WIZARD -> SpendTrackerSetupPage(prefs, onEnable = enable, onDone = up)
                     SettingsPane.BACKUP -> BackupPage(
                         prefs = prefs,
+                        confirmRestore = ::confirmWhileLocked,
                         onBack = up,
                         // Recreate so the restored Prefs (text size, font, ink,
                         // currency, aliases) are read again from the start.
@@ -215,6 +233,7 @@ fun SettingsScreen(
                     )
                     SettingsPane.SYSTEM -> SystemPage(
                         prefs = prefs,
+                        confirmReload = ::confirmWhileLocked,
                         onEnable = enable,
                         onBack = up,
                         onOpenPausedApps = {
@@ -230,8 +249,7 @@ fun SettingsScreen(
                     SettingsPane.APP_LOCK -> AppLockPage(
                         viewModel = viewModel,
                         prefs = prefs,
-                        confirmed = appLockConfirmed,
-                        onConfirmed = { appLockConfirmed = true },
+                        confirmFirst = ::confirmFirst,
                         onEnable = enable,
                         onBack = up,
                     )

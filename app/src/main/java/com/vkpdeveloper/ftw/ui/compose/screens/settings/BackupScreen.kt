@@ -48,7 +48,12 @@ import java.util.Locale
  * user to browse — this screen is the only view of them.
  */
 @Composable
-fun BackupPage(prefs: Prefs, onBack: () -> Unit, onRestoreFinished: () -> Unit) {
+fun BackupPage(
+    prefs: Prefs,
+    confirmRestore: (() -> Unit) -> Unit,
+    onBack: () -> Unit,
+    onRestoreFinished: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repository = remember { BackupRepository(context) }
@@ -244,33 +249,36 @@ fun BackupPage(prefs: Prefs, onBack: () -> Unit, onRestoreFinished: () -> Unit) 
             Spacer(Modifier.height(12.dp))
             SolidButton(if (busy) "Restoring" else "Restore") {
                 if (busy) return@SolidButton
-                busy = true
-                statusLine = "Restoring…"
-                scope.launch {
-                    runCatching { repository.restore(file) }
-                        .onSuccess { summary ->
-                            statusLine = ""
-                            context.showToast(
-                                if (summary.isPartial) {
-                                    "Restored, but ${summary.safFilesFailed} file(s) " +
-                                        "couldn't be written. Restarting."
-                                } else {
-                                    "Restored ${summary.manifest.summary()}. Restarting."
-                                },
-                            )
-                            // MainActivity seeds the font, ink,
-                            // currency and alias controllers from
-                            // Prefs in onCreate, and bakes text
-                            // scale into the Configuration in
-                            // attachBaseContext. Recreating re-runs
-                            // both; a recomposition alone would show
-                            // the old theme over restored data.
-                            onRestoreFinished()
-                        }
-                        .onFailure { statusLine = errorText(it) }
-                    BackupController.sync(prefs)
-                    pendingRestore = null
-                    busy = false
+                // A restore brings back that backup's App lock settings too.
+                confirmRestore {
+                    busy = true
+                    statusLine = "Restoring…"
+                    scope.launch {
+                        runCatching { repository.restore(file) }
+                            .onSuccess { summary ->
+                                statusLine = ""
+                                context.showToast(
+                                    if (summary.isPartial) {
+                                        "Restored, but ${summary.safFilesFailed} file(s) " +
+                                            "couldn't be written. Restarting."
+                                    } else {
+                                        "Restored ${summary.manifest.summary()}. Restarting."
+                                    },
+                                )
+                                // MainActivity seeds the font, ink,
+                                // currency and alias controllers from
+                                // Prefs in onCreate, and bakes text
+                                // scale into the Configuration in
+                                // attachBaseContext. Recreating re-runs
+                                // both; a recomposition alone would show
+                                // the old theme over restored data.
+                                onRestoreFinished()
+                            }
+                            .onFailure { statusLine = errorText(it) }
+                        BackupController.sync(prefs)
+                        pendingRestore = null
+                        busy = false
+                    }
                 }
             }
         }
