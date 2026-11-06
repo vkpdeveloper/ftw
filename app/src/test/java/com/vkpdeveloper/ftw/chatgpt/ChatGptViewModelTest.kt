@@ -206,6 +206,28 @@ class ChatGptViewModelTest {
         assertEquals("About an hour.", state.messages.last().text)
     }
 
+    @Test
+    fun `an answer cut short keeps its text and continues on request`() {
+        rounds += {
+            emit(CodexStreamEvent.TextDelta("Here is the first half"))
+            emit(CodexStreamEvent.Completed(null, null, null, incompleteReason = "max_output_tokens"))
+        }
+        send("write me a long plan")
+        val state = viewModel.uiState.value
+        assertTrue(state.cutShort)
+        assertNull(state.statusMessage)
+        assertEquals("Here is the first half", state.messages.last().text)
+
+        rounds += answer("and the second half.")
+        viewModel.continueAnswer()
+        settle()
+
+        val messages = viewModel.uiState.value.messages
+        assertFalse(viewModel.uiState.value.cutShort)
+        assertEquals("continue", messages.last { it.role == ChatGptMessageUi.Role.USER }.text)
+        assertEquals("and the second half.", messages.last().text)
+    }
+
     private fun send(text: String) {
         waitingOnHang = false
         viewModel.updateInput(text)

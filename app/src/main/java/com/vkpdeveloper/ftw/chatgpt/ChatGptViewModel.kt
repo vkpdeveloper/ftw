@@ -240,6 +240,8 @@ data class ChatGptUiState(
     val responsePhase: ChatGptResponsePhase? = null,
     val pendingApproval: PendingToolApprovalUi? = null,
     val statusMessage: String? = null,
+    /** The last answer stopped early; the chat offers Continue (C30). */
+    val cutShort: Boolean = false,
     /** A step failed for want of an access the user can turn on from the chat (C04). */
     val blockedCapability: BlockedCapabilityUi? = null,
     /** Set when the last round failed in a way the user can simply try again. */
@@ -558,6 +560,13 @@ class ChatGptViewModel internal constructor(
      * that round, so tools that already ran (and writes already approved) are not
      * asked for again. Otherwise it rolls back to the last user message.
      */
+    /** "Answer cut short. Continue" asks for the rest as a plain follow-up (C30). */
+    fun continueAnswer() {
+        if (!mutableUiState.value.cutShort) return
+        updateInput("continue")
+        sendMessage()
+    }
+
     fun retryLastMessage() {
         val state = mutableUiState.value
         if (!state.canRetry || state.isResponding || pendingRound != null) return
@@ -1592,6 +1601,7 @@ class ChatGptViewModel internal constructor(
         val transcriptSizeBeforeRound = transcript.size
         val messageCountBeforeRound = mutableUiState.value.messages.size
         val meetStage = mutableUiState.value.meetYourBotStage
+        var cutShort = false
         roundStart = if (meetStage == null) RetryPoint(transcriptSizeBeforeRound, messageCountBeforeRound, round) else null
         mutableUiState.update { state ->
             if (state.isResponding && state.responsePhase == null) {
@@ -1671,7 +1681,10 @@ class ChatGptViewModel internal constructor(
                         val id = thoughtMessageId ?: beginThoughtMessage().also { thoughtMessageId = it }
                         appendThought(id, event.text)
                     }
-                    is CodexStreamEvent.Completed -> logCacheUsage(event)
+                    is CodexStreamEvent.Completed -> {
+                        logCacheUsage(event)
+                        cutShort = event.incompleteReason != null
+                    }
                 }
             }
             assistantMessageId?.let { finishAssistantMessage(it) }
@@ -1682,6 +1695,7 @@ class ChatGptViewModel internal constructor(
                         responsePhase = null,
                         statusMessage = null,
                         canRetry = false,
+                        cutShort = cutShort && meetStage == null,
                     )
                 }
                 completeMeetYourBotTurn(meetStage)
@@ -1915,9 +1929,10 @@ class ChatGptViewModel internal constructor(
         mutableUiState.update { it.copy(blockedCapability = blocked) }
     }
 
+    /** Drops the offers tied to the last turn: Turn on (C04) and Continue (C30). */
     private fun clearBlocked() {
         blockedPoint = null
-        mutableUiState.update { it.copy(blockedCapability = null) }
+        mutableUiState.update { it.copy(blockedCapability = null, cutShort = false) }
     }
 
     /**

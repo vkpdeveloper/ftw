@@ -157,6 +157,7 @@ fun ChatGptScreen(
     onRetry: () -> Unit,
     // Back from a system settings page, the chat checks if a blocked step can run now (C04).
     onRecheckBlocked: () -> Unit = {},
+    onContinue: () -> Unit = {},
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
     horizontalPadding: Dp = 18.dp,
@@ -227,6 +228,7 @@ fun ChatGptScreen(
                 onSkipMeetYourBotStep = onSkipMeetYourBotStep,
                 onRetry = onRetry,
                 onRecheckBlocked = onRecheckBlocked,
+                onContinue = onContinue,
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
                 onClose = onClose,
@@ -365,6 +367,7 @@ private fun ColumnScope.Conversation(
     onRetry: () -> Unit,
     // Back from a system settings page, the chat checks if a blocked step can run now (C04).
     onRecheckBlocked: () -> Unit = {},
+    onContinue: () -> Unit = {},
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
@@ -485,6 +488,25 @@ private fun ColumnScope.Conversation(
             onDeny = onDenyTool,
         )
         Spacer(Modifier.height(10.dp))
+    }
+    if (state.cutShort && !state.isResponding && state.statusMessage == null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(
+                text = "Answer cut short",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.weight(1f),
+            )
+            FtwChip("Continue") {
+                context.hapticTick()
+                onContinue()
+            }
+        }
+        Spacer(Modifier.height(8.dp))
     }
     state.blockedCapability?.let { blocked ->
         BlockedCapabilityRow(blocked, onRecheck = onRecheckBlocked)
