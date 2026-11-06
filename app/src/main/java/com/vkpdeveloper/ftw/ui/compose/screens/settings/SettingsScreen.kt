@@ -65,6 +65,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     BACKUP(MAIN),
     SYSTEM(MAIN),
     PAUSED_APPS(SYSTEM),
+    OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
 }
@@ -216,6 +217,7 @@ fun SettingsScreen(
                         },
                     )
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onBack = up)
+                    SettingsPane.OFFERS -> OffersPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.PROFILES -> ProfilesPage(onBack = up, onOpen = {
                         profileId = it
                         pane = SettingsPane.PROFILE
@@ -245,6 +247,9 @@ private fun SettingsRoot(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (usesService) lockOn = isAccessServiceEnabled(context)
     }
+    val offersOn = remember {
+        prefs.offersFilterEnabled && PermissionStatus.isGranted(context, prefs, PermissionStatus.Capability.NOTIFICATION_LISTENER)
+    }
     SettingsPage(title = "Settings", onBack = null) {
         SettingsCard(label = "Launcher") {
             NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
@@ -273,6 +278,7 @@ private fun SettingsRoot(
             NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }
             // Read from the controller: a just-finished backup isn't in Prefs yet.
             NavRow("Backup", value = BackupController.menuSubtitle(context)) { onOpen(SettingsPane.BACKUP) }
+            NavRow("Offers", value = if (offersOn) "On" else "Off") { onOpen(SettingsPane.OFFERS) }
             NavRow("System") { onOpen(SettingsPane.SYSTEM) }
         }
         SettingsNote("ftw ${BuildConfig.VERSION_NAME}")
