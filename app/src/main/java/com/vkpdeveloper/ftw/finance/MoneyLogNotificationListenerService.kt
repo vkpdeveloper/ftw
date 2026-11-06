@@ -6,6 +6,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
+import com.vkpdeveloper.ftw.offers.OfferFilter
 
 /**
  * The app's only notification listener, so the one notification-access grant
@@ -29,6 +30,7 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         NotifiedApps.onPosted(notification, packageName)
+        OfferFilter.onPosted(this, notification)
         if (notification.packageName != GMAIL_PACKAGE) return
         if (notification.isOngoing) return
 
