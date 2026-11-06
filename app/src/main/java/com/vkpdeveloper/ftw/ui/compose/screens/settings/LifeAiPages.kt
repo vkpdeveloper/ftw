@@ -36,22 +36,42 @@ private fun briefsValue(life: LifeConfig): String {
     return if (count == 0) "Off" else "$count on"
 }
 
+/** What each kind needs from Android; asked when the user turns that kind on. */
+private fun HomeLineKind.needs(): Pair<PermissionStatus.Capability, String>? = when (this) {
+    HomeLineKind.EVENT -> PermissionStatus.Capability.CALENDAR to "To show your next event above the dock. Nothing leaves your phone."
+    HomeLineKind.ORDER, HomeLineKind.CALL ->
+        PermissionStatus.Capability.NOTIFICATION_LISTENER to "To read order, ride and missed-call notifications while they show."
+    HomeLineKind.BILL -> PermissionStatus.Capability.SMS to "To find bills due in your bank texts."
+    HomeLineKind.SPEND, HomeLineKind.WEEK -> null
+}
+
 @Composable
-fun HomeLinePage(prefs: Prefs, onBack: () -> Unit) {
+fun HomeLinePage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
+    val context = LocalContext.current
     var off by remember { mutableStateOf(prefs.lifeConfig.homeLineOff) }
     SettingsPage(title = "Home line", onBack = onBack) {
         SettingsNote("At most one line above the dock. Long-press it for Not now.")
         SettingsCard {
             HomeLineKind.entries.forEach { kind ->
-                SwitchRow(kind.label, kind.id !in off) { checked ->
+                val need = kind.needs()?.takeUnless { PermissionStatus.isGranted(context, prefs, it.first) }
+                val on = kind.id !in off
+                SwitchRow(kind.label, on, subtitle = if (on && need != null) "Needs ${need.first.label()}" else null) { checked ->
                     val life = prefs.lifeConfig
                     val next = if (checked) life.homeLineOff - kind.id else (life.homeLineOff + kind.id).distinct()
                     prefs.lifeConfig = life.copy(homeLineOff = next)
                     off = next
+                    if (checked && need != null) onEnable(need.first, need.second)
                 }
             }
         }
     }
+}
+
+private fun PermissionStatus.Capability.label(): String = when (this) {
+    PermissionStatus.Capability.CALENDAR -> "calendar access"
+    PermissionStatus.Capability.NOTIFICATION_LISTENER -> "notification access"
+    PermissionStatus.Capability.SMS -> "text messages access"
+    else -> "access"
 }
 
 private val MORNING_HOURS = listOf(5, 6, 7, 8, 9)

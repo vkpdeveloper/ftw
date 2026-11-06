@@ -23,7 +23,12 @@ sealed interface HomeLineTap {
     data class App(val packageName: String) : HomeLineTap
     /** A markdown file in the FTW folder, shown in FTW. */
     data class Report(val uri: String) : HomeLineTap
+    /** The SMS app opened on [number] with [text] typed in; the user taps send. */
+    data class Message(val number: String, val text: String) : HomeLineTap
 }
+
+/** An extra choice in the line's long-press sheet, above Not now. */
+data class HomeLineAction(val label: String, val tap: HomeLineTap)
 
 /**
  * One candidate for the line. [id] is stable for the same thing (the same
@@ -37,6 +42,7 @@ data class HomeLineItem(
     val priority: Int,
     val expiresAt: Long,
     val tap: HomeLineTap? = null,
+    val more: List<HomeLineAction> = emptyList(),
 )
 
 /** A feature that may have something for the line right now. Called off the main thread. */
@@ -61,6 +67,9 @@ object HomeLines {
     private const val FILE = "home_line"
 
     val sources: List<HomeLineSource> = listOf(
+        EventLine,
+        OrderLine,
+        CallLine,
         com.vkpdeveloper.ftw.finance.insights.BillsLine,
         com.vkpdeveloper.ftw.finance.insights.SpendLine,
         com.vkpdeveloper.ftw.briefs.WeekLine,

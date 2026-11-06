@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.briefs
 
+import com.vkpdeveloper.ftw.homeline.CalendarReader
+import com.vkpdeveloper.ftw.homeline.EventRules
+import com.vkpdeveloper.ftw.homeline.HomeLineKind
 import android.content.Context
 import androidx.core.content.edit
 import com.vkpdeveloper.ftw.ai.AiGate
@@ -16,6 +19,7 @@ import java.util.Calendar
 
 /** What a brief can say, gathered in code. The model only rewords it. */
 data class DayFacts(
+    val events: String? = null,
     val openTasks: List<String> = emptyList(),
     val doneTasks: Int = 0,
     val habitsLeft: List<String> = emptyList(),
@@ -31,6 +35,7 @@ object BriefLines {
     const val MAX = 5
 
     fun morning(f: DayFacts): List<String> = buildList {
+        f.events?.let(::add)
         when (f.openTasks.size) {
             0 -> Unit
             1 -> add("1 task today: ${f.openTasks[0]}")
@@ -73,7 +78,10 @@ object DayFactsLoader {
         val spent = runCatching {
             SpentsDatabase.getInstance(context).spentsDao().observeDailySpend(SpentsCalendar.today()).first()
         }.getOrDefault(0.0)
+        val events = if (Prefs(context).lifeConfig.homeLineOff.contains(HomeLineKind.EVENT.id)) null
+        else runCatching { EventRules.dayLine(CalendarReader.today(context, now)) }.getOrNull()
         return DayFacts(
+            events = events,
             openTasks = tasks.filter { !it.done }.sortedBy { it.order }.map { it.text },
             doneTasks = tasks.count { it.done },
             habitsLeft = due.filter { !it.display.isDoneToday }.map { it.definition.name },

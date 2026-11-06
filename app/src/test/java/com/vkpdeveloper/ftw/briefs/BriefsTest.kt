@@ -30,6 +30,7 @@ class BriefsTest {
     fun `morning lines keep facts in order and stop at five`() {
         val lines = BriefLines.morning(
             DayFacts(
+                events = "Today: 10:30 am Standup",
                 openTasks = listOf("Call bank", "Gym", "Pay rent", "Email Ana"),
                 habitsLeft = listOf("Read"),
                 bills = listOf("Card bill ₹12,345 due tomorrow", "Netflix ₹649 renews Tue", "third"),
@@ -38,11 +39,11 @@ class BriefsTest {
         )
         assertEquals(
             listOf(
+                "Today: 10:30 am Standup",
                 "4 tasks today: Call bank, Gym, Pay rent",
                 "Habits: Read",
                 "Card bill ₹12,345 due tomorrow",
                 "Netflix ₹649 renews Tue",
-                "At this pace, ₹90,000 this month, ₹30,000 over plan.",
             ),
             lines,
         )

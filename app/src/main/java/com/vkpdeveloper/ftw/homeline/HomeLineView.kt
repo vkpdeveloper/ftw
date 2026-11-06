@@ -111,6 +111,12 @@ fun HomeLineView(item: HomeLineItem?, visible: Boolean, onChanged: () -> Unit, m
         val current = last
         FtwSheet(onDismiss = { menu = false }) {
             if (current != null) {
+                current.more.forEach { action ->
+                    SheetAction(action.label, onClick = {
+                        open(context, action.tap)
+                        menu = false
+                    })
+                }
                 SheetAction("Not now", onClick = {
                     HomeLines.notNow(context, current)
                     menu = false
@@ -135,6 +141,9 @@ private fun open(context: Context, tap: HomeLineTap) {
         is HomeLineTap.Report -> context.startActivity(
             com.vkpdeveloper.ftw.briefs.ReportActivity.intent(context, android.net.Uri.parse(tap.uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
+        is HomeLineTap.Message -> com.vkpdeveloper.ftw.actions.AppIntents
+            .message(com.vkpdeveloper.ftw.actions.AppIntents.MessageChannel.SMS, tap.number, tap.text)
+            ?.let { runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
         is HomeLineTap.App -> context.packageManager.getLaunchIntentForPackage(tap.packageName)?.let {
             runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
