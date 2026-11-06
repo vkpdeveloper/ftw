@@ -55,3 +55,11 @@ class DayPlannerTest {
         assertEquals(540, DayPlanner.usualFocusMinute(listOf(540, 555, 1200)))
     }
 }
+
+class DayPlannerNightTest {
+    @Test
+    fun `planned in the small hours, the day starts in the morning`() {
+        val plan = DayPlanner.build(listOf(TaskItem(id = "a", text = "a")), emptyList(), 2 * 60, null)
+        assertEquals(listOf(8 * 60), plan.slots.map { it.minute })
+    }
+}

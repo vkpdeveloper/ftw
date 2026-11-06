@@ -40,6 +40,9 @@ data class DayPlan(val slots: List<PlanSlot>, val wontFit: Int) {
 object DayPlanner {
     const val BLOCK_MIN = 45
     const val DAY_END = 21 * 60
+    /** Planned after midnight but before [NIGHT_END], the day starts at [DAY_START]. */
+    const val NIGHT_END = 5 * 60
+    const val DAY_START = 8 * 60
 
     fun build(open: List<TaskItem>, events: List<CalEvent>, nowMinute: Int, focusMinute: Int?): DayPlan {
         val busy = events.map { minuteOf(it.begin) to minuteOf(it.end).let { end -> if (end <= minuteOf(it.begin)) DAY_END else end } }
@@ -48,7 +51,8 @@ object DayPlanner {
         open.filter { it.time != null }.forEach { task ->
             slots += PlanSlot(minutes(task.time!!), task.text, taskId = task.id)
         }
-        var cursor = maxOf(roundUp(nowMinute), focusMinute?.takeIf { it > nowMinute } ?: 0)
+        val from = if (nowMinute < NIGHT_END) DAY_START else roundUp(nowMinute)
+        var cursor = maxOf(from, focusMinute?.takeIf { it > from } ?: 0)
         var wontFit = 0
         open.filter { it.time == null }.forEach { task ->
             var start = cursor

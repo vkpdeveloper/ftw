@@ -302,6 +302,7 @@ fun HomeScreen(
     // On Tasks the dock's pill is a field for a new task; typing is its focus.
     var taskDraft by rememberSaveable { mutableStateOf("") }
     var taskTyping by remember { mutableStateOf(false) }
+    var planOpen by remember { mutableStateOf(false) }
     // A held task's sheet, and the task whose text is in the field for editing.
     // What was being typed before Edit is put back when editing ends.
     var taskSheet by remember { mutableStateOf<HeldTask?>(null) }
@@ -1349,6 +1350,8 @@ fun HomeScreen(
                 onOtherToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
                 },
+                // N54: with AI on, "Plan" lays today's tasks around events.
+                onPlan = if (AiGate.isOn(context) && tasks.count { !it.done } >= 2) ({ planOpen = true }) else null,
                 onLeft = { task ->
                     val leave = leavingTasks[task.id]
                     coroutineScope.launch {
@@ -1382,26 +1385,6 @@ fun HomeScreen(
                     }
                 },
             )
-        }
-        // N54: with AI on, "Plan" over the list lays today's tasks around events.
-        var planOpen by remember { mutableStateOf(false) }
-        AnimatedVisibility(
-            visible = homeView == HomeView.TASKS && !dockActive && !taskTyping &&
-                tasks.count { !it.done } >= 2 && AiGate.isOn(context),
-            enter = fadeIn(tween(VIEW_FADE_MS)),
-            exit = fadeOut(tween(VIEW_FADE_MS)),
-        ) {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(top = statusTop, end = 24.dp),
-                contentAlignment = Alignment.TopEnd,
-            ) {
-                FtwText(
-                    text = "Plan",
-                    modifier = Modifier.clickable { planOpen = true }.padding(vertical = 2.dp),
-                    style = FtwTheme.typography.textSmall,
-                    alpha = 0.6f,
-                )
-            }
         }
         if (planOpen) com.vkpdeveloper.ftw.tasks.PlanMyDaySheet(onDismiss = { planOpen = false })
         AnimatedVisibility(

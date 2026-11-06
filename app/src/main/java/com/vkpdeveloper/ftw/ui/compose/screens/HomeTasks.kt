@@ -436,6 +436,8 @@ fun HomeTasksList(
     /** Other profiles' open tasks for today, by profile name. */
     others: List<Pair<String, List<TaskItem>>> = emptyList(),
     onOtherToggle: (TaskItem) -> Unit = {},
+    /** "Plan" at the end of the Tasks label (N54); null hides it. */
+    onPlan: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
@@ -548,13 +550,21 @@ fun HomeTasksList(
                     enter = fadeIn(tween(200)),
                     exit = fadeOut(tween(150)),
                 ) {
-                    FtwText(
-                        text = "Tasks",
-                        style = labelStyle,
-                        alpha = 0.4f,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = ROW_INSET, bottom = 4.dp),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = ROW_INSET, end = ROW_INSET, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        FtwText(text = "Tasks", style = labelStyle, alpha = 0.4f, maxLines = 1)
+                        if (onPlan != null) {
+                            FtwText(
+                                text = "Plan",
+                                style = labelStyle,
+                                alpha = 0.6f,
+                                maxLines = 1,
+                                modifier = Modifier.clickable(onClick = onPlan),
+                            )
+                        }
+                    }
                 }
 
                 tasks.forEachIndexed { index, task ->
