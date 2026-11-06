@@ -63,6 +63,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -124,6 +125,7 @@ import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CurrencyRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.SettingsRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.TwoLineRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.formatRelative
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.backBeforeKeyboard
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.rememberKeyboardMotion
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -203,7 +205,8 @@ fun AppDrawerScreen(
     var linkSheet by remember { mutableStateOf<SavedLink?>(null) }
     var shortcutSheet by remember { mutableStateOf<PinnedShortcut?>(null) }
     var saveLinkUrl by remember { mutableStateOf<String?>(null) }
-    BackHandler(enabled = sheetTarget != null || linkSheet != null || shortcutSheet != null || saveLinkUrl != null) {
+    val sheetOpen = sheetTarget != null || linkSheet != null || shortcutSheet != null || saveLinkUrl != null
+    BackHandler(enabled = sheetOpen) {
         sheetTarget = null
         linkSheet = null
         shortcutSheet = null
@@ -263,6 +266,12 @@ fun AppDrawerScreen(
             if (keyboard.targetLift(density) > 0) keyboardController?.hide()
         }
     }
+    // The keyboard would take Back for itself and leave search open behind
+    // it. While it's up (or riding down), Back closes search in one go.
+    val keyboardHeadingUp by remember(keyboard, density) {
+        derivedStateOf { keyboard.targetLift(density) > 0 }
+    }
+    val backClosesSearch = chat == null && !sheetOpen && (keyboardHeadingUp || closingFrom != null)
     LaunchedEffect(closingFrom) {
         if (closingFrom == null) return@LaunchedEffect
         withTimeoutOrNull(KEYBOARD_HIDE_WAIT_MS) {
@@ -314,6 +323,7 @@ fun AppDrawerScreen(
             // covers pulls that start inside the list. Off in a chat, where
             // a pull at the top of a reply would throw it away mid-read.
             .ftwGestures(FtwGestures(onSwipeDown = if (chat == null) close else null))
+            .backBeforeKeyboard(enabled = backClosesSearch, onBack = close)
     ) {
         // The chat's composer sits exactly where the search bar was, so the
         // swap reads as the same bar staying put while the page changes.
