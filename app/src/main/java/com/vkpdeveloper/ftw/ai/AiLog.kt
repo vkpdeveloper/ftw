@@ -55,6 +55,13 @@ object AiLog {
         dao.clearReceipts()
     }
 
+    /** Report answer (A09): kept on this phone, with the question it answered. */
+    suspend fun report(context: Context, surface: AiSurface, reason: String, note: String, question: String, answer: String) {
+        AiDatabase.get(context).dao().insertReport(
+            AiReportEntry(at = System.currentTimeMillis(), surface = surface.name, reason = reason, note = note, question = question, answer = answer),
+        )
+    }
+
     fun startOfToday(now: Long = System.currentTimeMillis()): Long = Calendar.getInstance().run {
         timeInMillis = now
         set(Calendar.HOUR_OF_DAY, 0)

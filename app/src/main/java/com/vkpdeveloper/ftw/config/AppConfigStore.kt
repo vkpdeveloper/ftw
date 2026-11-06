@@ -613,7 +613,14 @@ object AppConfigStore {
         prefs.chatGptPersonaPreset = config.chatGpt.personaPreset
         prefs.chatGptCustomPersona = config.chatGpt.customPersona
         prefs.chatGptUserName = config.chatGpt.userName
-        config.ai?.let { com.vkpdeveloper.ftw.ai.AiSettings(context).apply(it) }
+        config.ai?.let {
+            com.vkpdeveloper.ftw.ai.AiSettings(context).apply(it)
+            // Cloud chat and the assistant exist only with AI fully on.
+            if (it.mode != com.vkpdeveloper.ftw.ai.AiMode.ON) {
+                prefs.chatGptEnabled = false
+                prefs.assistantEnabled = false
+            }
+        }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue

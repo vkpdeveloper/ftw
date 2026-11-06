@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.AiSurface
+import com.vkpdeveloper.ftw.ai.AiReceipts
+import com.vkpdeveloper.ftw.ai.AiUndo
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
@@ -22,6 +25,8 @@ import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
 import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
+import com.vkpdeveloper.ftw.actions.ActionTools
+import com.vkpdeveloper.ftw.actions.AppIntents
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
@@ -36,6 +41,7 @@ import org.json.JSONObject
 
 internal class AssistantTools(private val context: Context, private val available: () -> Boolean) {
     private val executor = ChatGptToolExecutor(context, available, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT)
+    private val actions = ActionTools(context, available)
 
     private data class Pending(val id: String, val label: String, val run: suspend () -> JSONObject)
 
@@ -74,6 +80,24 @@ internal class AssistantTools(private val context: Context, private val availabl
             return result(name) {
                 throw ToolInputException("end_on_home", "Hold the timer on home to end deep mode.")
             }
+        if (name in CHOICE_ACTIONS) return result(name) {
+            requireAvailable()
+            when (name) {
+                ActionTools.DRAFT_MESSAGE -> draftMessage(args)
+                ActionTools.BOOK_RIDE -> bookRide(args)
+                else -> actions.openShortcut(args) { options ->
+                    requestChoice(
+                        name,
+                        "Which app?",
+                        options.map { option ->
+                            Pending(UUID.randomUUID().toString(), "${option.appLabel}: ${option.label}") {
+                                actions.startShortcut(option)
+                            }
+                        },
+                    )
+                }
+            }
+        }
         if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
             withContext(Dispatchers.Main.immediate) { requireAvailable() }
             return executor.execute(name, args, userApproved = name in AssistantSession.actionTools)
@@ -344,7 +368,8 @@ internal class AssistantTools(private val context: Context, private val availabl
                     )
             requireAvailable()
             manager.setTorchMode(camera, enabled)
-            message(if (enabled) "Flashlight on." else "Flashlight off.")
+            val text = if (enabled) "Flashlight on." else "Flashlight off."
+            message(text).withReceipt(text, AiUndo("flashlight", JSONObject().put("enabled", !enabled)))
         }
 
     private suspend fun settings(args: JSONObject): JSONObject =
@@ -397,7 +422,11 @@ internal class AssistantTools(private val context: Context, private val availabl
                             .put("action", if (done) "mark" else "unmark")
                             .put("note", JSONObject.NULL)
                     )
-                return message(if (done) "$label marked done." else "$label unmarked.")
+                val text = if (done) "$label marked done." else "$label unmarked."
+                return message(text).withReceipt(
+                    text,
+                    AiUndo("habit", JSONObject().put("habit_id", id).put("action", if (done) "unmark" else "mark")),
+                )
             }
             if (exact.size == 1) return@withContext mark(exact.single().id, exact.single().name)
             if (habits.isEmpty())
@@ -413,6 +442,30 @@ internal class AssistantTools(private val context: Context, private val availabl
                     },
             )
         }
+
+    /** Shows the draft and who it goes to; nothing opens until the user picks (A45). */
+    private suspend fun draftMessage(args: JSONObject): JSONObject {
+        val draft = actions.prepareMessage(args)
+        val choices = listOf(Pending(UUID.randomUUID().toString(), "Open to send") { actions.openMessage(draft) }) +
+            draft.alternatives.map { channel ->
+                Pending(UUID.randomUUID().toString(), "Use ${channel.label}") {
+                    actions.openMessage(draft.copy(channel = channel))
+                }
+            }
+        return requestChoice(ActionTools.DRAFT_MESSAGE, "${draft.target}: \"${draft.text}\"", choices)
+    }
+
+    /** Opens the ride, then offers the other installed ride app. */
+    private suspend fun bookRide(args: JSONObject): JSONObject {
+        val opened = actions.bookRide(args, null)
+        val other = opened.optString("other_app").takeIf(String::isNotBlank) ?: return opened
+        val otherPackage = if (other == "Ola") AppIntents.OLA else AppIntents.UBER
+        return requestChoice(
+            ActionTools.BOOK_RIDE,
+            opened.getString("message"),
+            listOf(Pending(UUID.randomUUID().toString(), "Use $other instead") { actions.bookRide(args, otherPackage) }),
+        )
+    }
 
     private suspend fun requestChoice(
         name: String,
@@ -444,11 +497,18 @@ internal class AssistantTools(private val context: Context, private val availabl
     private fun hasPermission(permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
+    private suspend fun JSONObject.withReceipt(text: String, undo: AiUndo): JSONObject {
+        val receipt = AiReceipts.add(context, AiSurface.ASSISTANT, text, undo)
+        return put("receipt", JSONObject().put("id", receipt.id).put("text", receipt.text).put("undo", receipt.canUndo))
+    }
+
     private fun message(text: String) = JSONObject().put("message", AssistantSession.compact(text))
 
     private suspend fun result(name: String, run: suspend () -> JSONObject): JSONObject =
         try {
-            JSONObject().put("ok", true).put("tool", name).put("data", run())
+            val data = run()
+            // A receipt rides next to the data, where the chat executor puts it too.
+            JSONObject().put("ok", true).put("tool", name).put("data", data).putOpt("receipt", data.remove("receipt"))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -466,4 +526,8 @@ internal class AssistantTools(private val context: Context, private val availabl
                         ),
                 )
         }
+
+    private companion object {
+        val CHOICE_ACTIONS = setOf(ActionTools.DRAFT_MESSAGE, ActionTools.BOOK_RIDE, ActionTools.OPEN_SHORTCUT)
+    }
 }

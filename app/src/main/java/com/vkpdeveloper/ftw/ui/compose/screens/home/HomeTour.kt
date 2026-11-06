@@ -43,7 +43,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
 
-enum class TourStep { HOME, SEARCH, LONG_PRESS, DEFAULT_HOME }
+enum class TourStep { HOME, SEARCH, LONG_PRESS, AI, DEFAULT_HOME }
 
 /**
  * First-run hints drawn over the real home screen. [searchBounds] and
@@ -58,6 +58,7 @@ fun HomeTour(
     onNext: () -> Unit,
     onSkip: () -> Unit,
     onSetDefault: () -> Unit,
+    onAi: (on: Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
     val target = when (step) {
@@ -130,6 +131,16 @@ fun HomeTour(
                         // Kept clear of the dimmed names so it reads cleanly.
                         above = searchBounds,
                     )
+                    // Both answers weigh the same: off is a fine way to use FTW.
+                    TourStep.AI -> TourPanel(
+                        title = "Want FTW to help with AI?",
+                        body = "You can change this any time.",
+                        primary = "Turn on",
+                        secondary = "Not now",
+                        onPrimary = { onAi(true) },
+                        onSecondary = { onAi(false) },
+                        equal = true,
+                    )
                     TourStep.DEFAULT_HOME -> TourPanel(
                         title = "Make ftw your home",
                         body = "So the home button brings you here, not back to the old launcher.",
@@ -152,6 +163,7 @@ private fun BoxScope.TourPanel(
     secondary: String,
     onPrimary: () -> Unit,
     onSecondary: () -> Unit,
+    equal: Boolean = false,
 ) {
     Column(
         modifier = Modifier
@@ -174,7 +186,11 @@ private fun BoxScope.TourPanel(
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GhostButton(secondary, modifier = Modifier.weight(1f), onClick = onSecondary)
-            SolidButton(primary, modifier = Modifier.weight(1f), onClick = onPrimary)
+            if (equal) {
+                GhostButton(primary, modifier = Modifier.weight(1f), onClick = onPrimary)
+            } else {
+                SolidButton(primary, modifier = Modifier.weight(1f), onClick = onPrimary)
+            }
         }
     }
 }

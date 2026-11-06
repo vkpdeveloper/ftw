@@ -18,6 +18,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.AiLog
+import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.assistant.AssistantActivity
 import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
@@ -46,45 +49,57 @@ fun AiPage(
     onSelectModel: (String) -> Unit,
     onSelectReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
+    onOpen: (SettingsPane) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var enabled by remember(state.accountState) { mutableStateOf(prefs.chatGptEnabled) }
+    var mode by remember(state.accountState) { mutableStateOf(AiGate.mode(context)) }
     var assistantOn by remember { mutableStateOf(prefs.assistantEnabled) }
     var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
+    var asksToday by remember { mutableStateOf<Int?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        enabled = prefs.chatGptEnabled
+        mode = AiGate.mode(context)
         assistantOn = prefs.assistantEnabled
         defaultLauncher = context.isDefaultLauncher()
+        scope.launch { asksToday = AiLog.countToday(context) }
     }
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    // Chat, the bot and the assistant need the cloud: only with AI fully on.
+    val enabled = mode == AiMode.ON
     val ready = enabled && state.accountState == ChatGptAccountState.READY
 
     SettingsPage(title = "AI", onBack = onBack) {
         SettingsCard {
-            SwitchRow("Chat", enabled, subtitle = "Talk to your bot from search") {
-                enabled = it
-                prefs.chatGptEnabled = it
-                if (!it) {
-                    prefs.assistantEnabled = false
-                    assistantOn = false
-                    AssistantOverlayService.sync(context)
-                }
-                onRefresh()
-            }
-            if (enabled) {
-                if (ready) {
-                    NavRow("Account", value = "Connected", onClick = onOpenChat)
-                } else {
-                    ActionRow("Account", "Connect", onClick = onOpenChat)
+            Column(Modifier.padding(8.dp)) {
+                AiMode.entries.forEach { option ->
+                    OptionLine(option.label, option == mode) {
+                        AiGate.setMode(context, option)
+                        mode = option
+                        assistantOn = prefs.assistantEnabled
+                        onRefresh()
+                    }
                 }
             }
         }
 
+        if (mode != AiMode.OFF) {
+            SettingsCard {
+                if (enabled) {
+                    if (ready) {
+                        NavRow("Account", value = "Connected", onClick = onOpenChat)
+                    } else {
+                        ActionRow("Account", "Connect", onClick = onOpenChat)
+                    }
+                }
+                NavRow("Usage", value = usageLine(asksToday, state)) { onOpen(SettingsPane.AI_USAGE) }
+                NavRow("What AI can use") { onOpen(SettingsPane.AI_SCOPES) }
+                NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }
+            }
+        }
+
         if (ready) {
-            UsageCard(state)
             SettingsCard(label = "Model") {
                 val models = state.availableModels
                 ChoiceRow(
@@ -182,13 +197,13 @@ fun AiPage(
     }
     if (confirmSignOut) {
         FtwSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
-            SheetText("Chat turns off until you connect again. Your chats stay on this phone.")
+            SheetText("AI turns off until you connect again. Your chats stay on this phone.")
             SolidButton("Sign out", modifier = Modifier.padding(top = 12.dp)) {
                 confirmSignOut = false
-                // Leaving chat "on" with no account would make every AI surface
+                // Leaving AI on with no account would make every AI surface
                 // offer itself and then fail.
-                enabled = false
-                prefs.chatGptEnabled = false
+                AiGate.setMode(context, AiMode.OFF)
+                mode = AiMode.OFF
                 onSignOut()
             }
         }
@@ -196,7 +211,7 @@ fun AiPage(
 }
 
 @Composable
-private fun UsageCard(state: ChatGptUiState) {
+internal fun PlanUsageCard(state: ChatGptUiState) {
     val limits = listOfNotNull(
         state.usageRemainingPercent?.let { Triple(it, state.usageWindowLabel ?: "Usage", state.usageResetsAtMs) },
         state.secondaryUsageRemainingPercent?.let {
@@ -204,7 +219,7 @@ private fun UsageCard(state: ChatGptUiState) {
         },
     )
     val is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    SettingsCard(label = "Usage left") {
+    SettingsCard(label = "Plan left") {
         if (limits.isEmpty()) {
             ValueRow("Usage", "Not available")
         }
@@ -230,6 +245,14 @@ private fun UsageCard(state: ChatGptUiState) {
             }
         }
     }
+}
+
+/** "Today 23 asks · 40% of plan used", the plan part only when the account reports it. */
+private fun usageLine(asks: Int?, state: ChatGptUiState): String? {
+    if (asks == null) return null
+    val today = "Today $asks ${if (asks == 1) "ask" else "asks"}"
+    val used = state.usageRemainingPercent?.let { 100 - it.coerceIn(0, 100) } ?: return today
+    return "$today · $used% of plan used"
 }
 
 private fun reasoningLabel(value: String): String = when (value) {
