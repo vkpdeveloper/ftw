@@ -1484,6 +1484,7 @@ fun HomeScreen(
             )
         }
         if (homeView == HomeView.ESSENTIALS && !dockActive) com.vkpdeveloper.ftw.briefs.EveningWrapOnHome()
+        com.vkpdeveloper.ftw.profiles.ProfileHintSheet()
 
         // At the top, clear of the dock and Now playing, so Copy is hard to miss.
         // Essentials keeps 112dp free up there. Essentials only, like Now playing.
