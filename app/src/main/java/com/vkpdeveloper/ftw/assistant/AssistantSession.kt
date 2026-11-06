@@ -19,6 +19,8 @@ internal data class AssistantReply(
     val goHome: Boolean = false,
     val choices: List<AssistantChoice> = emptyList(),
     val failed: Boolean = false,
+    /** Set when the action left a receipt that can still be undone. */
+    val receiptId: Long? = null,
 )
 
 /** One visible interaction, backed by the separate daily assistant conversation. */
@@ -295,7 +297,7 @@ internal class AssistantSession(
                 )
                 .also { pendingReply = it }
         }
-        return when (name) {
+        val reply = when (name) {
             "set_deep_mode" -> {
                 val active = data.getBoolean("active")
                 AssistantReply(if (active) "Deep mode on." else "Deep mode off.", true, active)
@@ -311,6 +313,12 @@ internal class AssistantSession(
             }
             else -> AssistantReply(compact(data.getString("message")), true)
         }
+        // The receipt names what changed ("Added 2 tasks: …"), so it replaces the generic line.
+        val receipt = output.optJSONObject("receipt") ?: return reply
+        return reply.copy(
+            text = receipt.optString("text").ifBlank { reply.text },
+            receiptId = receipt.optLong("id").takeIf { receipt.optBoolean("undo") },
+        )
     }
 
     private fun recordToolResult(call: CodexStreamEvent.ToolCall, output: JSONObject) {

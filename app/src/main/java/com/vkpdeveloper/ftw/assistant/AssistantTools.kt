@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.AiSurface
+import com.vkpdeveloper.ftw.ai.AiReceipts
+import com.vkpdeveloper.ftw.ai.AiUndo
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
@@ -365,7 +368,8 @@ internal class AssistantTools(private val context: Context, private val availabl
                     )
             requireAvailable()
             manager.setTorchMode(camera, enabled)
-            message(if (enabled) "Flashlight on." else "Flashlight off.")
+            val text = if (enabled) "Flashlight on." else "Flashlight off."
+            message(text).withReceipt(text, AiUndo("flashlight", JSONObject().put("enabled", !enabled)))
         }
 
     private suspend fun settings(args: JSONObject): JSONObject =
@@ -418,7 +422,11 @@ internal class AssistantTools(private val context: Context, private val availabl
                             .put("action", if (done) "mark" else "unmark")
                             .put("note", JSONObject.NULL)
                     )
-                return message(if (done) "$label marked done." else "$label unmarked.")
+                val text = if (done) "$label marked done." else "$label unmarked."
+                return message(text).withReceipt(
+                    text,
+                    AiUndo("habit", JSONObject().put("habit_id", id).put("action", if (done) "unmark" else "mark")),
+                )
             }
             if (exact.size == 1) return@withContext mark(exact.single().id, exact.single().name)
             if (habits.isEmpty())
@@ -489,11 +497,18 @@ internal class AssistantTools(private val context: Context, private val availabl
     private fun hasPermission(permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
+    private suspend fun JSONObject.withReceipt(text: String, undo: AiUndo): JSONObject {
+        val receipt = AiReceipts.add(context, AiSurface.ASSISTANT, text, undo)
+        return put("receipt", JSONObject().put("id", receipt.id).put("text", receipt.text).put("undo", receipt.canUndo))
+    }
+
     private fun message(text: String) = JSONObject().put("message", AssistantSession.compact(text))
 
     private suspend fun result(name: String, run: suspend () -> JSONObject): JSONObject =
         try {
-            JSONObject().put("ok", true).put("tool", name).put("data", run())
+            val data = run()
+            // A receipt rides next to the data, where the chat executor puts it too.
+            JSONObject().put("ok", true).put("tool", name).put("data", data).putOpt("receipt", data.remove("receipt"))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {

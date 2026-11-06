@@ -1,0 +1,61 @@
+package com.vkpdeveloper.ftw.ai
+
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
+import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.FlowCollector
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Debug demo answers for the surfaces outside chat (DemoChatStream hands
+ * every "ftw-quick" request here), so they can be driven on a device with no
+ * account. Tool calls stay real; only the model is faked.
+ */
+internal object DemoQuick {
+    fun handles(request: CodexResponseRequest) = request.promptCacheKey?.startsWith("ftw-quick") == true
+
+    suspend fun FlowCollector<CodexStreamEvent>.reply(request: CodexResponseRequest) {
+        val user = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty().lowercase()
+        val rules = request.instructions
+        val web = (0 until request.toolDefinitions.length()).any {
+            request.toolDefinitions.optJSONObject(it)?.optString("type") == "web_search"
+        }
+        val lastResult = request.input.lastOrNull() as? CodexInputItem.ToolResult
+        val text = when {
+            lastResult != null -> "Done. " + JSONObject(lastResult.output).optJSONObject("data")?.optString("message").orEmpty()
+            "warmer and kinder" in rules -> "So sorry, I can't make it today, something came up. Could we do tomorrow instead?"
+            "Fix spelling" in rules -> "Can't make it today, something came up. Let's do tomorrow."
+            "shorter" in rules -> "Can't today. Tomorrow?"
+            "more formal" in rules -> "I'm afraid I can't make it today as something has come up. Could we meet tomorrow instead?"
+            "Translate" in rules -> "आज नहीं आ पाऊँगा, कुछ काम आ गया। कल मिलते हैं?"
+            "Explain what the selected text" in rules -> "You can't rent the flat, or any room in it, to someone else unless the owner agrees in writing first."
+            "<screen>" in user && "summar" in user -> "Suresh wants you to confirm by Friday if you're renewing for 11 months. Rent goes to ₹19,500 from December."
+            "<screen>" in user -> "This screen is about a lease renewal. They want an answer by Friday."
+            "metro" in user -> "Yes. Purple and Green lines run 5 AM to 11 PM today. Yellow Line trains every 15 minutes."
+            "rice" in user -> "About 185 to 200 g of uncooked rice in a 240 ml cup. Cooked, the same cup is about 160 g because the grains hold water."
+            else -> "Here is a short demo answer."
+        }
+        delay(400)
+        text.split(" ").forEachIndexed { index, word ->
+            delay(35)
+            emit(CodexStreamEvent.TextDelta(if (index == 0) word else " $word"))
+        }
+        if (web && "metro" in user) {
+            emit(CodexStreamEvent.OutputItem(JSONObject().put("type", "web_search_call").put("status", "completed").toString()))
+            val annotations = JSONArray()
+                .put(JSONObject().put("type", "url_citation").put("url", "https://english.bmrc.co.in/timings"))
+                .put(JSONObject().put("type", "url_citation").put("url", "https://www.thehindu.com/news/cities/bangalore/metro"))
+            emit(
+                CodexStreamEvent.OutputItem(
+                    JSONObject().put("type", "message").put("role", "assistant").put(
+                        "content",
+                        JSONArray().put(JSONObject().put("type", "output_text").put("text", text).put("annotations", annotations)),
+                    ).toString()
+                )
+            )
+        }
+        emit(CodexStreamEvent.Completed(null, null, null))
+    }
+}

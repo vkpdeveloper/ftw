@@ -165,7 +165,14 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             !reply.text.endsWith("?") &&
                             !reply.text.endsWith("؟")
                     ) {
-                        delay(if (reply.completedAction) 2500 else 8000)
+                        // An Undo chip stays long enough to reach for it.
+                        delay(
+                            when {
+                                reply.receiptId != null -> 5000
+                                reply.completedAction -> 2500
+                                else -> 8000
+                            }
+                        )
                         if (!model.visible || isFinishing || permissionTrip) return@LaunchedEffect
                         if (reply.goHome)
                             startActivity(
@@ -243,6 +250,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             model.submit("no")
                         },
                         onHeight = ::updateCapsuleHeight,
+                        onUndo =
+                            state.reply?.receiptId?.takeIf { !listening && !state.working }?.let { id ->
+                                { model.undo(id) }
+                            },
                     )
                 } else
                     FtwSheet(

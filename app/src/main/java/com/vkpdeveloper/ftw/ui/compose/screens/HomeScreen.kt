@@ -165,6 +165,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTour
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.config.AppConfigStore
@@ -1686,8 +1688,14 @@ fun HomeScreen(
                         TourStep.HOME -> if (isFtwDefault(context)) TourStep.SEARCH else TourStep.DEFAULT_HOME
                         TourStep.DEFAULT_HOME -> TourStep.SEARCH
                         TourStep.SEARCH -> TourStep.LONG_PRESS
-                        TourStep.LONG_PRESS -> null
+                        // Skipped when AI is already on.
+                        TourStep.LONG_PRESS -> if (AiGate.isOn(context)) null else TourStep.AI
+                        TourStep.AI -> null
                     })
+                },
+                onAi = { on ->
+                    AiGate.setMode(context, if (on) AiMode.ON else AiMode.OFF)
+                    endTour()
                 },
                 onSkip = endTour,
                 onSetDefault = {

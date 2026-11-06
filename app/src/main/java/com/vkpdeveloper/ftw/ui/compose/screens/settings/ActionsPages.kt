@@ -23,18 +23,17 @@ import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import kotlinx.coroutines.launch
 
-/** Rows on the AI page for what AI does with notifications and other apps. */
+/** On "What AI can use": how long notification text is kept for AI. */
 @Composable
-fun AiActionsCard(onOpen: (SettingsPane) -> Unit) {
+fun NotificationHistoryCard(onOpen: (SettingsPane) -> Unit) {
     val context = LocalContext.current
-    if (!AiGate.isOn(context)) return
     var config by remember { mutableStateOf(ActionsSettings(context).config) }
     var notificationsOn by remember { mutableStateOf(AiGate.allows(context, AiScope.NOTIFICATIONS)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         config = ActionsSettings(context).config
         notificationsOn = AiGate.allows(context, AiScope.NOTIFICATIONS)
     }
-    SettingsCard(label = "What AI can use") {
+    SettingsCard {
         NavRow(
             "Notification history",
             value = if (notificationsOn) historyLabel(config.historyDays) else "Off",
