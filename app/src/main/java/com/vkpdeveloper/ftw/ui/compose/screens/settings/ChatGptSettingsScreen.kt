@@ -92,6 +92,7 @@ fun AiPage(
                     }
                 }
                 NavRow("Model") { onOpen(SettingsPane.AI_MODEL) }
+                if (enabled) NavRow("Set up FTW by describing") { onOpen(SettingsPane.AI_SETUP) }
                 NavRow("Usage", value = usageLine(asksToday, state)) { onOpen(SettingsPane.AI_USAGE) }
                 NavRow("What AI can use") { onOpen(SettingsPane.AI_SCOPES) }
                 NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }

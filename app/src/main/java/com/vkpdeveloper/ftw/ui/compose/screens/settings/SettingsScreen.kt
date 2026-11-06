@@ -63,6 +63,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     ASSISTANT(MAIN),
     AI_USAGE(AI),
     AI_MODEL(AI),
+    AI_SETUP(AI),
     AI_SCOPES(AI),
     AI_ACTIVITY(AI),
     NOTIFICATION_HISTORY(AI_SCOPES),
@@ -244,6 +245,7 @@ fun SettingsScreen(
                         onOpenChat = onOpenChat,
                         onBack = up,
                     )
+                    SettingsPane.AI_SETUP -> AiSetupPage(viewModel, onBack = up)
                     SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up, onOpen = { pane = it })
                     SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
                     SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)
