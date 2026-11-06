@@ -28,9 +28,6 @@ class KeyboardMotion internal constructor(
 
     fun targetLift(density: Density): Int = liftOf(target, density)
 
-    /** How far below its laid-out spot content placed for [targetLift] has to be drawn this frame. */
-    fun lag(density: Density): Int = targetLift(density) - lift(density)
-
     private fun liftOf(insets: WindowInsets, density: Density): Int =
         (insets.getBottom(density) - navigation.getBottom(density)).coerceAtLeast(0)
 }

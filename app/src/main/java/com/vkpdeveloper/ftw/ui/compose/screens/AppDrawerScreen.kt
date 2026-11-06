@@ -30,8 +30,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -134,7 +133,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppDrawerScreen(
     state: AppDrawerState,
@@ -231,62 +230,32 @@ fun AppDrawerScreen(
         }
     }
 
-    // Opening and closing are one motion with the keyboard: the search bar
-    // rides on it frame by frame, and the results fade in (or out) and rise
-    // (or sink) by how far it has travelled. Without a keyboard the same
-    // reveal runs on a timer.
+    // Results fade in and rise on the first frame, never waiting on the
+    // keyboard: it can take anywhere from a few frames to seconds (a cold
+    // start). Whenever it does come, the bar rides up on it and the list's top
+    // rows slide away under the top edge (see the column below).
     val density = LocalDensity.current
     val keyboard = rememberKeyboardMotion()
-    val keyboardUpAtStart = remember { keyboard.lift(density) > 0 }
-    val hardwareKeyboard = configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
-    // The timed share of the reveal. Pinned to 1 once the keyboard has
-    // carried the results in, so hiding it later leaves them in place.
     val reveal = remember { Animatable(0f) }
     // The keyboard's lift when closing began; null while search is open.
     var closingFrom by remember { mutableStateOf<Int?>(null) }
     // 0..1, how much of the results show. Read only in draw lambdas.
     val shown: () -> Float = {
         val from = closingFrom
-        when {
-            from == null -> {
-                val target = keyboard.targetLift(density)
-                val carried = if (target > 0 && !keyboardUpAtStart) keyboard.lift(density).toFloat() / target else 0f
-                maxOf(reveal.value, carried)
-            }
-            // Nothing to ride down: the page crossfades back to home.
-            from == 0 -> 1f
-            else -> keyboard.lift(density).toFloat() / from
-        }.coerceIn(0f, 1f)
+        // Share of the keyboard's ride down still to go. With no keyboard to
+        // ride (or still open) it stays 1 and the page crossfades to home.
+        val rideLeft = if (from == null || from == 0) 1f else keyboard.lift(density).toFloat() / from
+        (reveal.value * rideLeft).coerceIn(0f, 1f)
     }
 
     LaunchedEffect(Unit) {
         if (autoShowKeyboard) focusRequester.requestFocus()
-        if (!autoShowKeyboard || keyboardUpAtStart || hardwareKeyboard) {
-            reveal.animateTo(1f, REVEAL_SPEC)
-            return@LaunchedEffect
-        }
-        // Hand the reveal to the keyboard once it starts rising. If it never
-        // does (a floating keyboard has no height), or turns back halfway,
-        // the timer finishes it from wherever the keyboard left it.
-        val rising = withTimeoutOrNull(KEYBOARD_SHOW_WAIT_MS) {
-            snapshotFlow { keyboard.targetLift(density) > 0 }.first { it }
-        } != null
-        var carried = 0f
-        if (rising) {
-            snapshotFlow {
-                val target = keyboard.targetLift(density)
-                val lift = keyboard.lift(density)
-                if (target > 0) carried = lift.toFloat() / target
-                target == 0 || lift >= target
-            }.first { it }
-        }
-        reveal.snapTo(carried.coerceIn(0f, 1f))
         reveal.animateTo(1f, REVEAL_SPEC)
     }
 
-    // Closing mirrors opening: the keyboard goes down first, carrying the bar
-    // back to where the home pill sits while the results fade, and only then
-    // does the page leave, crossfading into home around the bar.
+    // Closing rides the keyboard down: it carries the bar back to where the
+    // home pill sits while the results fade, and only then does the page
+    // leave, crossfading into home around the bar.
     val currentOnExit by rememberUpdatedState(onOverScrollExit)
     val close: () -> Unit = {
         if (closingFrom == null) {
@@ -376,12 +345,13 @@ fun AppDrawerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    // Edge-to-edge window: the search bar sits above the
+                    // Edge-to-edge window: the search bar sits on the
                     // keyboard, or above the navigation bar without one. Laid
-                    // out once where the keyboard is heading, then drawn where
-                    // it is this frame, so riding along costs no layout pass.
-                    .windowInsetsPadding(WindowInsets.imeAnimationTarget.union(WindowInsets.navigationBars))
-                    .graphicsLayer { translationY = keyboard.lag(this).toFloat() },
+                    // out where the keyboard is this frame, so the list is
+                    // always exactly as tall as the room left: the best match
+                    // stays on the bar and the top rows slide under the top
+                    // fade as the keyboard rises, however late it starts.
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
             ) {
                 Box(
                     modifier = Modifier
@@ -935,14 +905,11 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
 
 private const val CHAT_SWAP_MS = 180
 
-/** Without a keyboard to follow, results fade in and rise over this. */
+/** Results fade in and rise over this as search opens. */
 private val REVEAL_SPEC = tween<Float>(durationMillis = 220, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))
 
 /** How far results rise as they fade in, and sink as they fade out. */
 private val RESULTS_RISE = 24.dp
-
-/** Longest wait for the keyboard to start rising before results fade in on their own. */
-private const val KEYBOARD_SHOW_WAIT_MS = 600L
 
 /** Longest wait for the keyboard to finish going down before search closes anyway. */
 private const val KEYBOARD_HIDE_WAIT_MS = 1000L
