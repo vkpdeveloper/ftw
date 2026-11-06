@@ -2,11 +2,14 @@ package com.vkpdeveloper.ftw.helper
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
+import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
@@ -15,6 +18,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /** One recorded focus block from `deep-work.json`. */
 data class DeepWorkSession(
@@ -55,30 +59,78 @@ object DeepModeManager {
 
     fun isBlockedApp(packageName: String): Boolean = packageName in SOCIAL_PACKAGES
 
+    fun blockedMessage(label: String?): String = "${label ?: "This app"} is blocked during deep mode"
+
+    /**
+     * `deep-work.json` is read, appended to and written back, so writes run
+     * one at a time, and off the main thread because the root can be a SAF tree.
+     */
+    private val sessionWriter = Executors.newSingleThreadExecutor()
+
+    /**
+     * Starts a session. False when FTW has no Do Not Disturb access; the
+     * settings screen to grant it is opened instead.
+     */
     fun enable(context: Context): Boolean {
+        val nm = notificationManager(context)
+        if (!nm.isNotificationPolicyAccessGranted) {
+            openDndAccess(context)
+            return false
+        }
+        val keepsDnd = keepsUserDnd(Build.VERSION.SDK_INT, nm.currentInterruptionFilter)
+        if (!keepsDnd) nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
         val prefs = Prefs(context)
-        if (!setDnd(context, true)) return false
-        showNotification(context)
+        prefs.deepModeKeepsDnd = keepsDnd
         prefs.deepModeStartedAt = System.currentTimeMillis()
         prefs.deepModeActive = true
+        showNotification(context)
         return true
     }
 
+    /**
+     * Ends the session and records it. Always ends it: if Do Not Disturb
+     * access was taken away meanwhile, DND is left for the user to turn off
+     * rather than sending them to settings just to stop.
+     */
     fun disable(context: Context, description: String = "") {
         val prefs = Prefs(context)
         val startedAt = prefs.deepModeStartedAt
         val endedAt = System.currentTimeMillis()
-        setDnd(context, false)
+        val nm = notificationManager(context)
+        if (!prefs.deepModeKeepsDnd && nm.isNotificationPolicyAccessGranted) {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        }
         prefs.deepModeActive = false
         prefs.deepModeStartedAt = 0L
-        dismissNotification(context)
+        prefs.deepModeKeepsDnd = false
+        nm.cancel(NOTIFICATION_ID)
         if (startedAt > 0L) {
-            recordSession(context, startedAt, endedAt, description)
+            val app = context.applicationContext
+            sessionWriter.execute {
+                runCatching { recordSession(app, startedAt, endedAt, description) }
+                    .onFailure { it.printStackTrace() }
+            }
         }
     }
 
-    fun recordSession(context: Context, startedAt: Long, endedAt: Long, description: String) {
-        val prefs = Prefs(context)
+    /** Puts the notification back after a reboot or force stop dropped it mid-session. */
+    fun restoreNotification(context: Context) {
+        if (Prefs(context).deepModeActive) showNotification(context)
+    }
+
+    /**
+     * Whether the user's own Do Not Disturb is already on, so the session
+     * should neither change it nor turn it off at the end. Only below Android
+     * 15: from 15 on an app's DND is its own rule, so turning ours off never
+     * touches the user's.
+     */
+    @VisibleForTesting
+    internal fun keepsUserDnd(sdk: Int, currentFilter: Int): Boolean =
+        sdk < Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            currentFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            currentFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+
+    private fun recordSession(context: Context, startedAt: Long, endedAt: Long, description: String) {
         val root = FtwRoot.dir(context) ?: return
 
         val fileName = "deep-work.json"
@@ -127,15 +179,14 @@ object DeepModeManager {
     }
 
     private fun showNotification(context: Context) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = notificationManager(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.deleteNotificationChannel(CHANNEL_ID)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Deep Mode",
+                "Deep mode",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Persistent notification while deep mode is active"
+                description = "Shown while deep mode is on"
                 setBypassDnd(true)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 setSound(null, null)
@@ -143,38 +194,36 @@ object DeepModeManager {
             }
             nm.createNotificationChannel(channel)
         }
+        val openHome = PendingIntent.getActivity(
+            context,
+            NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Deep mode active")
-            .setContentText("Stay focused. Long-press timer to end session.")
+            .setSmallIcon(R.drawable.ic_hi_notifications_off)
+            .setContentTitle("Deep mode on")
+            .setContentText("Hold the timer on home to end it.")
+            .setContentIntent(openHome)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setSound(null)
             .build()
         nm.notify(NOTIFICATION_ID, notification)
     }
 
-    private fun dismissNotification(context: Context) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.cancel(NOTIFICATION_ID)
-    }
+    private fun notificationManager(context: Context) =
+        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    private fun setDnd(context: Context, on: Boolean): Boolean {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !nm.isNotificationPolicyAccessGranted) {
-            try {
-                context.startActivity(
-                    Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            } catch (_: Exception) {}
-            return false
-        }
-        val filter = if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                     else NotificationManager.INTERRUPTION_FILTER_ALL
-        nm.setInterruptionFilter(filter)
-        return true
+    private fun openDndAccess(context: Context) {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {}
     }
 }

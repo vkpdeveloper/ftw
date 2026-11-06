@@ -93,6 +93,7 @@ object PrefsCodec {
         "LAUNCHER_RECREATE_TIMESTAMP",
         "DEEP_MODE_ACTIVE",
         "DEEP_MODE_STARTED_AT",
+        "DEEP_MODE_KEEPS_DND",
         "URL_TITLE_CACHE",
         "SHOWN_ON_DAY_OF_YEAR",
         "TIP_INDEX",
