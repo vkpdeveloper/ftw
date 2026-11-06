@@ -2051,6 +2051,13 @@ class ChatGptViewModel internal constructor(
                 args.optString("note").takeIf(String::isNotBlank)?.let { append(": ${it.take(120)}") }
             }
             "add_tasks" -> addTasksApprovalSummary(args)
+            "create_event" -> buildString {
+                append("Add to calendar: ${args.optString("title").take(120)}")
+                val start = args.optString("start").replace('T', ' ')
+                if (start.isNotBlank()) append("\n$start")
+                args.optString("location").takeIf { it.isNotBlank() && it != "null" }?.let { append(", ${it.take(80)}") }
+                append("\nYour calendar app opens to save it.")
+            }
             "propose_config_change" -> runCatching {
                 val lines = com.vkpdeveloper.ftw.ai.AiSettingsChanges.plan(
                     com.vkpdeveloper.ftw.config.AppConfigStore.live(getApplication()),
