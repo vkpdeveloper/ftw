@@ -132,6 +132,18 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 if (granted) "" else "Microphone access is needed to speak. You can type instead."
             if (granted && !setup) startOnFocus = true
         }
+    /** A request that stopped for Contacts access, sent again once the capsule is back. */
+    private var retryOnFocus = ""
+    private val contactsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            permissionTrip = false
+            if (granted) {
+                retryOnFocus = model.state.value.heard
+                lifecycleScope.launch {
+                    runCatching { model.speechHints() }.onSuccess { speechHints = it }
+                }
+            } else status = "Contacts are off. You can allow them in Android settings."
+        }
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             permissionTrip = false
@@ -371,6 +383,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     }
                     finish()
                 }
+            AssistantLink.ALLOW_CONTACTS ->
+                actions += CapsuleAction(AssistantLink.ALLOW_CONTACTS.label) {
+                    permissionTrip = true
+                    contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+                }
             AssistantLink.CONNECT ->
                 actions += CapsuleAction(AssistantLink.CONNECT.label) {
                     prefs.assistantAskAgain = model.state.value.heard
@@ -572,6 +589,12 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         focusLoss?.cancel()
         if (hasFocus) {
             model.visible = true
+            if (retryOnFocus.isNotBlank()) {
+                val text = retryOnFocus
+                retryOnFocus = ""
+                startOnFocus = false
+                model.submit(text)
+            }
             maybeStartListening()
         } else
             // The shade or a system dialog can take focus for a moment; don't drop the

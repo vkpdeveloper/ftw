@@ -95,6 +95,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             conversation = conversation,
             execute = tools::execute,
             progress = { text -> mutableState.update { it.copy(progress = text) } },
+            quickAnswer = { QuickAnswers.answer(getApplication(), it) },
         )
 
     suspend fun speechHints(): AssistantTools.SpeechHints = tools.speechHints()

@@ -48,6 +48,7 @@ internal object AssistantCommandRouter {
             )
         }
         alarm(s, now)?.let { return it }
+        HindiCommands.parse(s)?.let { return it }
         Regex("(?:i )?(?:spent|paid) (?:rs\\.? ?|₹)?(\\d+(?:\\.\\d{1,2})?)(?: (?:rupees|rs|bucks|dollars))?(?: (?:on|for) (.+))?")
             .matchEntire(s.replace(Regex("(?<=\\d),(?=\\d{3})"), ""))
             ?.let {
@@ -60,6 +61,8 @@ internal object AssistantCommandRouter {
             if (Regex("\\b(habit|and|then|yesterday|tomorrow)\\b").containsMatchIn(query) || query.length > 80) return null
             return command("finish_task", "query" to query)
         }
+        // Exact phrases, checked before the word filter below ("do not disturb" has "not").
+        quickSetting(s)?.let { return command("quick_setting", "action" to it) }
         if (
             Regex(
                     "\\b(and|then|after|every|tomorrow|yesterday|not|never|without|instead|before|until)\\b|[,;]"
@@ -98,6 +101,10 @@ internal object AssistantCommandRouter {
                 else -> null
             }
         if (media != null) return command("control_media", "action" to media)
+        teaching.matchEntire(s)?.let {
+            val name = it.groupValues[2]
+            if (name.length <= 80) return command("name_contact", "relation" to it.groupValues[1], "name" to name)
+        }
         Regex("(?:turn |switch )?(on|off) (?:the )?(flashlight|torch|deep mode|focus mode)")
             .matchEntire(s)
             ?.let {
@@ -277,6 +284,43 @@ internal object AssistantCommandRouter {
                 else -> "pm"
             }
         return Triple(hour, minute, period)
+    }
+
+    /** "My mom is Priya": only words Contacts knows as relations, so "the sky is blue" is not one. */
+    private val teaching =
+        Regex(
+            "(?:remember (?:that )?)?(?:my )?(" +
+                ContactNames.teachable.sortedByDescending { it.length }.joinToString("|") +
+                ") is (?:called |named )?(.+)"
+        )
+
+    /** Volume, Do Not Disturb, and the Wi-Fi and Bluetooth panels. */
+    private fun quickSetting(s: String): String? {
+        val volume =
+            when (s) {
+                "volume up", "turn up the volume", "turn the volume up", "increase the volume",
+                "increase volume", "raise the volume", "louder" -> "volume_up"
+                "volume down", "turn down the volume", "turn the volume down", "decrease the volume",
+                "decrease volume", "lower the volume", "quieter" -> "volume_down"
+                "mute", "mute the music", "mute music", "mute media", "mute the sound" -> "mute"
+                "unmute", "unmute the music", "unmute music", "unmute media" -> "unmute"
+                else -> null
+            }
+        if (volume != null) return volume
+        val switch =
+            Regex("(?:turn |switch )?(on|off) (?:the )?(do not disturb|dnd|wi-?fi|bluetooth)").matchEntire(s)?.let {
+                it.groupValues[2] to it.groupValues[1]
+            }
+                ?: Regex("(?:turn |switch )?(?:the )?(do not disturb|dnd|wi-?fi|bluetooth) (on|off)").matchEntire(s)?.let {
+                    it.groupValues[1] to it.groupValues[2]
+                }
+                ?: return null
+        val (target, state) = switch
+        return when (target) {
+            "do not disturb", "dnd" -> "dnd_$state"
+            "bluetooth" -> "bluetooth"
+            else -> "wifi"
+        }
     }
 
     private fun toggle(target: String, enabled: Boolean) =

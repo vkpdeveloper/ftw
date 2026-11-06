@@ -40,6 +40,17 @@ internal object AssistantToolDefinitions {
                     "query" to string(),
                 ),
                 definition(
+                    "name_contact",
+                    "Remember who the user means by a word like mom or boss, when they say so (\"my mom is Priya\"). Matches a saved contact; later calls to that word reach them.",
+                    "relation" to string(),
+                    "name" to string(),
+                ),
+                definition(
+                    "quick_setting",
+                    "Change media volume (up, down, mute, unmute) or Do Not Disturb (on, off), or open the Wi-Fi or Bluetooth panel. Android lets only the user switch Wi-Fi and Bluetooth, so those open the panel.",
+                    "action" to string("volume_up", "volume_down", "mute", "unmute", "dnd_on", "dnd_off", "wifi", "bluetooth"),
+                ),
+                definition(
                     "log_spend",
                     "Log money the user just spent. Opens FTW's spend card prefilled so the user can pick a category and save.",
                     "amount" to JSONObject().put("type", "number").put("exclusiveMinimum", 0),

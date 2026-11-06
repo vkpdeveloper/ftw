@@ -166,4 +166,50 @@ class AssistantCommandRouterTest {
         assertEquals("24_hour", soon.arguments.getString("period"))
         assertNull(AssistantCommandRouter.parse("set alarm at 7 every Monday", evening))
     }
+
+    @Test
+    fun `volume, do not disturb and radio panels route locally`() {
+        val examples =
+            mapOf(
+                "volume up" to "volume_up",
+                "turn the volume down" to "volume_down",
+                "mute" to "mute",
+                "turn on do not disturb" to "dnd_on",
+                "dnd off" to "dnd_off",
+                "turn off wifi" to "wifi",
+                "bluetooth on" to "bluetooth",
+            )
+        examples.forEach { (text, action) ->
+            val command = AssistantCommandRouter.parse(text)
+            assertEquals(text, "quick_setting", command?.name)
+            assertEquals(text, action, command!!.arguments.getString("action"))
+        }
+    }
+
+    @Test
+    fun `only relation words can be taught as contact names`() {
+        val taught = AssistantCommandRouter.parse("My mom is Priya Sharma")!!
+        assertEquals("name_contact", taught.name)
+        assertEquals("mom", taught.arguments.getString("relation"))
+        assertEquals("priya sharma", taught.arguments.getString("name"))
+        assertNotEquals("name_contact", AssistantCommandRouter.parse("the sky is blue")?.name)
+        assertNotEquals("name_contact", AssistantCommandRouter.parse("what is my mom's birthday")?.name)
+    }
+
+    @Test
+    fun `common hindi commands route locally`() {
+        val call = AssistantCommandRouter.parse("मम्मी को कॉल करो")!!
+        assertEquals("call_contact", call.name)
+        assertEquals("मम्मी", call.arguments.getString("query"))
+        assertTrue(AssistantCommandRouter.parse("टॉर्च चालू करो")!!.arguments.getBoolean("enabled"))
+        assertFalse(AssistantCommandRouter.parse("torch band karo")!!.arguments.getBoolean("enabled"))
+        assertEquals(300, AssistantCommandRouter.parse("5 मिनट का टाइमर लगाओ")!!.arguments.getInt("seconds"))
+        val alarm = AssistantCommandRouter.parse("सुबह ६ बजे का अलार्म लगाओ")!!
+        assertEquals("set_alarm", alarm.name)
+        assertEquals(6, alarm.arguments.getInt("hour"))
+        assertEquals("am", alarm.arguments.getString("period"))
+        assertEquals("whatsapp", AssistantCommandRouter.parse("WhatsApp kholo")!!.arguments.getString("query"))
+        // Devanagari app names can't match Latin labels; the model handles them.
+        assertNull(AssistantCommandRouter.parse("व्हाट्सएप खोलो"))
+    }
 }

@@ -878,6 +878,14 @@ class Prefs(context: Context) {
             .takeIf { it in setOf("off", "headphones", "always") } ?: "headphones"
         set(value) = prefs.edit { putString("ASSISTANT_READ_ALOUD", value) }
 
+    /** Names taught to the assistant ("mom" to a contact's name); see ChatGptConfig. */
+    var assistantContactNames: Map<String, String>
+        get() = runCatching {
+            val names = org.json.JSONObject(prefs.getString("ASSISTANT_CONTACT_NAMES", "{}").orEmpty())
+            names.keys().asSequence().associateWith { names.getString(it) }
+        }.getOrDefault(emptyMap())
+        set(value) = prefs.edit { putString("ASSISTANT_CONTACT_NAMES", org.json.JSONObject(value).toString()) }
+
     /** App state: the last request asked while signed out, offered again after Connect. */
     internal var assistantAskAgain: String
         get() = prefs.getString("ASSISTANT_ASK_AGAIN", "").orEmpty()

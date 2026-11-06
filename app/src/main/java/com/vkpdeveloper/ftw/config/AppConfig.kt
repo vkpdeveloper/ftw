@@ -143,6 +143,8 @@ data class ChatGptConfig(
     val assistantModel: String = "fast",
     /** "off", "headphones" (default) or "always". */
     val assistantReadAloud: String = "headphones",
+    /** Names taught to the assistant, like "mom" to "Priya Sharma". */
+    val assistantContactNames: Map<String, String> = emptyMap(),
     val model: String = "gpt-5.6-terra",
     val reasoningEffort: String = "medium",
     val botName: String = "Ponshi",
@@ -157,6 +159,7 @@ data class ChatGptConfig(
         .put("assistantHeightPercent", assistantHeightPercent)
         .put("assistantModel", assistantModel)
         .put("assistantReadAloud", assistantReadAloud)
+        .put("assistantContactNames", JSONObject(assistantContactNames))
         .put("model", model)
         .put("reasoningEffort", reasoningEffort)
         .put("botName", botName)
@@ -175,6 +178,11 @@ data class ChatGptConfig(
                 assistantModel = json.optString("assistantModel", "fast").takeIf { it in setOf("fast", "chat") } ?: "fast",
                 assistantReadAloud = json.optString("assistantReadAloud", "headphones")
                     .takeIf { it in setOf("off", "headphones", "always") } ?: "headphones",
+                assistantContactNames = json.optJSONObject("assistantContactNames")?.let { names ->
+                    names.keys().asSequence()
+                        .mapNotNull { key -> names.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }
+                        .toMap()
+                }.orEmpty(),
                 model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },
                 reasoningEffort = when (json.optString("reasoningEffort", "medium").lowercase()) {
                     "none" -> "none"

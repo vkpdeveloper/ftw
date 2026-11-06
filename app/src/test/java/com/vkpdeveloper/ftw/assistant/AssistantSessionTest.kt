@@ -57,6 +57,18 @@ class AssistantSessionTest {
     }
 
     @Test
+    fun `a quick answer skips the model, and a hindi yes answers a choice`() = runBlocking {
+        val session =
+            AssistantSession(
+                { error("No AI") },
+                quickAnswer = { if (it == "2 plus 2") "2 + 2 = 4" else null },
+            ) { _, _ -> error("No tool") }
+        assertEquals("2 + 2 = 4", session.respond("2 plus 2", "model", "low", "now").text)
+        assertTrue(VoiceMatcher.normalize("हाँ") in HindiCommands.yes)
+        assertTrue(VoiceMatcher.normalize("नहीं") in HindiCommands.no)
+    }
+
+    @Test
     fun `recall and quiet memory save continue to the actual answer`() = runBlocking {
         var rounds = 0
         val executed = mutableListOf<String>()
