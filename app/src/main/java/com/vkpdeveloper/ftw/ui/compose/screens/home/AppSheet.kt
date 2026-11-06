@@ -248,13 +248,13 @@ fun AnimatedVisibilityScope.ShortcutSheet(
         )
         SheetAction(
             icon = R.drawable.ic_hi_delete,
-            label = "Remove",
+            label = "Delete",
             onClick = {
                 if (PinnedShortcuts.remove(context, shortcut)) {
                     homeSlot?.let { Essentials.remove(prefs, it) }
-                    context.showToast("${shortcut.label} removed")
+                    context.showToast("${shortcut.label} deleted")
                 } else {
-                    context.showToast("Couldn't remove ${shortcut.label}")
+                    context.showToast("Couldn't delete ${shortcut.label}")
                 }
                 onHomeChanged()
                 onDismiss()
