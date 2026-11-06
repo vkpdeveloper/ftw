@@ -105,6 +105,7 @@ object OtpOnHome {
             putLong(RECEIVED_AT, home.receivedAt)
         }
         state.value = home
+        OtpOverApps.show(context, home)
     }
 
     /** Drops the code once its time is up, or straight away when the setting is off. */
@@ -117,6 +118,7 @@ object OtpOnHome {
     fun clear(context: Context) {
         file(context).edit { clear() }
         state.value = null
+        OtpOverApps.hide()
     }
 
     fun copy(context: Context, otp: Otp) {
