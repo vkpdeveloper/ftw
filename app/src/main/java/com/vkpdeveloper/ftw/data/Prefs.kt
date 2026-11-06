@@ -118,6 +118,7 @@ class Prefs(context: Context) {
     private val GLANCE_SHOW_SPEND = "GLANCE_SHOW_SPEND"
     private val GLANCE_SHOW_ALARM = "GLANCE_SHOW_ALARM"
     private val GLANCE_SHOW_STEPS = "GLANCE_SHOW_STEPS"
+    private val GLANCE_SHOW_CODES = "GLANCE_SHOW_CODES"
     private val GLANCE_BAR_OFFSET_X = "GLANCE_BAR_OFFSET_X"
     private val GLANCE_BAR_OFFSET_Y = "GLANCE_BAR_OFFSET_Y"
     private val GLANCE_ITEM_ORDER = "GLANCE_ITEM_ORDER"
@@ -179,6 +180,11 @@ class Prefs(context: Context) {
     var glanceShowSteps: Boolean
         get() = prefs.getBoolean(GLANCE_SHOW_STEPS, false)
         set(value) = prefs.edit { putBoolean(GLANCE_SHOW_STEPS, value).apply() }
+
+    /** One-time codes from SMS on the glance line. Needs SMS access to do anything. */
+    var glanceShowCodes: Boolean
+        get() = prefs.getBoolean(GLANCE_SHOW_CODES, true)
+        set(value) = prefs.edit { putBoolean(GLANCE_SHOW_CODES, value).apply() }
 
     var glanceBarOffsetX: Float
         get() = prefs.getFloat(GLANCE_BAR_OFFSET_X, 0f)

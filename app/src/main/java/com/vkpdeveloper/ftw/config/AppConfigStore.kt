@@ -89,6 +89,7 @@ object AppConfigStore {
         "GLANCE_SHOW_SPEND",
         "GLANCE_SHOW_ALARM",
         "GLANCE_SHOW_STEPS",
+        "GLANCE_SHOW_CODES",
         "GLANCE_BAR_OFFSET_X",
         "GLANCE_BAR_OFFSET_Y",
         // tips
@@ -441,6 +442,7 @@ object AppConfigStore {
             showSpend = prefs.glanceShowSpend,
             showAlarm = prefs.glanceShowAlarm,
             showSteps = prefs.glanceShowSteps,
+            showCodes = prefs.glanceShowCodes,
             offsetX = prefs.glanceBarOffsetX,
             offsetY = prefs.glanceBarOffsetY,
             itemOrder = prefs.glanceItemOrder.split(",").map { it.trim() },
@@ -561,6 +563,7 @@ object AppConfigStore {
         prefs.glanceShowSpend = config.glanceBar.showSpend
         prefs.glanceShowAlarm = config.glanceBar.showAlarm
         prefs.glanceShowSteps = config.glanceBar.showSteps
+        prefs.glanceShowCodes = config.glanceBar.showCodes
         prefs.glanceBarOffsetX = config.glanceBar.offsetX
         prefs.glanceBarOffsetY = config.glanceBar.offsetY
         prefs.glanceItemOrder = config.glanceBar.itemOrder.joinToString(",")

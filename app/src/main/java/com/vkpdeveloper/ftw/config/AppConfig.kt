@@ -381,6 +381,8 @@ data class GlanceBarConfig(
     val showSpend: Boolean = true,
     val showAlarm: Boolean = true,
     val showSteps: Boolean = false,
+    /** One-time codes from SMS, shown for 10 minutes. On by default; does nothing without SMS access. */
+    val showCodes: Boolean = true,
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
     val itemOrder: List<String> = listOf("battery", "spend", "alarm", "steps"),
@@ -390,6 +392,7 @@ data class GlanceBarConfig(
         .put("showSpend", showSpend)
         .put("showAlarm", showAlarm)
         .put("showSteps", showSteps)
+        .put("showCodes", showCodes)
         .put("offsetX", offsetX.toDouble())
         .put("offsetY", offsetY.toDouble())
         .put("itemOrder", JSONArray(itemOrder))
@@ -410,6 +413,7 @@ data class GlanceBarConfig(
                 showSpend = json.optBoolean("showSpend", true),
                 showAlarm = json.optBoolean("showAlarm", true),
                 showSteps = json.optBoolean("showSteps", false),
+                showCodes = json.optBoolean("showCodes", true),
                 offsetX = json.optDouble("offsetX", 0.0).toFloat(),
                 offsetY = json.optDouble("offsetY", 0.0).toFloat(),
                 itemOrder = itemOrder,
