@@ -309,6 +309,10 @@ class AppDrawerState(
         if (flag == Constants.FLAG_LAUNCH_APP && AiGate.isOn(context) && query.isNotBlank() && smartResults.isEmpty()) {
             results += DrawerActions.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
         }
+        // "split 2400 rahul ana" (N86).
+        if (flag == Constants.FLAG_LAUNCH_APP && AiGate.isOn(context) && query.isNotBlank()) {
+            results += com.vkpdeveloper.ftw.actions.SplitBill.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
+        }
         if (chatGptHit) {
             results += SearchResult.ChatGptNewChat
         }
