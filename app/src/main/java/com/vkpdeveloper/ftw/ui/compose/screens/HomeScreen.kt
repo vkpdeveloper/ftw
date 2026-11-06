@@ -54,6 +54,8 @@ import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkOpener
 import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TaskSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.BreakDownSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.StuckTaskSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
@@ -303,6 +305,7 @@ fun HomeScreen(
     // A held task's sheet, and the task whose text is in the field for editing.
     // What was being typed before Edit is put back when editing ends.
     var taskSheet by remember { mutableStateOf<HeldTask?>(null) }
+    var coachSheet by remember { mutableStateOf<CoachSheet?>(null) }
     var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingDate by rememberSaveable { mutableStateOf("") }
     // "Keep as text" on the label: this draft's day words stay plain words.
@@ -1324,6 +1327,7 @@ fun HomeScreen(
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
                 },
                 onHold = { task -> taskSheet = HeldTask(task, TaskDay.today()) },
+                onStuck = if (AiGate.isOn(context)) { task, moved -> coachSheet = CoachSheet.Stuck(task, moved) } else null,
                 later = laterTasks,
                 laterOpen = laterOpen,
                 onLaterOpenChange = { laterOpen = it },
@@ -1853,8 +1857,43 @@ fun HomeScreen(
                             coroutineScope.launch { deleteTask(context, tasksRepo, task, held.date, coroutineScope) }
                         }
                     },
+                    onBreakDown = if (AiGate.isOn(context)) {
+                        {
+                            taskSheet = null
+                            coachSheet = CoachSheet.BreakDown(task)
+                        }
+                    } else null,
                 )
             }
+        }
+
+        when (val coach = coachSheet) {
+            is CoachSheet.BreakDown -> BreakDownSheet(coach.task, tasksRepo, coroutineScope, onDismiss = { coachSheet = null })
+            is CoachSheet.Stuck -> StuckTaskSheet(
+                task = coach.task,
+                moved = coach.moved,
+                canAskAi = AiGate.isOn(context),
+                onUse = { text ->
+                    coachSheet = null
+                    coroutineScope.launch {
+                        val before = coach.task
+                        if (!runCatching { tasksRepo.rename(before.id, text, fresh = true) }.getOrDefault(false)) return@launch
+                        FtwToast.show(context, ToastMessage("Task changed", action = "Undo", onAction = {
+                            coroutineScope.launch { runCatching { tasksRepo.restoreText(before) } }
+                        }))
+                    }
+                },
+                onPickDay = { date ->
+                    coachSheet = null
+                    coroutineScope.launch { moveTask(context, tasksRepo, coach.task, TaskDay.today(), date, coroutineScope, is24Hour) }
+                },
+                onDrop = {
+                    coachSheet = null
+                    leavingTasks = leavingTasks + (coach.task.id to TaskLeave.DELETE)
+                },
+                onDismiss = { coachSheet = null },
+            )
+            null -> Unit
         }
     }
 }
@@ -1864,6 +1903,15 @@ private enum class TaskLeave { DELETE, TOMORROW }
 
 /** A held task and the day it lives on. */
 private data class HeldTask(val task: TaskItem, val date: String)
+
+/** The task coach sheet that's open (N88, N89). */
+private sealed interface CoachSheet {
+    val task: TaskItem
+
+    data class Stuck(override val task: TaskItem, val moved: Int) : CoachSheet
+
+    data class BreakDown(override val task: TaskItem) : CoachSheet
+}
 
 private suspend fun deleteTask(context: Context, repo: TasksRepository, task: TaskItem, date: String, scope: CoroutineScope) {
     if (!runCatching { repo.delete(task.id, date) }.getOrDefault(false)) return
