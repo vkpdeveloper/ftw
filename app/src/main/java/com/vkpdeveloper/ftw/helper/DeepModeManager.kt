@@ -205,6 +205,9 @@ object DeepModeManager {
             .setContentTitle("Deep mode on")
             .setContentText("Hold the timer on home to end it.")
             .setContentIntent(openHome)
+            // Session start, so a notification re-posted after a restart still reads "25m".
+            .setWhen(Prefs(context).deepModeStartedAt)
+            .setShowWhen(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
