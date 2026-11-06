@@ -203,6 +203,14 @@ fun AppDrawerScreen(
         kotlinx.coroutines.delay(ANSWER_DEBOUNCE_MS)
         answers.answer(query).collect { value = it }
     }
+    // A clip copied in the last two minutes, with one verb, on top of an empty search (N43).
+    var clipDone by remember { mutableStateOf<String?>(null) }
+    val clip by produceState<com.vkpdeveloper.ftw.ai.answer.ClipAction?>(null, query.isBlank()) {
+        value = null
+        if (query.isNotBlank() || flag != com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP) return@produceState
+        if (!com.vkpdeveloper.ftw.ai.AiGate.isOn(context)) return@produceState
+        com.vkpdeveloper.ftw.ai.answer.ClipActions.fresh(context).collect { value = it }
+    }
     // Set the moment a message goes to the AI. The field empties at once, so
     // the text reads as leaving the bar for its bubble, and the button holds
     // its send look while the chat fades in over it.
@@ -403,12 +411,6 @@ fun AppDrawerScreen(
                             .fillMaxSize()
                             .nestedScroll(nestedScrollConnection),
                     ) {
-                        // Final safety net: drop any item whose composite LazyColumn
-                        // key has already been seen. The individual sources (apps,
-                        // shortcuts, deeplinks, system commands, ...) build their
-                        // own ids, but the drawer merges them all and a single
-                        // collision would crash the whole screen on draw. Cheaper
-                        // to filter here than to chase every upstream producer.
                         // First in a reversed list: right above the send button.
                         if (followUpTitle != null && aiPromptReady && !sentToAi && textFieldValue.text.isNotBlank()) {
                             item(key = "ai-follow-up") {
@@ -431,6 +433,19 @@ fun AppDrawerScreen(
                                 )
                             }
                         }
+                        // First in a reversed list: right above the search bar. It only
+                        // shows on an empty search, so it never moves a match.
+                        clip?.takeIf { query.isBlank() && it.text != clipDone && !sentToAi }?.let { current ->
+                            item(key = "clip-action") {
+                                com.vkpdeveloper.ftw.ai.answer.ClipRow(action = current, onDone = { clipDone = current.text })
+                            }
+                        }
+                        // Final safety net: drop any item whose composite LazyColumn
+                        // key has already been seen. The individual sources (apps,
+                        // shortcuts, deeplinks, system commands, ...) build their
+                        // own ids, but the drawer merges them all and a single
+                        // collision would crash the whole screen on draw. Cheaper
+                        // to filter here than to chase every upstream producer.
                         val seenKeys = HashSet<Any>(results.size)
                         val uniqueResults = results.filterIndexed { i, item ->
                             seenKeys.add(itemKey(item, i))
@@ -496,8 +511,6 @@ fun AppDrawerScreen(
                                 )
                             }
                         }
-                        // Last in a reversed list: above every match, so typing an
-                        // app name never waits on it.
                         answer?.takeIf { it.text.isNotBlank() && !sentToAi }?.let { current ->
                             item(key = "ai-answer") {
                                 com.vkpdeveloper.ftw.ai.answer.AnswerRow(

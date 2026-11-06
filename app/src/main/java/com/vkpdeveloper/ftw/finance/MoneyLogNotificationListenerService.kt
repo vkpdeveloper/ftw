@@ -5,7 +5,10 @@ import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.vkpdeveloper.ftw.homeline.LiveNotes
 import com.vkpdeveloper.ftw.notifications.DndHider
+import com.vkpdeveloper.ftw.notifications.LetThrough
+import com.vkpdeveloper.ftw.notifications.NotificationBatches
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
 import com.vkpdeveloper.ftw.notifications.history.NotificationHistory
 import com.vkpdeveloper.ftw.offers.OfferFilter
@@ -24,6 +27,7 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         NotifiedApps.onConnected(runCatching { activeNotifications }.getOrNull(), packageName)
+        LiveNotes.onConnected(runCatching { activeNotifications }.getOrNull())
         dndHider.onConnected()
         NotificationHistory.onConnected(this, runCatching { activeNotifications }.getOrNull())
     }
@@ -45,12 +49,14 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         NotifiedApps.onRemoved(notification, runCatching { activeNotifications }.getOrNull(), packageName)
+        LiveNotes.onRemoved(notification)
         NotificationHistory.onRemoved(notification)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         NotifiedApps.onPosted(notification, packageName)
+        LiveNotes.onPosted(notification)
         val returning = dndHider.onPosted(notification)
         // Read codes even on the way back from a Do Not Disturb hide: the SMS app
         // may have added one while it was hidden. A code read before is ignored.
@@ -58,6 +64,8 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         NotificationHistory.onPosted(this, notification)
         // The rest read it when it first arrived.
         if (returning) return
+        LetThrough.onPosted(this, notification)
+        NotificationBatches.onPosted(this, notification)
         OfferFilter.onPosted(this, notification)
         if (notification.packageName != GMAIL_PACKAGE) return
         if (notification.isOngoing) return

@@ -170,6 +170,7 @@ object AiReceipts {
     }
 
     private fun registerBuiltIns() {
+        registerUndo(AiSetup.UNDO_KIND, AiSetup::undo)
         registerUndo("delete_tasks") { context, args ->
             val date = args.optString("date").ifBlank { TaskDay.today() }
             val ids = args.optJSONArray("ids") ?: JSONArray()
@@ -193,6 +194,7 @@ object AiReceipts {
             ).optBoolean("written")
         }
         registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_REMINDER, com.vkpdeveloper.ftw.actions.ReminderTools::undo)
+        registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_SCHEDULED, com.vkpdeveloper.ftw.actions.ScheduledAsks::undo)
         registerUndo("forget_memory") { context, args -> MemoryRepository(context).forget(args.optString("key")) }
         registerUndo("remember_memory") { context, args ->
             MemoryRepository(context).remember(args.optString("key"), args.optString("question"), args.optString("answer"))

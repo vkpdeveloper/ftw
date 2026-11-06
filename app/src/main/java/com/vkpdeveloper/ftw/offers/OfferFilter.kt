@@ -9,6 +9,8 @@ import android.provider.Telephony
 import android.telecom.TelecomManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.providers.OnDeviceProvider
 import com.vkpdeveloper.ftw.data.Prefs
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -46,7 +48,8 @@ object OfferFilter {
         )
         if (notice.title.isEmpty() && notice.text.isEmpty()) return
 
-        val hold = OfferClassifier.shouldHold(notice, OfferCorrections.load(prefs))
+        val decision = OfferClassifier.decide(notice, OfferCorrections.load(prefs))
+        val hold = decision ?: false
         val entry = OfferEntry(
             key = sbn.key,
             appLabel = label(service, sbn.packageName),
@@ -56,6 +59,37 @@ object OfferFilter {
         )
         OffersToday.record(service, entry, notification.contentIntent)
         if (hold) runCatching { service.cancelNotification(sbn.key) }
+        if (decision == null) {
+            unsure[sbn.key] = entry
+            while (unsure.size > MAX_UNSURE) unsure.keys.firstOrNull()?.let(unsure::remove)
+        }
+    }
+
+    /** Shown because no rule matched; the on-device model gets a look on the next home resume (N39). */
+    private val unsure = ConcurrentHashMap<String, OfferEntry>()
+    private const val MAX_UNSURE = 20
+
+    /**
+     * Asks the model on this phone about notices the rules were unsure of, and
+     * holds the ones it calls ads. On-device only, never the cloud, and only
+     * while FTW is in front (Gemini Nano refuses background work), so the home
+     * screen calls this on resume. A no or no answer leaves them shown.
+     */
+    suspend fun reviewUnsure(context: Context) {
+        if (unsure.isEmpty() || !Prefs(context).offersFilterEnabled || !AiGate.isOn(context)) return
+        val model = OnDeviceProvider()
+        if (!model.isReady()) return
+        val corrections = OfferCorrections.load(Prefs(context))
+        for (key in unsure.keys.toList()) {
+            val entry = unsure.remove(key) ?: continue
+            val answer = runCatching {
+                model.answer(OfferClassifier.AI_INSTRUCTIONS, OfferClassifier.aiPrompt(entry.notice, entry.appLabel, corrections))
+            }.getOrNull()
+            if (OfferClassifier.aiVerdict(answer) == true) {
+                OffersToday.setHeld(context, key, true)
+                listener.get()?.let { runCatching { it.cancelNotification(key) } }
+            }
+        }
     }
 
     /**

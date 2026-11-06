@@ -1671,6 +1671,19 @@ class ChatGptViewModel internal constructor(
                 null
             }
             coroutineContext.ensureActive()
+            val keyRoute = if (account == null) {
+                com.vkpdeveloper.ftw.ai.AiRouter.readyKeyRoute(getApplication(), com.vkpdeveloper.ftw.ai.AiTier.THINKING)
+            } else {
+                null
+            }
+            if (keyRoute != null) {
+                // Bring your own key (N09): chat runs on the key, no ChatGPT sign-in.
+                mutableUiState.update {
+                    it.copy(accountState = ChatGptAccountState.READY, accountLabel = keyRoute.provider.label, planLabel = null, statusMessage = null)
+                }
+                maybeStartMeetYourBot()
+                return@launch
+            }
             if (account == null) {
                 // Only a session that was live is torn down; a chat waiting on
                 // sign-in (signed out or a failed connect) keeps its turns (C29).

@@ -40,6 +40,7 @@ import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.uninstall
+import com.vkpdeveloper.ftw.notifications.LetThrough
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
@@ -61,6 +62,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeTimer
+import com.vkpdeveloper.ftw.ui.compose.screens.home.LetThroughSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
@@ -89,6 +91,8 @@ import androidx.compose.animation.core.animateDpAsState
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_DOCK_GAP
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_HEIGHT
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTarget
 import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDigestView
 import com.vkpdeveloper.ftw.ui.compose.screens.home.WAITING_LINE_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.WaitingLine
@@ -173,6 +177,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTour
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.capture.CaptureActivity
 import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep
 import com.vkpdeveloper.ftw.helper.AppAliasController
@@ -307,6 +312,7 @@ fun HomeScreen(
     // On Tasks the dock's pill is a field for a new task; typing is its focus.
     var taskDraft by rememberSaveable { mutableStateOf("") }
     var taskTyping by remember { mutableStateOf(false) }
+    var planOpen by remember { mutableStateOf(false) }
     // A held task's sheet, and the task whose text is in the field for editing.
     // What was being typed before Edit is put back when editing ends.
     var taskSheet by remember { mutableStateOf<HeldTask?>(null) }
@@ -336,6 +342,7 @@ fun HomeScreen(
     }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var firstNameBounds by remember { mutableStateOf<Rect?>(null) }
+    var lastNameBounds by remember { mutableStateOf<Rect?>(null) }
     val endTour = { goToTourStep(null) }
     BackHandler(enabled = tourStep != null) { endTour() }
     val showTour = {
@@ -367,6 +374,7 @@ fun HomeScreen(
             taskSheet = null
             editPrompt = false
             editingHome = false
+            HomeRequests.fresh()?.let { homeView = it.view() }
         }
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
@@ -708,6 +716,13 @@ fun HomeScreen(
     LaunchedEffect(dockViews) {
         if (homeView !in dockViews) homeView = HomeView.ESSENTIALS
     }
+    // Lines and gate pages outside home ask for a view; Settings takes its page from there.
+    val homeRequest by HomeRequests.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(homeRequest) {
+        val target = homeRequest ?: return@LaunchedEffect
+        HomeRequests.pending.value = null
+        homeView = target.view()
+    }
     // Drawer search's "App lock" result. Settings takes it from here.
     val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
     LaunchedEffect(appLockRequested) {
@@ -717,6 +732,10 @@ fun HomeScreen(
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
     LaunchedEffect(assistantHandoff) {
         if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) homeView = HomeView.SETTINGS
+        if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.NOTIFICATIONS) {
+            homeView = HomeView.NOTIFICATIONS
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.NOTIFICATIONS)
+        }
     }
     // Rules wait while a task is being typed.
     LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }
@@ -870,6 +889,9 @@ fun HomeScreen(
         )
         val homeContentAlpha = (1f - dockAlpha) * essentialsAlpha
         val nowPlaying = rememberNowPlaying()
+        // The AI home line shares Now playing's slot; music, then a waiting reply, win.
+        val (homeLine, refreshHomeLine) = com.vkpdeveloper.ftw.homeline.rememberHomeLine(homeView)
+        val (morningLines, dismissMorning) = com.vkpdeveloper.ftw.briefs.rememberMorningBrief()
         // Essentials and the hint above the dock move up while the line is there.
         // Now playing comes first; otherwise someone waiting on a reply (N33).
         val showWaiting = nowPlaying == null && waitingOnYou.isNotEmpty()
@@ -878,6 +900,7 @@ fun HomeScreen(
                 dockActive -> 0.dp
                 nowPlaying != null -> NOW_PLAYING_HEIGHT
                 showWaiting -> WAITING_LINE_HEIGHT
+                homeLine != null -> NOW_PLAYING_HEIGHT
                 else -> 0.dp
             },
             label = "nowPlayingRoom",
@@ -941,6 +964,7 @@ fun HomeScreen(
                             ),
                     )
                 }
+                com.vkpdeveloper.ftw.briefs.MorningBriefLines(morningLines, horizontalAlignment, dismissMorning)
                 if (habits.isNotEmpty() && !prefs.deepModeActive && homeContent != Constants.HomeContent.HABITS) {
                     val view = LocalView.current
                     // Wraps instead of running off the edge once three or more
@@ -1015,6 +1039,7 @@ fun HomeScreen(
         // Home apps (hidden during deep mode, replaced by the session timer)
         var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
         var showDescriptionDialog by remember { mutableStateOf(false) }
+        var letThroughAfterDeepMode by remember { mutableStateOf<List<LetThrough.Seen>?>(null) }
         // The assistant's "End on home" chip opens the end card directly.
         LaunchedEffect(assistantHandoff, deepModeActive) {
             if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.DEEP_MODE_END) return@LaunchedEffect
@@ -1045,8 +1070,14 @@ fun HomeScreen(
             // away shows its own start, not the one before.
             val startedAt = remember(refreshTrigger) { prefs.deepModeStartedAt }
             if (startedAt > 0L) {
+                val endsAt = remember(refreshTrigger) { DeepModeManager.endsAt(context) }
                 DeepModeTimer(
                     startedAt = startedAt,
+                    endsAt = endsAt,
+                    onTimeUp = {
+                        DeepModeManager.endIfDue(context)
+                        deepModeActive = false
+                    },
                     onEnd = { showDescriptionDialog = true },
                     onSwipeDown = { expandNotificationDrawer(context) },
                     modifier = Modifier
@@ -1062,10 +1093,15 @@ fun HomeScreen(
                 onDismiss = { showDescriptionDialog = false },
                 onSubmit = { description ->
                     showDescriptionDialog = false
+                    val startedAt = prefs.deepModeStartedAt
                     DeepModeManager.disable(context, description)
                     deepModeActive = false
+                    letThroughAfterDeepMode = LetThrough.since(context, startedAt).ifEmpty { null }
                 },
             )
+        }
+        letThroughAfterDeepMode?.let { items ->
+            LetThroughSheet(items, onDismiss = { letThroughAfterDeepMode = null })
         }
 
         howItWentHabit?.let { (habitId, habitName) ->
@@ -1119,6 +1155,10 @@ fun HomeScreen(
                         modifier = rowModifier
                             .then(
                                 if (index == 0) Modifier.onGloballyPositioned { firstNameBounds = it.boundsInRoot() }
+                                else Modifier,
+                            )
+                            .then(
+                                if (index == essentials.lastIndex) Modifier.onGloballyPositioned { lastNameBounds = it.boundsInRoot() }
                                 else Modifier,
                             )
                             .then(if (editingHome) Modifier else Modifier.ftwGestures(
@@ -1359,6 +1399,8 @@ fun HomeScreen(
                 onOtherToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
                 },
+                // N54: with AI on, "Plan" lays today's tasks around events.
+                onPlan = if (AiGate.isOn(context) && tasks.count { !it.done } >= 2) ({ planOpen = true }) else null,
                 onLeft = { task ->
                     val leave = leavingTasks[task.id]
                     coroutineScope.launch {
@@ -1393,6 +1435,7 @@ fun HomeScreen(
                 },
             )
         }
+        if (planOpen) com.vkpdeveloper.ftw.tasks.PlanMyDaySheet(onDismiss = { planOpen = false })
         AnimatedVisibility(
             visible = homeView == HomeView.NOTIFICATIONS && !dockActive,
             enter = fadeIn(tween(VIEW_FADE_MS)),
@@ -1485,6 +1528,33 @@ fun HomeScreen(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
         )
+        com.vkpdeveloper.ftw.homeline.HomeLineView(
+            item = homeLine,
+            visible = nowPlaying == null && !showWaiting && homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
+            onChanged = refreshHomeLine,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
+        )
+        // N49: one muted name under the last Essential when the next app is clear.
+        val nextApp = com.vkpdeveloper.ftw.homeline.rememberNextApp(remember(essentials) { essentials.map { it.pkg }.toSet() })
+        val hintTop = lastNameBounds?.bottom
+        if (nextApp != null && hintTop != null && !bottomAlignment && homeContent == Constants.HomeContent.APPS &&
+            homeView == HomeView.ESSENTIALS && homeContentAlpha > 0f && !deepModeActive && !editingHome && !dockActive && !editPrompt
+        ) {
+            com.vkpdeveloper.ftw.homeline.NextAppHintRow(
+                packageName = nextApp.first,
+                label = nextApp.second,
+                textAlign = textAlign,
+                modifier = Modifier
+                    .offset { IntOffset(0, hintTop.roundToInt()) }
+                    .padding(horizontal = 20.dp)
+                    .padding(top = APP_ROW_PADDING - 6.dp)
+                    .alpha(appsAlpha * homeContentAlpha),
+            )
+        }
+        if (homeView == HomeView.ESSENTIALS && !dockActive) com.vkpdeveloper.ftw.briefs.EveningWrapOnHome()
+        com.vkpdeveloper.ftw.profiles.ProfileHintSheet()
 
         // At the top, clear of the dock and Now playing, so Copy is hard to miss.
         // Essentials keeps 112dp free up there. Essentials only, like Now playing.
@@ -1521,6 +1591,13 @@ fun HomeScreen(
                     homeView = view
                 },
                 onSearch = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                // Capture (N55): hold Search for one sentence, filed without a chat.
+                onSearchLongPress = if (!AiGate.isOn(context)) null else {
+                    {
+                        context.hapticTick()
+                        context.startActivity(CaptureActivity.intent(context))
+                    }
+                },
                 views = dockViews,
                 onLongPress = if (!profileState.multiple) null else {
                     {
@@ -2419,4 +2496,9 @@ private fun DeepModeDescriptionDialog(
             onSubmit(text)
         }
     }
+}
+
+private fun HomeTarget.view(): HomeView = when (this) {
+    HomeTarget.Tasks -> HomeView.TASKS
+    is HomeTarget.Settings -> HomeView.SETTINGS
 }

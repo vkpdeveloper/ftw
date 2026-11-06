@@ -25,6 +25,24 @@ object DemoChatStream {
         BuildConfig.DEBUG && File(context.filesDir, "chat_demo").exists()
 
     fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = flow {
+        if (request.promptCacheKey?.startsWith("ftw-life-") == true) {
+            // Life features (briefs, the week's story) get their input back, so
+            // the device shows the plain facts the model would have reworded.
+            val input = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text.orEmpty()
+            val answer = when (request.promptCacheKey) {
+                // A habit line in the fixed syntax, as the model would write it.
+                "ftw-life-habit" -> "drink water daily by 8pm"
+                // A bank text read as strict JSON: the first rupee amount, as a debit.
+                "ftw-life-txn" -> Regex("""(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
+                    .find(input)?.groupValues?.get(1)?.replace(",", "")
+                    ?.let { """{"direction":"debit","amount":$it,"merchant":"Demo Store","account_tail":"","bank":"Demo"}""" }
+                    .orEmpty()
+                else -> input.lines().filterNot { it.startsWith("#") }.joinToString("\n")
+            }
+            emit(CodexStreamEvent.TextDelta(answer))
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
             emit(CodexStreamEvent.TextDelta("Budget check"))
             emit(CodexStreamEvent.Completed(null, null, null))
@@ -85,6 +103,13 @@ object DemoChatStream {
                         "November is at ₹2,154 so far, from two shopping payments.",
                 )
             }
+            deepMode && "till" in userText.lowercase() -> emit(
+                CodexStreamEvent.ToolCall(
+                    "demo-deep",
+                    "set_deep_mode",
+                    """{"active":true,"description":"my thesis","minutes":135,"allowed_apps":["com.android.chrome","com.google.android.apps.docs"]}""",
+                ),
+            )
             sister -> emit(
                 CodexStreamEvent.ToolCall(
                     "demo-memory",

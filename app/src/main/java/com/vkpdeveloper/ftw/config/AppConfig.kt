@@ -44,10 +44,13 @@ data class AppConfig(
     val habits: HabitsConfig = HabitsConfig(),
     /** Null when no profile was ever made, so the file reads as it did before profiles. */
     val profiles: List<com.vkpdeveloper.ftw.profiles.Profile>? = null,
+    val life: LifeConfig = LifeConfig(),
     /** Null when the file predates the AI switch, so loading it never turns AI off. */
     val ai: com.vkpdeveloper.ftw.ai.AiConfig? = null,
     /** Null when the file predates it, so loading it keeps the phone's notification history settings. */
     val actions: com.vkpdeveloper.ftw.actions.ActionsConfig? = null,
+    /** Null when the file predates it, so loading it keeps the phone's voice settings. */
+    val voice: com.vkpdeveloper.ftw.ai.voice.VoiceConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -68,8 +71,10 @@ data class AppConfig(
         .put("chatGpt", chatGpt.toJson())
         .put("habits", habits.toJson())
         .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
+        .put("life", life.toJson())
         .apply { ai?.let { put("ai", it.toJson()) } }
         .apply { actions?.let { put("actions", it.toJson()) } }
+        .apply { voice?.let { put("voice", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -127,8 +132,10 @@ data class AppConfig(
                 chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
                 profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
+                life = LifeConfig.fromJson(json.optJSONObject("life")),
                 ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
                 actions = json.optJSONObject("actions")?.let(com.vkpdeveloper.ftw.actions.ActionsConfig::fromJson),
+                voice = json.optJSONObject("voice")?.let(com.vkpdeveloper.ftw.ai.voice.VoiceConfig::fromJson),
             )
         }
     }
@@ -143,6 +150,8 @@ data class ChatGptConfig(
     val assistantModel: String = "fast",
     /** "off", "headphones" (default) or "always". */
     val assistantReadAloud: String = "headphones",
+    /** Names taught to the assistant, like "mom" to "Priya Sharma". */
+    val assistantContactNames: Map<String, String> = emptyMap(),
     val model: String = "gpt-5.6-terra",
     val reasoningEffort: String = "medium",
     val botName: String = "Ponshi",
@@ -157,6 +166,7 @@ data class ChatGptConfig(
         .put("assistantHeightPercent", assistantHeightPercent)
         .put("assistantModel", assistantModel)
         .put("assistantReadAloud", assistantReadAloud)
+        .put("assistantContactNames", JSONObject(assistantContactNames))
         .put("model", model)
         .put("reasoningEffort", reasoningEffort)
         .put("botName", botName)
@@ -175,6 +185,11 @@ data class ChatGptConfig(
                 assistantModel = json.optString("assistantModel", "fast").takeIf { it in setOf("fast", "chat") } ?: "fast",
                 assistantReadAloud = json.optString("assistantReadAloud", "headphones")
                     .takeIf { it in setOf("off", "headphones", "always") } ?: "headphones",
+                assistantContactNames = json.optJSONObject("assistantContactNames")?.let { names ->
+                    names.keys().asSequence()
+                        .mapNotNull { key -> names.optString(key).takeIf { it.isNotBlank() }?.let { key to it } }
+                        .toMap()
+                }.orEmpty(),
                 model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },
                 reasoningEffort = when (json.optString("reasoningEffort", "medium").lowercase()) {
                     "none" -> "none"

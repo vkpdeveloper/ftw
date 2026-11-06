@@ -221,10 +221,12 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "set_deep_mode",
-            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
+            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. A block can end on its own after a set time, and can keep a few apps open for the task (other apps then stay closed from the launcher). Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
                 "active" to booleanProperty("True to start a focus block, false to end the running one."),
-                "description" to nullableStringProperty("What the block was for; recorded when ending a session and ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+                "description" to nullableStringProperty("What the block is for. Kept when starting and recorded when ending.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+                "minutes" to nullableIntegerProperty("When starting: minutes until the block ends on its own, worked out from the current time for \"till 5\". Null for no end time.", minimum = 1, maximum = 720),
+                "allowed_apps" to stringArrayProperty("When starting: package names from list_installed_apps the task needs, for example the writing and reference apps for \"focus on my thesis\". Empty for none.", minItems = 0, maxItems = 12, itemMaxLength = 200),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
@@ -429,7 +431,7 @@ object ChatGptToolCatalog {
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
-    ) + com.vkpdeveloper.ftw.actions.ActionCatalog.specs
+    ) + com.vkpdeveloper.ftw.actions.ActionCatalog.specs + com.vkpdeveloper.ftw.index.IndexTools.specs
 
     fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
         specs.forEach { put(JSONObject(it.definition.toString())) }

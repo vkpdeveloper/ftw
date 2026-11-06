@@ -120,6 +120,7 @@ class ChatGptToolExecutor(
                 "append_log" -> appendLog(arguments)
                 in ActionCatalog.names -> actions.execute(name, arguments)
                 in com.vkpdeveloper.ftw.calendar.CalendarTools.NAMES -> calendar.execute(name, arguments)
+                in com.vkpdeveloper.ftw.index.IndexTools.NAMES -> com.vkpdeveloper.ftw.index.IndexTools.execute(appContext, name, arguments)
                 else -> return@withContext failure(name, "unknown_tool", "This tool is not available.")
             }
             withReceipt(name, arguments, success(name, data))

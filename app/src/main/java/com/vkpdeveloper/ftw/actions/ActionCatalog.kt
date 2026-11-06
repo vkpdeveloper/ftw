@@ -15,7 +15,7 @@ import org.json.JSONObject
  * carry one line for all of them.
  */
 object ActionCatalog {
-    val specs: List<ChatGptToolSpec> = ActionTools.specs + NotificationTools.specs + ReminderTools.specs
+    val specs: List<ChatGptToolSpec> = ActionTools.specs + NotificationTools.specs + ReminderTools.specs + ScheduledAsks.specs
 
     val names: Set<String> = specs.map { it.name }.toSet()
 
@@ -30,7 +30,7 @@ object ActionCatalog {
         // anything that sends, pays or shares is confirmed first.
         specs.forEach { spec ->
             val risk = when {
-                spec.name == ReminderTools.SET_REMINDER -> AiRisk.REVERSIBLE
+                spec.name == ReminderTools.SET_REMINDER || spec.name == ScheduledAsks.SCHEDULE_ASK -> AiRisk.REVERSIBLE
                 spec.approvalPolicy == ToolApprovalPolicy.AUTOMATIC -> AiRisk.READ
                 else -> AiRisk.CONFIRM
             }
@@ -41,12 +41,15 @@ object ActionCatalog {
     /** Receipt and undo for this area's tools that change something. */
     fun receiptFor(name: String, data: JSONObject): Pair<String, AiUndo?>? = when (name) {
         ReminderTools.SET_REMINDER -> ReminderTools.receipt(data).let { (text, args) -> text to AiUndo(UNDO_REMINDER, args) }
+        ScheduledAsks.SCHEDULE_ASK -> ScheduledAsks.receipt(data).let { (text, args) -> text to AiUndo(UNDO_SCHEDULED, args) }
         else -> null
     }
 
     const val UNDO_REMINDER = "reminder"
+    const val UNDO_SCHEDULED = "scheduled_ask"
 
     class Executor(context: Context, canRun: () -> Boolean) {
+        private val appContext = context.applicationContext
         private val actions = ActionTools(context, canRun)
         private val notifications = NotificationTools(context)
         private val reminders = ReminderTools(context)
@@ -54,6 +57,7 @@ object ActionCatalog {
         suspend fun execute(name: String, args: JSONObject): JSONObject = when (name) {
             in NotificationTools.specs.map { it.name } -> notifications.execute(name, args)
             ReminderTools.SET_REMINDER -> reminders.execute(name, args)
+            ScheduledAsks.SCHEDULE_ASK -> ScheduledAsks.execute(appContext, args)
             else -> actions.execute(name, args)
         }
     }
