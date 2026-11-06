@@ -40,6 +40,14 @@ object AppLock {
         if (BuildConfig.DEBUG && File(context.filesDir, "app_lock_short_grace").exists()) 30_000L
         else AppLockGate.GRACE_MILLIS
 
+    /**
+     * Debug builds only: an empty `files/app_lock_recordable` file drops
+     * FLAG_SECURE from the lock screen so screen recordings can show it.
+     * Release builds always keep it.
+     */
+    fun recordable(context: Context): Boolean =
+        BuildConfig.DEBUG && File(context.filesDir, "app_lock_recordable").exists()
+
     /** Whether opening [packageName] right now has to go through the lock screen first. */
     fun needsUnlock(context: Context, packageName: String): Boolean {
         val prefs = Prefs(context)

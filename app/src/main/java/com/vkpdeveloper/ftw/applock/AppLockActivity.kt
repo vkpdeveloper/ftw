@@ -82,7 +82,7 @@ class AppLockActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keeps the lock screen out of screenshots and recents thumbnails.
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (!AppLock.recordable(this)) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
         if (!readIntent(intent)) {
             finish()
