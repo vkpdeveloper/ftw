@@ -188,7 +188,7 @@ fun SettingsScreen(
                     )
                     SettingsPane.HABIT_HISTORY -> HabitHistoryPage(habitId = habitId, onBack = up)
                     SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
-                    SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onBack = up)
+                    SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onEnable = enable, onBack = up)
                     SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it })
                     SettingsPane.SPENDING -> SpendingPage(viewModel, onBack = up)
                     SettingsPane.BUDGET -> BudgetPage(

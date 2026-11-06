@@ -7,6 +7,8 @@ import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.provider.Settings
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 
 /**
  * System commands surfaced through the drawer search.
@@ -121,6 +123,18 @@ object SystemCommandHelper {
                 )
             }
             .toList()
+    }
+
+    /**
+     * The grant [id] still needs before [perform] can run it, or null. Search
+     * explains it first; [perform] itself still falls back to the settings
+     * page for callers that don't.
+     */
+    fun missingCapability(context: Context, id: String): Capability? = when (id) {
+        ID_LOCK, ID_SCREENSHOT, ID_POWER, ID_RECENTS, ID_NOTIFICATIONS, ID_QUICK_SETTINGS, ID_HOME, ID_BACK ->
+            Capability.ACCESSIBILITY.takeUnless { isAccessServiceEnabled(context) }
+        ID_DND_ON, ID_DND_OFF -> Capability.DND_ACCESS.takeUnless { PermissionStatus.isDndAccessGranted(context) }
+        else -> null
     }
 
     /**
