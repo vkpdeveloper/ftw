@@ -270,7 +270,7 @@ fun SettingsScreen(
                         profileId = it
                         pane = SettingsPane.PROFILE
                     })
-                    SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onBack = up)
+                    SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
                 }
             }
         }
