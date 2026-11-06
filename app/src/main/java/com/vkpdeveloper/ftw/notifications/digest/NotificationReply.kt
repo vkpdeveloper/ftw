@@ -33,17 +33,13 @@ object NotificationReply {
     suspend fun drafts(context: Context, item: NotificationHistory.Live, messages: List<HistoryNote>): List<String> {
         val ai = QuickAi(context, AiSurface.NOTIFICATIONS)
         if (ai.unavailable() != null) return emptyList()
-        val style = ActionsSettings(context).config.writing
-        val voice = listOfNotNull(
-            style.friends.takeIf { it.isNotBlank() }?.let { "The user writes like this: $it." },
-            style.neverSay.takeIf { it.isNotEmpty() }?.let { "Never use: ${it.joinToString(", ")}." },
-        ).joinToString(" ")
+        val voice = ActionsSettings(context).config.writing.promptBlock()
         val chat = messages.ifEmpty { null }?.joinToString("\n") { "${it.sender.ifBlank { item.conversation }}: ${it.text}" }
             ?: "${item.lastSender.ifBlank { item.conversation }}: ${item.lastText}"
         val text = runCatching {
             val out = StringBuilder()
             ai.ask(
-                instructions = "$DRAFT_RULES $voice".trim(),
+                instructions = "$DRAFT_RULES\n$voice".trim(),
                 input = listOf(CodexInputItem.Message("user", chat)),
                 cacheKey = CACHE_KEY,
                 sent = listOf("${messages.size.coerceAtLeast(1)} messages from one chat"),

@@ -68,6 +68,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     AI_ACTIVITY(AI),
     AI_SCHEDULED(AI),
     AI_ERRANDS(AI),
+    AI_WRITING(AI),
     AI_LANGUAGES(AI),
     NOTIFICATION_HISTORY(AI_SCOPES),
     SETUP(MAIN),
@@ -268,6 +269,7 @@ fun SettingsScreen(
                     SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
                     SettingsPane.AI_SCHEDULED -> ScheduledPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.AI_ERRANDS -> ErrandsPage(onBack = up)
+                    SettingsPane.AI_WRITING -> WritingPage(onBack = up)
                     SettingsPane.AI_LANGUAGES -> AiLanguagesPage(onBack = up)
                     SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)
                     SettingsPane.SETUP -> SetupPage(

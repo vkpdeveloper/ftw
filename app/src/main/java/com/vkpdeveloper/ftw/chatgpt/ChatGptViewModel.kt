@@ -1745,7 +1745,10 @@ class ChatGptViewModel internal constructor(
             // on the next round rather than marking older context as current.
             val memoryRevision = memories.revision
             val cached = promptSnapshot?.takeIf { it.isFreshAt(now) && promptMemoryRevision == memoryRevision }
-            val memoryContext = if (cached != null) "" else memories.promptContext()
+            val memoryContext = if (cached != null) "" else listOf(
+                memories.promptContext(),
+                com.vkpdeveloper.ftw.actions.ActionsSettings(getApplication()).config.writing.promptBlock(),
+            ).filter(String::isNotBlank).joinToString("\n\n")
             val snapshot = ChatGptSystemPrompt.snapshot(
                 getApplication(),
                 cached,

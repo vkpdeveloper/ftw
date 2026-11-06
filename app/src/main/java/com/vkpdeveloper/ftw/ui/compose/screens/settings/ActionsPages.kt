@@ -23,6 +23,7 @@ import com.vkpdeveloper.ftw.actions.ScheduledAsk
 import com.vkpdeveloper.ftw.actions.ScheduledAsks
 import com.vkpdeveloper.ftw.actions.Errand
 import com.vkpdeveloper.ftw.actions.Errands
+import com.vkpdeveloper.ftw.actions.WritingStyle
 import com.vkpdeveloper.ftw.assistant.AssistantHandoff
 import androidx.compose.runtime.DisposableEffect
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
@@ -285,6 +286,56 @@ private val BATCH_NEEDS = listOf(
     PermissionStatus.Capability.NOTIFICATION_LISTENER,
     PermissionStatus.Capability.POST_NOTIFICATIONS,
 )
+
+/** Settings > AI > How you write (N42): a style for messages FTW words for you. */
+@Composable
+fun WritingPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { ActionsSettings(context) }
+    var style by remember { mutableStateOf(settings.config.writing) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    fun save(next: WritingStyle) {
+        settings.update { it.copy(writing = next) }
+        style = settings.config.writing
+    }
+
+    SettingsPage(title = "How you write", onBack = onBack) {
+        SettingsCard {
+            NavRow("With friends", value = style.friends.ifBlank { null }) { editing = "friends" }
+            NavRow("At work", value = style.work.ifBlank { null }) { editing = "work" }
+            NavRow("Never say", value = style.neverSay.joinToString(", ").ifBlank { null }) { editing = "never" }
+        }
+        SettingsNote("Used for replies and messages FTW drafts. Leave any of them empty.")
+    }
+
+    when (editing) {
+        "friends" -> EditValueSheet(
+            title = "With friends",
+            initial = style.friends,
+            hint = "short, lowercase, lots of haha",
+            onDismiss = { editing = null },
+            onSave = { save(style.copy(friends = it.trim().take(200))); editing = null },
+        )
+        "work" -> EditValueSheet(
+            title = "At work",
+            initial = style.work,
+            hint = "brief and polite, no emoji",
+            onDismiss = { editing = null },
+            onSave = { save(style.copy(work = it.trim().take(200))); editing = null },
+        )
+        "never" -> EditValueSheet(
+            title = "Never say",
+            initial = style.neverSay.joinToString(", "),
+            hint = "Certainly, Kindly, Hope this helps",
+            note = "Separate with commas.",
+            onDismiss = { editing = null },
+            onSave = { text ->
+                save(style.copy(neverSay = text.split(',').map(String::trim).filter(String::isNotEmpty).map { it.take(60) }.distinct().take(20)))
+                editing = null
+            },
+        )
+    }
+}
 
 /** Settings > AI > Errands (N64): what the assistant is looking into, and what it found. */
 @Composable

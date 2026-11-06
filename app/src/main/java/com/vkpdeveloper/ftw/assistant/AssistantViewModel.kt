@@ -83,7 +83,10 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             { ai.stream(it) },
             tools::confirm,
             tools::clearPending,
-            memoryContext = memories::promptContext,
+            memoryContext = {
+                listOf(memories.promptContext(), com.vkpdeveloper.ftw.actions.ActionsSettings(getApplication()).config.writing.promptBlock())
+                    .filter(String::isNotBlank).joinToString("\n\n")
+            },
             conversation = conversation,
             execute = tools::execute,
             progress = { text -> mutableState.update { it.copy(progress = text) } },

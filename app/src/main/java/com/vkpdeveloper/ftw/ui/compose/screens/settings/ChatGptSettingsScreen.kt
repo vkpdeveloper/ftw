@@ -99,6 +99,7 @@ fun AiPage(
                 NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }
                 NavRow("Scheduled") { onOpen(SettingsPane.AI_SCHEDULED) }
                 NavRow("Errands") { onOpen(SettingsPane.AI_ERRANDS) }
+                NavRow("How you write") { onOpen(SettingsPane.AI_WRITING) }
             }
             SettingsCard {
                 // Android lets only the person pick the assistant, in its own settings.
