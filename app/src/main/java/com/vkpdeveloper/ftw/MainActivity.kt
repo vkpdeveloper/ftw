@@ -214,6 +214,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(this)
+        lifecycleScope.launch { com.vkpdeveloper.ftw.offers.OfferFilter.reviewUnsure(applicationContext) }
     }
 
     override fun onStop() {
