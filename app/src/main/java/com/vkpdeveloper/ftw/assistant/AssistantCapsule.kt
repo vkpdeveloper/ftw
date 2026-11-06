@@ -95,6 +95,8 @@ internal fun AssistantCapsule(
     action: String,
     onLeft: Boolean,
     listening: Boolean,
+    /** The mic button's scale while listening, read at draw time. */
+    level: () -> Float,
     typing: Boolean,
     typed: String,
     /** A reply or status, read out by TalkBack. Partial words are not. */
@@ -172,7 +174,7 @@ internal fun AssistantCapsule(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (microphoneFirst) CapsuleMicrophone(action, listening, onAction, onClose, onTyping)
+            if (microphoneFirst) CapsuleMicrophone(action, listening, level, onAction, onClose, onTyping)
             Row(
                 Modifier.weight(1f).surface(pill),
                 verticalAlignment = Alignment.CenterVertically,
@@ -231,7 +233,7 @@ internal fun AssistantCapsule(
                         )
                     }
             }
-            if (!microphoneFirst) CapsuleMicrophone(action, listening, onAction, onClose, onTyping)
+            if (!microphoneFirst) CapsuleMicrophone(action, listening, level, onAction, onClose, onTyping)
         }
         when {
             choices.size == 1 ->
@@ -292,6 +294,7 @@ private fun Modifier.surface(shape: Shape, color: Color = sheetSurface()): Modif
 private fun CapsuleMicrophone(
     action: String,
     listening: Boolean,
+    level: () -> Float,
     onAction: () -> Unit,
     onClose: () -> Unit,
     onTyping: () -> Unit,
@@ -301,6 +304,11 @@ private fun CapsuleMicrophone(
     val filled = listening || action == "Send"
     Box(
         Modifier.size(CAPSULE_HEIGHT)
+            .graphicsLayer {
+                val scale = if (listening) level() else 1f
+                scaleX = scale
+                scaleY = scale
+            }
             .surface(CircleShape, if (filled) FtwTheme.colors.primary else sheetSurface())
             .combinedClickable(
                 onClick = {

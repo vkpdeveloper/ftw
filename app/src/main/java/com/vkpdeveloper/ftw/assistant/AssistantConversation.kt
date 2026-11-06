@@ -53,6 +53,8 @@ internal class AssistantConversation(
             save(day, messages)
         }
 
+    fun clear() = synchronized(lock) { save(dayStart(now(), zone()), emptyList()) }
+
     private fun save(day: Long, messages: List<CodexInputItem.Message>) {
         val turns = JSONArray()
         messages.chunked(2).forEach { turn ->
