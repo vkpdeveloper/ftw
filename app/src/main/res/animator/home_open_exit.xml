@@ -1,25 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home recedes as the drawer rises: out of the way before the two overlap. -->
-<set xmlns:android="http://schemas.android.com/apk/res/android">
-    <objectAnimator
-        android:duration="200"
-        android:interpolator="@interpolator/emphasized_accelerate"
-        android:propertyName="scaleX"
-        android:valueFrom="1"
-        android:valueTo="0.96"
-        android:valueType="floatType" />
-    <objectAnimator
-        android:duration="200"
-        android:interpolator="@interpolator/emphasized_accelerate"
-        android:propertyName="scaleY"
-        android:valueFrom="1"
-        android:valueTo="0.96"
-        android:valueType="floatType" />
-    <objectAnimator
-        android:duration="120"
-        android:interpolator="@interpolator/emphasized_accelerate"
-        android:propertyName="alpha"
-        android:valueFrom="1"
-        android:valueTo="0"
-        android:valueType="floatType" />
-</set>
+<!-- Home holds still underneath while search fades in on top (entering
+     fragments draw above exiting ones). Fading or scaling it here would make
+     the search pill flicker or slide against the bar fading in over it. -->
+<objectAnimator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="150"
+    android:propertyName="alpha"
+    android:valueFrom="1"
+    android:valueTo="1"
+    android:valueType="floatType" />
