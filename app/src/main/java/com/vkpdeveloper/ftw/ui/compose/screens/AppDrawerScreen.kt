@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
@@ -845,8 +846,8 @@ private fun ResultRow(
             onLongClick = { onClipboardItemDelete(item) },
         )
         is SearchResult.ChatGptNewChat -> TwoLineRow(
-            title = "New Chat",
-            subtitle = "AI · start a clean conversation",
+            title = "Chat with ${Prefs(LocalContext.current).chatGptBotName}",
+            subtitle = "AI · new chat",
             appLabelGravity = appLabelGravity,
             onClick = onChatGptNewChatClick,
         )
