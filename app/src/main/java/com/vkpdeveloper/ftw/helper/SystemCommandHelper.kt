@@ -90,10 +90,10 @@ object SystemCommandHelper {
             available = { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }),
         Spec(ID_VOLUME_PANEL, "Volume", "Show volume controls",
             listOf("volume", "audio", "sound")),
-        Spec(ID_DEEP_MODE_ON, "Enable deep mode", "DND + block social apps & calls",
+        Spec(ID_DEEP_MODE_ON, "Enable deep mode", "Do Not Disturb on, social apps blocked",
             listOf("deep mode", "deep work", "focus", "enable deep mode", "deep mode on"),
             available = { !DeepModeManager.isActive(it) }),
-        Spec(ID_DEEP_MODE_OFF, "Disable deep mode", "Resume normal mode",
+        Spec(ID_DEEP_MODE_OFF, "Disable deep mode", "Back to normal",
             listOf("deep mode off", "disable deep mode", "stop deep mode", "exit deep mode"),
             available = { DeepModeManager.isActive(it) }),
     )

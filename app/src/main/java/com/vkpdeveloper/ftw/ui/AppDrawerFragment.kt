@@ -10,6 +10,7 @@ import android.os.UserHandle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -367,10 +368,12 @@ class AppDrawerFragment : Fragment() {
     private fun onSystemCommandClick(command: SearchResult.SystemCommand) {
         val launched = SystemCommandHelper.perform(requireContext(), command.id)
         if (launched) {
-            if (command.id == "deep_mode_off") {
+            if (command.id == SystemCommandHelper.ID_DEEP_MODE_OFF) {
                 viewModel.showDeepModeEndDialog.call()
             }
             findNavController().popBackStack(R.id.mainFragment, false)
+        } else if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
+            requireContext().showToast("Allow Do Not Disturb for FTW, then try again", Toast.LENGTH_LONG)
         } else {
             requireContext().showToast("Couldn't run ${command.title}")
         }

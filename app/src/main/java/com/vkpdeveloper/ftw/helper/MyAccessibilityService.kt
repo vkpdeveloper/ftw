@@ -72,7 +72,10 @@ class MyAccessibilityService : AccessibilityService() {
      * neither start its grace nor end a paused app's open window. A locked
      * app's own windows still raise the lock.
      *
-     * App lock goes first: a locked app gets the lock screen, and only once
+     * Deep mode goes first: a blocked app opened from somewhere other than
+     * FTW (recents, a notification, a link) is sent home.
+     *
+     * App lock goes next: a locked app gets the lock screen, and only once
      * it is unlocked does the paused-app gate apply. Paused apps: whenever a
      * paused app comes to the foreground before its wait is over, show the
      * wait screen over it. While an unlocked paused app is in front, a
@@ -93,8 +96,26 @@ class MyAccessibilityService : AccessibilityService() {
             AppLock.sessions.foreground(foreground, AppLock.now(), AppLock.graceMillis(this))
         }
         if (foreground == packageName) return
+        if (enforceDeepMode(foreground)) return
         if (enforceLock(foreground)) return
         enforcePause(foreground)
+    }
+
+    private var lastBlockedToastAt = 0L
+
+    /** Sends a blocked app home during deep mode. True when it did. */
+    private fun enforceDeepMode(foreground: String): Boolean {
+        if (!DeepModeManager.isBlockedApp(foreground) || !DeepModeManager.isActive(this)) return false
+        performGlobalActionSafe(GLOBAL_ACTION_HOME)
+        // One app often fires several window changes while it is sent away.
+        val now = System.currentTimeMillis()
+        if (now - lastBlockedToastAt > BLOCKED_TOAST_GAP_MS) {
+            lastBlockedToastAt = now
+            val message = DeepModeManager.blockedMessage(appLabel(foreground))
+            // Once home is in front, so the toast shows there.
+            mainHandler.postDelayed({ showToast(message) }, 400L)
+        }
+        return true
     }
 
     /** Raises the lock screen over [foreground] when it is locked. True when it did. */
@@ -168,6 +189,8 @@ class MyAccessibilityService : AccessibilityService() {
          */
         @Volatile
         var foregroundPackage: String? = null
+
+        const val BLOCKED_TOAST_GAP_MS = 2_000L
 
         val IGNORED_PACKAGES = setOf(
             "com.android.systemui",
