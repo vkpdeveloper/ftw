@@ -2,8 +2,6 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -30,7 +28,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.MainViewModel
-import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.config.AppConfig
 import com.vkpdeveloper.ftw.config.AppConfigStore
@@ -38,9 +35,7 @@ import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.finance.BudgetReminderScheduler
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
-import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
@@ -128,16 +123,6 @@ fun SettingsScreen(
         }
     }
 
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            prefs.budgetReminderEnabled = true
-            BudgetReminderScheduler.schedule(context)
-            context.showToast(context.getString(R.string.budget_reminder_enabled))
-        } else {
-            context.showToast(context.getString(R.string.budget_reminder_disabled))
-        }
-    }
-
     LaunchedEffect(Unit) {
         viewModel.isFtwDefault()
         chatGptViewModel.refreshLocalSettings()
@@ -208,11 +193,11 @@ fun SettingsScreen(
                     SettingsPane.SPENDING -> SpendingPage(viewModel, onBack = up)
                     SettingsPane.BUDGET -> BudgetPage(
                         prefs = prefs,
-                        notificationPermission = notificationPermission,
+                        onEnable = enable,
                         onBack = up,
                         onOpenSubscriptions = { pane = SettingsPane.SUBSCRIPTIONS },
                     )
-                    SettingsPane.SUBSCRIPTIONS -> SubscriptionsPage(onBack = up)
+                    SettingsPane.SUBSCRIPTIONS -> SubscriptionsPage(onEnable = enable, onBack = up)
                     SettingsPane.CURRENCY -> CurrencyPage(prefs, onBack = up)
                     SettingsPane.AI -> AiPage(
                         prefs = prefs,

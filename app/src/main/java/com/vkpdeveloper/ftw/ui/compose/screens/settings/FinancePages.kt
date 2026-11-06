@@ -1,9 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +32,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -56,7 +53,13 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -412,7 +415,7 @@ private sealed interface BudgetEdit {
 @Composable
 fun BudgetPage(
     prefs: Prefs,
-    notificationPermission: ActivityResultLauncher<String>,
+    onEnable: EnableCapability,
     onBack: () -> Unit,
     onOpenSubscriptions: () -> Unit,
 ) {
@@ -427,6 +430,17 @@ fun BudgetPage(
     val savedFromPayments by remember { dao.observeMonthlySavings(monthStart, monthEnd) }.collectAsState(0.0)
     val savedByHand = remember(version) { savingsEntries(prefs.savingsEntriesJson).sumOf { it.optDouble("amount", 0.0) } }
     var reminderOn by remember { mutableStateOf(prefs.budgetReminderEnabled) }
+    fun turnOnReminder() {
+        prefs.budgetReminderEnabled = true
+        BudgetReminderScheduler.schedule(context)
+        reminderOn = true
+    }
+    // Set while the user answers the notification ask, so the reminder turns on once allowed.
+    var waitingForAccess by rememberSaveable { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (waitingForAccess && PermissionStatus.isGranted(context, prefs, Capability.POST_NOTIFICATIONS)) turnOnReminder()
+        waitingForAccess = false
+    }
     val privacyOn by LocalPrivacyMode.current
 
     fun share(value: Double) = if (plan.income > 0) formatPercent(value / plan.income) + " of income" else null
@@ -522,15 +536,11 @@ fun BudgetPage(
                     reminderOn = false
                     return@SwitchRow
                 }
-                val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                if (needsPermission) {
-                    // The launcher's result turns the reminder on when granted.
-                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (PermissionStatus.isGranted(context, prefs, Capability.POST_NOTIFICATIONS)) {
+                    turnOnReminder()
                 } else {
-                    prefs.budgetReminderEnabled = true
-                    BudgetReminderScheduler.schedule(context)
-                    reminderOn = true
+                    waitingForAccess = true
+                    onEnable(Capability.POST_NOTIFICATIONS, "So ftw can send your monthly reminder to invest.")
                 }
             }
             ValueRow("Day of month", prefs.budgetReminderDay.toString()) { edit = BudgetEdit.ReminderDay }
@@ -610,23 +620,19 @@ private fun PaymentSheet(
     var nameText by remember { mutableStateOf(name) }
     var amountText by remember { mutableStateOf(if (amount > 0) amount.roundToLong().toString() else "") }
     var dayText by remember { mutableStateOf(day?.toString().orEmpty()) }
-    FtwBottomSheet(onDismiss = onDismiss, title = title) {
+    FtwSheet(onDismiss = onDismiss, title = title) {
         SheetField(nameText, { nameText = it }, hint = "Name")
         SheetField(amountText, { amountText = it }, hint = "Amount (${CurrencyController.symbol})", number = true)
         if (day != null) SheetField(dayText, { dayText = it.filter(Char::isDigit).take(2) }, hint = "Day of month (1 to 28)", number = true)
-        Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (onRemove != null) {
-                GhostButton("Remove", modifier = Modifier.weight(1f), onClick = onRemove)
+        PopupButtons(
+            ghost = if (onRemove != null) "Remove" else "Cancel",
+            solid = "Save",
+            onGhost = onRemove ?: onDismiss,
+        ) {
+            val value = amountText.toDoubleOrNull() ?: 0.0
+            if (nameText.isBlank() || value <= 0) {
+                context.showToast("Add a name and an amount")
             } else {
-                GhostButton("Cancel", modifier = Modifier.weight(1f), onClick = onDismiss)
-            }
-            SolidButton("Save", modifier = Modifier.weight(1f)) {
-                val value = amountText.toDoubleOrNull() ?: 0.0
-                if (nameText.isBlank() || value <= 0) {
-                    context.showToast("Add a name and an amount")
-                    return@SolidButton
-                }
                 onSave(nameText.trim(), value, (dayText.toIntOrNull() ?: 1).coerceIn(1, 28))
             }
         }
@@ -636,7 +642,7 @@ private fun PaymentSheet(
 // ---------------------------------------------------------------- Subscriptions
 
 @Composable
-fun SubscriptionsPage(onBack: () -> Unit) {
+fun SubscriptionsPage(onEnable: EnableCapability, onBack: () -> Unit) {
     val context = LocalContext.current
     var version by remember { mutableIntStateOf(0) }
     val subs = remember(version) { SubscriptionStore.read(context).filter { !it.deleted } }
@@ -672,13 +678,13 @@ fun SubscriptionsPage(onBack: () -> Unit) {
                 SubscriptionReminderScheduler.schedule(context)
                 adding = false
                 version++
+                onEnable(Capability.POST_NOTIFICATIONS, "So ftw can remind you on the day each subscription is charged.")
             },
         )
     }
     removing?.let { sub ->
-        FtwBottomSheet(onDismiss = { removing = null }, title = sub.name) {
-            SettingsNote("${formatAmount(sub.amount)} a month, ${nextDueDate(sub.debitDay).lowercase()}. Removing keeps its history.")
-            Spacer(Modifier.height(12.dp))
+        FtwSheet(onDismiss = { removing = null }, title = sub.name) {
+            SheetText("${formatAmount(sub.amount)} a month, ${nextDueDate(sub.debitDay).lowercase()}. Removing keeps its history.")
             SheetAction("Remove", onClick = {
                 SubscriptionStore.deleteSubscription(context, sub.id)
                 removing = null
