@@ -182,8 +182,10 @@ fun ChatGptScreen(
     fromSearch: Boolean = false,
     // When set, an empty composer's button closes instead of sitting disabled.
     onClose: (() -> Unit)? = null,
+    onOpenHistory: (() -> Unit)? = null,
 ) {
     var renaming by remember { mutableStateOf(false) }
+    var titleOptions by remember { mutableStateOf(false) }
     val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
     val context = LocalContext.current
     LifecycleResumeEffect(Unit) {
@@ -218,21 +220,31 @@ fun ChatGptScreen(
                     onDismiss = { renaming = false },
                 )
             } else {
+                val title = chatHeaderTitle(
+                    title = state.chatTitle,
+                    meetYourBot = state.meetYourBotStage != null,
+                )
+                // An untitled chat's header is the way to the list (C09).
+                val listLink = title.isEmpty() && onOpenHistory != null
                 FtwText(
-                    text = chatHeaderTitle(
-                        title = state.chatTitle,
-                        meetYourBot = state.meetYourBotStage != null,
-                    ),
+                    text = if (listLink) "All chats" else title,
                     style = FtwTheme.typography.textSmallBold,
+                    alpha = if (listLink) 0.5f else 1f,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
-                            enabled = canRename,
-                            onClickLabel = "Rename chat",
+                            enabled = canRename || onOpenHistory != null,
+                            onClickLabel = if (listLink) "All chats" else "Chat options",
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { renaming = true }
+                        ) {
+                            when {
+                                listLink -> onOpenHistory?.invoke()
+                                onOpenHistory == null -> renaming = true
+                                else -> titleOptions = true
+                            }
+                        }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -269,6 +281,21 @@ fun ChatGptScreen(
             ChatGptAccountState.SIGNED_OUT,
             ChatGptAccountState.ERROR,
             -> SignedOutState(state.statusMessage, onConnect)
+        }
+    }
+    if (titleOptions && onOpenHistory != null) {
+        val close = { titleOptions = false }
+        FtwSheet(onDismiss = close, title = chatHeaderTitle(state.chatTitle, state.meetYourBotStage != null)) {
+            SheetAction(label = "All chats", onClick = {
+                close()
+                onOpenHistory()
+            })
+            if (canRename) {
+                SheetAction(label = "Rename", onClick = {
+                    close()
+                    renaming = true
+                })
+            }
         }
     }
 }

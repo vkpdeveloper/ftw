@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
+
 import android.app.AppOpsManager
 import android.app.Application
 import android.os.Looper
@@ -282,6 +285,47 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `lookups in one turn run together and answer in call order`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "recall_memories", """{"query":"diet","limit":5}"""))
+            emit(CodexStreamEvent.ToolCall("call-2", "get_settings", "{}"))
+            emit(CodexStreamEvent.ToolCall("call-3", "recall_memories", """{"query":"gym","limit":5}"""))
+            emit(completed())
+        }
+        rounds += answer("Here you go.")
+        send("what do you know about me and my settings?")
+
+        assertTrue(requests.first().parallelToolCalls)
+        val outputs = requests.last().input.filterIsInstance<CodexInputItem.ToolResult>()
+        assertEquals(listOf("call-1", "call-2", "call-3"), outputs.map { it.callId })
+        assertTrue(outputs.all { JSONObject(it.output).getBoolean("ok") })
+        assertTrue(ChatTranscript.unansweredCalls(requests.last().input).isEmpty())
+    }
+
+    @Test
+    fun `streamed words reach the screen once per frame, not per token`() {
+        rounds += {
+            "You have three tasks left today".split(" ").forEach { emit(CodexStreamEvent.TextDelta("$it ")) }
+            waitingOnHang = true
+            awaitCancellation()
+        }
+        val seen = mutableListOf<String>()
+        val watch = viewModel.viewModelScope.launch {
+            viewModel.uiState.collect { state ->
+                state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.ASSISTANT }?.text?.let(seen::add)
+            }
+        }
+        send("what's left?")
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+
+        assertEquals("You have three tasks left today", seen.last().trim())
+        assertTrue(seen.toString(), seen.distinct().size <= 2) // the empty start, then one frame
+        watch.cancel()
+        viewModel.cancelResponse()
+        idle()
+    }
+
+    @Test
     fun `the next message clears a memory offer left unanswered`() {
         rounds += {
             emit(CodexStreamEvent.ToolCall("call-1", "suggest_memory", suggestion("coffee", "likes oat milk flat whites")))
@@ -344,6 +388,80 @@ class ChatGptViewModelTest {
             FtwToast.hosts -= host
             FtwToast.dismiss()
         }
+    }
+
+    @Test
+    fun `a first question from search is answered before meet your bot`() {
+        Prefs(ApplicationProvider.getApplicationContext()).chatGptPersonaOnboardingDone = false
+        rounds += answer("Carry an umbrella.")
+        viewModel.startNewChat("will it rain today?")
+        settle()
+
+        assertNull(viewModel.uiState.value.meetYourBotStage)
+        val asked = requests.single().input.filterIsInstance<CodexInputItem.Message>().map { it.text }
+        assertTrue(asked.toString(), asked.any { "will it rain today?" in it })
+        assertEquals("Carry an umbrella.", viewModel.uiState.value.messages.last().text)
+    }
+
+    @Test
+    fun `a chat opened from the list goes back to the list`() {
+        rounds += answer("Monday is gym.")
+        send("plan my week")
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+
+        viewModel.loadChat(viewModel.historyState.value.items.single().id, fromList = true)
+        settleOn { !viewModel.historyState.value.visible }
+        assertTrue(viewModel.historyState.value.backToList)
+
+        // Back from the list itself leaves the chat page as before.
+        viewModel.openHistory()
+        viewModel.closeHistory()
+        assertFalse(viewModel.historyState.value.backToList)
+        viewModel.startNewChat("")
+        assertFalse(viewModel.historyState.value.backToList)
+    }
+
+    @Test
+    fun `a follow-up from search carries on the recent chat`() {
+        rounds += answer("Food was ₹9,200.")
+        send("what did I spend on food?")
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+        viewModel.newChat()
+
+        val recent = runBlocking { viewModel.recentChat() }!!
+        assertNull(runBlocking { viewModel.recentChat(nowMs = recent.updatedAt + 31 * 60_000L) })
+
+        rounds += answer("Last month was ₹8,100.")
+        viewModel.continueChat(recent.id, "and last month?")
+        settleOn { viewModel.uiState.value.messages.lastOrNull()?.text == "Last month was ₹8,100." }
+
+        // A resumed chat sends its saved turns as raw items.
+        val sent = requests.last().input.joinToString("\n") {
+            when (it) {
+                is CodexInputItem.Message -> it.text
+                is CodexInputItem.Raw -> it.json
+                else -> ""
+            }
+        }
+        assertTrue(sent, "what did I spend on food?" in sent)
+        assertTrue(sent, "and last month?" in sent)
+    }
+
+    @Test
+    fun `delete all chats clears history and the open chat`() {
+        rounds += answer("Monday is gym.")
+        send("plan my week")
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+        assertEquals(1, runBlocking { viewModel.savedChatCount() })
+
+        viewModel.deleteAllChats()
+        settleOn { viewModel.uiState.value.messages.isEmpty() }
+
+        assertEquals(0, runBlocking { viewModel.savedChatCount() })
+        assertTrue(viewModel.historyState.value.items.isEmpty())
     }
 
     private fun settleOn(done: () -> Boolean) {

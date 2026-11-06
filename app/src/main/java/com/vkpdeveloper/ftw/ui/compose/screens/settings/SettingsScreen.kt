@@ -66,6 +66,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     AI_SETUP(AI),
     AI_SCOPES(AI),
     AI_ACTIVITY(AI),
+    AI_MEMORY(AI),
     AI_SCHEDULED(AI),
     AI_LANGUAGES(AI),
     NOTIFICATION_HISTORY(AI_SCOPES),
@@ -249,10 +250,13 @@ fun SettingsScreen(
                         onOpenChat = onOpenChat,
                         onMeetYourBot = onMeetYourBot,
                         onRefresh = chatGptViewModel::refreshLocalSettings,
+                        onRefreshUsage = chatGptViewModel::refreshUsage,
                         onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
                         onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                         onSignOut = chatGptViewModel::disconnect,
                         onOpen = { pane = it },
+                        savedChatCount = chatGptViewModel::savedChatCount,
+                        onDeleteAllChats = chatGptViewModel::deleteAllChats,
                     )
                     SettingsPane.ASSISTANT -> AssistantPage(prefs, onBack = up)
                     SettingsPane.AI_USAGE -> AiUsagePage(state = chatGptState, onBack = up)
@@ -265,6 +269,7 @@ fun SettingsScreen(
                     SettingsPane.AI_SETUP -> AiSetupPage(viewModel, onBack = up)
                     SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up, onOpen = { pane = it })
                     SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
+                    SettingsPane.AI_MEMORY -> MemoryPage(onBack = up)
                     SettingsPane.AI_SCHEDULED -> ScheduledPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.AI_LANGUAGES -> AiLanguagesPage(onBack = up)
                     SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)

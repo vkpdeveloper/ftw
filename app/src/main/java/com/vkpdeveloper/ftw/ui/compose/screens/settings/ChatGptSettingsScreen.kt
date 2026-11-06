@@ -29,6 +29,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.chatgpt.resetTimeLabel
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.ui.text.style.TextAlign
 import com.vkpdeveloper.ftw.config.AppConfigStore
@@ -46,26 +47,33 @@ fun AiPage(
     onOpenChat: () -> Unit,
     onMeetYourBot: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshUsage: () -> Unit,
     onSelectDefaultModel: (String) -> Unit,
     onSelectDefaultReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
     onOpen: (SettingsPane) -> Unit,
+    savedChatCount: suspend () -> Int,
+    onDeleteAllChats: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var mode by remember(state.accountState) { mutableStateOf(AiGate.mode(context)) }
     var phoneAssistant by remember { mutableStateOf(FtwVoiceInteractionService.isActive(context)) }
     var asksToday by remember { mutableStateOf<Int?>(null) }
+    var memoryCount by remember { mutableStateOf<Int?>(null) }
     var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = AiGate.mode(context)
         phoneAssistant = FtwVoiceInteractionService.isActive(context)
         scope.launch { asksToday = AiLog.countToday(context) }
+        onRefreshUsage()
+        scope.launch { memoryCount = runCatching { MemoryRepository(context).all().size }.getOrNull() }
     }
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmDeleteChats by remember { mutableStateOf<Int?>(null) }
     // Chat, the bot and the assistant need the cloud: only with AI fully on.
     val enabled = mode == AiMode.ON
     val ready = enabled && state.accountState == ChatGptAccountState.READY
@@ -87,7 +95,13 @@ fun AiPage(
             SettingsCard {
                 if (enabled) {
                     if (ready) {
-                        NavRow("Account", value = "Connected", onClick = onOpenChat)
+                        // Who is signed in and on which plan (C35).
+                        NavRow(
+                            "Account",
+                            value = state.accountLabel ?: "Connected",
+                            subtitle = planName(state.planLabel),
+                            onClick = onOpenChat,
+                        )
                     } else {
                         ActionRow("Account", "Connect", onClick = onOpenChat)
                     }
@@ -157,15 +171,19 @@ fun AiPage(
                 if (preset == ChatGptPersonaPreset.CUSTOM) {
                     ValueRow("Your words", state.persona.customInstructions.ifBlank { "Not set" }) { editCustom = true }
                 }
+                NavRow("Memory", value = memoryCount?.toString()) { onOpen(SettingsPane.AI_MEMORY) }
                 if (ready) NavRow("Meet your bot", value = "Run again", onClick = onMeetYourBot)
             }
         }
 
         LifeAiRows(prefs)
 
-        if (ready) {
+        if (mode != AiMode.OFF) {
             SettingsCard {
-                SettingsItem("Sign out", titleColor = DangerColor, onClick = { confirmSignOut = true })
+                SettingsItem("Delete all chats", titleColor = DangerColor, onClick = {
+                    scope.launch { confirmDeleteChats = savedChatCount() }
+                })
+                if (ready) SettingsItem("Sign out", titleColor = DangerColor, onClick = { confirmSignOut = true })
             }
         }
     }
@@ -197,6 +215,23 @@ fun AiPage(
                 onRefresh()
             },
         )
+    }
+    confirmDeleteChats?.let { count ->
+        FtwSheet(onDismiss = { confirmDeleteChats = null }, title = "Delete all chats?") {
+            SheetText(
+                when (count) {
+                    0 -> "No chats saved on this phone."
+                    1 -> "Deletes 1 chat from this phone. This can't be undone."
+                    else -> "Deletes $count chats from this phone. This can't be undone."
+                },
+            )
+            if (count > 0) {
+                SolidButton("Delete all chats", modifier = Modifier.padding(top = 12.dp)) {
+                    confirmDeleteChats = null
+                    onDeleteAllChats()
+                }
+            }
+        }
     }
     if (confirmSignOut) {
         FtwSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
@@ -251,6 +286,10 @@ internal fun PlanUsageCard(state: ChatGptUiState) {
 }
 
 /** "Today 23 asks · 40% of plan used", the plan part only when the account reports it. */
+/** "plus" from the account is shown as "Plus"; unknown or blank shows nothing. */
+internal fun planName(plan: String?): String? =
+    plan?.trim()?.takeIf(String::isNotEmpty)?.replace('_', ' ')?.replaceFirstChar(Char::uppercase)
+
 private fun usageLine(asks: Int?, state: ChatGptUiState): String? {
     if (asks == null) return null
     val today = "Today $asks ${if (asks == 1) "ask" else "asks"}"

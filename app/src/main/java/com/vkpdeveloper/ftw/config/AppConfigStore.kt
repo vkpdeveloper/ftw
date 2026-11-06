@@ -84,6 +84,7 @@ object AppConfigStore {
         "ASSISTANT_HEIGHT_PERCENT",
         "ASSISTANT_MODEL",
         "ASSISTANT_READ_ALOUD",
+        "ASSISTANT_CONTACT_NAMES",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
         "CHAT_GPT_BOT_NAME",
@@ -501,6 +502,7 @@ object AppConfigStore {
             assistantHeightPercent = prefs.assistantHeightPercent,
             assistantModel = prefs.assistantModel,
             assistantReadAloud = prefs.assistantReadAloud,
+            assistantContactNames = prefs.assistantContactNames,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
             botName = prefs.chatGptBotName,
@@ -635,6 +637,7 @@ object AppConfigStore {
         prefs.assistantHeightPercent = config.chatGpt.assistantHeightPercent
         prefs.assistantModel = config.chatGpt.assistantModel
         prefs.assistantReadAloud = config.chatGpt.assistantReadAloud
+        prefs.assistantContactNames = config.chatGpt.assistantContactNames
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
         prefs.chatGptBotName = config.chatGpt.botName
