@@ -21,6 +21,10 @@ import com.vkpdeveloper.ftw.actions.ActionsConfig
 import com.vkpdeveloper.ftw.actions.ActionsSettings
 import com.vkpdeveloper.ftw.actions.ScheduledAsk
 import com.vkpdeveloper.ftw.actions.ScheduledAsks
+import com.vkpdeveloper.ftw.actions.Errand
+import com.vkpdeveloper.ftw.actions.Errands
+import com.vkpdeveloper.ftw.assistant.AssistantHandoff
+import androidx.compose.runtime.DisposableEffect
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -281,6 +285,47 @@ private val BATCH_NEEDS = listOf(
     PermissionStatus.Capability.NOTIFICATION_LISTENER,
     PermissionStatus.Capability.POST_NOTIFICATIONS,
 )
+
+/** Settings > AI > Errands (N64): what the assistant is looking into, and what it found. */
+@Composable
+fun ErrandsPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var errands by remember { mutableStateOf(Errands.list(context)) }
+    var open by remember { mutableStateOf<Errand?>(null) }
+    DisposableEffect(Unit) {
+        val stop = Errands.register(context) { errands = Errands.list(context) }
+        onDispose { stop() }
+    }
+
+    SettingsPage(title = "Errands", onBack = onBack) {
+        if (errands.isEmpty()) {
+            SettingsNote("Ask the assistant to look into something and it shows here while it works.")
+        } else {
+            SettingsCard {
+                errands.forEach { errand ->
+                    val state = when (errand.state) {
+                        Errand.State.RUNNING -> "Working"
+                        Errand.State.DONE -> "Done"
+                        Errand.State.FAILED -> "Didn't finish"
+                    }
+                    NavRow(errand.prompt, value = state) {
+                        val chat = errand.chatId
+                        if (chat != null) context.startActivity(AssistantHandoff.chatIntent(context, chat)) else open = errand
+                    }
+                }
+            }
+        }
+    }
+
+    open?.let { errand ->
+        FtwSheet(onDismiss = { open = null }, title = errand.prompt) {
+            GhostButton(if (errand.state == Errand.State.RUNNING) "Stop" else "Remove", modifier = Modifier.padding(top = 12.dp)) {
+                Errands.remove(context, errand.id)
+                open = null
+            }
+        }
+    }
+}
 
 /** Settings > AI > Scheduled (N73): one row per ask; tap for Ask now, Pause, Delete. */
 @Composable

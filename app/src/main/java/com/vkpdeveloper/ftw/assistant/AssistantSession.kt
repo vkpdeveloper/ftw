@@ -488,7 +488,8 @@ internal class AssistantSession(
             setOf("set_alarm", "start_timer", "set_deep_mode", "open_app", "add_tasks", "append_log") +
                 AssistantToolDefinitions.definitions.keys +
                 ActionTools.OPENING_TOOLS +
-                com.vkpdeveloper.ftw.actions.ReminderTools.SET_REMINDER
+                com.vkpdeveloper.ftw.actions.ReminderTools.SET_REMINDER +
+                com.vkpdeveloper.ftw.actions.Errands.START_ERRAND
         private val memoryTools = setOf("recall_memories", "remember_memory", "forget_memory", "suggest_memory")
         val allowedTools =
             actionTools +

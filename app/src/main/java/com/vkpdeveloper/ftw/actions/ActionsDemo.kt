@@ -52,6 +52,7 @@ object ActionsDemo {
                 .put("query", JSONObject.NULL).put("app", JSONObject.NULL).put("limit", 10)
             "shortcut " in text -> ActionTools.OPEN_SHORTCUT to JSONObject()
                 .put("query", after("shortcut ")).put("app", JSONObject.NULL)
+            text.startsWith("look into ") -> Errands.START_ERRAND to JSONObject().put("prompt", userText.substring(10).trim())
             text.startsWith("every ") -> ScheduledAsks.SCHEDULE_ASK to JSONObject()
                 .put("prompt", "How did my spending go this week?").put("days", org.json.JSONArray().put(7))
                 .put("time", "20:00").put("month_day", JSONObject.NULL)
@@ -79,6 +80,8 @@ object ActionsDemo {
                 else "Send the deck to Arun | thursday"
             ScheduledAsks.CACHE_KEY ->
                 "You spent ₹14,300 this week, about ₹1,900 more than usual.\nMost of the extra was food delivery: ₹3,200 across 5 orders.\nGroceries and travel were normal."
+            Errands.CACHE_KEY ->
+                "The Pixel 9a is the better buy for you at ₹49,999.\nIt gets 7 years of updates against 4 on the Galaxy A56.\nBattery and cameras are close; the A56 charges faster.\nBoth are in stock at Croma this week."
             com.vkpdeveloper.ftw.profiles.PlainRules.CACHE_KEY ->
                 "{\"profile\":\"Drive\",\"when\":{\"type\":\"headphones\"},\"dnd\":true,\"ringer\":null,\"skipped\":[\"text Riya\"]}"
             else -> null
