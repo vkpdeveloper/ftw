@@ -15,6 +15,14 @@ import org.json.JSONObject
 object ActionsDemo {
     const val CALL_PREFIX = "demo-act-"
 
+    /** One call, or one per "and"-joined part when each part is an action (N63's plan). */
+    fun callsFor(userText: String): List<Pair<String, JSONObject>> {
+        val parts = userText.split(Regex(",? and |, ")).map { it.trim() }.filter { it.isNotEmpty() }
+        val several = parts.mapNotNull(::callFor)
+        if (parts.size > 1 && several.size == parts.size) return several
+        return listOfNotNull(callFor(userText))
+    }
+
     fun callFor(userText: String): Pair<String, JSONObject>? {
         val text = userText.lowercase()
         fun after(vararg words: String) = words.firstNotNullOfOrNull { w ->

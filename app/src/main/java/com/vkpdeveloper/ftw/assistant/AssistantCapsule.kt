@@ -35,7 +35,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,6 +106,10 @@ internal fun AssistantCapsule(
     /** A reply is showing, so the pill may grow past two lines. */
     tall: Boolean,
     choices: List<AssistantChoice>,
+    plan: List<PlanStep>,
+    done: List<PlanDone>,
+    onRunPlan: (Set<Int>) -> Unit,
+    onUndoStep: (Long) -> Unit,
     actions: List<CapsuleAction>,
     onAction: () -> Unit,
     onClose: () -> Unit,
@@ -125,7 +133,7 @@ internal fun AssistantCapsule(
     val configuration = LocalConfiguration.current
     val maxWidth = (configuration.screenWidthDp.dp - 32.dp).coerceIn(100.dp, 360.dp)
     // Full width while an answer streams in, so the window doesn't resize on every word.
-    val expanded = typing || tall || action == "Cancel" || choices.isNotEmpty() || actions.isNotEmpty()
+    val expanded = typing || tall || action == "Cancel" || choices.isNotEmpty() || actions.isNotEmpty() || plan.isNotEmpty() || done.isNotEmpty()
     val base = rowStyle()
     val style = base.copy(lineHeight = base.fontSize * 1.4f)
     val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
@@ -240,6 +248,8 @@ internal fun AssistantCapsule(
                     CapsuleChip("Cancel", onClick = onReject)
                 }
             choices.isNotEmpty() -> ChoiceCard(choices, onConfirm, onReject)
+            plan.isNotEmpty() -> PlanCard(plan, onRunPlan, onReject)
+            done.isNotEmpty() -> DoneCard(done, onUndoStep)
         }
         if (actions.isNotEmpty())
             CapsuleChips { actions.forEach { CapsuleChip(it.label, onClick = it.run) } }
@@ -278,6 +288,71 @@ private fun ChoiceCard(
                     .clickable(role = Role.Button, onClick = onReject)
                     .padding(horizontal = 18.dp, vertical = 10.dp),
         )
+    }
+}
+
+/** Several actions (N63): one row per step, ticked to start; only ticked ones run. */
+@Composable
+private fun PlanCard(plan: List<PlanStep>, onRun: (Set<Int>) -> Unit, onCancel: () -> Unit) {
+    var ticked by remember(plan) { mutableStateOf(plan.map { it.index }.toSet()) }
+    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).padding(vertical = 6.dp)) {
+        plan.forEach { step ->
+            val on = step.index in ticked
+            StepRow(
+                text = step.label,
+                area = step.area,
+                mark = if (on) R.drawable.ic_hi_check_circle else null,
+                modifier = Modifier.toggleable(on, role = Role.Checkbox) {
+                    ticked = if (on) ticked - step.index else ticked + step.index
+                },
+            )
+        }
+    }
+    CapsuleChips {
+        if (ticked.isNotEmpty()) CapsuleChip(if (ticked.size == 1) "Do this" else "Do these", selected = true) { onRun(ticked) }
+        CapsuleChip("Cancel", onClick = onCancel)
+    }
+}
+
+/** What Do these did: a tick per step that worked, and Undo while it can. */
+@Composable
+private fun DoneCard(done: List<PlanDone>, onUndo: (Long) -> Unit) {
+    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).padding(vertical = 6.dp)) {
+        done.forEach { step ->
+            StepRow(
+                text = step.text,
+                area = step.area,
+                mark = if (step.ok) R.drawable.ic_hi_check_circle else R.drawable.ic_hi_cancel_circle,
+                trailing = step.receiptId?.let { id -> { CapsuleChip("Undo") { onUndo(id) } } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StepRow(
+    text: String,
+    area: String,
+    @DrawableRes mark: Int?,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(22.dp).border(1.5.dp, FtwTheme.colors.primary.copy(alpha = if (mark == null) 0.35f else 0f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (mark != null) Icon(painterResource(mark), contentDescription = null, tint = FtwTheme.colors.primary, modifier = Modifier.size(22.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            FtwText(text, style = rowStyle(), maxLines = 2)
+            FtwText(area, style = subStyle(), color = dimColor())
+        }
+        trailing?.invoke()
     }
 }
 

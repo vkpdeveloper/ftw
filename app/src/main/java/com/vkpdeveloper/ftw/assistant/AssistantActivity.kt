@@ -200,6 +200,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             state.working ||
                             askAgain.isNotBlank() ||
                             reply.choices.isNotEmpty() ||
+                            reply.plan.isNotEmpty() ||
                             reply.link?.waits == true ||
                             reply.text.endsWith("?") ||
                             reply.text.endsWith("؟")
@@ -247,6 +248,13 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         announce = !(listening && partial.isNotBlank()),
                         tall = idle && reply != null && status.isBlank(),
                         choices = if (idle) reply?.choices.orEmpty() else emptyList(),
+                        plan = if (idle) reply?.plan.orEmpty() else emptyList(),
+                        done = if (idle) reply?.done.orEmpty() else emptyList(),
+                        onRunPlan = {
+                            status = ""
+                            model.runPlan(it)
+                        },
+                        onUndoStep = model::undoStep,
                         actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
                         onAction = {
                             when {
@@ -372,7 +380,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private fun closeDelay(reply: AssistantReply): Long {
         // An Undo or Remember chip stays long enough to reach for it.
         val base = readingTime(reply.text, reply.failed).let {
-            if (reply.receiptId != null || reply.memorySuggestion != null) maxOf(it, 5000) else it
+            if (reply.receiptId != null || reply.memorySuggestion != null || reply.done.any { step -> step.receiptId != null }) maxOf(it, 5000) else it
         }
         if (Build.VERSION.SDK_INT < 29) return base
         val accessibility = getSystemService(AccessibilityManager::class.java) ?: return base
