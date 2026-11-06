@@ -99,6 +99,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -186,6 +187,9 @@ fun AppDrawerScreen(
     onAiSend: (String) -> Unit,
     // Set once a message was sent to the AI: the chat takes over the page.
     chat: (@Composable () -> Unit)?,
+    // A chat used in the last half hour: a question can go there instead (C10).
+    followUpTitle: String? = null,
+    onAiFollowUp: (String) -> Unit = {},
 ) {
     val results by state.searchResults.collectAsState()
     val aiPromptReady by state.aiPromptReady.collectAsState()
@@ -405,6 +409,28 @@ fun AppDrawerScreen(
                         // own ids, but the drawer merges them all and a single
                         // collision would crash the whole screen on draw. Cheaper
                         // to filter here than to chase every upstream producer.
+                        // First in a reversed list: right above the send button.
+                        if (followUpTitle != null && aiPromptReady && !sentToAi && textFieldValue.text.isNotBlank()) {
+                            item(key = "ai-follow-up") {
+                                FtwText(
+                                    text = "Add to: $followUpTitle",
+                                    style = FtwTheme.typography.textSmall,
+                                    alpha = 0.5f,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(onClickLabel = "Add to $followUpTitle") {
+                                            val prompt = textFieldValue.text.trim()
+                                            sentToAi = true
+                                            textFieldValue = TextFieldValue("")
+                                            onAiFollowUp(prompt)
+                                        }
+                                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                                )
+                            }
+                        }
                         val seenKeys = HashSet<Any>(results.size)
                         val uniqueResults = results.filterIndexed { i, item ->
                             seenKeys.add(itemKey(item, i))

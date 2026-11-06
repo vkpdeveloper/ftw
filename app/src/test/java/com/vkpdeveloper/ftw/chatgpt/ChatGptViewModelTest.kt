@@ -423,6 +423,33 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `a follow-up from search carries on the recent chat`() {
+        rounds += answer("Food was ₹9,200.")
+        send("what did I spend on food?")
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+        viewModel.newChat()
+
+        val recent = runBlocking { viewModel.recentChat() }!!
+        assertNull(runBlocking { viewModel.recentChat(nowMs = recent.updatedAt + 31 * 60_000L) })
+
+        rounds += answer("Last month was ₹8,100.")
+        viewModel.continueChat(recent.id, "and last month?")
+        settleOn { viewModel.uiState.value.messages.lastOrNull()?.text == "Last month was ₹8,100." }
+
+        // A resumed chat sends its saved turns as raw items.
+        val sent = requests.last().input.joinToString("\n") {
+            when (it) {
+                is CodexInputItem.Message -> it.text
+                is CodexInputItem.Raw -> it.json
+                else -> ""
+            }
+        }
+        assertTrue(sent, "what did I spend on food?" in sent)
+        assertTrue(sent, "and last month?" in sent)
+    }
+
+    @Test
     fun `delete all chats clears history and the open chat`() {
         rounds += answer("Monday is gym.")
         send("plan my week")

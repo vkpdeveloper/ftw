@@ -1086,18 +1086,46 @@ class ChatGptViewModel internal constructor(
         if (text.isEmpty()) return
         // A question from search is answered at once; Meet your bot waits for
         // an empty chat (C14).
+        sendWhenReady(text)
+    }
+
+    /** Sends [text] now, or once sign-in is ready if nothing else was sent meanwhile. */
+    private fun sendWhenReady(text: String) {
         mutableUiState.update { it.copy(input = text) }
         if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
             sendMessage()
             return
         }
-
+        val sent = mutableUiState.value.messages.size
         launchPromptJob = viewModelScope.launch {
             uiState.map { it.accountState }.first { it == ChatGptAccountState.READY }
-            if (mutableUiState.value.input == text && mutableUiState.value.messages.isEmpty()) {
+            if (mutableUiState.value.input == text && mutableUiState.value.messages.size == sent) {
                 sendMessage()
             }
             launchPromptJob = null
+        }
+    }
+
+    /** The newest chat, when it was used in the last half hour: search offers to add to it (C10). */
+    suspend fun recentChat(nowMs: Long = System.currentTimeMillis()): ChatHistoryMeta? =
+        history.loadPage(0, 1).items.firstOrNull()?.takeIf { nowMs - it.updatedAt in 0 until FOLLOW_UP_WINDOW_MS }
+
+    /** Opens chat [id] and sends [prompt] in it, so a follow-up keeps its context (C10). */
+    fun continueChat(id: String, prompt: String) {
+        val text = prompt.trim()
+        launchPromptJob?.cancel()
+        responseJob?.cancel()
+        titleJob?.cancel()
+        titleJob = null
+        launchPromptJob = viewModelScope.launch {
+            val record = history.load(id)
+            launchPromptJob = null
+            if (record == null) {
+                startNewChat(text)
+                return@launch
+            }
+            applyLoadedChat(record, memories.promptContext(), memories.revision())
+            if (text.isNotEmpty()) sendWhenReady(text)
         }
     }
 
@@ -2425,6 +2453,7 @@ class ChatGptViewModel internal constructor(
         val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
         const val USAGE_MAX_AGE_MS = 5 * 60_000L
+        const val FOLLOW_UP_WINDOW_MS = 30 * 60_000L
         const val STREAM_FRAME_MS = 50L
         const val CHAT_TITLE_PROMPT_CACHE_KEY = "ftw-chat-title"
         /** Enough turns that the chat's real subject has emerged. */
