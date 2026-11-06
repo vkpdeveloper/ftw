@@ -401,6 +401,12 @@ class ChatGptViewModel internal constructor(
             }
         }
         if (prefs.chatGptEnabled) restoreSession()
+        if (!prefs.chatToolOutputsStripped) {
+            viewModelScope.launch {
+                history.stripSavedToolOutputs()
+                prefs.chatToolOutputsStripped = true
+            }
+        }
     }
 
     fun refreshLocalSettings() {

@@ -144,6 +144,7 @@ class Prefs(context: Context) {
     private val CHAT_GPT_USER_NAME = "CHAT_GPT_USER_NAME"
     private val CHAT_GPT_USER_BIRTH_YEAR = "CHAT_GPT_USER_BIRTH_YEAR"
     private val CHAT_GPT_PERSONA_ONBOARDING_DONE = "CHAT_GPT_PERSONA_ONBOARDING_DONE"
+    private val CHAT_TOOL_OUTPUTS_STRIPPED = "CHAT_TOOL_OUTPUTS_STRIPPED"
 
     private val DRIVE_ACCOUNT_EMAIL = "DRIVE_ACCOUNT_EMAIL"
     private val BACKUP_DAILY_ENABLED = "BACKUP_DAILY_ENABLED"
@@ -950,6 +951,11 @@ class Prefs(context: Context) {
     var chatGptPersonaOnboardingDone: Boolean
         get() = prefs.getBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, false)
         set(value) = prefs.edit { putBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, value).apply() }
+
+    /** Saved chats on this device no longer hold raw tool outputs (C20). Device state, not backed up. */
+    var chatToolOutputsStripped: Boolean
+        get() = prefs.getBoolean(CHAT_TOOL_OUTPUTS_STRIPPED, false)
+        set(value) = prefs.edit { putBoolean(CHAT_TOOL_OUTPUTS_STRIPPED, value).apply() }
 
     // ── Google Drive backup ──────────────────────────────────────────────────
     // All of these are device-local state and are deny-listed by PrefsCodec:
