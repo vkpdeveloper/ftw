@@ -129,7 +129,6 @@ fun FinancePage(
     prefs: Prefs,
     onBack: () -> Unit,
     onOpen: (SettingsPane) -> Unit,
-    onEnable: (PermissionStatus.Capability) -> Unit,
 ) {
     val context = LocalContext.current
     val dao = remember { SpentsDatabase.getInstance(context).spentsDao() }

@@ -14,9 +14,11 @@ import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 
 private const val NEEDS_SCREEN_LOCK = "Set a screen lock or fingerprint first"
+private const val LOCK_WHY = "App lock needs it to see a locked app open from recents, notifications or other apps."
 
 /**
  * Settings > System > App lock. Turning it on needs a fingerprint or screen
@@ -31,7 +33,7 @@ fun AppLockPage(
     viewModel: MainViewModel,
     prefs: Prefs,
     confirmFirst: (() -> Unit) -> Unit,
-    onEnable: (PermissionStatus.Capability) -> Unit,
+    onEnable: EnableCapability,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -70,7 +72,7 @@ fun AppLockPage(
                     !canUnlock -> context.showToast(NEEDS_SCREEN_LOCK)
                     !serviceOn -> {
                         waitingForAccess = true
-                        onEnable(access)
+                        onEnable(access, LOCK_WHY)
                     }
                     else -> {
                         prefs.appLockEnabled = true
@@ -82,7 +84,7 @@ fun AppLockPage(
             // locks, but other ways in don't until it's back.
             if (enabled && canUnlock && !serviceOn) {
                 ActionRow("Lock other ways in", "Turn on", subtitle = "Recents, notifications and other apps") {
-                    onEnable(access)
+                    onEnable(access, LOCK_WHY)
                 }
             }
         }

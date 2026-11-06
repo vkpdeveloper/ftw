@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SwitchRow
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -118,7 +119,7 @@ fun OtpLine(home: HomeOtp?, visible: Boolean, modifier: Modifier = Modifier) {
  * there when the user comes back.
  */
 @Composable
-fun ShowCodesRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit) {
+fun ShowCodesRow(prefs: Prefs, onEnable: EnableCapability) {
     val context = LocalContext.current
     fun smsOn() = PermissionStatus.isSmsGranted(context)
     var on by remember { mutableStateOf(prefs.glanceShowCodes && smsOn()) }
@@ -133,7 +134,7 @@ fun ShowCodesRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit) 
     SwitchRow("Show codes on home", on) { turnOn ->
         if (turnOn && !smsOn()) {
             asked = true
-            onEnable(PermissionStatus.Capability.SMS)
+            onEnable(PermissionStatus.Capability.SMS, "To show sign-in codes on home, ftw reads them from your texts.")
         } else {
             prefs.glanceShowCodes = turnOn
             on = turnOn

@@ -1,8 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,7 +41,9 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.BudgetReminderScheduler
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
@@ -203,7 +203,7 @@ fun SettingsScreen(
                     SettingsPane.HABIT_HISTORY -> HabitHistoryPage(habitId = habitId, onBack = up)
                     SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
                     SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onBack = up)
-                    SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it }, onEnable = enable)
+                    SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it })
                     SettingsPane.SPENDING -> SpendingPage(viewModel, onBack = up)
                     SettingsPane.BUDGET -> BudgetPage(
                         prefs = prefs,
@@ -256,7 +256,7 @@ fun SettingsScreen(
                             pane = SettingsPane.APP_LOCK
                         },
                     )
-                    SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onBack = up)
+                    SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(
                         viewModel = viewModel,
                         prefs = prefs,
@@ -279,7 +279,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsRoot(
     prefs: Prefs,
-    enable: (PermissionStatus.Capability) -> Unit,
+    enable: EnableCapability,
     aiName: String?,
     onOpen: (SettingsPane) -> Unit,
 ) {
@@ -294,6 +294,8 @@ private fun SettingsRoot(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (usesService) lockOn = isAccessServiceEnabled(context)
     }
+    var turnOffLock by remember { mutableStateOf(false) }
+    if (turnOffLock) AccessibilityOffSheet(onDismiss = { turnOffLock = false })
     val offersOn = remember {
         prefs.offersFilterEnabled && PermissionStatus.isGranted(context, prefs, PermissionStatus.Capability.NOTIFICATION_LISTENER)
     }
@@ -308,11 +310,8 @@ private fun SettingsRoot(
                         prefs.lockModeOn = on
                         lockOn = on
                     }
-                    on -> enable(PermissionStatus.Capability.ACCESSIBILITY)
-                    // Only the system can turn the service off.
-                    else -> context.startActivity(
-                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
+                    on -> enable(PermissionStatus.Capability.ACCESSIBILITY, "Double-tap empty space on home to lock the phone.")
+                    else -> turnOffLock = true
                 }
             }
         }
