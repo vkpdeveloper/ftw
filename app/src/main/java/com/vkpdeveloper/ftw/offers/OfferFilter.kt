@@ -5,6 +5,8 @@ import android.app.Notification
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import android.provider.Telephony
+import android.telecom.TelecomManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.vkpdeveloper.ftw.data.Prefs
@@ -13,14 +15,16 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Settings > Offers. Called by the app's notification listener for every new
- * notification; when the switch is on, ads from non-system apps leave the
- * shade silently and are listed on the Offers page instead. Nothing is sent
+ * notification; when the switch is on, ads from the apps
+ * [OfferClassifier.appEligible] covers leave the shade and are listed on the
+ * Offers page instead. Nothing is sent
  * anywhere and notification text is never logged.
  */
 object OfferFilter {
 
     private var listener = WeakReference<NotificationListenerService>(null)
-    private val systemApps = ConcurrentHashMap<String, Boolean>()
+    /** Package name to its system flags, read once per process. */
+    private val appFlags = ConcurrentHashMap<String, AppKind>()
     private val labels = ConcurrentHashMap<String, String>()
 
     fun onPosted(service: NotificationListenerService, sbn: StatusBarNotification) {
@@ -28,7 +32,7 @@ object OfferFilter {
         if (!prefs.offersFilterEnabled) return
         listener = WeakReference(service)
         val notification = sbn.notification ?: return
-        if (!sbn.mayHold(service.packageName) || isSystemApp(service, sbn.packageName)) return
+        if (!sbn.mayHold() || !appEligible(service, sbn.packageName)) return
         if (!OfferClassifier.eligible(notification.category, notification.isFromPerson())) return
 
         val extras = notification.extras
@@ -83,11 +87,10 @@ object OfferFilter {
     }
 
     // Ongoing, foreground-service, full-screen and group-summary
-    // notifications are left alone, as is anything FTW posts itself.
-    private fun StatusBarNotification.mayHold(ownPackage: String): Boolean {
+    // notifications are left alone.
+    private fun StatusBarNotification.mayHold(): Boolean {
         val n = notification
-        return packageName != ownPackage &&
-            isClearable &&
+        return isClearable &&
             !isOngoing &&
             n.flags and Notification.FLAG_FOREGROUND_SERVICE == 0 &&
             n.flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
@@ -104,10 +107,23 @@ object OfferFilter {
                 !extras.getParcelableArrayList<android.os.Parcelable>(Notification.EXTRA_PEOPLE_LIST).isNullOrEmpty())
     }
 
-    private fun isSystemApp(context: Context, pkg: String): Boolean = systemApps.getOrPut(pkg) {
-        val info = runCatching { context.packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
-        // An app we can't look up is treated as system and left alone.
-        info == null || info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+    private fun appEligible(context: Context, pkg: String): Boolean {
+        val kind = appFlags.getOrPut(pkg) {
+            val info = runCatching { context.packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
+            when {
+                info == null -> AppKind.UNKNOWN
+                info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0 -> AppKind.UPDATED_SYSTEM
+                info.flags and ApplicationInfo.FLAG_SYSTEM != 0 -> AppKind.SYSTEM
+                else -> AppKind.USER
+            }
+        }
+        // Read each time: the user can change their phone or SMS app.
+        val never = setOfNotNull(
+            context.packageName,
+            runCatching { context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull(),
+            runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull(),
+        )
+        return OfferClassifier.appEligible(pkg, kind, never)
     }
 
     private fun label(context: Context, pkg: String): String = labels.getOrPut(pkg) {

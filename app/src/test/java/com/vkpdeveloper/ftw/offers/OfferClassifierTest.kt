@@ -59,6 +59,19 @@ class OfferClassifierTest {
     }
 
     @Test
+    fun `user apps and store-updated preinstalled apps are covered, the OS and phone apps never`() {
+        val never = setOf("com.vkpdeveloper.ftw", "com.google.android.dialer", "com.google.android.apps.messaging")
+        assertTrue(OfferClassifier.appEligible("in.swiggy.android", AppKind.USER, never))
+        assertTrue(OfferClassifier.appEligible("in.amazon.mShop.android.shopping", AppKind.UPDATED_SYSTEM, never))
+        assertFalse(OfferClassifier.appEligible("com.oem.weather", AppKind.SYSTEM, never))
+        assertFalse(OfferClassifier.appEligible("com.example.gone", AppKind.UNKNOWN, never))
+        assertFalse(OfferClassifier.appEligible("android", AppKind.UPDATED_SYSTEM, never))
+        assertFalse(OfferClassifier.appEligible("com.android.systemui", AppKind.UPDATED_SYSTEM, never))
+        never.forEach { assertFalse(it, OfferClassifier.appEligible(it, AppKind.UPDATED_SYSTEM, never)) }
+        assertFalse(OfferClassifier.appEligible("com.vkpdeveloper.ftw", AppKind.USER, never))
+    }
+
+    @Test
     fun `showing a held offer teaches its title, not its channel`() {
         val wanted = notice("Your weekly 20% off is here", channel = "deals")
         val correction = OfferClassifier.correctionFor(wanted, hold = false)

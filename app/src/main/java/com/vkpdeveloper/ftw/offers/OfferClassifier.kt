@@ -12,6 +12,9 @@ data class OfferNotice(
     val text: String,
 )
 
+/** How an app got onto the phone, as far as the offers filter cares. */
+enum class AppKind { USER, UPDATED_SYSTEM, SYSTEM, UNKNOWN }
+
 /**
  * One thing the user taught from the Today list. [channelId] set means the
  * whole channel; otherwise [titlePattern] names one kind of notification.
@@ -97,6 +100,18 @@ object OfferClassifier {
         ).joinToString("|"),
         RegexOption.IGNORE_CASE,
     )
+
+    /** The OS itself, always left alone whatever its flags say. */
+    private val NEVER_PACKAGES = setOf("android", "com.android.systemui")
+
+    /**
+     * Apps whose notifications may be held: anything installed by the user,
+     * plus preinstalled apps updated from the store (Amazon, Flipkart and the
+     * like often ship that way). Never the OS, FTW, or the phone and SMS
+     * apps, passed in [never]. An app that can't be looked up is left alone.
+     */
+    fun appEligible(pkg: String, kind: AppKind, never: Set<String>): Boolean =
+        pkg !in NEVER_PACKAGES && pkg !in never && (kind == AppKind.USER || kind == AppKind.UPDATED_SYSTEM)
 
     /** False for notifications the filter must leave alone entirely. */
     fun eligible(category: String?, fromPerson: Boolean): Boolean =
