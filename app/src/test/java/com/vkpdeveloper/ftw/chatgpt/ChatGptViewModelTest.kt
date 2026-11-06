@@ -391,6 +391,19 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `a first question from search is answered before meet your bot`() {
+        Prefs(ApplicationProvider.getApplicationContext()).chatGptPersonaOnboardingDone = false
+        rounds += answer("Carry an umbrella.")
+        viewModel.startNewChat("will it rain today?")
+        settle()
+
+        assertNull(viewModel.uiState.value.meetYourBotStage)
+        val asked = requests.single().input.filterIsInstance<CodexInputItem.Message>().map { it.text }
+        assertTrue(asked.toString(), asked.any { "will it rain today?" in it })
+        assertEquals("Carry an umbrella.", viewModel.uiState.value.messages.last().text)
+    }
+
+    @Test
     fun `delete all chats clears history and the open chat`() {
         rounds += answer("Monday is gym.")
         send("plan my week")

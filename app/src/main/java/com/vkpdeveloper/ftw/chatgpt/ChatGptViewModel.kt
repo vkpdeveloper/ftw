@@ -848,7 +848,7 @@ class ChatGptViewModel internal constructor(
     private fun maybeStartMeetYourBot() {
         val state = mutableUiState.value
         if (state.accountState != ChatGptAccountState.READY || state.isResponding ||
-            state.meetYourBotStage != null || state.messages.isNotEmpty()
+            state.meetYourBotStage != null || state.messages.isNotEmpty() || launchPromptJob != null
         ) return
         if (meetYourBotRequested || !prefs.chatGptPersonaOnboardingDone) startMeetYourBot()
     }
@@ -1082,13 +1082,8 @@ class ChatGptViewModel internal constructor(
         newChat()
         closeHistory()
         if (text.isEmpty()) return
-
-        if (!prefs.chatGptPersonaOnboardingDone) {
-            pendingPromptAfterOnboarding = text
-            if (mutableUiState.value.accountState == ChatGptAccountState.READY) startMeetYourBot()
-            return
-        }
-
+        // A question from search is answered at once; Meet your bot waits for
+        // an empty chat (C14).
         mutableUiState.update { it.copy(input = text) }
         if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
             sendMessage()
