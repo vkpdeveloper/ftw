@@ -29,6 +29,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import android.content.Intent
+import android.content.Context
 import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.slideInVertically
@@ -39,7 +40,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
@@ -110,6 +114,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -821,22 +826,41 @@ private const val IME_SETTLE_STEP_MS = 40L
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGptMessageUi) -> Unit) {
+internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGptMessageUi) -> Unit) {
     val isUser = message.role == ChatGptMessageUi.Role.USER
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     // Long-press opens Copy, Share, Select text and, on answers, Report (C08).
     // Paragraphs are not selectable on their own, so one press never does two things.
-    val copyOnLongPress = Modifier.combinedClickable(
-        interactionSource = remember { MutableInteractionSource() },
-        indication = null,
-        onClick = { },
-        onLongClick = {
+    // A screen reader gets the message as one node, paragraphs in order, with
+    // Copy and Share as actions (C24).
+    val copyOnLongPress = Modifier
+        .semantics(mergeDescendants = true) {
             if (message.text.isNotBlank()) {
-                context.hapticTick()
-                onLongPress(message)
+                customActions = listOf(
+                    CustomAccessibilityAction("Copy") {
+                        copyMessage(context, clipboard, markdownPlainText(message.text))
+                        true
+                    },
+                    CustomAccessibilityAction("Share") {
+                        shareMessage(context, markdownPlainText(message.text))
+                        true
+                    },
+                )
             }
-        },
-    )
+        }
+        .combinedClickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = { },
+            onLongClickLabel = "Message options",
+            onLongClick = {
+                if (message.text.isNotBlank()) {
+                    context.hapticTick()
+                    onLongPress(message)
+                }
+            },
+        )
     if (isUser) {
         // Only as wide as the text, up to most of the row.
         BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -922,15 +946,11 @@ private fun MessageOptions(
     val plain = remember(message.text) { markdownPlainText(message.text) }
     FtwSheet(onDismiss = onDismiss, title = plain.lineSequence().first().take(80)) {
         SheetAction(label = "Copy", onClick = {
-            clipboard.setText(AnnotatedString(plain))
-            context.hapticConfirm()
-            // Android 13+ shows its own copy confirmation.
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) context.showToast("Copied")
+            copyMessage(context, clipboard, plain)
             onDismiss()
         })
         SheetAction(label = "Share", onClick = {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, plain)
-            context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            shareMessage(context, plain)
             onDismiss()
         })
         SheetAction(label = "Select text", onClick = {
@@ -944,6 +964,18 @@ private fun MessageOptions(
             })
         }
     }
+}
+
+private fun copyMessage(context: Context, clipboard: ClipboardManager, plain: String) {
+    clipboard.setText(AnnotatedString(plain))
+    context.hapticConfirm()
+    // Android 13+ shows its own copy confirmation.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) context.showToast("Copied")
+}
+
+private fun shareMessage(context: Context, plain: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, plain)
+    context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 /** The whole message, selectable across paragraphs. */
