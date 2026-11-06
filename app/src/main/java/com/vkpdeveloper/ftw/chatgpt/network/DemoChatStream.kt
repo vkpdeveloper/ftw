@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.chatgpt.network
 
 import android.content.Context
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.actions.ActionsDemo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -29,7 +30,11 @@ object DemoChatStream {
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
         val deepMode = "deep mode" in userText.lowercase()
+        val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
         when {
+            last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) ->
+                write(ActionsDemo.reply(last.output))
+            action != null -> emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + action.first, action.first, action.second.toString()))
             last is CodexInputItem.ToolResult && deepMode ->
                 write(
                     if ("\"active\":true" in last.output) "Deep mode is on. Hold the timer on home when you're done."

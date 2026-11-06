@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
 import android.content.Context
+import com.vkpdeveloper.ftw.actions.ActionTools
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryDocument
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryStoreException
@@ -33,6 +34,7 @@ class ChatGptToolExecutor(
     private val memories = MemoryRepository(appContext)
     private val launcher = LauncherTools(appContext)
     private val records = RecordTools(appContext)
+    private val actions = ActionTools(appContext, canRunDeviceAction)
 
     suspend fun executeOutput(
         name: String,
@@ -101,6 +103,7 @@ class ChatGptToolExecutor(
                 "add_tasks" -> addTasks(arguments)
                 "update_task" -> updateTask(arguments)
                 "append_log" -> appendLog(arguments)
+                in ActionTools.names -> actions.execute(name, arguments)
                 else -> return@withContext failure(name, "unknown_tool", "This tool is not available.")
             }
             success(name, data)
