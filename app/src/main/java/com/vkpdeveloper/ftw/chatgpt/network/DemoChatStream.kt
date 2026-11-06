@@ -171,6 +171,14 @@ object DemoChatStream {
         val spending = listOf("budget", "spend", "money").any { it in ask }
         val several = if (last is CodexInputItem.Message) ActionsDemo.callsFor(ask) else emptyList()
         when {
+            // "reply to priya saying on my way" (N59): the draft is shown, nothing sent yet.
+            last is CodexInputItem.ToolResult && last.callId == "demo-reply" ->
+                write(org.json.JSONObject(last.output).optJSONObject("data")?.optString("message").orEmpty().ifBlank { "I couldn't find that chat." })
+            last !is CodexInputItem.ToolResult && ask.startsWith("reply to ") -> {
+                val (to, text) = ask.removePrefix("reply to ").split(" saying ", limit = 2).let { it[0] to it.getOrElse(1) { "OK" } }
+                delay(400)
+                emit(CodexStreamEvent.ToolCall("demo-reply", "reply_to_message", org.json.JSONObject().put("to", to).put("text", text).toString()))
+            }
             several.isNotEmpty() -> several.forEachIndexed { i, (name, args) ->
                 emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + name + "-" + i, name, args.toString()))
             }

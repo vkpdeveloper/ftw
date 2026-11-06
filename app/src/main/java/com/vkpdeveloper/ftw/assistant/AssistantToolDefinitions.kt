@@ -13,6 +13,12 @@ internal object AssistantToolDefinitions {
                     "query" to string(),
                 ),
                 definition(
+                    "reply_to_message",
+                    "Reply to a chat whose message notification is still showing, through that app's own reply. Use search_notifications to read messages first when needed. The reply and who it goes to are shown and read out; nothing is sent until the user says send. Only when the user asks to reply.",
+                    "to" to string(),
+                    "text" to JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 500),
+                ),
+                definition(
                     "control_media",
                     "Control the current media session. Only playback controls, never search for or choose new content.",
                     "action" to string("play", "pause", "next", "previous"),

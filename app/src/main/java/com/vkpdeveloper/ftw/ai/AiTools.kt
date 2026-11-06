@@ -82,6 +82,7 @@ object AiTools {
         "set_flashlight" to AiToolInfo(AiRisk.REVERSIBLE),
         "open_settings" to AiToolInfo(AiRisk.READ),
         "call_contact" to AiToolInfo(AiRisk.CONFIRM, setOf(AiScope.CONTACTS)),
+        "reply_to_message" to AiToolInfo(AiRisk.CONFIRM, setOf(AiScope.NOTIFICATIONS)),
         // Settings by asking (N75): always shows the change first.
         "propose_config_change" to AiToolInfo(AiRisk.CONFIRM),
         "get_settings" to AiToolInfo(AiRisk.READ),

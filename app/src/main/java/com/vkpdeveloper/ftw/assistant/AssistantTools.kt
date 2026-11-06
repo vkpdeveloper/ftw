@@ -137,6 +137,7 @@ internal class AssistantTools(private val context: Context, private val availabl
                 "log_spend" -> logSpend(args)
                 "quick_setting" -> quickSetting(args)
                 "name_contact" -> nameContact(args)
+                com.vkpdeveloper.ftw.ai.voice.MessageReplies.TOOL -> replyToMessage(args)
                 else -> error("Unsupported assistant tool")
             }
         }
@@ -627,6 +628,22 @@ internal class AssistantTools(private val context: Context, private val availabl
                 }
             }
         return requestChoice(ActionTools.DRAFT_MESSAGE, "${draft.target}: \"${draft.text}\"", choices)
+    }
+
+    /** The reply and who it goes to are shown (and spoken in a talk); "send" sends it (N59). */
+    private suspend fun replyToMessage(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "to", "text")
+        val to = args.requiredString("to", 80)
+        val text = args.requiredString("text", 500)
+        val chat = com.vkpdeveloper.ftw.ai.voice.MessageReplies.chat(context, to)
+        return requestChoice(
+            com.vkpdeveloper.ftw.ai.voice.MessageReplies.TOOL,
+            "To ${chat.conversation}: \"$text\". Send it?",
+            listOf(Pending(UUID.randomUUID().toString(), "Send") {
+                com.vkpdeveloper.ftw.ai.voice.MessageReplies.send(context, chat, text)
+                message("Sent to ${chat.conversation}.")
+            }),
+        )
     }
 
     /** Opens the ride, then offers the other installed ride app. */
