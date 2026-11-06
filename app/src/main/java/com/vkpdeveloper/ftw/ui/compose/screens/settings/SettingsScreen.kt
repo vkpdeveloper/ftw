@@ -114,12 +114,8 @@ fun SettingsScreen(
         }
     }
     fun confirmFirst(change: () -> Unit) = askToUnlock { allowed -> if (allowed) change() }
-    // A restore writes App lock settings straight from the backup.
-    fun confirmWhileLocked(change: () -> Unit) {
-        if (prefs.appLockEnabled) confirmFirst(change) else change()
-    }
-    // A config.json load that would unlock apps holds the App lock part back
-    // and applies the rest. Confirming applies it too; then [then] runs either way.
+    // A config.json load or a restore holds the App lock part back and
+    // applies the rest. Confirming applies it too; then [then] runs either way.
     fun confirmHeldBackLock(loaded: AppConfig?, then: () -> Unit) {
         val held = loaded?.let { AppConfigStore.heldBackLock(prefs, it) } ?: return then()
         askToUnlock { allowed ->
@@ -236,7 +232,7 @@ fun SettingsScreen(
                     SettingsPane.SPEND_WIZARD -> SpendTrackerSetupPage(prefs, onEnable = enable, onDone = up)
                     SettingsPane.BACKUP -> BackupPage(
                         prefs = prefs,
-                        confirmRestore = ::confirmWhileLocked,
+                        applyLoadedLock = ::confirmHeldBackLock,
                         onBack = up,
                         // Recreate so the restored Prefs (text size, font, ink,
                         // currency, aliases) are read again from the start.

@@ -27,6 +27,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.backup.BackupController
+import com.vkpdeveloper.ftw.config.AppConfig
 import com.vkpdeveloper.ftw.backup.BackupRepository
 import com.vkpdeveloper.ftw.backup.BackupWorker
 import com.vkpdeveloper.ftw.backup.DriveBackupAvailability
@@ -50,7 +51,7 @@ import java.util.Locale
 @Composable
 fun BackupPage(
     prefs: Prefs,
-    confirmRestore: (() -> Unit) -> Unit,
+    applyLoadedLock: (loaded: AppConfig?, then: () -> Unit) -> Unit,
     onBack: () -> Unit,
     onRestoreFinished: () -> Unit,
 ) {
@@ -249,36 +250,36 @@ fun BackupPage(
             Spacer(Modifier.height(12.dp))
             SolidButton(if (busy) "Restoring" else "Restore") {
                 if (busy) return@SolidButton
-                // A restore brings back that backup's App lock settings too.
-                confirmRestore {
-                    busy = true
-                    statusLine = "Restoring…"
-                    scope.launch {
-                        runCatching { repository.restore(file) }
-                            .onSuccess { summary ->
-                                statusLine = ""
-                                context.showToast(
-                                    if (summary.isPartial) {
-                                        "Restored, but ${summary.safFilesFailed} file(s) " +
-                                            "couldn't be written. Restarting."
-                                    } else {
-                                        "Restored ${summary.manifest.summary()}. Restarting."
-                                    },
-                                )
-                                // MainActivity seeds the font, ink,
-                                // currency and alias controllers from
-                                // Prefs in onCreate, and bakes text
-                                // scale into the Configuration in
-                                // attachBaseContext. Recreating re-runs
-                                // both; a recomposition alone would show
-                                // the old theme over restored data.
-                                onRestoreFinished()
-                            }
-                            .onFailure { statusLine = errorText(it) }
-                        BackupController.sync(prefs)
-                        pendingRestore = null
-                        busy = false
-                    }
+                busy = true
+                statusLine = "Restoring…"
+                scope.launch {
+                    runCatching { repository.restore(file) }
+                        .onSuccess { summary ->
+                            statusLine = ""
+                            context.showToast(
+                                if (summary.isPartial) {
+                                    "Restored, but ${summary.safFilesFailed} file(s) " +
+                                        "couldn't be written. Restarting."
+                                } else {
+                                    "Restored ${summary.manifest.summary()}. Restarting."
+                                },
+                            )
+                            // The backup's App lock settings are the one part
+                            // a restore doesn't apply on its own: they wait for
+                            // a successful prompt. Then restart either way.
+                            //
+                            // MainActivity seeds the font, ink, currency and
+                            // alias controllers from Prefs in onCreate, and
+                            // bakes text scale into the Configuration in
+                            // attachBaseContext. Recreating re-runs both; a
+                            // recomposition alone would show the old theme
+                            // over restored data.
+                            applyLoadedLock(summary.config, onRestoreFinished)
+                        }
+                        .onFailure { statusLine = errorText(it) }
+                    BackupController.sync(prefs)
+                    pendingRestore = null
+                    busy = false
                 }
             }
         }
