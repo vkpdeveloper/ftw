@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.chatgpt
 
 import com.vkpdeveloper.ftw.ai.AiReceipt
 import com.vkpdeveloper.ftw.ai.AiReceipts
+import com.vkpdeveloper.ftw.ai.QuickAi
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -70,6 +71,8 @@ data class ChatGptMessageUi(
     val isStreaming: Boolean = false,
     val toolName: String? = null,
     val toolStatus: ToolStatus? = null,
+    /** Web pages the answer cited, shown as domains under it. */
+    val sources: List<String> = emptyList(),
     /** When it first appeared; the chat works out "Thought for 6s" from these. 0 if unknown. */
     val createdAt: Long = System.currentTimeMillis(),
     /** How long an approval card waited on the user; left out of "Thought for 6s". */
@@ -487,9 +490,7 @@ class ChatGptViewModel internal constructor(
 
     fun disconnect() {
         prefs.chatGptEnabled = false
-        prefs.assistantEnabled = false
         CodexModelsWorker.sync(getApplication())
-        com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(getApplication())
         if (logoutJob?.isActive == true) return
         restoreJob?.cancel()
         restoreJob = null
@@ -1198,6 +1199,28 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    /**
+     * A new chat that carries on from the assistant's turns today. It answers with
+     * the chat's model, not the assistant's quick one, and is saved after its first
+     * reply like any other chat.
+     */
+    fun continueFromAssistant(messages: List<CodexInputItem.Message>) {
+        newChat()
+        closeHistory()
+        transcript += messages
+        mutableUiState.update { state ->
+            state.copy(
+                messages = messages.map {
+                    ChatGptMessageUi(
+                        id = UUID.randomUUID().toString(),
+                        role = if (it.role == "user") ChatGptMessageUi.Role.USER else ChatGptMessageUi.Role.ASSISTANT,
+                        text = it.text,
+                    )
+                },
+            )
+        }
+    }
+
     fun newChatFromHistory() {
         newChat()
         closeHistory()
@@ -1583,7 +1606,9 @@ class ChatGptViewModel internal constructor(
                     instructions = snapshot.text,
                     input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
                     toolDefinitions = if (meetStage == null) {
-                        ChatGptToolCatalog.responsesApiDefinitions()
+                        ChatGptToolCatalog.responsesApiDefinitions().apply {
+                            QuickAi.webSearchTool()?.let(::put)
+                        }
                     } else if (setupUpdateApplied) {
                         JSONArray()
                     } else {
@@ -1599,7 +1624,15 @@ class ChatGptViewModel internal constructor(
                         if (assistantMessageId == null) assistantMessageId = beginAssistantMessage()
                         appendAssistantText(assistantMessageId!!, event.text)
                     }
-                    is CodexStreamEvent.OutputItem -> transcript += CodexInputItem.Raw(event.rawJson)
+                    is CodexStreamEvent.OutputItem -> {
+                        transcript += CodexInputItem.Raw(event.rawJson)
+                        val item = runCatching { JSONObject(event.rawJson) }.getOrNull()
+                        if (item?.optString("type") == "web_search_call") {
+                            addToolMessage("web_search", ChatGptMessageUi.ToolStatus.COMPLETE)
+                        }
+                        val sources = item?.let(QuickAi::citedUrls).orEmpty()
+                        if (sources.isNotEmpty()) assistantMessageId?.let { attachSources(it, sources) }
+                    }
                     is CodexStreamEvent.ToolCall -> {
                         transcript += CodexInputItem.Raw(
                             JSONObject()
@@ -1653,7 +1686,11 @@ class ChatGptViewModel internal constructor(
             // Whatever happens next, the failed round's half-streamed items
             // (calls that never ran included) must not stay in the transcript.
             trimTranscript(transcriptSizeBeforeRound)
-            if (error.isRetryableConversationFailure() && retryAttempt < MAX_RESPONSE_RETRIES) {
+            if (QuickAi.dropWebSearchAfter(error)) {
+                // This account's backend has no web search: ask again without it.
+                trimMessages(messageCountBeforeRound)
+                runConversationRound(round, retryAttempt, setupUpdateApplied)
+            } else if (error.isRetryableConversationFailure() && retryAttempt < MAX_RESPONSE_RETRIES) {
                 trimMessages(messageCountBeforeRound)
                 val nextAttempt = retryAttempt + 1
                 mutableUiState.update {
@@ -1846,6 +1883,14 @@ class ChatGptViewModel internal constructor(
         mutableUiState.update {
             it.copy(messages = it.messages.map { message ->
                 if (message.id == id) message.copy(toolStatus = status) else message
+            })
+        }
+    }
+
+    private fun attachSources(id: String, urls: List<String>) {
+        mutableUiState.update {
+            it.copy(messages = it.messages.map { message ->
+                if (message.id == id) message.copy(sources = (message.sources + urls).distinct().take(3)) else message
             })
         }
     }

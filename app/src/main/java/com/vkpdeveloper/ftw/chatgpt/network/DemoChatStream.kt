@@ -4,6 +4,7 @@ import android.content.Context
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.actions.ActionsDemo
 import com.vkpdeveloper.ftw.ai.AiDemo
+import com.vkpdeveloper.ftw.ai.DemoQuick
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -28,8 +29,19 @@ object DemoChatStream {
             emit(CodexStreamEvent.Completed(null, null, null))
             return@flow
         }
+        // Questions about the metro get the web answer with sources, in chat too.
+        val asksFresh = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text?.contains("metro", true) == true
+        if (DemoQuick.handles(request) || asksFresh) {
+            with(DemoQuick) { reply(request) }
+            return@flow
+        }
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
+        if (request.promptCacheKey?.startsWith("assistant-") == true) {
+            assistant(last, userText.substringBefore("\n\nNow:").lowercase())
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         val deepMode = "deep mode" in userText.lowercase()
         val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
         val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
@@ -66,6 +78,27 @@ object DemoChatStream {
             }
         }
         emit(CodexStreamEvent.Completed(null, null, null))
+    }
+
+    /** The assistant over apps takes one tool per round and answers in a sentence or two. */
+    private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String) {
+        val spending = listOf("budget", "spend", "money").any { it in ask }
+        when {
+            last is CodexInputItem.ToolResult ->
+                write("You've spent ₹1,30,488 this month, about ₹9,500 under your target. November is at ₹2,154 so far.")
+            spending -> {
+                delay(400)
+                emit(CodexStreamEvent.ToolCall("demo-assistant", "get_spend_summary", "{}"))
+            }
+            else -> {
+                delay(400)
+                write(
+                    "Paris is the capital of France. It sits on the Seine, and about two million people live in " +
+                        "the city itself, with more than eleven million in the wider region around it. " +
+                        "Its museums, cafes and old streets draw tens of millions of visitors every year.",
+                )
+            }
+        }
     }
 
     private suspend fun FlowCollector<CodexStreamEvent>.think(title: String, body: String) {

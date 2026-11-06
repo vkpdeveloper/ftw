@@ -17,6 +17,9 @@ object ActionsDemo {
         }
         val messageTo = Regex("\\b(?:tell|text|message) (\\p{L}+)").find(text)?.groupValues?.get(1)
         return when {
+            text.startsWith("what did ") -> NotificationTools.SEARCH_NOTIFICATIONS to JSONObject()
+                .put("query", Regex("what did (\\p{L}+)").find(text)?.groupValues?.get(1))
+                .put("app", JSONObject.NULL).put("hours", JSONObject.NULL)
             messageTo != null -> ActionTools.DRAFT_MESSAGE to JSONObject()
                 .put("contact", messageTo)
                 .put("text", "Running 10 minutes late, sorry!")
@@ -43,6 +46,13 @@ object ActionsDemo {
         val json = runCatching { JSONObject(output) }.getOrNull() ?: return "Done."
         if (!json.optBoolean("ok")) return json.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "That didn't work." }
         val data = json.optJSONObject("data") ?: return "Done."
+        data.optJSONArray("notifications")?.let { rows ->
+            if (rows.length() == 0) return "Nothing kept matches that."
+            return (0 until rows.length()).joinToString("\n") {
+                val row = rows.getJSONObject(it)
+                "- ${row.optString("from")} (${row.optString("app")}, ${row.optString("when")}): ${row.optString("text")}"
+            }
+        }
         data.optJSONArray("shortcuts")?.let { rows ->
             if (rows.length() == 0) return "No app here offers shortcuts right now."
             return (0 until rows.length()).joinToString("\n") {

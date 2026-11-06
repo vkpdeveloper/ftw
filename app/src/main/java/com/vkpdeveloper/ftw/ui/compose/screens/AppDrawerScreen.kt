@@ -65,6 +65,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -187,6 +188,16 @@ fun AppDrawerScreen(
 ) {
     val results by state.searchResults.collectAsState()
     val aiPromptReady by state.aiPromptReady.collectAsState()
+    // The answer row: once typing pauses on a question, a short answer streams
+    // in above the matches. A new keystroke cancels it; answers are cached.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val answers = remember { com.vkpdeveloper.ftw.ai.answer.DrawerAnswers(context) }
+    val answer by produceState<com.vkpdeveloper.ftw.ai.answer.DrawerAnswer?>(null, query, aiPromptReady) {
+        value = null
+        if (!aiPromptReady || query.isBlank()) return@produceState
+        kotlinx.coroutines.delay(ANSWER_DEBOUNCE_MS)
+        answers.answer(query).collect { value = it }
+    }
     // Set the moment a message goes to the AI. The field empties at once, so
     // the text reads as leaving the bar for its bubble, and the button holds
     // its send look while the chat fades in over it.
@@ -455,6 +466,20 @@ fun AppDrawerScreen(
                                         shortcutSheet = it
                                     },
                                     onSaveLinkClick = { saveLinkUrl = it.url },
+                                )
+                            }
+                        }
+                        // Last in a reversed list: above every match, so typing an
+                        // app name never waits on it.
+                        answer?.takeIf { it.text.isNotBlank() && !sentToAi }?.let { current ->
+                            item(key = "ai-answer") {
+                                com.vkpdeveloper.ftw.ai.answer.AnswerRow(
+                                    answer = current,
+                                    onContinue = { prompt ->
+                                        sentToAi = true
+                                        textFieldValue = TextFieldValue("")
+                                        onAiSend(prompt)
+                                    },
                                 )
                             }
                         }
@@ -965,3 +990,6 @@ internal fun Modifier.fadingEdge(layer: GraphicsLayerScope.() -> Unit = {}): Mod
             blendMode = BlendMode.DstIn,
         )
     }
+
+/** Typing has to pause this long on a question before the answer row asks. */
+private const val ANSWER_DEBOUNCE_MS = 600L

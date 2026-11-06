@@ -21,8 +21,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ai.AiLog
 import com.vkpdeveloper.ftw.ai.AiMode
-import com.vkpdeveloper.ftw.assistant.AssistantActivity
-import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
@@ -32,7 +30,6 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.ui.text.style.TextAlign
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -54,13 +51,9 @@ fun AiPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var mode by remember(state.accountState) { mutableStateOf(AiGate.mode(context)) }
-    var assistantOn by remember { mutableStateOf(prefs.assistantEnabled) }
-    var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
     var asksToday by remember { mutableStateOf<Int?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = AiGate.mode(context)
-        assistantOn = prefs.assistantEnabled
-        defaultLauncher = context.isDefaultLauncher()
         scope.launch { asksToday = AiLog.countToday(context) }
     }
     var editName by remember { mutableStateOf(false) }
@@ -77,7 +70,6 @@ fun AiPage(
                     OptionLine(option.label, option == mode) {
                         AiGate.setMode(context, option)
                         mode = option
-                        assistantOn = prefs.assistantEnabled
                         onRefresh()
                     }
                 }
@@ -139,22 +131,6 @@ fun AiPage(
                     ValueRow("Your words", state.persona.customInstructions.ifBlank { "Not set" }) { editCustom = true }
                 }
                 if (ready) NavRow("Meet your bot", value = "Run again", onClick = onMeetYourBot)
-            }
-            SettingsCard {
-                SwitchRow(
-                    "Assistant over apps",
-                    assistantOn && defaultLauncher,
-                    subtitle = if (defaultLauncher) null else "Needs ftw as your home app",
-                ) {
-                    if (!it) {
-                        prefs.assistantEnabled = false
-                        assistantOn = false
-                        AssistantOverlayService.sync(context)
-                        scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
-                    } else {
-                        context.startActivity(AssistantActivity.intent(context, enable = true))
-                    }
-                }
             }
         }
 

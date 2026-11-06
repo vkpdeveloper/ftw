@@ -80,7 +80,7 @@ fun AiUsagePage(state: ChatGptUiState, onBack: () -> Unit) {
 
 /** What AI can use (N13) and Hide numbers from AI (N15). */
 @Composable
-fun AiScopesPage(onEnable: EnableCapability, onBack: () -> Unit) {
+fun AiScopesPage(onEnable: EnableCapability, onBack: () -> Unit, onOpen: (SettingsPane) -> Unit) {
     val context = LocalContext.current
     val settings = remember { AiSettings(context) }
     var scopes by remember { mutableStateOf(settings.scopes) }
@@ -99,6 +99,7 @@ fun AiScopesPage(onEnable: EnableCapability, onBack: () -> Unit) {
                 }
             }
         }
+        NotificationHistoryCard(onOpen)
         SettingsCard {
             SwitchRow("Hide numbers from AI", hideNumbers, subtitle = "Accounts, phone numbers, codes") {
                 hideNumbers = it

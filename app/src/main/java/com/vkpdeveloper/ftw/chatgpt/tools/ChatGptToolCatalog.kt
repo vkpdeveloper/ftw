@@ -390,7 +390,7 @@ object ChatGptToolCatalog {
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
-    ) + com.vkpdeveloper.ftw.actions.ActionTools.specs
+    ) + com.vkpdeveloper.ftw.actions.ActionCatalog.specs
 
     fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
         specs.forEach { put(JSONObject(it.definition.toString())) }

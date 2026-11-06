@@ -81,6 +81,8 @@ object AppConfigStore {
         "ASSISTANT_ENABLED",
         "ASSISTANT_ON_LEFT",
         "ASSISTANT_HEIGHT_PERCENT",
+        "ASSISTANT_MODEL",
+        "ASSISTANT_READ_ALOUD",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
         "CHAT_GPT_BOT_NAME",
@@ -105,7 +107,7 @@ object AppConfigStore {
         // app lock
         Prefs.APP_LOCK_ENABLED,
         Prefs.APP_LOCK_PACKAGES,
-    ) + com.vkpdeveloper.ftw.ai.AiSettings.KEYS + (1..8).flatMap { i ->
+    ) + com.vkpdeveloper.ftw.ai.AiSettings.KEYS + com.vkpdeveloper.ftw.actions.ActionsSettings.KEYS + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
 
@@ -495,6 +497,8 @@ object AppConfigStore {
             assistantEnabled = prefs.assistantEnabled,
             assistantOnLeft = prefs.assistantOnLeft,
             assistantHeightPercent = prefs.assistantHeightPercent,
+            assistantModel = prefs.assistantModel,
+            assistantReadAloud = prefs.assistantReadAloud,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
             botName = prefs.chatGptBotName,
@@ -503,6 +507,7 @@ object AppConfigStore {
             userName = prefs.chatGptUserName,
         ),
         ai = com.vkpdeveloper.ftw.ai.AiSettings(context).snapshot(),
+        actions = com.vkpdeveloper.ftw.actions.ActionsSettings(context).config,
     )
 
     /**
@@ -623,6 +628,8 @@ object AppConfigStore {
         prefs.assistantEnabled = config.chatGpt.assistantEnabled
         prefs.assistantOnLeft = config.chatGpt.assistantOnLeft
         prefs.assistantHeightPercent = config.chatGpt.assistantHeightPercent
+        prefs.assistantModel = config.chatGpt.assistantModel
+        prefs.assistantReadAloud = config.chatGpt.assistantReadAloud
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
         prefs.chatGptBotName = config.chatGpt.botName
@@ -637,6 +644,7 @@ object AppConfigStore {
                 prefs.assistantEnabled = false
             }
         }
+        config.actions?.let { com.vkpdeveloper.ftw.actions.ActionsSettings(context).config = it }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
@@ -779,6 +787,7 @@ object AppConfigStore {
             habits = existingConfig.habits,
             profiles = next.profiles ?: existingConfig.profiles,
             ai = next.ai ?: existingConfig.ai,
+            actions = next.actions ?: existingConfig.actions,
         )
     }
 
