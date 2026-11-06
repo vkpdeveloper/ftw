@@ -151,12 +151,12 @@ class AppLockActivity : AppCompatActivity() {
             promptShowing = false
             when (errorCode) {
                 BiometricPrompt.ERROR_USER_CANCELED, BiometricPrompt.ERROR_NEGATIVE_BUTTON -> leave()
-                // The fingerprint or screen lock was removed since this was
-                // raised: there is nothing left to check against.
+                // Opens only if the screen lock itself was removed since this
+                // was raised: then there is nothing left to check against.
                 BiometricPrompt.ERROR_NO_BIOMETRICS,
                 BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL,
                 BiometricPrompt.ERROR_HW_NOT_PRESENT,
-                -> if (!AppLock.canAuthenticate(this@AppLockActivity)) onUnlocked()
+                -> if (!AppLock.hasScreenLock(this@AppLockActivity)) onUnlocked()
                 // Cancelled by the system (screen off, another app in front),
                 // lockout or timeout: stay locked; the button asks again.
                 else -> Unit
