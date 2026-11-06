@@ -193,6 +193,7 @@ class ChatGptViewModelTest {
         viewModel.recheckBlockedCapability()
         assertEquals(2, requests.size)
 
+        Thread.sleep(30) // The user is off in system settings.
         appOps.setMode("android:get_usage_stats", Process.myUid(), app.packageName, AppOpsManager.MODE_ALLOWED)
         rounds += answer("About an hour.")
         viewModel.recheckBlockedCapability()
@@ -204,6 +205,8 @@ class ChatGptViewModelTest {
         assertNull(state.blockedCapability)
         assertFalse(state.messages.any { it.text == "I need usage access for that." })
         assertEquals("About an hour.", state.messages.last().text)
+        // Time in settings is not thinking time.
+        assertTrue(state.messages.single { it.toolLabel == "Usage access on" }.approvalWaitMs >= 30)
     }
 
     @Test

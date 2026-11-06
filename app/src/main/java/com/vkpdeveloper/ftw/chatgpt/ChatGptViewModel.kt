@@ -290,6 +290,7 @@ class ChatGptViewModel internal constructor(
     /** Where the current round began; a blocked step reruns from here once access is on (C04). */
     private var roundStart: RetryPoint? = null
     private var blockedPoint: RetryPoint? = null
+    private var blockedAtMs = 0L
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
     private val assistantBuffers = mutableMapOf<String, StringBuilder>()
     private var meetYourBotRequested = false
@@ -1926,6 +1927,7 @@ class ChatGptViewModel internal constructor(
         val blocked = BlockedCapabilities.from(call.arguments, output) ?: return
         val point = roundStart ?: return
         blockedPoint = point
+        blockedAtMs = System.currentTimeMillis()
         mutableUiState.update { it.copy(blockedCapability = blocked) }
     }
 
@@ -1953,7 +1955,13 @@ class ChatGptViewModel internal constructor(
         trimMessages(point.messageCount)
         mutableUiState.update {
             it.copy(
-                messages = it.messages + toolMessage("capability", ChatGptMessageUi.ToolStatus.COMPLETE, label = "${blocked.label} on"),
+                // Time spent in system settings is not thinking time.
+                messages = it.messages + toolMessage(
+                    "capability",
+                    ChatGptMessageUi.ToolStatus.COMPLETE,
+                    approvalWaitMs = System.currentTimeMillis() - blockedAtMs,
+                    label = "${blocked.label} on",
+                ),
                 isResponding = true,
                 responsePhase = ChatGptResponsePhase.WAITING,
                 statusMessage = null,

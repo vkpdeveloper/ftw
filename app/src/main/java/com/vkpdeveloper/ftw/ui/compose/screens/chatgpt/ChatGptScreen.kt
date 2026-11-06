@@ -865,7 +865,12 @@ private fun MessageOptions(message: ChatGptMessageUi, onSelectText: () -> Unit, 
 private fun SelectTextSheet(markdown: String, onDismiss: () -> Unit) {
     FtwSheet(onDismiss = onDismiss, title = "Select text") {
         SelectionContainer {
-            MarkdownText(markdown = markdown, color = FtwTheme.colors.primary, modifier = Modifier.fillMaxWidth())
+            // Lines up with the sheet title above it.
+            MarkdownText(
+                markdown = markdown,
+                color = FtwTheme.colors.primary,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            )
         }
     }
 }
