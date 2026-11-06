@@ -8,12 +8,14 @@ import android.service.notification.StatusBarNotification
 import com.vkpdeveloper.ftw.notifications.DndHider
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
 import com.vkpdeveloper.ftw.offers.OfferFilter
+import com.vkpdeveloper.ftw.otp.OtpOnHome
 
 /**
  * The app's only notification listener, so the one notification-access grant
  * covers spend detection, the home screen's Notifications view
- * ([NotifiedApps]) and hiding notifications during Do Not Disturb
- * ([DndHider]). Renaming this class would silently revoke that grant.
+ * ([NotifiedApps]), hiding notifications during Do Not Disturb
+ * ([DndHider]) and codes the SMS app shows ([OtpOnHome]). Renaming this
+ * class would silently revoke that grant.
  */
 class MoneyLogNotificationListenerService : NotificationListenerService() {
     private val dndHider = DndHider(this)
@@ -47,6 +49,7 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         // One hidden during Do Not Disturb, coming back: it was read when it first arrived.
         if (dndHider.onPosted(notification)) return
         OfferFilter.onPosted(this, notification)
+        OtpOnHome.onNotification(this, notification)
         if (notification.packageName != GMAIL_PACKAGE) return
         if (notification.isOngoing) return
 
