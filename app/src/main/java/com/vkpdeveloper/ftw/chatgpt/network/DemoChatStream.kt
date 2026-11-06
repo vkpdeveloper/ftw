@@ -27,7 +27,17 @@ object DemoChatStream {
             // Life features (briefs, the week's story) get their input back, so
             // the device shows the plain facts the model would have reworded.
             val input = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text.orEmpty()
-            emit(CodexStreamEvent.TextDelta(input.lines().filterNot { it.startsWith("#") }.joinToString("\n")))
+            val answer = when (request.promptCacheKey) {
+                // A habit line in the fixed syntax, as the model would write it.
+                "ftw-life-habit" -> "drink water daily by 8pm"
+                // A bank text read as strict JSON: the first rupee amount, as a debit.
+                "ftw-life-txn" -> Regex("""(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
+                    .find(input)?.groupValues?.get(1)?.replace(",", "")
+                    ?.let { """{"direction":"debit","amount":$it,"merchant":"Demo Store","account_tail":"","bank":"Demo"}""" }
+                    .orEmpty()
+                else -> input.lines().filterNot { it.startsWith("#") }.joinToString("\n")
+            }
+            emit(CodexStreamEvent.TextDelta(answer))
             emit(CodexStreamEvent.Completed(null, null, null))
             return@flow
         }

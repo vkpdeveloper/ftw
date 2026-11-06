@@ -203,6 +203,8 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
     val parsed = remember(value.text) { HabitLine.parse(value.text, today) }
     var help by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var wishing by remember { mutableStateOf(false) }
+    val aiOn = remember { com.vkpdeveloper.ftw.ai.AiGate.isOn(context) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
@@ -291,6 +293,20 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
             }
             Spacer(Modifier.height(12.dp))
             SolidButton("Add habit", enabled = valid, onClick = ::add)
+            // N91: a sentence, not a line. With AI on, the model writes the line and the parser checks it.
+            if (!valid && aiOn && com.vkpdeveloper.ftw.habits.HabitWish.looksLikeWish(value.text)) {
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (wishing) "Writing it..." else "Turn into a habit") {
+                    if (wishing) return@GhostButton
+                    wishing = true
+                    scope.launch {
+                        val line = com.vkpdeveloper.ftw.habits.HabitWish.line(context, value.text, today)
+                        wishing = false
+                        if (line == null) context.showToast("Couldn't make that a habit. Try fewer words.")
+                        else value = TextFieldValue("$line ", TextRange(line.length + 1))
+                    }
+                }
+            }
         }
         val suggestions = SUGGESTIONS.filter {
             when (it) {
