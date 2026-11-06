@@ -305,6 +305,7 @@ class AssistantOverlayService : Service() {
             Prefs(context).let {
                 it.assistantEnabled &&
                     it.chatGptEnabled &&
+                    com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(context) &&
                     Settings.canDrawOverlays(context) &&
                     context.isDefaultLauncher()
             }
