@@ -1383,6 +1383,27 @@ fun HomeScreen(
                 },
             )
         }
+        // N54: with AI on, "Plan" over the list lays today's tasks around events.
+        var planOpen by remember { mutableStateOf(false) }
+        AnimatedVisibility(
+            visible = homeView == HomeView.TASKS && !dockActive && !taskTyping &&
+                tasks.count { !it.done } >= 2 && AiGate.isOn(context),
+            enter = fadeIn(tween(VIEW_FADE_MS)),
+            exit = fadeOut(tween(VIEW_FADE_MS)),
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(top = statusTop, end = 24.dp),
+                contentAlignment = Alignment.TopEnd,
+            ) {
+                FtwText(
+                    text = "Plan",
+                    modifier = Modifier.clickable { planOpen = true }.padding(vertical = 2.dp),
+                    style = FtwTheme.typography.textSmall,
+                    alpha = 0.6f,
+                )
+            }
+        }
+        if (planOpen) com.vkpdeveloper.ftw.tasks.PlanMyDaySheet(onDismiss = { planOpen = false })
         AnimatedVisibility(
             visible = homeView == HomeView.NOTIFICATIONS && !dockActive,
             enter = fadeIn(tween(VIEW_FADE_MS)),
