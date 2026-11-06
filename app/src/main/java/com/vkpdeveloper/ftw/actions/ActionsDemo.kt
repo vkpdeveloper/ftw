@@ -1,5 +1,9 @@
 package com.vkpdeveloper.ftw.actions
 
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
+import com.vkpdeveloper.ftw.notifications.digest.NotificationDigest
+import com.vkpdeveloper.ftw.notifications.digest.NotificationReply
 import org.json.JSONObject
 
 /**
@@ -37,6 +41,22 @@ object ActionsDemo {
             "pay " in text && "@" in text -> ActionTools.PAY_UPI to JSONObject()
                 .put("upi_id", text.split(' ').first { "@" in it })
                 .put("payee", JSONObject.NULL).put("amount", 250).put("note", "dinner")
+            else -> null
+        }
+    }
+
+    /** One-shot answers for the notification digest and reply drafts. */
+    fun quick(request: CodexResponseRequest): String? {
+        val user = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text.orEmpty()
+        return when (request.promptCacheKey) {
+            NotificationDigest.CACHE_KEY -> user.lines().take(3).mapNotNull { row ->
+                val parts = row.substringAfter(". ").split(" | ")
+                val n = row.substringBefore('.').toIntOrNull() ?: return@mapNotNull null
+                val who = parts.getOrNull(1).orEmpty()
+                val words = parts.getOrNull(2).orEmpty().split(' ').take(5).joinToString(" ")
+                "$n|" + if ('?' in row) "$who asked: $words" else "$who: $words"
+            }.joinToString("\n").ifEmpty { "none" }
+            NotificationReply.CACHE_KEY -> "Yes, 7 works\n7:30 is better for me\nCan I confirm tonight?"
             else -> null
         }
     }

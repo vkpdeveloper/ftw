@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
+import androidx.compose.ui.unit.Dp
+import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberNotificationDigest
+import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDigestView
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -1385,12 +1388,14 @@ fun HomeScreen(
                         title = "No notifications waiting",
                         modifier = Modifier.align(Alignment.Center),
                     )
-                    else -> AppNameList(
+                    else -> {
+                        val digest = rememberNotificationDigest(remember(notifiedApps) { notifiedApps.map { it.appPackage }.toSet() })
+                        val list: @Composable (Dp) -> Unit = { top -> AppNameList(
                         apps = notifiedApps,
                         horizontalAlignment = horizontalAlignment,
                         textAlign = textAlign,
                         bottomAligned = bottomAlignment,
-                        topInset = statusTop + 24.dp,
+                        topInset = top,
                         bottomInset = dockTop + 8.dp + if (waitingSpends > 0) 62.dp else 0.dp,
                         onOpen = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
                         onLongPress = { app ->
@@ -1403,7 +1408,10 @@ fun HomeScreen(
                             )
                         },
                         onPullDownAtTop = { expandNotificationDrawer(context) },
-                    )
+                    ) }
+                        // With AI reading notifications, what needs the user comes first (N32).
+                        if (digest != null) NotificationDigestView(digest, statusTop + 24.dp, list) else list(statusTop + 24.dp)
+                    }
                 }
                 WaitingSpendsRow(
                     modifier = Modifier

@@ -28,6 +28,11 @@ object DemoChatStream {
             emit(CodexStreamEvent.Completed(null, null, null))
             return@flow
         }
+        ActionsDemo.quick(request)?.let { answer ->
+            emit(CodexStreamEvent.TextDelta(answer))
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         // Questions about the metro get the web answer with sources, in chat too.
         val asksFresh = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text?.contains("metro", true) == true
         if (DemoQuick.handles(request) || asksFresh) {
