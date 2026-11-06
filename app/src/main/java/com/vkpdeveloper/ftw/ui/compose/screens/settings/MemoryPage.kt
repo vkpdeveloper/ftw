@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -11,12 +13,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.ai.AiScope
 import com.vkpdeveloper.ftw.ai.AiSettings
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryEntry
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
@@ -92,10 +97,19 @@ fun MemoryPage(onBack: () -> Unit) {
                 }
             },
             extra = {
-                SheetAction("Forget") {
-                    editing = null
-                    change("Forgot ${entry.question}") { memories.forget(entry.key) }
-                }
+                // Red text, so it never reads as a second field.
+                FtwText(
+                    text = "Forget",
+                    color = DangerColor,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) {
+                            editing = null
+                            change("Forgot ${entry.question}") { memories.forget(entry.key) }
+                        }
+                        .padding(vertical = 12.dp),
+                )
             },
         )
     }
