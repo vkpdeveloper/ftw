@@ -30,7 +30,11 @@ object DemoChatStream {
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
         val deepMode = "deep mode" in userText.lowercase()
         when {
-            last is CodexInputItem.ToolResult && deepMode -> write("Deep mode is on. Hold the timer on home when you're done.")
+            last is CodexInputItem.ToolResult && deepMode ->
+                write(
+                    if ("\"active\":true" in last.output) "Deep mode is on. Hold the timer on home when you're done."
+                    else "Okay, deep mode stays off.",
+                )
             last is CodexInputItem.ToolResult -> {
                 think("Comparing against your budget", "Spend is close to the monthly limit, savings goals are behind.")
                 write(
