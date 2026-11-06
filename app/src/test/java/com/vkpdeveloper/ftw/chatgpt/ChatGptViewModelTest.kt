@@ -1,0 +1,193 @@
+package com.vkpdeveloper.ftw.chatgpt
+
+import android.app.Application
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
+import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
+import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.flow
+import okhttp3.OkHttpClient
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** The chat's turn lifecycle against a scripted model: Stop, approvals, retry. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class ChatGptViewModelTest {
+
+    private val requests = mutableListOf<CodexResponseRequest>()
+    private val rounds = ArrayDeque<suspend FlowCollector<CodexStreamEvent>.() -> Unit>()
+    private lateinit var viewModel: ChatGptViewModel
+
+    @Before
+    fun setUp() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Prefs(app).apply {
+            chatGptEnabled = true
+            chatGptPersonaOnboardingDone = true
+        }
+        viewModel = ChatGptViewModel(app, OkHttpClient()) { request ->
+            // Titles are a side request of their own; they never take a scripted round.
+            if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
+                return@ChatGptViewModel flow { emit(CodexStreamEvent.TextDelta("Title")); emit(completed()) }
+            }
+            requests += request
+            val round = rounds.removeFirst()
+            flow { round() }
+        }
+        idle()
+    }
+
+    @Test
+    fun `stop while a tool call is open leaves the next message valid`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["milk"],"date":null}"""))
+            waitingOnHang = true
+            awaitCancellation()
+        }
+        send("add milk, eggs and bread")
+        viewModel.cancelResponse()
+        idle()
+
+        rounds += answer("Added milk.")
+        send("just add milk")
+
+        val input = requests.last().input
+        assertTrue(ChatTranscript.unansweredCalls(input).isEmpty())
+        assertEquals("cancelled", outputFor(input, "call-1").getJSONObject("error").getString("code"))
+        assertEquals("Added milk.", viewModel.uiState.value.messages.last().text)
+    }
+
+    @Test
+    fun `stopping a call shows it as stopped`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
+            emit(completed())
+        }
+        send("add milk")
+        assertNotNull(viewModel.uiState.value.pendingApproval)
+
+        viewModel.cancelResponse()
+
+        val state = viewModel.uiState.value
+        assertNull(state.pendingApproval)
+        assertEquals(ChatGptMessageUi.ToolStatus.STOPPED, state.messages.last().toolStatus)
+    }
+
+    @Test
+    fun `a new message over an approval card denies it and goes through`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "set_deep_mode", """{"active":true,"description":null}"""))
+            emit(CodexStreamEvent.ToolCall("call-2", "add_tasks", """{"tasks":["focus"],"date":null}"""))
+            emit(completed())
+        }
+        send("start deep mode for 25 minutes")
+        assertNotNull(viewModel.uiState.value.pendingApproval)
+
+        rounds += answer("Okay.")
+        send("actually make it 50 minutes")
+
+        val input = requests.last().input
+        assertEquals("user_denied", outputFor(input, "call-1").getJSONObject("error").getString("code"))
+        assertEquals("skipped", outputFor(input, "call-2").getJSONObject("error").getString("code"))
+        val messages = viewModel.uiState.value.messages
+        assertTrue(messages.any { it.toolStatus == ChatGptMessageUi.ToolStatus.DENIED })
+        assertEquals("actually make it 50 minutes", messages.last { it.role == ChatGptMessageUi.Role.USER }.text)
+        assertNull(viewModel.uiState.value.pendingApproval)
+    }
+
+    @Test
+    fun `retry after a failed tool round continues from that round`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
+            emit(completed())
+        }
+        rounds += {
+            emit(CodexStreamEvent.TextDelta("Half an ans"))
+            emit(CodexStreamEvent.Failed("invalid_request_error", "Bad request"))
+        }
+        send("add pay rent")
+        viewModel.denyPendingTool()
+        settle()
+        assertTrue(viewModel.uiState.value.canRetry)
+        val failedInput = requests.last().input
+
+        rounds += answer("Okay, nothing added.")
+        viewModel.retryLastMessage()
+        settle()
+
+        assertEquals(3, requests.size)
+        assertEquals(failedInput.size, requests.last().input.size)
+        assertNull(viewModel.uiState.value.pendingApproval)
+        val texts = viewModel.uiState.value.messages.map { it.text }
+        assertFalse(texts.any { it.startsWith("Half an") })
+        assertEquals("Okay, nothing added.", texts.last())
+    }
+
+    @Test
+    fun `approval wait is recorded on the step`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
+            emit(completed())
+        }
+        send("add milk")
+        Thread.sleep(30)
+        rounds += answer("Fine.")
+        viewModel.denyPendingTool()
+        settle()
+
+        val step = viewModel.uiState.value.messages.first { it.toolStatus == ChatGptMessageUi.ToolStatus.DENIED }
+        assertTrue(step.approvalWaitMs >= 30)
+    }
+
+    private fun send(text: String) {
+        waitingOnHang = false
+        viewModel.updateInput(text)
+        viewModel.sendMessage()
+        settle()
+    }
+
+    private fun answer(text: String): suspend FlowCollector<CodexStreamEvent>.() -> Unit = {
+        emit(CodexStreamEvent.TextDelta(text))
+        emit(completed())
+    }
+
+    private fun completed() = CodexStreamEvent.Completed(null, null, null)
+
+    private fun outputFor(input: List<CodexInputItem>, callId: String): JSONObject =
+        JSONObject(input.filterIsInstance<CodexInputItem.ToolResult>().single { it.callId == callId }.output)
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    /**
+     * Rounds hop to IO for memory and the prompt, so the main looper alone
+     * does not finish them: settle until the turn is waiting on the model
+     * (still responding with a request made), the user (card) or nothing.
+     */
+    private fun settle() {
+        repeat(300) {
+            idle()
+            val state = viewModel.uiState.value
+            if (!state.isResponding || state.pendingApproval != null) return
+            if (rounds.isEmpty() && requests.isNotEmpty() && waitingOnHang) return
+            Thread.sleep(10)
+        }
+    }
+
+    /** Set by a round that never finishes on its own, so settle() stops waiting on it. */
+    private var waitingOnHang = false
+}

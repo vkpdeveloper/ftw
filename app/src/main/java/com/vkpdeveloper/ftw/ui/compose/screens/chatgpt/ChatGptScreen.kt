@@ -123,6 +123,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptResponsePhase
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.chatgpt.MeetYourBotStage
+import com.vkpdeveloper.ftw.chatgpt.lowUsageLabel
 import com.vkpdeveloper.ftw.helper.hapticAlert
 import com.vkpdeveloper.ftw.helper.hapticConfirm
 import com.vkpdeveloper.ftw.helper.hapticTick
@@ -487,6 +488,17 @@ private fun ColumnScope.Conversation(
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+    if (state.statusMessage == null && state.meetYourBotStage == null) {
+        val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+        lowUsageLabel(state.usageRemainingPercent, state.usageResetsAtMs, is24Hour = is24Hour)?.let { line ->
+            FtwText(
+                text = line,
+                style = FtwTheme.typography.textSmall,
+                color = dimColor(),
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp),
+            )
+        }
     }
     when (state.meetYourBotStage) {
         MeetYourBotStage.VOICE -> {

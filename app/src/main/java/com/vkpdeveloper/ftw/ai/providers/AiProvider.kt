@@ -41,9 +41,15 @@ class ChatGptProvider(context: Context, client: OkHttpClient = AiHttp.streaming)
 }
 
 object AiHttp {
-    /** No read timeout: answers stream for as long as the model writes. Callers bound the wait. */
+    /**
+     * No overall deadline: answers stream for as long as the model writes. A
+     * stream silent for two minutes has stalled (often a wifi to mobile
+     * switch), so the read times out and the caller's retry takes over (C13).
+     * Long thinking still sends summary events, so a healthy stream is never
+     * this quiet.
+     */
     val streaming: OkHttpClient by lazy {
-        OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build()
+        OkHttpClient.Builder().readTimeout(120, TimeUnit.SECONDS).build()
     }
 
     val short: OkHttpClient by lazy {
