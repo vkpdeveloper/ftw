@@ -10,6 +10,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.markdownPlainText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -23,6 +24,10 @@ data class ChatHistoryMeta(
     val id: String,
     val title: String,
     val updatedAt: Long,
+    // The last answer, one line; in search, the text around the match (C32).
+    val preview: String = "",
+    // Where the match sits in [preview], to show it bold.
+    val match: IntRange? = null,
 )
 
 /** One page of the recency list plus the total number of chats on disk. */
@@ -99,8 +104,9 @@ class ChatHistoryRepository(private val context: Context) {
             // record itself; drop the file index so the next open re-orders by the
             // new modification time.
             synchronized(cacheLock) { fileIndex = null }
-            metaCache[record.id] = ChatHistoryMeta(record.id, record.title, record.updatedAt)
-            searchCache[record.id] = record.toSearchDoc()
+            val doc = record.toSearchDoc()
+            metaCache[record.id] = doc.meta()
+            searchCache[record.id] = doc
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to save chat ${record.id}", t)
@@ -114,8 +120,8 @@ class ChatHistoryRepository(private val context: Context) {
         val slice = index.drop(offset).take(limit)
         val items = slice.mapNotNull { entry ->
             metaCache[entry.id]
-                ?: searchCache[entry.id]?.let { ChatHistoryMeta(it.id, it.title, it.updatedAt) }
-                ?: readMeta(entry)?.also { metaCache[it.id] = it }
+                ?: (searchCache[entry.id] ?: buildSearchDoc(entry)?.also { searchCache[entry.id] = it })
+                    ?.meta()?.also { metaCache[it.id] = it }
         }
         ChatHistoryPage(items = items, total = index.size)
     }
@@ -123,15 +129,21 @@ class ChatHistoryRepository(private val context: Context) {
     /**
      * Case-insensitive substring search over `title` + user/assistant message
      * text across ALL chats on disk. Tool calls/results/raw items are never
-     * searched. Results ordered by `updatedAt` desc.
+     * searched. Results ordered by `updatedAt` desc; a match outside the title
+     * shows as the row's preview.
      */
     suspend fun search(query: String): List<ChatHistoryMeta> = withContext(Dispatchers.IO) {
-        val needle = query.trim().lowercase()
+        val needle = query.trim()
         if (needle.isBlank()) return@withContext emptyList()
         index().mapNotNull { entry ->
             val doc = searchCache[entry.id] ?: buildSearchDoc(entry)?.also { searchCache[entry.id] = it }
-            doc?.takeIf { it.haystack.contains(needle) }
-                ?.let { ChatHistoryMeta(it.id, it.title, it.updatedAt) }
+            when {
+                doc == null -> null
+                doc.title.contains(needle, ignoreCase = true) -> doc.meta()
+                else -> searchExcerpt(doc.body, needle)?.let { (text, match) ->
+                    doc.meta().copy(preview = text, match = match)
+                }
+            }
         }.sortedByDescending { it.updatedAt }
     }
 
@@ -261,35 +273,22 @@ class ChatHistoryRepository(private val context: Context) {
         return out.sortedByDescending { it.lastModified }
     }
 
-    private fun readMeta(entry: FileEntry): ChatHistoryMeta? {
-        val text = readText(entry.uri) ?: return null
-        val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
-        return ChatHistoryMeta(
-            id = json.optString("id").ifBlank { entry.id },
-            title = json.optString("title").ifBlank { "Untitled chat" },
-            updatedAt = json.optLong("updatedAt", entry.lastModified),
-        )
-    }
-
     private fun buildSearchDoc(entry: FileEntry): SearchDoc? {
         val text = readText(entry.uri) ?: return null
         val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
-        val title = json.optString("title")
-        val builder = StringBuilder(title)
+        val said = mutableListOf<Pair<String, String>>()
         json.optJSONArray("messages")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val message = arr.optJSONObject(i) ?: continue
                 val role = message.optString("role")
-                if (role == ROLE_USER || role == ROLE_ASSISTANT) {
-                    builder.append('\n').append(message.optString("text"))
-                }
+                if (role == ROLE_USER || role == ROLE_ASSISTANT) said += role to message.optString("text")
             }
         }
-        return SearchDoc(
+        return searchDoc(
             id = json.optString("id").ifBlank { entry.id },
-            title = title.ifBlank { "Untitled chat" },
+            title = json.optString("title"),
             updatedAt = json.optLong("updatedAt", entry.lastModified),
-            haystack = builder.toString().lowercase(),
+            said = said,
         )
     }
 
@@ -378,14 +377,25 @@ class ChatHistoryRepository(private val context: Context) {
             .put("messages", messagesArr)
     }
 
-    private fun ChatHistoryRecord.toSearchDoc(): SearchDoc {
-        val builder = StringBuilder(title)
-        messages.forEach { message ->
-            if (message.role == ChatGptMessageUi.Role.USER || message.role == ChatGptMessageUi.Role.ASSISTANT) {
-                builder.append('\n').append(message.text)
-            }
-        }
-        return SearchDoc(id, title, updatedAt, builder.toString().lowercase())
+    private fun ChatHistoryRecord.toSearchDoc(): SearchDoc = searchDoc(
+        id = id,
+        title = title,
+        updatedAt = updatedAt,
+        said = messages
+            .filter { it.role == ChatGptMessageUi.Role.USER || it.role == ChatGptMessageUi.Role.ASSISTANT }
+            .map { it.role.name to it.text },
+    )
+
+    /** Messages are searched and previewed as plain one-line text, never markdown. */
+    private fun searchDoc(id: String, title: String, updatedAt: Long, said: List<Pair<String, String>>): SearchDoc {
+        val lines = said.map { (role, text) -> role to oneLine(markdownPlainText(text)) }
+        return SearchDoc(
+            id = id,
+            title = title.ifBlank { "Untitled chat" },
+            updatedAt = updatedAt,
+            preview = lines.lastOrNull { it.first == ROLE_ASSISTANT }?.second?.take(PREVIEW_MAX).orEmpty(),
+            body = lines.joinToString("  ") { it.second },
+        )
     }
 
     private data class FileEntry(val id: String, val uri: Uri, val lastModified: Long)
@@ -394,13 +404,36 @@ class ChatHistoryRepository(private val context: Context) {
         val id: String,
         val title: String,
         val updatedAt: Long,
-        val haystack: String,
-    )
+        val preview: String,
+        val body: String,
+    ) {
+        fun meta() = ChatHistoryMeta(id, title, updatedAt, preview)
+    }
 
     private companion object {
         const val TAG = "ChatHistoryRepo"
         const val DIR_NAME = "ai"
         const val ROLE_USER = "USER"
         const val ROLE_ASSISTANT = "ASSISTANT"
+        const val PREVIEW_MAX = 160
     }
+}
+
+private fun oneLine(text: String) = text.replace(Regex("\\s+"), " ").trim()
+
+/**
+ * About [width] characters of [body] around the first [needle], with "..." where
+ * it was cut, and where the match sits in the result. Null when absent.
+ */
+internal fun searchExcerpt(body: String, needle: String, width: Int = 60): Pair<String, IntRange>? {
+    val hit = body.indexOf(needle, ignoreCase = true)
+    if (hit < 0) return null
+    val start = (hit - width / 3).coerceAtLeast(0)
+    val end = (start + width).coerceAtLeast(hit + needle.length).coerceAtMost(body.length)
+    val lead = if (start > 0) "..." else ""
+    val tail = if (end < body.length) "..." else ""
+    val slice = body.substring(start, end)
+    val text = lead + slice.trim() + tail
+    val at = lead.length + hit - start - (slice.length - slice.trimStart().length)
+    return text to (at until at + needle.length)
 }

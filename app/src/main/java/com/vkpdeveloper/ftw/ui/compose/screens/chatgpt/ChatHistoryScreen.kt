@@ -1,7 +1,16 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -52,7 +61,8 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.EditValueSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsCard
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsItem
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.TrailingValue
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
@@ -166,18 +176,55 @@ private fun ChatList(
             item(key = "group:$label:${chats.first().id}") {
                 SettingsCard(label = label) {
                     chats.forEach { chat ->
-                        SettingsItem(
-                            title = chat.title.ifBlank { "Untitled chat" },
+                        HistoryRow(
+                            chat = chat,
+                            time = shortTime(context, chat.updatedAt),
                             onClick = { onSelectChat(chat.id) },
                             onLongClick = { onLongPressChat(chat) },
-                        ) {
-                            TrailingValue(shortTime(context, chat.updatedAt))
-                        }
+                        )
                     }
                 }
             }
         }
     }
+}
+
+/** Title and time, then the last answer (or the search match, bold) on one dim line (C32). */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HistoryRow(chat: ChatHistoryMeta, time: String, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            FtwText(
+                text = chat.title.ifBlank { "Untitled chat" },
+                style = rowStyle(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (chat.preview.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = previewText(chat),
+                    style = subStyle().copy(color = FtwTheme.colors.primary.copy(alpha = 0.45f)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        TrailingValue(time)
+    }
+}
+
+private fun previewText(chat: ChatHistoryMeta) = buildAnnotatedString {
+    append(chat.preview)
+    chat.match?.let { addStyle(SpanStyle(fontWeight = FontWeight.Bold), it.first, it.last + 1) }
 }
 
 /** Search pill plus a new-chat circle, in the same spot as the home dock. */
