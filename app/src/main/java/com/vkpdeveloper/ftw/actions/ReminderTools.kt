@@ -60,7 +60,7 @@ class ReminderTools(context: Context) {
             Reminder(title = text, at = at, place = place, taskId = task?.id, taskDate = date),
         )
         val whenText = place?.phrase?.replaceFirstChar { it.lowercase() }
-            ?: TaskWhen.label(date, time, DateFormat.is24HourFormat(appContext)).let { "around $it" }
+            ?: "around " + whenPhrase(TaskWhen.label(date, time, DateFormat.is24HourFormat(appContext)))
         return JSONObject()
             .put("reminder_id", reminder.id)
             .put("task_id", task?.id ?: JSONObject.NULL)
@@ -81,6 +81,11 @@ class ReminderTools(context: Context) {
         const val ACTION_DRAWER = "com.vkpdeveloper.ftw.actions.SET_REMINDER"
         const val EXTRA_ARGS = "args"
 
+        /** "Tomorrow, 9 am" reads "tomorrow, 9 am" after "around"; day names keep their capital. */
+        internal fun whenPhrase(label: String): String =
+            if (label.startsWith("Today") || label.startsWith("Tomorrow") || label.startsWith("Tonight")) label.replaceFirstChar { it.lowercase() }
+            else label
+
         /** set_reminder arguments for a typed "remind me", plus a "label" for the row; null when no when is found. */
         fun drawerArgs(context: Context, request: DrawerActionGrammar.Request.Remind): JSONObject? {
             if (request.place != null) {
@@ -94,7 +99,7 @@ class ReminderTools(context: Context) {
             if (line.date == null || line.time == null) return null
             return JSONObject().put("text", line.text.replaceFirstChar { it.uppercase() })
                 .put("at", "${line.date}T${line.time}").put("place", JSONObject.NULL).put("leaving", false)
-                .put("label", "Around " + TaskWhen.label(line.date, line.time, DateFormat.is24HourFormat(context)))
+                .put("label", "Around " + whenPhrase(TaskWhen.label(line.date, line.time, DateFormat.is24HourFormat(context))))
         }
 
         /** The drawer row's tap: set it, then a toast with Undo. */
