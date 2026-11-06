@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.applock
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,6 +18,7 @@ import androidx.fragment.app.FragmentActivity
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.config.AppLockConfig
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.showToast
 import java.io.File
 
 /**
@@ -60,9 +62,9 @@ object AppLock {
         if (!prefs.appLockEnabled || packageName !in locked) return false
         val open = tracking && sessions.isOpen(packageName, now(), graceMillis(context))
         return AppLockGate.needsUnlock(packageName, enabled = true, locked, alwaysOpen(context), open) &&
-            // With no fingerprint or screen lock there is nothing to check
-            // against, so nothing can be locked.
-            canAuthenticate(context)
+            // With no screen lock there is nothing to check against, so
+            // nothing can be locked.
+            hasScreenLock(context)
     }
 
     fun alwaysOpen(context: Context): Set<String> =
@@ -77,23 +79,40 @@ object AppLock {
             BIOMETRIC_STRONG or DEVICE_CREDENTIAL
         }
 
-    fun promptInfo(title: String): BiometricPrompt.PromptInfo = BiometricPrompt.PromptInfo.Builder()
-        .setTitle(title)
-        .setAllowedAuthenticators(authenticators)
-        .setConfirmationRequired(false)
-        .build()
-
     /**
-     * Asks for the fingerprint or screen lock, then runs [onSuccess].
-     * Cancelling or failing runs [onCancel] instead, so what it guards stays
-     * as it was.
+     * [confirmationRequired] makes a passive match (face) wait for a tap, so
+     * a settings change is never confirmed just by looking at the phone.
      */
-    fun confirm(activity: FragmentActivity, title: String, onCancel: () -> Unit = {}, onSuccess: () -> Unit) {
+    fun promptInfo(title: String, confirmationRequired: Boolean = false): BiometricPrompt.PromptInfo =
+        BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setAllowedAuthenticators(authenticators)
+            .setConfirmationRequired(confirmationRequired)
+            .build()
+
+    /** Prompt title for App lock changes a config.json load or a restore brought in. */
+    const val APPLY_LOADED = "Apply App lock changes"
+
+    /** The gate every App lock settings change goes through, prompting over [context]'s activity. */
+    fun changes(context: Context): AppLockChanges = AppLockChanges(
+        hasScreenLock = { hasScreenLock(context) },
+        authenticate = { title, onResult -> prompt(context, title, onResult) },
+        onNoScreenLock = { context.showToast(AppLockChanges.NEEDS_SCREEN_LOCK) },
+    )
+
+    private fun prompt(context: Context, title: String, onResult: (Boolean) -> Unit) {
+        val activity = context as? FragmentActivity ?: return onResult(false)
         val callback = object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onCancel()
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onResult(true)
+
+            // Cancelled, timed out, locked out, or the screen turned off.
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onResult(false)
+
+            // onAuthenticationFailed (a finger that didn't match) is left
+            // alone: the prompt stays up for another try.
         }
-        BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback).authenticate(promptInfo(title))
+        BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback)
+            .authenticate(promptInfo(title, confirmationRequired = true))
     }
 
     /** Applies App lock settings a load held back, once the owner confirmed them. config.json follows through the mirror. */
@@ -103,8 +122,15 @@ object AppLock {
         prefs.appLockPackages = settings.packages.toSet()
     }
 
-    fun canAuthenticate(context: Context): Boolean =
-        BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+    /**
+     * A PIN, pattern or password is set. A fingerprint needs one too, so this
+     * is whether there is anything to check against. Asked of the keyguard,
+     * not BiometricManager, whose answer also depends on the sensor's state
+     * and the phone maker's build. App lock must never read a sensor problem
+     * as "no lock" and let changes or locked apps through.
+     */
+    fun hasScreenLock(context: Context): Boolean =
+        context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
     fun hasFingerprint(context: Context): Boolean =
         BiometricManager.from(context).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS

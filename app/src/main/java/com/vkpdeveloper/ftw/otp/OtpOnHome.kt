@@ -1,10 +1,14 @@
 package com.vkpdeveloper.ftw.otp
 
+import android.app.Notification
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import android.provider.Telephony
+import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
@@ -23,6 +27,9 @@ data class HomeOtp(val otp: Otp, val receivedAt: Long) {
         const val SHOW_FOR_MS = 10 * 60 * 1000L
     }
 }
+
+/** Who sent an SMS and what it says, as the SMS app's notification shows it. */
+data class SmsInNotification(val sender: String, val body: String, val sentAt: Long)
 
 /**
  * The newest code from SMS, for home. Held in memory and in a small prefs file
@@ -50,15 +57,55 @@ object OtpOnHome {
     /** Runs for every SMS. The body is only read here, never kept. */
     fun onSms(context: Context, sender: String, body: String) {
         if (!Prefs(context).glanceShowCodes) return
+        onMessage(context, sender, body, System.currentTimeMillis())
+    }
+
+    /**
+     * Android 16 QPR2 and later hold SMS_RECEIVED back from every app but the
+     * SMS app for three hours when a message carries an SMS Retriever hash,
+     * which most login codes do. The SMS app's notification still comes at
+     * once, so with notification access the code is read from there too.
+     * Android can hide a code from notification listeners; then nothing shows.
+     */
+    fun onNotification(context: Context, sbn: StatusBarNotification) {
+        if (!Prefs(context).glanceShowCodes) return
+        if (sbn.packageName != Telephony.Sms.getDefaultSmsPackage(context)) return
+        val sms = smsIn(sbn.notification) ?: return
+        onMessage(context, sms.sender, sms.body, minOf(sms.sentAt, System.currentTimeMillis()))
+    }
+
+    /** The newest message in an SMS app's notification, or null for a summary or one without text. */
+    fun smsIn(notification: Notification): SmsInNotification? {
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+        val extras = notification.extras
+        val message = NotificationCompat.MessagingStyle
+            .extractMessagingStyleFromNotification(notification)
+            ?.messages?.lastOrNull()
+        val body = message?.text ?: extras.getCharSequence(Notification.EXTRA_TEXT) ?: return null
+        val sender = message?.person?.name ?: extras.getCharSequence(Notification.EXTRA_TITLE) ?: ""
+        return SmsInNotification(sender.toString(), body.toString(), message?.timestamp ?: notification.`when`)
+    }
+
+    /**
+     * The newest code wins, once. The same code comes from the SMS and from its
+     * notification, and a new message makes the SMS app re-post its older
+     * conversations, codes and all; none of those may replace or repeat it.
+     */
+    internal fun onMessage(context: Context, sender: String, body: String, receivedAt: Long) {
         val otp = OtpParser.parse(sender, body) ?: return
-        val home = HomeOtp(otp, System.currentTimeMillis())
+        load(context)
+        val now = System.currentTimeMillis()
+        val home = HomeOtp(otp, receivedAt)
+        if (!home.isLive(now)) return
+        val held = state.value?.takeIf { it.isLive(now) }
+        if (held != null && (held.otp.code == otp.code || receivedAt <= held.receivedAt)) return
         file(context).edit {
             putString(CODE, otp.code)
             putString(BRAND, otp.brand)
             putLong(RECEIVED_AT, home.receivedAt)
         }
-        loaded = true
         state.value = home
+        OtpOverApps.show(context, home)
     }
 
     /** Drops the code once its time is up, or straight away when the setting is off. */
@@ -71,6 +118,7 @@ object OtpOnHome {
     fun clear(context: Context) {
         file(context).edit { clear() }
         state.value = null
+        OtpOverApps.hide()
     }
 
     fun copy(context: Context, otp: Otp) {

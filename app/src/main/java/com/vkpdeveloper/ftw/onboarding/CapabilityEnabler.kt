@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.onboarding
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
 import com.vkpdeveloper.ftw.helper.openHomeSettings
@@ -110,9 +112,15 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
     }
 
     asking?.let { ask ->
+        val name = context.getString(R.string.app_name)
         PermissionSheet(
             title = ask.capability.title(),
-            lines = listOfNotNull(ask.why, ask.capability.disclosure(), ask.capability.nextStep()),
+            lines = listOfNotNull(
+                ask.why,
+                ask.capability.disclosure(),
+                ask.capability.nextStep(name),
+                ask.capability.restrictedHint(name),
+            ),
             onContinue = {
                 asking = null
                 launch(ask.capability)
@@ -129,11 +137,12 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
 @Composable
 fun AccessibilityOffSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val name = context.getString(R.string.app_name)
     PermissionSheet(
         title = "Turn off accessibility",
         lines = listOf(
             "Only Android can turn it off. Double-tap to lock stops, and paused and locked apps can be opened from outside ftw again.",
-            "On the next screen, choose ftw and turn it off.",
+            "On the next screen, choose $name and turn it off.",
         ),
         action = "Open settings",
         onContinue = {
@@ -186,12 +195,21 @@ private fun Capability.disclosure(): String? = when (this) {
     else -> null
 }
 
-private fun Capability.nextStep(): String = when (this) {
-    Capability.DEFAULT_LAUNCHER -> "On the next screen, pick ftw."
+/** [name] is this build's app label, so debug builds say "ftw debug". */
+private fun Capability.nextStep(name: String): String = when (this) {
+    Capability.DEFAULT_LAUNCHER -> "On the next screen, pick $name."
     Capability.FINANCE_FOLDER -> "On the next screen, pick or make a folder."
     Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE, Capability.POST_NOTIFICATIONS -> "Android asks you next."
     Capability.BATTERY_OPTIMIZATION -> "On the next screen, choose Allow."
-    Capability.OVERLAY -> "On the next screen, turn it on for ftw."
+    Capability.OVERLAY -> "On the next screen, turn it on for $name."
     Capability.NOTIFICATION_LISTENER, Capability.USAGE_STATS, Capability.ACCESSIBILITY, Capability.DND_ACCESS ->
-        "On the next screen, choose ftw and turn it on."
+        "On the next screen, choose $name and turn it on."
 }
+
+// Android 13+ greys out the accessibility switch for apps installed outside a store.
+private fun Capability.restrictedHint(name: String): String? =
+    if (this == Capability.ACCESSIBILITY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        "Switch greyed out? Open App info for $name, tap ⋮, choose Allow restricted settings, then try again."
+    } else {
+        null
+    }

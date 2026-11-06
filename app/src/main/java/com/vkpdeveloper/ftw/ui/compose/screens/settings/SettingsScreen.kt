@@ -17,11 +17,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,6 +71,15 @@ enum class SettingsPane(val parent: SettingsPane?) {
 }
 
 /**
+ * App lock's page shows only right after a successful prompt, so a Settings
+ * restored after a recreate or process death opens one level up instead.
+ */
+private val PaneSaver = Saver<SettingsPane, SettingsPane>(
+    save = { if (it == SettingsPane.APP_LOCK) SettingsPane.SYSTEM else it },
+    restore = { it },
+)
+
+/**
  * Settings as a view inside home. [insets] keeps every page clear of the
  * status bar and the dock. Back walks up one page at a time; from the top
  * page it is home's back that returns to Essentials.
@@ -88,37 +97,39 @@ fun SettingsScreen(
     val prefs = remember { Prefs(context) }
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
     // Saveable so a theme or text size change (which recreates the activity)
-    // lands back on the same page.
-    var pane by rememberSaveable { mutableStateOf(SettingsPane.MAIN) }
+    // lands back on the same page. Never back inside App lock, though: see PaneSaver.
+    var pane by rememberSaveable(stateSaver = PaneSaver) { mutableStateOf(SettingsPane.MAIN) }
     // The habit HABIT and HABIT_HISTORY show.
     var habitId by rememberSaveable { mutableStateOf("") }
     var profileId by rememberSaveable { mutableStateOf("") }
     val chatGptState by chatGptViewModel.uiState.collectAsStateWithLifecycle()
-    // Changes that could unlock apps ask for the fingerprint or screen lock
-    // first. One success covers the rest of this Settings visit; leaving FTW
-    // or turning the screen off ends the visit. With no screen lock nothing is
-    // locked, so there is nothing to protect and nothing to ask with.
-    var appLockConfirmed by remember { mutableStateOf(false) }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { appLockConfirmed = false }
-    fun askToUnlock(decide: (allowed: Boolean) -> Unit) {
-        if (appLockConfirmed || !AppLock.canAuthenticate(context)) return decide(true)
-        val activity = context as? FragmentActivity ?: return decide(false)
-        AppLock.confirm(activity, "Confirm it's you", onCancel = { decide(false) }) {
-            appLockConfirmed = true
-            decide(true)
-        }
+    // Opening App lock and every change to it asks for the fingerprint or
+    // screen lock, every time. Its page closes whenever FTW goes to the
+    // background or the screen turns off, so coming back asks again.
+    val appLock = remember(context) { AppLock.changes(context) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (pane == SettingsPane.APP_LOCK) pane = SettingsPane.SYSTEM
     }
-    fun confirmFirst(change: () -> Unit) = askToUnlock { allowed -> if (allowed) change() }
-    // A restore writes App lock settings straight from the backup.
-    fun confirmWhileLocked(change: () -> Unit) {
-        if (prefs.appLockEnabled) confirmFirst(change) else change()
+    fun openAppLock() {
+        viewModel.getAppList()
+        appLock.ask("Open App lock") { pane = SettingsPane.APP_LOCK }
     }
-    // A config.json load that would unlock apps holds the App lock part back
-    // and applies the rest. Confirming applies it too; then [then] runs either way.
-    fun confirmHeldBackLock(loaded: AppConfig?, then: () -> Unit) {
+    // From drawer search. Lands on System first, so a cancelled prompt still
+    // leaves the App lock row in view.
+    val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
+    LaunchedEffect(appLockRequested) {
+        if (!appLockRequested) return@LaunchedEffect
+        viewModel.openAppLock.value = false
+        pane = SettingsPane.SYSTEM
+        openAppLock()
+    }
+    // A config.json load or a restore applies everything except App lock.
+    // If it changes App lock, a successful prompt applies that part too;
+    // [then] runs either way.
+    fun applyLoadedLock(loaded: AppConfig?, then: () -> Unit) {
         val held = loaded?.let { AppConfigStore.heldBackLock(prefs, it) } ?: return then()
-        askToUnlock { allowed ->
-            if (allowed) AppLock.apply(context, held)
+        appLock.ask(AppLock.APPLY_LOADED, onDenied = then) {
+            AppLock.apply(context, held)
             then()
         }
     }
@@ -222,7 +233,7 @@ fun SettingsScreen(
                     SettingsPane.SPEND_WIZARD -> SpendTrackerSetupPage(prefs, onEnable = enable, onDone = up)
                     SettingsPane.BACKUP -> BackupPage(
                         prefs = prefs,
-                        confirmRestore = ::confirmWhileLocked,
+                        applyLoadedLock = ::applyLoadedLock,
                         onBack = up,
                         // Recreate so the restored Prefs (text size, font, ink,
                         // currency, aliases) are read again from the start.
@@ -230,23 +241,20 @@ fun SettingsScreen(
                     )
                     SettingsPane.SYSTEM -> SystemPage(
                         prefs = prefs,
-                        confirmLoadedLock = ::confirmHeldBackLock,
+                        applyLoadedLock = ::applyLoadedLock,
                         onEnable = enable,
                         onBack = up,
                         onOpenPausedApps = {
                             viewModel.getAppList()
                             pane = SettingsPane.PAUSED_APPS
                         },
-                        onOpenAppLock = {
-                            viewModel.getAppList()
-                            pane = SettingsPane.APP_LOCK
-                        },
+                        onOpenAppLock = ::openAppLock,
                     )
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(
                         viewModel = viewModel,
                         prefs = prefs,
-                        confirmFirst = ::confirmFirst,
+                        changes = appLock,
                         onEnable = enable,
                         onBack = up,
                     )

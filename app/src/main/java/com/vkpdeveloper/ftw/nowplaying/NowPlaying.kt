@@ -16,8 +16,8 @@ data class NowPlaying(
 )
 
 object NowPlayingRule {
-    /** A paused or stopped session leaves home this long after it stopped. */
-    const val HIDE_AFTER_PAUSE_MS = 10 * 60_000L
+    /** A paused or stopped session leaves home this long after it stopped, and comes back when it plays again. */
+    const val HIDE_AFTER_PAUSE_MS = 8_000L
 
     /** Whether [track] belongs on home at [now]. Null means the session is gone. */
     fun isShown(track: NowPlaying?, now: Long): Boolean {

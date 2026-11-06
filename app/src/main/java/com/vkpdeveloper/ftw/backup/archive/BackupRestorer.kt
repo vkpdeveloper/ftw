@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.vkpdeveloper.ftw.config.AppConfig
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.config.BudgetStore
 import com.vkpdeveloper.ftw.data.Constants
@@ -39,6 +40,11 @@ object BackupRestorer {
          * than hidden behind a "Restored" toast.
          */
         val safFilesFailed: Int = 0,
+        /**
+         * The restored config.json. Its App lock part isn't applied: the
+         * caller asks for the fingerprint first (AppConfigStore.heldBackLock).
+         */
+        val config: AppConfig? = null,
     ) {
         val isPartial: Boolean get() = safFilesFailed > 0
     }
@@ -133,8 +139,9 @@ object BackupRestorer {
 
             // Force-read the restored config.json into Prefs. Also reloads the
             // habit registry, whose definitions live only there.
-            runCatching { AppConfigStore.refresh(context) }
+            val config = runCatching { AppConfigStore.refresh(context) }
                 .onFailure { Log.w(TAG, "config.json refresh after restore failed", it) }
+                .getOrNull()
             runCatching { BudgetStore.refresh(context) }
                 .onFailure { Log.w(TAG, "budget.json refresh after restore failed", it) }
 
@@ -146,6 +153,7 @@ object BackupRestorer {
                 manifest = manifest,
                 safFilesWritten = safWritten,
                 safFilesFailed = safEntries.size - safWritten,
+                config = config,
             )
         }
     }

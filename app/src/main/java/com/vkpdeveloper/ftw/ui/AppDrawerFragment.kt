@@ -41,6 +41,7 @@ import com.vkpdeveloper.ftw.finance.SmsTransactionParser
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.links.LinkController
@@ -344,6 +345,11 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onSettingsClick(settings: SearchResult.Settings) {
+        if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) {
+            viewModel.openAppLock.value = true
+            findNavController().popBackStack(R.id.mainFragment, false)
+            return
+        }
         try {
             requireContext().startActivity(settings.intent)
             findNavController().popBackStack(R.id.mainFragment, false)
