@@ -25,6 +25,9 @@ interface AiProvider {
 
     suspend fun isReady(): Boolean
 
+    /** Models this provider offers, for Settings > AI > Model. */
+    suspend fun models(): List<String> = listOf(defaultModel)
+
     fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent>
 }
 
@@ -37,7 +40,8 @@ class ChatGptProvider(context: Context, client: OkHttpClient = AiHttp.streaming)
 
     override suspend fun isReady(): Boolean = runCatching { auth.currentAccount() != null }.getOrDefault(false)
 
-    override fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = responses.stream(request)
+    override fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> =
+        responses.stream(request.copy(input = withoutPrivateItems(request.input)))
 }
 
 object AiHttp {

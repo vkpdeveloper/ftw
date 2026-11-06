@@ -170,6 +170,7 @@ object AiReceipts {
     }
 
     private fun registerBuiltIns() {
+        registerUndo(AiSetup.UNDO_KIND, AiSetup::undo)
         registerUndo("delete_tasks") { context, args ->
             val date = args.optString("date").ifBlank { TaskDay.today() }
             val ids = args.optJSONArray("ids") ?: JSONArray()

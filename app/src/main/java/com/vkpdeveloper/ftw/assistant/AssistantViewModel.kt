@@ -71,7 +71,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
 
     init {
         viewModelScope.launch {
-            val connected = demo || auth.currentAccount() != null
+            val connected = demo || auth.currentAccount() != null ||
+                com.vkpdeveloper.ftw.ai.AiRouter.readyKeyRoute(application, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT.tier) != null
             mutableState.update { it.copy(checkingAccount = false, connected = connected) }
         }
     }
@@ -115,7 +116,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                     " ${TimeZone.getDefault().id}",
                 aiAvailable = {
                     demo ||
-                        prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null)
+                        prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null ||
+                            com.vkpdeveloper.ftw.ai.AiRouter.readyKeyRoute(getApplication(), com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT.tier) != null)
                 },
                 online = ::online,
             )

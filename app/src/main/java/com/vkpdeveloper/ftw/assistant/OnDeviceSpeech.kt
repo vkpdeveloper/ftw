@@ -20,10 +20,11 @@ internal object OnDeviceSpeech {
     private const val KEY = "ASSISTANT_ON_DEVICE_SPEECH"
     private const val DAY_MS = 24 * 60 * 60_000L
 
-    fun language(): String = java.util.Locale.getDefault().toLanguageTag()
+    /** The first language picked in Settings > AI > Languages, else the phone's. */
+    fun language(context: Context): String = com.vkpdeveloper.ftw.ai.voice.VoiceLanguages.main(context)
 
     /** True or false when checked for [language] in the last day, null when unknown. */
-    fun cached(context: Context, language: String = language(), now: Long = System.currentTimeMillis()): Boolean? {
+    fun cached(context: Context, language: String = language(context), now: Long = System.currentTimeMillis()): Boolean? {
         val stored = prefs(context).getString(KEY, null)?.split('|') ?: return null
         if (stored.size != 3 || stored[0] != language) return null
         val at = stored[1].toLongOrNull() ?: return null
@@ -41,10 +42,10 @@ internal object OnDeviceSpeech {
     fun warm(context: Context) {
         if (Build.VERSION.SDK_INT < 33 || cached(context) != null) return
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            remember(context, language(), false)
+            remember(context, language(context), false)
             return
         }
-        check(context, language()) {}
+        check(context, language(context)) {}
     }
 
     @RequiresApi(33)

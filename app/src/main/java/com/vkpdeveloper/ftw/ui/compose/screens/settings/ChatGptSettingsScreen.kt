@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import com.vkpdeveloper.ftw.ai.voice.VoiceSettings
 import com.vkpdeveloper.ftw.ai.answer.SettingsPages
 import com.vkpdeveloper.ftw.ai.screen.FtwVoiceInteractionService
 import androidx.compose.foundation.layout.Column
@@ -91,6 +92,8 @@ fun AiPage(
                         ActionRow("Account", "Connect", onClick = onOpenChat)
                     }
                 }
+                NavRow("Model") { onOpen(SettingsPane.AI_MODEL) }
+                if (enabled) NavRow("Set up FTW by describing") { onOpen(SettingsPane.AI_SETUP) }
                 NavRow("Usage", value = usageLine(asksToday, state)) { onOpen(SettingsPane.AI_USAGE) }
                 NavRow("What AI can use") { onOpen(SettingsPane.AI_SCOPES) }
                 NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }
@@ -100,6 +103,7 @@ fun AiPage(
                 NavRow("Phone assistant", value = if (phoneAssistant) "FTW" else "Not FTW") {
                     context.startActivity(SettingsPages.intent(context, requireNotNull(SettingsPages.find("assistant"))))
                 }
+                NavRow("Languages", value = languagesSummary(VoiceSettings(context).config)) { onOpen(SettingsPane.AI_LANGUAGES) }
             }
         }
 
