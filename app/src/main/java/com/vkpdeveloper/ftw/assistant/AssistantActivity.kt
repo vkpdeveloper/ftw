@@ -22,22 +22,17 @@ import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +48,9 @@ import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SolidButton
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.Job
@@ -119,6 +117,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         super.onCreate(savedInstanceState)
+        // The marker can open this before the rest of the app has run.
+        FtwFontController.init(prefs)
+        FtwInkController.init(prefs)
         defaultLauncher = isDefaultLauncher()
         lifecycleScope.launch {
             speechBias = runCatching { model.speechBias() }.getOrDefault(emptyList())
@@ -197,7 +198,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                 state.working -> "Working..."
                                 status.isNotBlank() -> status
                                 state.reply != null -> state.reply!!.text
-                                typing -> "Type a command"
+                                typing -> TYPE_PROMPT
                                 else -> "Tap to speak"
                             },
                         action = action,
@@ -244,64 +245,24 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         onHeight = ::updateCapsuleHeight,
                     )
                 } else
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .heightIn(max = 360.dp)
-                            .background(
-                                FtwTheme.colors.primaryInverse,
-                                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-                            )
-                            .verticalScroll(rememberScrollState())
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    FtwSheet(
+                        onDismiss = { finish() },
+                        title = if (setup) "Turn on assistant" else prefs.chatGptBotName,
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            FtwText(
-                                if (setup) "Enable assistant" else prefs.chatGptBotName,
-                                style = FtwTheme.typography.textSmallBold,
-                            )
-                            FtwText(
-                                "Close",
-                                style = FtwTheme.typography.textSmall,
-                                modifier =
-                                    Modifier.clickable { finish() }
-                                        .padding(start = 16.dp, bottom = 8.dp),
-                            )
+                        if (!defaultLauncher) {
+                            SheetText("Set FTW as your home app to use the assistant.")
+                        } else {
+                            SETUP_NOTES.forEach { SheetText(it) }
+                            if (status.isNotBlank()) SheetText(status)
                         }
-                        when {
-                            !defaultLauncher -> {
-                                FtwText(
-                                    "Set FTW as your default launcher to use the assistant.",
-                                    style = FtwTheme.typography.textMedium,
-                                )
-                                FtwText(
-                                    "Choose default launcher",
-                                    modifier =
-                                        Modifier.clickable {
-                                                permissionTrip = true
-                                                launcherSettings.launch(
-                                                    Intent(Settings.ACTION_HOME_SETTINGS)
-                                                )
-                                            }
-                                            .padding(vertical = 12.dp),
-                                )
-                            }
-                            setup -> {
-                                FtwText(
-                                    "Double tap or hold the floating marker to speak over other apps. Drag it to move. Your speech service handles audio. Clear commands run locally; other requests go to your connected AI. Names of apps and permitted contacts help speech recognition. Commands run immediately. Saved memories are shared with chat, and useful facts you state can be saved quietly. No chat history is saved.",
-                                    style = FtwTheme.typography.textSmall,
-                                )
-                                if (status.isNotBlank())
-                                    FtwText(status, style = FtwTheme.typography.textSmall)
-                                FtwText(
-                                    "Continue",
-                                    modifier =
-                                        Modifier.clickable { continueSetup() }
-                                            .padding(vertical = 12.dp),
-                                )
+                        SolidButton(
+                            text = if (defaultLauncher) "Continue" else "Choose home app",
+                            modifier = Modifier.padding(top = 12.dp),
+                        ) {
+                            if (defaultLauncher) continueSetup()
+                            else {
+                                permissionTrip = true
+                                launcherSettings.launch(Intent(Settings.ACTION_HOME_SETTINGS))
                             }
                         }
                     }
@@ -404,7 +365,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             val started = AssistantOverlayService.sync(this@AssistantActivity)
             setup = false
             status =
-                if (started) "Assistant enabled. Tap Speak or use the floating marker."
+                if (started) "Assistant on. Tap the mic or use the floating button."
                 else "Couldn't show the marker. Check Display over other apps access."
         }
     }
@@ -707,6 +668,13 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     companion object {
         private const val ENABLE = "enable_assistant"
+
+        /** What turning it on means, shown before the first use. */
+        private val SETUP_NOTES = listOf(
+            "Double tap or hold the floating button to speak over any app. Drag it to move it.",
+            "Your phone's speech service hears you. Simple commands run on the phone, anything else goes to your connected AI. App names and allowed contacts help it understand you.",
+            "Commands run right away. Memories are shared with chat, and useful facts you mention may be saved. Chat history isn't kept.",
+        )
 
         fun intent(context: Context, enable: Boolean = false): Intent =
             Intent(context, AssistantActivity::class.java)

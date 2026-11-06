@@ -130,6 +130,7 @@ class Prefs(context: Context) {
     private val TIP_LAST_SHOWN_DAY_OF_YEAR = "TIP_LAST_SHOWN_DAY_OF_YEAR"
     private val DEEP_MODE_ACTIVE = "DEEP_MODE_ACTIVE"
     private val DEEP_MODE_STARTED_AT = "DEEP_MODE_STARTED_AT"
+    private val DEEP_MODE_KEEPS_DND = "DEEP_MODE_KEEPS_DND"
     private val DRAWER_SHORTCUTS_ENABLED = "DRAWER_SHORTCUTS_ENABLED"
     private val DRAWER_SHORTCUT_SCOPE = "DRAWER_SHORTCUT_SCOPE"
     private val DRAWER_SHORTCUT_DISABLED_PACKAGES = "DRAWER_SHORTCUT_DISABLED_PACKAGES"
@@ -812,6 +813,11 @@ class Prefs(context: Context) {
     var deepModeStartedAt: Long
         get() = prefs.getLong(DEEP_MODE_STARTED_AT, 0L)
         set(value) = prefs.edit { putLong(DEEP_MODE_STARTED_AT, value).apply() }
+
+    /** The user's own Do Not Disturb was already on when the session started, so ending it leaves DND on. */
+    var deepModeKeepsDnd: Boolean
+        get() = prefs.getBoolean(DEEP_MODE_KEEPS_DND, false)
+        set(value) = prefs.edit { putBoolean(DEEP_MODE_KEEPS_DND, value).apply() }
 
     var drawerShortcutsEnabled: Boolean
         get() = prefs.getBoolean(DRAWER_SHORTCUTS_ENABLED, true)

@@ -171,11 +171,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun launchApp(packageName: String, activityClassName: String?, userHandle: UserHandle): Boolean {
+        val label by lazy { appList.value?.firstOrNull { it.appPackage == packageName }?.appLabel }
         if (DeepModeManager.isActive(appContext) && DeepModeManager.isBlockedApp(packageName)) {
-            appContext.showToast("Blocked: deep mode is active")
+            appContext.showToast(DeepModeManager.blockedMessage(label))
             return false
         }
-        val label by lazy { appList.value?.firstOrNull { it.appPackage == packageName }?.appLabel }
         // Lock first; the lock screen hands over to the paused gate once unlocked.
         if (AppLock.needsUnlock(appContext, packageName)) {
             appContext.startActivity(

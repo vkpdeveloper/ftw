@@ -10,6 +10,7 @@ import android.os.UserHandle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -362,7 +363,9 @@ class AppDrawerFragment : Fragment() {
         val missing = SystemCommandHelper.missingCapability(requireContext(), command.id)
         val enable = enableCapability
         if (missing != null && enable != null) {
-            val why = if (missing == Capability.DND_ACCESS) {
+            val why = if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
+                "Deep mode needs it to turn on Do Not Disturb."
+            } else if (missing == Capability.DND_ACCESS) {
                 "Search needs it to turn Do Not Disturb on and off."
             } else {
                 "Search needs it to lock the phone, take screenshots and open recents or the notification shade."
@@ -372,10 +375,12 @@ class AppDrawerFragment : Fragment() {
         }
         val launched = SystemCommandHelper.perform(requireContext(), command.id)
         if (launched) {
-            if (command.id == "deep_mode_off") {
+            if (command.id == SystemCommandHelper.ID_DEEP_MODE_OFF) {
                 viewModel.showDeepModeEndDialog.call()
             }
             findNavController().popBackStack(R.id.mainFragment, false)
+        } else if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
+            requireContext().showToast("Allow Do Not Disturb for FTW, then try again", Toast.LENGTH_LONG)
         } else {
             requireContext().showToast("Couldn't run ${command.title}")
         }

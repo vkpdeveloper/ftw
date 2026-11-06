@@ -10,12 +10,32 @@ import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.isDarkThemeOn
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
 
-/** The artwork retracts to the edge; the 48dp touch target stays in place. */
+/**
+ * The artwork retracts to the edge; the 48dp touch target stays in place.
+ * Drawn like the app's pop-ups: the pop-up surface with the user's ink. The
+ * service rebuilds the marker on any configuration change, so the theme read
+ * here stays current.
+ */
 internal class AssistantMarkerView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
+    private val prefs = Prefs(context)
+    private val dark = when (prefs.appTheme) {
+        AppCompatDelegate.MODE_NIGHT_NO -> false
+        AppCompatDelegate.MODE_NIGHT_YES -> true
+        else -> context.isDarkThemeOn()
+    }
+    private val ink = FtwInk.fromId(prefs.appInk).let { if (dark) it.bright else it.deep }.toArgb()
+    private val surface = if (dark) 0xFF141414.toInt() else 0xFFF2F2F2.toInt()
+    private val outline = ColorUtils.setAlphaComponent(ink, 46)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bounds = RectF()
     private val microphone =
@@ -47,7 +67,7 @@ internal class AssistantMarkerView(context: Context) : View(context) {
         }
 
     init {
-        microphone.setTint(Color.WHITE)
+        microphone.setTint(ink)
         isClickable = true
         isFocusable = true
         contentDescription = "FTW assistant. Double tap or hold to speak, drag to move."
@@ -115,17 +135,17 @@ internal class AssistantMarkerView(context: Context) : View(context) {
         )
         val radius = 14 - 5 * retraction
         paint.style = Paint.Style.FILL
-        paint.color = Color.rgb(37, 39, 41)
+        paint.color = surface
         canvas.drawRoundRect(bounds, radius, radius, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = .7f
-        paint.color = Color.rgb(98, 100, 102)
+        paint.color = outline
         canvas.drawRoundRect(bounds, radius, radius, paint)
         microphone.alpha = ((1 - retraction) * 255).toInt()
         microphone.setBounds(16, 16, 32, 32)
         microphone.draw(canvas)
-        paint.color = Color.WHITE
-        paint.alpha = (retraction * 255).toInt()
+        paint.color = ink
+        paint.alpha = (retraction * Color.alpha(ink)).toInt()
         paint.strokeWidth = 2f
         paint.strokeCap = Paint.Cap.ROUND
         val center = 24f + ((if (onLeft) 7f else 41f) - 24f) * retraction

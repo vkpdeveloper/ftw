@@ -51,13 +51,13 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.EditValueSheet
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwBottomSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsCard
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsItem
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.SheetAction
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.TrailingValue
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -102,12 +102,12 @@ fun ChatHistoryScreen(
     }
 
     options?.let { chat ->
-        FtwBottomSheet(onDismiss = { options = null }, title = chat.title.ifBlank { "Untitled chat" }) {
-            SheetAction(text = "Rename", onClick = {
+        FtwSheet(onDismiss = { options = null }, title = chat.title.ifBlank { "Untitled chat" }) {
+            SheetAction(label = "Rename", icon = R.drawable.ic_hi_rename, onClick = {
                 options = null
                 renaming = chat
             })
-            SheetAction(text = "Delete", onClick = {
+            SheetAction(label = "Delete", icon = R.drawable.ic_hi_delete, onClick = {
                 options = null
                 onDeleteChat(chat.id)
             })

@@ -1613,7 +1613,7 @@ class ChatGptViewModel internal constructor(
                     isResponding = false,
                     responsePhase = null,
                     pendingApproval = PendingToolApprovalUi(call.name, approvalSummary(call)),
-                    statusMessage = "Review this before FTW runs it",
+                    statusMessage = null,
                 )
             }
             return

@@ -103,7 +103,7 @@ class AssistantOverlayService : Service() {
             NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_assistant_mic)
                 .setContentTitle("FTW assistant")
-                .setContentText("Double tap or hold the marker to speak")
+                .setContentText("Double tap or hold the floating button to speak")
                 .setContentIntent(open)
                 .addAction(0, "Turn off", stop)
                 .setOngoing(true)

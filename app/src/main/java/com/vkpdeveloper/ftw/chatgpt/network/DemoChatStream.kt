@@ -28,7 +28,13 @@ object DemoChatStream {
         }
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
+        val deepMode = "deep mode" in userText.lowercase()
         when {
+            last is CodexInputItem.ToolResult && deepMode ->
+                write(
+                    if ("\"active\":true" in last.output) "Deep mode is on. Hold the timer on home when you're done."
+                    else "Okay, deep mode stays off.",
+                )
             last is CodexInputItem.ToolResult -> {
                 think("Comparing against your budget", "Spend is close to the monthly limit, savings goals are behind.")
                 write(
@@ -37,6 +43,7 @@ object DemoChatStream {
                         "November is at ₹2,154 so far, from two shopping payments.",
                 )
             }
+            deepMode -> emit(CodexStreamEvent.ToolCall("demo-deep", "set_deep_mode", """{"active":true,"description":null}"""))
             listOf("budget", "spend", "money").any { it in userText.lowercase() } -> {
                 think("Checking the budget", "Looking at this month's limits and what's been spent so far.")
                 emit(CodexStreamEvent.ReasoningDelta("\n\n"))
