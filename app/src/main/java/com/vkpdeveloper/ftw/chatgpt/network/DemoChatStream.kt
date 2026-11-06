@@ -28,6 +28,11 @@ object DemoChatStream {
         }
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
+        if (request.promptCacheKey?.startsWith("assistant-") == true) {
+            assistant(last, userText.substringBefore("\n\nNow:").lowercase())
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         val deepMode = "deep mode" in userText.lowercase()
         when {
             last is CodexInputItem.ToolResult && deepMode ->
@@ -57,6 +62,27 @@ object DemoChatStream {
             }
         }
         emit(CodexStreamEvent.Completed(null, null, null))
+    }
+
+    /** The assistant over apps takes one tool per round and answers in a sentence or two. */
+    private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String) {
+        val spending = listOf("budget", "spend", "money").any { it in ask }
+        when {
+            last is CodexInputItem.ToolResult ->
+                write("You've spent ₹1,30,488 this month, about ₹9,500 under your target. November is at ₹2,154 so far.")
+            spending -> {
+                delay(400)
+                emit(CodexStreamEvent.ToolCall("demo-assistant", "get_spend_summary", "{}"))
+            }
+            else -> {
+                delay(400)
+                write(
+                    "Paris is the capital of France. It sits on the Seine, and about two million people live in " +
+                        "the city itself, with more than eleven million in the wider region around it. " +
+                        "Its museums, cafes and old streets draw tens of millions of visitors every year.",
+                )
+            }
+        }
     }
 
     private suspend fun FlowCollector<CodexStreamEvent>.think(title: String, body: String) {

@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import kotlinx.coroutines.flow.flow
@@ -483,7 +484,7 @@ class AssistantSessionTest {
             session
                 .respond("What did I spend last week", "model", "low", "now", { false })
                 .text
-                .startsWith("Connect ChatGPT")
+                .startsWith("Connect your AI account")
         )
         assertTrue(session.respond("pause song", "model", "low", "now", { false }).completedAction)
     }
@@ -553,12 +554,13 @@ class AssistantSessionTest {
         val reopened =
             AssistantSession(
                 { request ->
+                    val messages = request.input.map { it as CodexInputItem.Message }
                     assertEquals(
-                        listOf("turn on the flashlight", "Flashlight on.", "turn off"),
-                        request.input.map {
-                            (it as com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem.Message).text
-                        },
+                        listOf("turn on the flashlight", "Flashlight on.", "turn off\n\nNow: later"),
+                        messages.filter { it.role != "developer" }.map { it.text },
                     )
+                    // Reopening closes old questions, so a bare "yes" can't confirm them.
+                    assertEquals("developer", messages[2].role)
                     flowOf(
                         alarm.copy(name = "set_flashlight", arguments = "{\"enabled\":false}"),
                         completed,
@@ -588,7 +590,8 @@ class AssistantSessionTest {
                             assertTrue(
                                 messages.any { it.contains("output_text") && it.contains("4") }
                             )
-                            assertEquals(count * 2 + 1, messages.size)
+                            // Today's turns, the reopened marker, then the new question.
+                            assertEquals(count * 2 + 2, messages.size)
                         }
                         count++
                         flowOf(CodexStreamEvent.TextDelta(if (count == 1) "4" else "19"), completed)
@@ -693,8 +696,59 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `display response is bounded`() {
-        assertEquals(240, AssistantSession.compact("word ".repeat(100)).length)
+    fun `the whole answer is shown, only whitespace is folded`() {
+        assertEquals(500, AssistantSession.compact("word ".repeat(100)).length + 1)
         assertEquals("hello world", AssistantSession.compact("hello\n\nworld"))
+    }
+
+    @Test
+    fun `a bare yes with nothing to confirm asks again without AI`() = runBlocking {
+        val session = AssistantSession({ error("No AI") }) { _, _ -> error("Nothing to run") }
+        assertEquals("Yes to what? Ask me again.", session.respond("yes", "model", "low", "now").text)
+    }
+
+    @Test
+    fun `offline questions say so without a request`() = runBlocking {
+        val session = AssistantSession({ error("No request offline") }) { _, _ -> error("Nothing to run") }
+        assertEquals(
+            AssistantSession.OFFLINE_TEXT,
+            session.respond("What is the capital of France", "model", "low", "now", online = { false }).text,
+        )
+    }
+
+    @Test
+    fun `time rides on the user message so the cached prefix stays the same`() = runBlocking {
+        val requests = mutableListOf<CodexResponseRequest>()
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                flowOf(CodexStreamEvent.TextDelta("Paris."), completed)
+            }) { _, _ -> error("Nothing to run") }
+        session.respond("Capital of France", "model", "low", "Sat 7 Nov 2026 10:42 Asia/Kolkata")
+        session.respond("And of Spain", "model", "low", "Sat 7 Nov 2026 10:43 Asia/Kolkata")
+        assertEquals(requests[0].instructions, requests[1].instructions)
+        assertFalse(requests[0].instructions.contains("10:42"))
+        assertTrue(requests.all { it.promptCacheKey == requests[0].promptCacheKey })
+        assertTrue(requests[0].promptCacheKey!!.startsWith("assistant-"))
+        val asked = requests[1].input.filterIsInstance<CodexInputItem.Message>().last { it.role == "user" }
+        assertEquals("And of Spain\n\nNow: Sat 7 Nov 2026 10:43 Asia/Kolkata", asked.text)
+    }
+
+    @Test
+    fun `progress shows the tool, then the answer as it streams`() = runBlocking {
+        val shown = mutableListOf<String>()
+        var rounds = 0
+        val session =
+            AssistantSession(
+                {
+                    rounds++
+                    if (rounds == 1)
+                        flowOf(CodexStreamEvent.ToolCall("s", "get_spend_summary", "{}"), completed)
+                    else flowOf(CodexStreamEvent.TextDelta("You spent "), CodexStreamEvent.TextDelta("₹200."), completed)
+                },
+                progress = { shown += it },
+            ) { _, _ -> JSONObject().put("ok", true).put("data", JSONObject()) }
+        assertEquals("You spent ₹200.", session.respond("What did I spend", "model", "low", "now").text)
+        assertEquals(listOf("Checking your spending...", "You spent", "You spent ₹200."), shown)
     }
 }

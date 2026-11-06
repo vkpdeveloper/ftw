@@ -695,6 +695,11 @@ fun HomeScreen(
     LaunchedEffect(appLockRequested) {
         if (appLockRequested) homeView = HomeView.SETTINGS
     }
+    // The assistant's Connect chip. Settings opens its AI page from here.
+    val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(assistantHandoff) {
+        if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) homeView = HomeView.SETTINGS
+    }
     // Rules wait while a task is being typed.
     LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }
 
@@ -985,6 +990,12 @@ fun HomeScreen(
         // Home apps (hidden during deep mode, replaced by the session timer)
         var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
         var showDescriptionDialog by remember { mutableStateOf(false) }
+        // The assistant's "End on home" chip opens the end card directly.
+        LaunchedEffect(assistantHandoff, deepModeActive) {
+            if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.DEEP_MODE_END) return@LaunchedEffect
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.DEEP_MODE_END)
+            if (deepModeActive) showDescriptionDialog = true
+        }
         val endDialogLifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(endDialogLifecycleOwner) {
             val observer = androidx.lifecycle.Observer<Unit?> {

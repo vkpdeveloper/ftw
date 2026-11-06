@@ -10,7 +10,19 @@ import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class AssistantChoice(val id: String, val label: String)
+/** [detail] is a short second line, like a contact's number type and last digits. */
+internal data class AssistantChoice(val id: String, val label: String, val detail: String = "")
+
+/**
+ * The one way forward a reply can offer, shown as a chip under it. A reply
+ * that [waits] stays up until the user acts, since it says what to do next.
+ */
+internal enum class AssistantLink(val label: String, val waits: Boolean) {
+    OPEN_CONTACTS("Open contacts", true),
+    CONNECT("Connect", true),
+    END_DEEP_MODE("End on home", true),
+    OPEN_IN_CHAT("Open in chat", false),
+}
 
 internal data class AssistantReply(
     val text: String,
@@ -18,6 +30,7 @@ internal data class AssistantReply(
     val goHome: Boolean = false,
     val choices: List<AssistantChoice> = emptyList(),
     val failed: Boolean = false,
+    val link: AssistantLink? = null,
 )
 
 /** One visible interaction, backed by the separate daily assistant conversation. */
@@ -27,10 +40,18 @@ internal class AssistantSession(
     private val clearPending: () -> Unit = {},
     private val memoryContext: suspend () -> String = { "" },
     private val conversation: AssistantConversation = AssistantConversation(),
+    /** What the capsule shows while it waits: a tool's plain label, then the answer as it types in. */
+    private val progress: (String) -> Unit = {},
     private val execute: suspend (String, JSONObject) -> JSONObject,
 ) {
     private val transcript = mutableListOf<CodexInputItem>()
     private var actionAttempted = false
+    /** Turns already in today's conversation when this capsule opened. */
+    private var openedAt: Int? = null
+    private var storedTurns = 0
+    /** The last tool this session sent, so a timeout can say what to check. */
+    var lastTool: String? = null
+        private set
     private var conversationDay: Long? = null
     private var answerContext: String? = null
     private var pendingReply: AssistantReply? = null
@@ -62,11 +83,12 @@ internal class AssistantSession(
         reasoning: String,
         localTime: String,
         aiAvailable: suspend () -> Boolean = { true },
+        online: () -> Boolean = { true },
     ): AssistantReply {
         refreshConversation()
         answerContext = null
         val day = requireNotNull(conversationDay)
-        val reply = respondToRequest(text, model, reasoning, localTime, aiAvailable)
+        val reply = respondToRequest(text, model, reasoning, localTime, aiAvailable, online)
         conversation.append(day, text, answerContext ?: reply.text)
         return reply
     }
@@ -81,7 +103,16 @@ internal class AssistantSession(
         conversationDay = snapshot.day
         transcript.clear()
         transcript.addAll(snapshot.messages)
+        storedTurns = snapshot.messages.size
+        val opened = openedAt?.takeIf { it <= snapshot.messages.size } ?: snapshot.messages.size
+        openedAt = opened
+        // A reopened capsule never answers a question it didn't ask. Not stored, so
+        // today's earlier turns stay a stable, cacheable prefix.
+        if (opened > 0) transcript.add(opened, CodexInputItem.Message("developer", CLOSED_QUESTIONS))
     }
+
+    /** This capsule has said nothing yet, so a bare "yes" has nothing to answer. */
+    private fun answersNothing() = storedTurns == openedAt
 
     private suspend fun respondToRequest(
         text: String,
@@ -89,16 +120,17 @@ internal class AssistantSession(
         reasoning: String,
         localTime: String,
         aiAvailable: suspend () -> Boolean,
+        online: () -> Boolean,
     ): AssistantReply {
         check(!actionAttempted) { "This action was already sent. Start a new request." }
         val local = AssistantCommandRouter.parse(text)
+        val answer = VoiceMatcher.normalize(text)
+        if (pendingReply == null && answer in confirmWords && answersNothing())
+            return AssistantReply("Yes to what? Ask me again.")
         pendingReply?.let { pending ->
-            val answer = VoiceMatcher.normalize(text)
             val index =
                 when (answer) {
-                    "yes",
-                    "yes please",
-                    "confirm",
+                    in confirmWords,
                     "first",
                     "the first one",
                     "1" -> 0
@@ -110,7 +142,7 @@ internal class AssistantSession(
                     "3" -> 2
                     else -> -1
                 }
-            if (answer in listOf("no", "no thanks", "cancel", "nevermind", "never mind")) {
+            if (answer in cancelWords) {
                 pendingReply = null
                 clearPending()
                 return AssistantReply("Cancelled. Speak again when you're ready.")
@@ -118,11 +150,7 @@ internal class AssistantSession(
             pending.choices.getOrNull(index)?.let {
                 return confirmChoice(it.id)
             }
-            val named =
-                pending.choices.filter {
-                    VoiceMatcher.normalize(it.label.substringBefore(" (").substringBefore(" ·")) ==
-                        answer
-                }
+            val named = pending.choices.filter { VoiceMatcher.normalize(it.label) == answer }
             if (named.size == 1) return confirmChoice(named.single().id)
             if (local == null)
                 return pending.copy(text = "Choose an option, or speak a new command.")
@@ -132,6 +160,7 @@ internal class AssistantSession(
         if (local != null) {
             currentCoroutineContext().ensureActive()
             actionAttempted = true
+            lastTool = local.name
             val output = execute(local.name, local.arguments)
             if (output.optJSONObject("error")?.optString("code") !in inputErrors) {
                 return actionReply(local.name, output)
@@ -139,12 +168,12 @@ internal class AssistantSession(
             // These errors are raised before any side effect. Let AI repair the interpretation.
             actionAttempted = false
         }
-        if (!aiAvailable())
-            return AssistantReply(
-                "Connect ChatGPT in FTW for this request. Simple commands still work."
-            )
+        if (!aiAvailable()) return AssistantReply(CONNECT_TEXT, link = AssistantLink.CONNECT)
+        if (!online()) return AssistantReply(OFFLINE_TEXT)
         val savedMemories = memoryContext()
-        transcript += CodexInputItem.Message("user", text.take(2000))
+        // The time rides at the end of the new message, so the instructions and
+        // today's earlier turns stay byte-stable for the prompt cache.
+        transcript += CodexInputItem.Message("user", text.take(2000) + "\n\nNow: " + localTime)
         var writeAllowed = true
         repeat(6) {
             if (conversation.snapshot().day != conversationDay) {
@@ -158,18 +187,26 @@ internal class AssistantSession(
                     CodexResponseRequest(
                         model = model,
                         reasoningEffort = reasoning,
-                        instructions = instructions(localTime, savedMemories),
+                        instructions = instructions(savedMemories),
                         input = transcript.toList(),
                         toolDefinitions = definitions(),
+                        promptCacheKey = "assistant-$conversationDay",
                     )
                 )
                 .collect { event ->
                     when (event) {
                         is CodexStreamEvent.TextDelta ->
-                            if (answer.length < 2000) answer.append(event.text)
+                            if (answer.length < 2000) {
+                                answer.append(event.text)
+                                // A round that ends in a tool call replaces this with its label.
+                                if (calls.isEmpty()) progress(compact(answer.toString()))
+                            }
                         is CodexStreamEvent.OutputItem ->
                             transcript += CodexInputItem.Raw(event.rawJson)
-                        is CodexStreamEvent.ToolCall -> calls += event
+                        is CodexStreamEvent.ToolCall -> {
+                            calls += event
+                            progress(progressLabel(event.name))
+                        }
                         is CodexStreamEvent.Completed -> completed = true
                         is CodexStreamEvent.Failed ->
                             error("AI could not finish. Please try again.")
@@ -184,7 +221,7 @@ internal class AssistantSession(
             if (calls.isEmpty()) {
                 answerContext = answer.toString().take(2000).takeIf { it.isNotBlank() }
                 val reply = compact(answer.toString()).ifBlank { "Please try saying that again." }
-                return AssistantReply(reply)
+                return AssistantReply(reply, link = AssistantLink.OPEN_IN_CHAT.takeIf { answer.isNotBlank() })
             }
             // Validate the complete batch before executing anything, including unadvertised tools.
             if (calls.size != 1 || calls.single().name !in allowedTools) {
@@ -234,6 +271,7 @@ internal class AssistantSession(
                 return AssistantReply("Please ask for that action in a new request.")
             currentCoroutineContext().ensureActive()
             if (isAction) actionAttempted = true
+            lastTool = call.name
             val output = execute(call.name, args)
             if (call.name in memoryTools) {
                 // Bookkeeping shares chat's store but does not become the visible action receipt.
@@ -249,7 +287,12 @@ internal class AssistantSession(
                 val message =
                     output.optJSONObject("error")?.optString("message")?.takeIf(String::isNotBlank)
                         ?: "Couldn't complete that request."
-                return AssistantReply(compact(message), completedAction = isAction, failed = true)
+                return AssistantReply(
+                    compact(message),
+                    completedAction = isAction,
+                    failed = true,
+                    link = errorLink(output),
+                )
             }
             if (isAction) return actionReply(call.name, output)
             writeAllowed = false
@@ -279,6 +322,7 @@ internal class AssistantSession(
                 ),
                 completedAction = true,
                 failed = true,
+                link = errorLink(output),
             )
         val data = output.getJSONObject("data")
         if (data.optBoolean("confirmation")) {
@@ -289,7 +333,11 @@ internal class AssistantSession(
                     choices =
                         (0 until choices.length()).map {
                             val choice = choices.getJSONObject(it)
-                            AssistantChoice(choice.getString("id"), choice.getString("label"))
+                            AssistantChoice(
+                                choice.getString("id"),
+                                choice.getString("label"),
+                                choice.optString("detail"),
+                            )
                         },
                 )
                 .also { pendingReply = it }
@@ -394,14 +442,49 @@ internal class AssistantSession(
                 }
             }
 
-        fun compact(text: String): String =
-            text.replace(Regex("\\s+"), " ").trim().let {
-                if (it.length <= 240) it else it.take(237).trimEnd() + "..."
+        internal const val OFFLINE_TEXT = "You're offline. Timers, calls and apps still work."
+        private const val CLOSED_QUESTIONS =
+            "The assistant was closed and opened again. Questions above are closed: if the user only says yes, no or picks an option, ask what they mean."
+        private val confirmWords = setOf("yes", "yes please", "confirm", "ok", "okay", "sure")
+        private val cancelWords = setOf("no", "no thanks", "cancel", "nevermind", "never mind")
+
+        /** What the capsule says while a tool runs. */
+        internal fun progressLabel(tool: String): String =
+            when (tool) {
+                "get_spend_summary",
+                "get_spend_breakdown",
+                "get_budget_overview" -> "Checking your spending..."
+                "get_screen_time" -> "Checking screen time..."
+                "get_steps" -> "Checking your steps..."
+                "get_device_glance" -> "Checking your phone..."
+                "get_deep_work_history" -> "Checking deep mode history..."
+                "recall_memories" -> "Checking memory..."
+                "list_tasks" -> "Checking your tasks..."
+                "list_habits" -> "Checking your habits..."
+                "call_contact" -> "Looking up the contact..."
+                "open_app" -> "Finding the app..."
+                else -> "Working..."
             }
 
-        private fun instructions(localTime: String, memoryContext: String) =
+        internal const val CONNECT_TEXT =
+            "Connect your AI account to ask this. Timers, calls and apps work without it."
+
+        private fun errorLink(output: JSONObject): AssistantLink? =
+            when (output.optJSONObject("error")?.optString("code")) {
+                "contact_not_found" -> AssistantLink.OPEN_CONTACTS
+                "end_on_home" -> AssistantLink.END_DEEP_MODE
+                else -> null
+            }
+
+        /**
+         * One paragraph. The whole answer is kept: the model is asked for one short
+         * sentence, and cutting on the phone would only hide part of it.
+         */
+        fun compact(text: String): String = text.replace(Regex("\\s+"), " ").trim()
+
+        private fun instructions(memoryContext: String) =
             """
-            You are FTW's compact voice assistant. Local date, time and zone: $localTime.
+            You are FTW's compact voice assistant. The user's latest message ends with "Now:" and the local date, time and zone.
             The user tapped the assistant and spoke. Answer in the user's language in one short sentence, at most 35 words.
             Do not use markdown, greetings, introductions, suggestions or chatty follow-ups.
             Use saved memories below for known personal facts, and tools for current personal data and device actions. Never invent data or claim an action without a successful tool result.

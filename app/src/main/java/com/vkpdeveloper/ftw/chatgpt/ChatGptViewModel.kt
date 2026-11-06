@@ -468,9 +468,7 @@ class ChatGptViewModel internal constructor(
 
     fun disconnect() {
         prefs.chatGptEnabled = false
-        prefs.assistantEnabled = false
         CodexModelsWorker.sync(getApplication())
-        com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(getApplication())
         if (logoutJob?.isActive == true) return
         restoreJob?.cancel()
         restoreJob = null
@@ -1095,6 +1093,28 @@ class ChatGptViewModel internal constructor(
             historyOffset = (historyOffset - 1).coerceAtLeast(0)
             mutableHistoryState.update { state -> state.copy(items = state.items.filterNot { it.id == id }) }
             if (id == currentChatId) newChat()
+        }
+    }
+
+    /**
+     * A new chat that carries on from the assistant's turns today. It answers with
+     * the chat's model, not the assistant's quick one, and is saved after its first
+     * reply like any other chat.
+     */
+    fun continueFromAssistant(messages: List<CodexInputItem.Message>) {
+        newChat()
+        closeHistory()
+        transcript += messages
+        mutableUiState.update { state ->
+            state.copy(
+                messages = messages.map {
+                    ChatGptMessageUi(
+                        id = UUID.randomUUID().toString(),
+                        role = if (it.role == "user") ChatGptMessageUi.Role.USER else ChatGptMessageUi.Role.ASSISTANT,
+                        text = it.text,
+                    )
+                },
+            )
         }
     }
 

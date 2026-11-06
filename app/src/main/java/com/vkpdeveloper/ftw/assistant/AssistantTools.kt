@@ -11,6 +11,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Process
+import android.os.UserManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.chatgpt.tools.AppLaunchTools
@@ -37,7 +38,12 @@ import org.json.JSONObject
 internal class AssistantTools(private val context: Context, private val available: () -> Boolean) {
     private val executor = ChatGptToolExecutor(context, available)
 
-    private data class Pending(val id: String, val label: String, val run: suspend () -> JSONObject)
+    private data class Pending(
+        val id: String,
+        val label: String,
+        val detail: String = "",
+        val run: suspend () -> JSONObject,
+    )
 
     private var pending = emptyList<Pending>()
     private var pendingTool = ""
@@ -92,7 +98,17 @@ internal class AssistantTools(private val context: Context, private val availabl
         }
     }
 
-    suspend fun speechBias(): List<String> =
+    /** Names that help the speech service hear app and contact names right. */
+    internal data class SpeechHints(val apps: List<String>, val contacts: List<String>) {
+        /** Contact names stay on the phone: only on-device recognition gets them. */
+        fun forRecognizer(onDevice: Boolean): List<String> =
+            (apps.take(180) + if (onDevice) contacts.take(180) else emptyList())
+                .filter { it.length in 1..80 }
+                .distinct()
+                .take(360)
+    }
+
+    suspend fun speechHints(): SpeechHints =
         withContext(Dispatchers.IO) {
             AppAliasController.ensureLoaded(context)
             val apps = AppIndex.apps(context)
@@ -104,10 +120,7 @@ internal class AssistantTools(private val context: Context, private val availabl
                 if (hasPermission(Manifest.permission.READ_CONTACTS))
                     ContactsHelper.getAllContacts(context).map { it.name }
                 else emptyList()
-            (names.take(180) + contacts.take(180))
-                .filter { it.length in 1..80 }
-                .distinct()
-                .take(360)
+            SpeechHints(names, contacts)
         }
 
     private suspend fun openApp(args: JSONObject): JSONObject =
@@ -127,30 +140,37 @@ internal class AssistantTools(private val context: Context, private val availabl
                             (profile == "personal") == (it.user == Process.myUserHandle())
                     }
             val queries = queries("open_app", query, profile)
-            val scored =
-                apps
-                    .map { app ->
+            val shortlist =
+                VoiceMatcher.shortlist(
+                    apps.map { app ->
                         val names =
                             listOf(app.appLabel.toString()) +
                                 AppAliasController.aliasesFor(app.appPackage)
                         app to queries.maxOf { q -> names.maxOf { VoiceMatcher.score(q, it) } }
                     }
-                    .sortedByDescending { it.second }
-            val best =
-                scored.firstOrNull()
-                    ?: throw ToolInputException("app_not_found", "No available apps found.")
-            if (best.second > 50 && scored.count { it.second == best.second } == 1) {
-                return@withContext AppLaunchTools.launch(context, best.first, available)
+                )
+            if (shortlist.isEmpty())
+                throw ToolInputException("app_not_found", "No app named $query.")
+            VoiceMatcher.confident(shortlist)?.let {
+                return@withContext AppLaunchTools.launch(context, it, available)
             }
+            // A profile is only worth naming when the same app is in both.
+            val profiles = context.getSystemService(UserManager::class.java).userProfiles.size
             val choices =
-                scored.take(3).map { (app, _) ->
-                    val label =
-                        "${app.appLabel} (${if (app.user == Process.myUserHandle()) "personal" else "work"})"
-                    Pending(UUID.randomUUID().toString(), label) {
+                shortlist.map { (app, _) ->
+                    val twin =
+                        profiles > 1 &&
+                            apps.any { it.appLabel == app.appLabel && it.user != app.user }
+                    val work = app.user != Process.myUserHandle()
+                    Pending(
+                        UUID.randomUUID().toString(),
+                        app.appLabel.toString(),
+                        if (twin) (if (work) "work" else "personal") else "",
+                    ) {
                         AppLaunchTools.launch(context, app, available)
                     }
                 }
-            requestChoice("open_app", "Do you want to open ${best.first.appLabel}?", choices)
+            requestChoice("open_app", "Open which app?", choices)
         }
 
     private suspend fun callContact(args: JSONObject): JSONObject =
@@ -165,18 +185,14 @@ internal class AssistantTools(private val context: Context, private val availabl
             ContactsHelper.clearCache()
             val contacts = ContactsHelper.getAllContacts(context)
             val queries = queries("call_contact", query)
-            val scored =
-                contacts
-                    .map { contact ->
+            val shortlist =
+                VoiceMatcher.shortlist(
+                    contacts.map { contact ->
                         contact to queries.maxOf { VoiceMatcher.score(it, contact.name) }
                     }
-                    .sortedByDescending { it.second }
-            val best =
-                scored.firstOrNull()
-                    ?: throw ToolInputException(
-                        "contact_not_found",
-                        "No saved phone contacts found.",
-                    )
+                )
+            if (shortlist.isEmpty())
+                throw ToolInputException("contact_not_found", "No contact named $query.")
             suspend fun call(contact: com.vkpdeveloper.ftw.data.SearchResult.Contact): JSONObject {
                 ContactsHelper.clearCache()
                 if (
@@ -212,16 +228,33 @@ internal class AssistantTools(private val context: Context, private val availabl
                     )
                 }
             }
-            if (best.second > 50 && scored.count { it.second == best.second } == 1)
-                return@withContext call(best.first)
+            fun detail(contact: com.vkpdeveloper.ftw.data.SearchResult.Contact) =
+                listOfNotNull(
+                        contact.phoneType,
+                        "··" + contact.phoneNumber.filter(Char::isDigit).takeLast(4),
+                    )
+                    .joinToString(" ")
+            val single = VoiceMatcher.confident(shortlist)
+            if (single != null) {
+                // The dialer still waits for a tap; a direct call never goes out unseen.
+                if (!hasPermission(Manifest.permission.CALL_PHONE)) return@withContext call(single)
+                val ending =
+                    listOfNotNull(
+                            single.phoneType,
+                            "ending " + single.phoneNumber.filter(Char::isDigit).takeLast(4),
+                        )
+                        .joinToString(" ")
+                return@withContext requestChoice(
+                    "call_contact",
+                    "Call ${single.name}, $ending?",
+                    listOf(Pending(UUID.randomUUID().toString(), "Call") { call(single) }),
+                )
+            }
             requestChoice(
                 "call_contact",
-                "Do you want to call ${best.first.name}?",
-                scored.take(3).map { (contact, _) ->
-                    Pending(
-                        UUID.randomUUID().toString(),
-                        "${contact.name} · ${contact.phoneNumber.filter(Char::isDigit).takeLast(4)}",
-                    ) {
+                "Call which $query?",
+                shortlist.map { (contact, _) ->
+                    Pending(UUID.randomUUID().toString(), contact.name, detail(contact)) {
                         call(contact)
                     }
                 },
@@ -430,7 +463,12 @@ internal class AssistantTools(private val context: Context, private val availabl
                     "choices",
                     JSONArray().apply {
                         choices.forEach {
-                            put(JSONObject().put("id", it.id).put("label", it.label))
+                            put(
+                                JSONObject()
+                                    .put("id", it.id)
+                                    .put("label", it.label)
+                                    .put("detail", it.detail)
+                            )
                         }
                     },
                 )
