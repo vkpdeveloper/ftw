@@ -212,6 +212,7 @@
     <string name="backup_alert_channel_name">Backup problems</string>
     <string name="backup_alert_channel_description">Told only when a backup needs you to fix something</string>
     <string name="profile_tile">Profile</string>
+    <string name="ask_tile">Ask FTW</string>
     <string name="ask_ftw">Ask FTW</string>
     <string name="rewrite_with_ftw">Rewrite with FTW</string>
 </resources>

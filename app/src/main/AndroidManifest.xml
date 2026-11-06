@@ -154,6 +154,34 @@
             android:taskAffinity="${applicationId}.screen"
             android:theme="@style/PinShortcutTheme"
             android:windowSoftInputMode="adjustResize" />
+        <!-- The headset button's long press (N57) and the Ask, Talk and Capture
+             shortcuts (N94). Off until AI is on, with the assistant components
+             above. -->
+        <activity
+            android:name=".ai.voice.AskEntryActivity"
+            android:enabled="false"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- Holding the tile opens Settings > AI through ProfileTrampolineActivity,
+             the app's one QS_TILE_PREFERENCES handler. -->
+        <service
+            android:name=".ai.voice.AskTileService"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_assistant_mic"
+            android:label="@string/ask_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <activity
             android:name=".ai.capture.CaptureActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

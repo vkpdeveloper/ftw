@@ -1,10 +1,13 @@
 package com.vkpdeveloper.ftw.ai
 
+import com.vkpdeveloper.ftw.ai.voice.LockScreen
 import com.vkpdeveloper.ftw.ai.voice.VoiceConfig
 import com.vkpdeveloper.ftw.ai.voice.VoiceLanguages
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceLanguagesTest {
@@ -17,6 +20,13 @@ class VoiceLanguagesTest {
             VoiceLanguages.replyLine(VoiceConfig(speakIn = listOf("en-IN", "hi-IN"))),
         )
         assertEquals("Always reply in Tamil.", VoiceLanguages.replyLine(VoiceConfig(speakIn = listOf("en-IN", "hi-IN"), replyIn = "ta-IN")))
+    }
+
+    @Test
+    fun `lock screen tools touch no personal data`() {
+        LockScreen.TOOLS.forEach { assertTrue(it, AiTools.info(it) != null && AiTools.scopes(it).isEmpty()) }
+        assertFalse(LockScreen.allowed("list_transactions"))
+        assertFalse(LockScreen.allowed("call_contact"))
     }
 
     @Test

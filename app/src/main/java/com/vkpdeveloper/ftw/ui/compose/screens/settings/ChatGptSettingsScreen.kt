@@ -105,6 +105,12 @@ fun AiPage(
                     context.startActivity(SettingsPages.intent(context, requireNotNull(SettingsPages.find("assistant"))))
                 }
                 NavRow("Languages", value = languagesSummary(VoiceSettings(context).config)) { onOpen(SettingsPane.AI_LANGUAGES) }
+                // Off: before unlock FTW only asks to unlock (N57).
+                var lockScreen by remember { mutableStateOf(VoiceSettings(context).config.answerOnLockScreen) }
+                SwitchRow("Answer on lock screen", checked = lockScreen) { on ->
+                    VoiceSettings(context).update { it.copy(answerOnLockScreen = on) }
+                    lockScreen = on
+                }
             }
         }
 

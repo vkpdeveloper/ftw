@@ -92,6 +92,11 @@ internal class AssistantTools(private val context: Context, private val availabl
     }
 
     suspend fun execute(name: String, args: JSONObject): JSONObject {
+        // Before unlock only tools that show nothing personal run (N57).
+        if (com.vkpdeveloper.ftw.ai.voice.LockScreen.locked(context) && !com.vkpdeveloper.ftw.ai.voice.LockScreen.allowed(name))
+            return result(name) {
+                throw ToolInputException("locked", com.vkpdeveloper.ftw.ai.voice.LockScreen.UNLOCK_FIRST)
+            }
         // Ending a session asks what got done, which only home's end card does.
         if (name == "set_deep_mode" && !args.optBoolean("active") && DeepModeManager.isActive(context))
             return result(name) {

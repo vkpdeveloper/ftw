@@ -74,6 +74,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val conversation = AssistantConversation.stored(application)
     private var session = newSession()
     @Volatile var visible = false
+    /** Talk mode (N56) was asked for, so every reply is spoken, speaker or not. */
+    var talking = false
     private var voice: TextToSpeech? = null
     private var voiceReady = false
     private var unspoken: String? = null
@@ -173,14 +175,14 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     /** "With headphones" keeps answers private: nothing is read out of the speaker. */
     private fun readAloud(text: String) {
         val mode = prefs.assistantReadAloud
-        if (!visible || mode == "off" || (mode == "headphones" && !headphones())) return
+        if (!visible || (!talking && (mode == "off" || (mode == "headphones" && !headphones())))) return
         val tts = voice
         if (tts == null) {
             unspoken = text
             voice = TextToSpeech(getApplication()) { status ->
                 voiceReady = status == TextToSpeech.SUCCESS
                 if (voiceReady) {
-                    voice?.language = Locale.getDefault()
+                    voice?.language = Locale.forLanguageTag(com.vkpdeveloper.ftw.ai.voice.VoiceLanguages.reply(getApplication()))
                     voice?.setOnUtteranceProgressListener(speechProgress)
                     unspoken?.let(::speakNow)
                 }
