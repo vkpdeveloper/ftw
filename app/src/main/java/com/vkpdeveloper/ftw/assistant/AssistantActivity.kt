@@ -22,6 +22,8 @@ import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -46,10 +48,7 @@ import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.storage.FtwRoot
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwBottomSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SolidButton
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -246,27 +245,19 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         onHeight = ::updateCapsuleHeight,
                     )
                 } else
-                    FtwBottomSheet(
+                    FtwSheet(
                         onDismiss = { finish() },
                         title = if (setup) "Turn on assistant" else prefs.chatGptBotName,
                     ) {
-                        val body = rowStyle()
-                        Column(
-                            Modifier.padding(horizontal = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (!defaultLauncher) {
-                                FtwText("Set FTW as your home app to use the assistant.", style = body)
-                            } else {
-                                SETUP_NOTES.forEach { note ->
-                                    FtwText(note, style = body, color = dimColor())
-                                }
-                                if (status.isNotBlank()) FtwText(status, style = body)
-                            }
+                        if (!defaultLauncher) {
+                            SheetText("Set FTW as your home app to use the assistant.")
+                        } else {
+                            SETUP_NOTES.forEach { SheetText(it) }
+                            if (status.isNotBlank()) SheetText(status)
                         }
                         SolidButton(
                             text = if (defaultLauncher) "Continue" else "Choose home app",
-                            modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                            modifier = Modifier.padding(top = 12.dp),
                         ) {
                             if (defaultLauncher) continueSetup()
                             else {
