@@ -469,6 +469,22 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `edit works on a chat reopened from history`() {
+        rounds += answer("Monday is gym.")
+        send("plan my week")
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+        viewModel.newChat()
+        viewModel.loadChat(viewModel.historyState.value.items.single().id)
+        settleOn { viewModel.uiState.value.messages.isNotEmpty() }
+
+        // Saved turns come back as raw items, and still count as the question.
+        viewModel.editLastMessage()
+        assertEquals("plan my week", viewModel.uiState.value.input)
+        assertTrue(viewModel.uiState.value.messages.isEmpty())
+    }
+
+    @Test
     fun `delete all chats clears history and the open chat`() {
         rounds += answer("Monday is gym.")
         send("plan my week")

@@ -552,7 +552,11 @@ private fun ColumnScope.Conversation(
             message = message,
             onSelectText = { selecting = message },
             onReport = { reporting = message }.takeIf { message.role == ChatGptMessageUi.Role.ASSISTANT },
-            onTryAgain = onTryAgain.takeIf { idle && message == lastAnswer && lastQuestion != null },
+            // An answer to an older question can't be tried again: the last question has none yet.
+            onTryAgain = onTryAgain.takeIf {
+                idle && message == lastAnswer && lastQuestion != null &&
+                    state.messages.indexOf(lastAnswer) > state.messages.indexOf(lastQuestion)
+            },
             onEdit = onEditLast.takeIf { idle && message == lastQuestion },
             madeChanges = turn.any { it.toolStatus == ChatGptMessageUi.ToolStatus.APPROVED },
             onDismiss = { optionsFor = null },

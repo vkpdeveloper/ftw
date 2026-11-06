@@ -693,7 +693,7 @@ class ChatGptViewModel internal constructor(
             round = point.round
             setupUpdateApplied = false
         } else {
-            val lastUser = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
+            val lastUser = transcript.indexOfLast { it.isUserMessage() }
             if (lastUser < 0) return
             val savedSetupAnswer = if (state.meetYourBotStage != null) {
                 MeetYourBotInterpreter.savedAnswerIndex(transcript)
@@ -720,7 +720,7 @@ class ChatGptViewModel internal constructor(
     private fun rewindLastTurn(keepQuestion: Boolean): String? {
         val state = mutableUiState.value
         if (state.isResponding || pendingRound != null || state.meetYourBotStage != null) return null
-        val lastUser = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
+        val lastUser = transcript.indexOfLast { it.isUserMessage() }
         val lastUserMessage = state.messages.indexOfLast { it.role == ChatGptMessageUi.Role.USER }
         if (lastUser < transcriptWindowStart || lastUserMessage < historyMessageOffset) return null
         retryPoint = null
