@@ -116,8 +116,9 @@ class AppDrawerState(
     }
 
     /**
-     * Saved links found by what their page is about (N70) and screenshots
-     * found by their words (N69), after everything else. AI on only.
+     * Saved links found by what their page is about (N70), screenshots
+     * found by their words (N69) and what notifications said (N28), after
+     * everything else. AI on only.
      */
     private suspend fun indexRows(rawQuery: String): List<SearchResult> {
         val query = rawQuery.trim()
@@ -139,7 +140,7 @@ class AppDrawerState(
                     SearchResult.AppAction.Source.DEEPLINK,
                 )
             }
-        }
+        } + com.vkpdeveloper.ftw.ai.answer.PhoneSearch.notifications(context, query)
     }
 
     fun removeAt(position: Int) {
