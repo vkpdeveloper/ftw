@@ -62,6 +62,7 @@ object AppConfigStore {
         "SAVED_LINKS",
         "PROFILES",
         "AUTO_SHOW_KEYBOARD",
+        "NOW_PLAYING",
         // gestures
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
@@ -89,6 +90,7 @@ object AppConfigStore {
         "GLANCE_SHOW_SPEND",
         "GLANCE_SHOW_ALARM",
         "GLANCE_SHOW_STEPS",
+        "GLANCE_SHOW_CODES",
         "GLANCE_BAR_OFFSET_X",
         "GLANCE_BAR_OFFSET_Y",
         // tips
@@ -429,6 +431,7 @@ object AppConfigStore {
             autoShowKeyboard = prefs.autoShowKeyboard,
             font = prefs.appFont,
             ink = prefs.appInk,
+            nowPlaying = prefs.nowPlayingEnabled,
             currency = com.vkpdeveloper.ftw.finance.CurrencyController.resolve(prefs).let {
                 CurrencyConfig(code = it.code, symbol = it.symbol, name = it.displayName)
             },
@@ -447,6 +450,7 @@ object AppConfigStore {
             showSpend = prefs.glanceShowSpend,
             showAlarm = prefs.glanceShowAlarm,
             showSteps = prefs.glanceShowSteps,
+            showCodes = prefs.glanceShowCodes,
             offsetX = prefs.glanceBarOffsetX,
             offsetY = prefs.glanceBarOffsetY,
             itemOrder = prefs.glanceItemOrder.split(",").map { it.trim() },
@@ -562,6 +566,7 @@ object AppConfigStore {
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
+        prefs.nowPlayingEnabled = config.appearance.nowPlaying
         if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
@@ -575,6 +580,7 @@ object AppConfigStore {
         prefs.glanceShowSpend = config.glanceBar.showSpend
         prefs.glanceShowAlarm = config.glanceBar.showAlarm
         prefs.glanceShowSteps = config.glanceBar.showSteps
+        prefs.glanceShowCodes = config.glanceBar.showCodes
         prefs.glanceBarOffsetX = config.glanceBar.offsetX
         prefs.glanceBarOffsetY = config.glanceBar.offsetY
         prefs.glanceItemOrder = config.glanceBar.itemOrder.joinToString(",")

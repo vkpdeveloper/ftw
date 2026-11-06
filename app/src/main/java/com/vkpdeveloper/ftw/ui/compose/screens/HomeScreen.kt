@@ -78,6 +78,13 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_DOCK_GAP
+import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_HEIGHT
+import com.vkpdeveloper.ftw.nowplaying.NowPlayingLine
+import com.vkpdeveloper.ftw.nowplaying.rememberNowPlaying
+import com.vkpdeveloper.ftw.otp.OtpLine
+import com.vkpdeveloper.ftw.otp.rememberHomeOtp
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -819,6 +826,13 @@ fun HomeScreen(
             label = "essentialsAlpha",
         )
         val homeContentAlpha = (1f - dockAlpha) * essentialsAlpha
+        val nowPlaying = rememberNowPlaying()
+        // Essentials and the hint above the dock move up while the line is there.
+        val nowPlayingRoom by animateDpAsState(
+            targetValue = if (nowPlaying != null && !dockActive) NOW_PLAYING_HEIGHT else 0.dp,
+            label = "nowPlayingRoom",
+        )
+        val homeOtp = rememberHomeOtp()
         val uiAlreadyLandscape =
             LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val dockClockRotation = when {
@@ -1062,7 +1076,7 @@ fun HomeScreen(
                         .fillMaxSize()
                         .padding(horizontal = 20.dp)
                         // Keep the slots clear of the first-run tip that sits bottom-left.
-                        .padding(top = 112.dp, bottom = dockTop + if (prefs.firstSettingsOpen) 88.dp else 48.dp)
+                        .padding(top = 112.dp, bottom = dockTop + nowPlayingRoom + if (prefs.firstSettingsOpen) 88.dp else 48.dp)
                         .alpha(appsAlpha * homeContentAlpha),
                     verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
                     horizontalAlignment = horizontalAlignment,
@@ -1398,6 +1412,28 @@ fun HomeScreen(
             settings(PaddingValues(top = statusTop, bottom = dockTop + 8.dp), showTour)
         }
 
+        // Essentials only: Tasks and Notifications already use this slot.
+        NowPlayingLine(
+            session = nowPlaying,
+            visible = homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
+            onOpenApp = { pkg ->
+                viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
+        )
+
+        // At the top, clear of the dock and Now playing, so Copy is hard to miss.
+        // Essentials keeps 112dp free up there. Essentials only, like Now playing.
+        OtpLine(
+            home = homeOtp,
+            visible = homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = statusTop + 16.dp),
+        )
+
         // Hidden while docked, and while typing elsewhere (a new habit): the
         // keyboard covers it anyway and its taps would land on the text. On
         // Tasks the dock holds the field, so it stays and rides the keyboard.
@@ -1524,7 +1560,7 @@ fun HomeScreen(
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 20.dp).padding(bottom = dockTop + 40.dp)
+                    .padding(horizontal = 20.dp).padding(bottom = dockTop + nowPlayingRoom + 40.dp)
                     .ftwGestures(
                         FtwGestures(
                             onClick = { viewModel.resetLauncherLiveData.call() },

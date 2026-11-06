@@ -316,6 +316,8 @@ data class AppearanceConfig(
     val font: String = "system",
     /** Launcher-wide text color ("ink") id, e.g. "paper", "rose", "matrix". */
     val ink: String = "paper",
+    /** The music line above home's dock. Off until turned on in Appearance. */
+    val nowPlaying: Boolean = false,
     /** Display currency (code + symbol + name). Blank code = detect from locale. */
     val currency: CurrencyConfig = CurrencyConfig(),
 ) {
@@ -325,6 +327,7 @@ data class AppearanceConfig(
         .put("autoShowKeyboard", autoShowKeyboard)
         .put("font", font)
         .put("ink", ink)
+        .put("nowPlaying", nowPlaying)
         .put("currency", currency.toJson())
 
     companion object {
@@ -336,6 +339,7 @@ data class AppearanceConfig(
                 autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
                 font = json.optString("font", "system").ifBlank { "system" },
                 ink = json.optString("ink", "paper").ifBlank { "paper" },
+                nowPlaying = json.optBoolean("nowPlaying", false),
                 currency = CurrencyConfig.fromJson(json.opt("currency")),
             )
         }
@@ -389,6 +393,8 @@ data class GlanceBarConfig(
     val showSpend: Boolean = true,
     val showAlarm: Boolean = true,
     val showSteps: Boolean = false,
+    /** One-time codes from SMS, shown for 10 minutes. On by default; does nothing without SMS access. */
+    val showCodes: Boolean = true,
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
     val itemOrder: List<String> = listOf("battery", "spend", "alarm", "steps"),
@@ -398,6 +404,7 @@ data class GlanceBarConfig(
         .put("showSpend", showSpend)
         .put("showAlarm", showAlarm)
         .put("showSteps", showSteps)
+        .put("showCodes", showCodes)
         .put("offsetX", offsetX.toDouble())
         .put("offsetY", offsetY.toDouble())
         .put("itemOrder", JSONArray(itemOrder))
@@ -418,6 +425,7 @@ data class GlanceBarConfig(
                 showSpend = json.optBoolean("showSpend", true),
                 showAlarm = json.optBoolean("showAlarm", true),
                 showSteps = json.optBoolean("showSteps", false),
+                showCodes = json.optBoolean("showCodes", true),
                 offsetX = json.optDouble("offsetX", 0.0).toFloat(),
                 offsetY = json.optDouble("offsetY", 0.0).toFloat(),
                 itemOrder = itemOrder,

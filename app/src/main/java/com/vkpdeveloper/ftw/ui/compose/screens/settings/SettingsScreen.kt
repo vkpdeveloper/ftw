@@ -169,7 +169,7 @@ fun SettingsScreen(
                         onOpenHistory = { pane = SettingsPane.HABIT_HISTORY },
                     )
                     SettingsPane.HABIT_HISTORY -> HabitHistoryPage(habitId = habitId, onBack = up)
-                    SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up)
+                    SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
                     SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onBack = up)
                     SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it }, onEnable = enable)
                     SettingsPane.SPENDING -> SpendingPage(viewModel, onBack = up)

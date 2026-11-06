@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw.clipboard
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,8 +65,8 @@ object ClipboardWatcher {
         }
     }
 
-    private fun isSensitive(description: ClipDescription): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-        return description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
-    }
+    // Read on every version: the system only acts on it from 13, but FTW's own
+    // codes set it everywhere so they never land in history.
+    private fun isSensitive(description: ClipDescription): Boolean =
+        description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
 }

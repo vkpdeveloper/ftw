@@ -21,6 +21,7 @@ class Prefs(context: Context) {
     private val HOME_APPS_NUM = "HOME_APPS_NUM"
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
     private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
+    private val NOW_PLAYING = "NOW_PLAYING"
     private val DAILY_WALLPAPER = "DAILY_WALLPAPER"
     private val DAILY_WALLPAPER_URL = "DAILY_WALLPAPER_URL"
     private val HOME_ALIGNMENT = "HOME_ALIGNMENT"
@@ -118,6 +119,7 @@ class Prefs(context: Context) {
     private val GLANCE_SHOW_SPEND = "GLANCE_SHOW_SPEND"
     private val GLANCE_SHOW_ALARM = "GLANCE_SHOW_ALARM"
     private val GLANCE_SHOW_STEPS = "GLANCE_SHOW_STEPS"
+    private val GLANCE_SHOW_CODES = "GLANCE_SHOW_CODES"
     private val GLANCE_BAR_OFFSET_X = "GLANCE_BAR_OFFSET_X"
     private val GLANCE_BAR_OFFSET_Y = "GLANCE_BAR_OFFSET_Y"
     private val GLANCE_ITEM_ORDER = "GLANCE_ITEM_ORDER"
@@ -182,6 +184,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(GLANCE_SHOW_STEPS, false)
         set(value) = prefs.edit { putBoolean(GLANCE_SHOW_STEPS, value).apply() }
 
+    /** One-time codes from SMS on the glance line. Needs SMS access to do anything. */
+    var glanceShowCodes: Boolean
+        get() = prefs.getBoolean(GLANCE_SHOW_CODES, true)
+        set(value) = prefs.edit { putBoolean(GLANCE_SHOW_CODES, value).apply() }
+
     var glanceBarOffsetX: Float
         get() = prefs.getFloat(GLANCE_BAR_OFFSET_X, 0f)
         set(value) = prefs.edit { putFloat(GLANCE_BAR_OFFSET_X, value).apply() }
@@ -242,6 +249,11 @@ class Prefs(context: Context) {
     var keyboardMessageShown: Boolean
         get() = prefs.getBoolean(KEYBOARD_MESSAGE, false)
         set(value) = prefs.edit { putBoolean(KEYBOARD_MESSAGE, value).apply() }
+
+    /** Home's music line above the dock. Mirrored to config.json as appearance.nowPlaying. */
+    var nowPlayingEnabled: Boolean
+        get() = prefs.getBoolean(NOW_PLAYING, false)
+        set(value) = prefs.edit { putBoolean(NOW_PLAYING, value).apply() }
 
     var dailyWallpaper: Boolean
         get() = prefs.getBoolean(DAILY_WALLPAPER, false)
