@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.briefs
 
+import com.vkpdeveloper.ftw.ai.AiScope
 import com.vkpdeveloper.ftw.homeline.CalendarReader
 import com.vkpdeveloper.ftw.homeline.EventRules
 import com.vkpdeveloper.ftw.homeline.HomeLineKind
@@ -134,8 +135,11 @@ object MorningBrief {
     }
 
     suspend fun lines(context: Context): List<String> {
-        val plain = BriefLines.morning(DayFactsLoader.load(context))
+        val facts = DayFactsLoader.load(context)
+        val plain = BriefLines.morning(facts)
         if (plain.isEmpty()) return emptyList()
+        val scopes = listOfNotNull(AiScope.TASKS, AiScope.MONEY, AiScope.CALENDAR.takeIf { facts.events != null })
+        if (!LifeAi.allows(context, *scopes.toTypedArray())) return plain
         val worded = LifeAi.lines(LifeAi.text(context, "morning", BriefLines.INSTRUCTIONS, plain.joinToString("\n")), BriefLines.MAX)
         return if (worded.size == plain.size) worded else plain
     }

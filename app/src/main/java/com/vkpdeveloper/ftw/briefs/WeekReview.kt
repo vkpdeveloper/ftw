@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.briefs
 import android.content.Context
 import android.net.Uri
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.AiScope
 import com.vkpdeveloper.ftw.ai.AiSurface
 import com.vkpdeveloper.ftw.ai.AiTier
 import com.vkpdeveloper.ftw.data.Prefs
@@ -110,7 +111,8 @@ object WeekReview {
         ready(context)?.takeIf { it.first == id }?.let { return@withContext it.second }
         val numbers = numbers(context, start, minOf(now, start + 7 * DAY))
         val tryThis = tryThis(context, numbers)
-        val story = LifeAi.lines(
+        // The story reads tasks, habits and money: only when What AI can use allows all three.
+        val story = if (!LifeAi.allows(context, AiScope.TASKS, AiScope.MONEY)) null else LifeAi.lines(
             LifeAi.text(
                 context,
                 key = "week",

@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.briefs
 
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.AiScope
 import android.content.Context
 import com.vkpdeveloper.ftw.ai.AiClient
 import com.vkpdeveloper.ftw.ai.AiSurface
@@ -56,6 +58,9 @@ object LifeAi {
     } catch (_: Throwable) {
         null
     }
+
+    /** Whether What AI can use allows every one of [scopes]; facts from a scope that's off never reach the model. */
+    fun allows(context: Context, vararg scopes: AiScope): Boolean = scopes.all { AiGate.allows(context, it) }
 
     /** The model's lines, cleaned: no bullets or numbering, no blank lines, at most [max]. */
     fun lines(text: String?, max: Int): List<String> =
