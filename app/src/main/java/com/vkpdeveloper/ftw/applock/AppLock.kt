@@ -1,0 +1,83 @@
+package com.vkpdeveloper.ftw.applock
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.telecom.TelecomManager
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.data.Prefs
+import java.io.File
+
+/**
+ * App lock's live state, wired to Prefs, the clock and the device's
+ * biometrics. The rules themselves are in [AppLockGate].
+ */
+object AppLock {
+    val sessions = AppLockSessions()
+
+    /**
+     * True while the accessibility service is connected. Only it can tell
+     * when an app was left, so without it there is no grace: every open asks.
+     */
+    @Volatile
+    var tracking = false
+
+    fun now(): Long = SystemClock.elapsedRealtime()
+
+    /**
+     * Debug builds only: an empty `files/app_lock_short_grace` file shortens
+     * the grace to 30 seconds for testing.
+     * `adb shell run-as com.vkpdeveloper.ftw.debug touch files/app_lock_short_grace`
+     */
+    fun graceMillis(context: Context): Long =
+        if (BuildConfig.DEBUG && File(context.filesDir, "app_lock_short_grace").exists()) 30_000L
+        else AppLockGate.GRACE_MILLIS
+
+    /** Whether opening [packageName] right now has to go through the lock screen first. */
+    fun needsUnlock(context: Context, packageName: String): Boolean {
+        val prefs = Prefs(context)
+        val locked = prefs.appLockPackages
+        // Cheap exit: nearly every window change is an app that isn't locked.
+        if (!prefs.appLockEnabled || packageName !in locked) return false
+        val open = tracking && sessions.isOpen(packageName, now(), graceMillis(context))
+        return AppLockGate.needsUnlock(packageName, enabled = true, locked, alwaysOpen(context), open) &&
+            // With no fingerprint or screen lock there is nothing to check
+            // against, so nothing can be locked.
+            canAuthenticate(context)
+    }
+
+    fun alwaysOpen(context: Context): Set<String> =
+        AppLockGate.ALWAYS_OPEN + listOfNotNull(context.packageName, defaultDialer(context), settingsPackage(context))
+
+    /** Fingerprint, or the device PIN, pattern or password as the fallback. */
+    val authenticators: Int
+        // BIOMETRIC_STRONG with DEVICE_CREDENTIAL isn't supported on Android 9 and 10.
+        get() = if (Build.VERSION.SDK_INT in Build.VERSION_CODES.P..Build.VERSION_CODES.Q) {
+            BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        } else {
+            BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+        }
+
+    fun canAuthenticate(context: Context): Boolean =
+        BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
+
+    fun hasFingerprint(context: Context): Boolean =
+        BiometricManager.from(context).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+
+    private fun defaultDialer(context: Context): String? = runCatching {
+        context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
+    }.getOrNull()
+
+    private fun settingsPackage(context: Context): String? = runCatching {
+        context.packageManager
+            .resolveActivity(Intent(Settings.ACTION_SETTINGS), PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName
+    }.getOrNull()
+}

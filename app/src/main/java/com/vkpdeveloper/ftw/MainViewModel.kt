@@ -17,6 +17,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.vkpdeveloper.ftw.applock.AppLock
+import com.vkpdeveloper.ftw.applock.AppLockActivity
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
@@ -166,9 +168,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appContext.showToast("Blocked: deep mode is active")
             return false
         }
+        val label by lazy { appList.value?.firstOrNull { it.appPackage == packageName }?.appLabel }
+        // Lock first; the lock screen hands over to the paused gate once unlocked.
+        if (AppLock.needsUnlock(appContext, packageName)) {
+            appContext.startActivity(
+                AppLockActivity.intent(appContext, packageName, label, userHandle, activityClassName, openAfter = true),
+            )
+            return false
+        }
         val pausedApps = PausedAppsStore(appContext)
         if (!pausedApps.isAllowed(packageName)) {
-            val label = appList.value?.firstOrNull { it.appPackage == packageName }?.appLabel
             appContext.startActivity(PausedAppActivity.intent(appContext, packageName, label, userHandle))
             return false
         }

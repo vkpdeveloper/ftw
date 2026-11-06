@@ -143,6 +143,18 @@
             android:taskAffinity=".pausedapp"
             android:theme="@style/AppTheme" />
 
+        <!-- Lock screen for locked apps. Own task, like the paused-app screen,
+             so the accessibility service can raise it over any app. Handles
+             rotation itself so the fingerprint prompt isn't restarted. -->
+        <activity
+            android:name=".applock.AppLockActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=".applock"
+            android:theme="@style/AppLockTheme" />
+
 <receiver
             android:name=".listener.DeviceAdmin"
             android:exported="false"

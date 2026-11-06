@@ -115,6 +115,10 @@ dependencies {
     // imports it directly, so declare it rather than depend on that staying true.
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.0'
 
+    // App lock: fingerprint or device PIN before a locked app opens.
+    // 1.1.0 is the current stable; 1.4.0 is still in beta.
+    implementation 'androidx.biometric:biometric:1.1.0'
+
     // Room
     implementation libs.room.runtime
     implementation libs.room.ktx
