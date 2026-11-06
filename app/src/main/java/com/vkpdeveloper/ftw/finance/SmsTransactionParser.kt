@@ -29,6 +29,27 @@ object SmsTransactionParser {
         return parseAxis(normalized, receivedAt, "sms") ?: parseHdfc(normalized, receivedAt, "sms")
     }
 
+    /** Any bank's debit message, by [GenericBankSms] rules. Used with AI on (N84). */
+    fun parseGeneric(message: String, receivedAt: Long): PendingMoneyTransaction? {
+        val normalized = message.lines().map { it.trim() }.filter { it.isNotBlank() }.joinToString("\n")
+        return GenericBankSms.parse(normalized)?.let { fromParts(it, normalized, receivedAt) }
+    }
+
+    /** A spend from parts read elsewhere: the generic rules or the AI fallback. */
+    fun fromParts(parts: DebitParts, message: String, receivedAt: Long): PendingMoneyTransaction = transaction(
+        amount = parts.amount,
+        bankName = parts.bank,
+        accountLast4 = parts.accountLast4,
+        merchant = parts.merchant,
+        paymentRail = if (message.contains("UPI", ignoreCase = true)) "UPI" else "",
+        upiMode = "",
+        reference = parts.reference,
+        bankReportedAt = "",
+        receivedAt = receivedAt,
+        rawMessage = message,
+        source = "sms",
+    )
+
     fun parseGmailNotification(message: String, receivedAt: Long): PendingMoneyTransaction? {
         val normalized = message.lines()
             .map { it.trim() }
