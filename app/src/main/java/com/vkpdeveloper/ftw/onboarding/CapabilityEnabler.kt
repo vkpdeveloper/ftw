@@ -114,7 +114,7 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: (Capability) -
     if (disclosure) {
         FtwBottomSheet(onDismiss = { disclosure = false }, title = "Accessibility access") {
             SettingsNote(
-                "FTW uses Android's Accessibility API only for features you turn on: double-tap to lock, plus lock and screenshot commands from search.\n\n" +
+                "FTW uses Android's Accessibility API only for features you turn on: double-tap to lock, paused apps, app lock, plus lock and screenshot commands from search.\n\n" +
                     "It never reads your screen, collects nothing, and nothing leaves your device.\n\n" +
                     "On the next screen, choose ftw and turn it on.",
             )

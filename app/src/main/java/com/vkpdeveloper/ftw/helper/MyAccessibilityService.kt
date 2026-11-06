@@ -8,7 +8,11 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
+import com.vkpdeveloper.ftw.applock.AppLock
+import com.vkpdeveloper.ftw.applock.AppLockActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
@@ -28,13 +32,29 @@ class MyAccessibilityService : AccessibilityService() {
         return START_STICKY
     }
 
+    /**
+     * App lock: locking the phone ends every unlock. A locked app left in
+     * front is covered right away, so it is locked before the screen is back.
+     */
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+            AppLock.sessions.screenOff()
+            foregroundPackage?.takeIf { it != packageName }?.let(::enforceLock)
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         registerCommandReceiver()
+        registerScreenOffReceiver()
+        AppLock.tracking = true
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        unregisterCommandReceiverSafe()
+        AppLock.tracking = false
+        unregisterReceiverSafe(commandReceiver)
+        unregisterReceiverSafe(screenOffReceiver)
         return super.onUnbind(intent)
     }
 
@@ -43,9 +63,13 @@ class MyAccessibilityService : AccessibilityService() {
     private var foregroundPackage: String? = null
 
     /**
-     * Paused apps: whenever a paused app comes to the foreground before its wait
-     * is over, show the wait screen over it. Only the window's package name is
-     * read; no screen content. While an unlocked paused app is in front, a
+     * Watches which app is in front, for app lock and paused apps. Only the
+     * window's package name is read; no screen content.
+     *
+     * App lock goes first: a locked app gets the lock screen, and only once
+     * it is unlocked does the paused-app gate apply. Paused apps: whenever a
+     * paused app comes to the foreground before its wait is over, show the
+     * wait screen over it. While an unlocked paused app is in front, a
      * re-check is scheduled for the moment its open window ends, so the app is
      * also closed when the user simply stays in it.
      */
@@ -54,12 +78,36 @@ class MyAccessibilityService : AccessibilityService() {
         val foreground = event.packageName?.toString() ?: return
         // System UI windows (keyboard, status bar, recents) overlay the app
         // without replacing it, so they do not change what counts as foreground.
-        if (foreground in IGNORED_PACKAGES) return
+        if (foreground in IGNORED_PACKAGES || foreground == currentKeyboard()) return
+        // The lock screen and its prompt cover a locked app; the user hasn't left it.
+        if (foreground == packageName && AppLockActivity.covers(event.className)) return
         foregroundPackage = foreground
         mainHandler.removeCallbacks(openWindowCheck)
+        AppLock.sessions.foreground(foreground, AppLock.now(), AppLock.graceMillis(this))
         if (foreground == packageName) return
+        if (enforceLock(foreground)) return
         enforcePause(foreground)
     }
+
+    /** Raises the lock screen over [foreground] when it is locked. True when it did. */
+    private fun enforceLock(foreground: String): Boolean {
+        if (!AppLock.needsUnlock(this, foreground)) return false
+        try {
+            startActivity(AppLockActivity.intent(this, foreground, appLabel(foreground), null, openAfter = false))
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        return true
+    }
+
+    private fun appLabel(packageName: String): String? = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+    }.getOrNull()
+
+    /** Package of the keyboard in use, whichever it is. */
+    private fun currentKeyboard(): String? =
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/')
 
     private val openWindowCheck = Runnable {
         foregroundPackage?.let(::enforcePause)
@@ -77,11 +125,8 @@ class MyAccessibilityService : AccessibilityService() {
         // The wait screen is raised over the paused app rather than sending
         // the user home first: a HOME action here races the launcher's own
         // singleTask HOME activity and closes the wait screen a frame later.
-        val label = runCatching {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(foreground, 0)).toString()
-        }.getOrNull()
         try {
-            startActivity(PausedAppActivity.intent(this, foreground, label, null, fromService = true))
+            startActivity(PausedAppActivity.intent(this, foreground, appLabel(foreground), null, fromService = true))
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -111,9 +156,23 @@ class MyAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun unregisterCommandReceiverSafe() {
+    private fun registerScreenOffReceiver() {
         try {
-            unregisterReceiver(commandReceiver)
+            // Not exported still hears the system's own broadcasts.
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    private fun unregisterReceiverSafe(receiver: BroadcastReceiver) {
+        try {
+            unregisterReceiver(receiver)
         } catch (_: IllegalArgumentException) {
         } catch (e: Exception) {
             e.printStackTrace()
