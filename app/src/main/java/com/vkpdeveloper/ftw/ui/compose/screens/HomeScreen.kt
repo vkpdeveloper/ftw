@@ -83,8 +83,6 @@ import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_DOCK_GAP
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_HEIGHT
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingLine
 import com.vkpdeveloper.ftw.nowplaying.rememberNowPlaying
-import com.vkpdeveloper.ftw.otp.OTP_LINE_DOCK_GAP
-import com.vkpdeveloper.ftw.otp.OTP_LINE_HEIGHT
 import com.vkpdeveloper.ftw.otp.OtpLine
 import com.vkpdeveloper.ftw.otp.rememberHomeOtp
 import androidx.compose.animation.core.spring
@@ -835,11 +833,6 @@ fun HomeScreen(
             label = "nowPlayingRoom",
         )
         val homeOtp = rememberHomeOtp()
-        // The code line sits above Now playing; both push Essentials up.
-        val otpRoom by animateDpAsState(
-            targetValue = if (homeOtp != null && !dockActive) OTP_LINE_HEIGHT else 0.dp,
-            label = "otpRoom",
-        )
         val uiAlreadyLandscape =
             LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val dockClockRotation = when {
@@ -1083,7 +1076,7 @@ fun HomeScreen(
                         .fillMaxSize()
                         .padding(horizontal = 20.dp)
                         // Keep the slots clear of the first-run tip that sits bottom-left.
-                        .padding(top = 112.dp, bottom = dockTop + nowPlayingRoom + otpRoom + if (prefs.firstSettingsOpen) 88.dp else 48.dp)
+                        .padding(top = 112.dp, bottom = dockTop + nowPlayingRoom + if (prefs.firstSettingsOpen) 88.dp else 48.dp)
                         .alpha(appsAlpha * homeContentAlpha),
                     verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
                     horizontalAlignment = horizontalAlignment,
@@ -1431,13 +1424,14 @@ fun HomeScreen(
                 .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
         )
 
-        // Where the glance line sat, directly above Now playing. Essentials only, like Now playing.
+        // At the top, clear of the dock and Now playing, so Copy is hard to miss.
+        // Essentials keeps 112dp free up there. Essentials only, like Now playing.
         OtpLine(
             home = homeOtp,
             visible = homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = dockTop + nowPlayingRoom + OTP_LINE_DOCK_GAP),
+                .align(Alignment.TopCenter)
+                .padding(top = statusTop + 16.dp),
         )
 
         // Hidden while docked, and while typing elsewhere (a new habit): the
@@ -1566,7 +1560,7 @@ fun HomeScreen(
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 20.dp).padding(bottom = dockTop + nowPlayingRoom + otpRoom + 40.dp)
+                    .padding(horizontal = 20.dp).padding(bottom = dockTop + nowPlayingRoom + 40.dp)
                     .ftwGestures(
                         FtwGestures(
                             onClick = { viewModel.resetLauncherLiveData.call() },

@@ -39,11 +39,8 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
 
-/** Height of the line, which home content above the dock makes room for. */
-val OTP_LINE_HEIGHT = 48.dp
-
-/** Space between the line and the top of the dock. */
-val OTP_LINE_DOCK_GAP = 4.dp
+/** Height of the line, a full tap target for Copy. */
+private val OTP_LINE_HEIGHT = 48.dp
 
 private val GAP = 12.dp
 private const val BRAND_ALPHA = 0.55f
