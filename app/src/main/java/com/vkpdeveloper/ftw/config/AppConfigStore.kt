@@ -65,6 +65,7 @@ object AppConfigStore {
         "PROFILES",
         "AUTO_SHOW_KEYBOARD",
         "NOW_PLAYING",
+        "LIFE_CONFIG",
         // gestures
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
@@ -483,6 +484,7 @@ object AppConfigStore {
             customPersona = prefs.chatGptCustomPersona,
             userName = prefs.chatGptUserName,
         ),
+        life = prefs.lifeConfig,
     )
 
     /**
@@ -571,6 +573,7 @@ object AppConfigStore {
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
         prefs.nowPlayingEnabled = config.appearance.nowPlaying
+        prefs.lifeConfig = config.life
         if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)

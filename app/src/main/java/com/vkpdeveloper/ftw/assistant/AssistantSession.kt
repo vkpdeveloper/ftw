@@ -297,7 +297,13 @@ internal class AssistantSession(
         return when (name) {
             "set_deep_mode" -> {
                 val active = data.getBoolean("active")
-                AssistantReply(if (active) "Deep mode on." else "Deep mode off.", true, active)
+                val until = data.optString("ends_at").takeIf { active && it.isNotBlank() && it != "null" }
+                val text = when {
+                    !active -> "Deep mode off."
+                    until != null -> "Deep mode on until $until."
+                    else -> "Deep mode on."
+                }
+                AssistantReply(text, true, active)
             }
             "add_tasks" -> {
                 val added = data.getInt("added_count")

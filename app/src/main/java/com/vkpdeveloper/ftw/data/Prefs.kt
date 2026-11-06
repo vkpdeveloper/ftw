@@ -22,6 +22,7 @@ class Prefs(context: Context) {
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
     private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
     private val NOW_PLAYING = "NOW_PLAYING"
+    private val LIFE_CONFIG = "LIFE_CONFIG"
     private val DAILY_WALLPAPER = "DAILY_WALLPAPER"
     private val DAILY_WALLPAPER_URL = "DAILY_WALLPAPER_URL"
     private val HOME_ALIGNMENT = "HOME_ALIGNMENT"
@@ -254,6 +255,11 @@ class Prefs(context: Context) {
     var nowPlayingEnabled: Boolean
         get() = prefs.getBoolean(NOW_PLAYING, false)
         set(value) = prefs.edit { putBoolean(NOW_PLAYING, value).apply() }
+
+    /** Wellbeing, home line and brief settings. Mirrored to config.json as `life`. */
+    var lifeConfig: com.vkpdeveloper.ftw.config.LifeConfig
+        get() = com.vkpdeveloper.ftw.config.LifeConfig.parse(prefs.getString(LIFE_CONFIG, "").orEmpty())
+        set(value) = prefs.edit { putString(LIFE_CONFIG, value.toJson().toString()) }
 
     var dailyWallpaper: Boolean
         get() = prefs.getBoolean(DAILY_WALLPAPER, false)

@@ -1832,7 +1832,7 @@ class ChatGptViewModel internal constructor(
             }
             "manage_subscription" -> manageSubscriptionApprovalSummary(args)
             "set_deep_mode" -> if (args.optBoolean("active")) {
-                "Start deep mode: Do Not Disturb on, social apps blocked"
+                com.vkpdeveloper.ftw.wellbeing.FocusSentence.approvalSummary(getApplication(), args)
             } else {
                 "End the running deep mode session"
             }

@@ -13,6 +13,8 @@ import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import com.vkpdeveloper.ftw.wellbeing.DeepModeEndWorker
+import com.vkpdeveloper.ftw.wellbeing.FocusPlanStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -59,6 +61,35 @@ object DeepModeManager {
 
     fun isBlockedApp(packageName: String): Boolean = packageName in SOCIAL_PACKAGES
 
+    /** A social app is blocked unless this session allows it. */
+    fun isBlockedApp(context: Context, packageName: String): Boolean =
+        isBlockedApp(packageName) && packageName !in FocusPlanStore.allowed(context)
+
+    /**
+     * Opening from FTW during a session with allowed apps also keeps to that
+     * list, so the launcher steers to the work. Calls and texts stay open.
+     */
+    fun blocksFromLauncher(context: Context, packageName: String): Boolean {
+        if (!isActive(context)) return false
+        if (isBlockedApp(context, packageName)) return true
+        val allowed = FocusPlanStore.allowed(context)
+        if (allowed.isEmpty() || packageName in allowed || packageName == context.packageName) return false
+        val dialer = context.getSystemService(android.telecom.TelecomManager::class.java)?.defaultDialerPackage
+        val sms = android.provider.Telephony.Sms.getDefaultSmsPackage(context)
+        return packageName != dialer && packageName != sms
+    }
+
+    /** End time of a session started with one, or null. */
+    fun endsAt(context: Context): Long? = if (isActive(context)) FocusPlanStore.endsAt(context) else null
+
+    /** Ends a timed session whose time is up. True when it did. */
+    fun endIfDue(context: Context, now: Long = System.currentTimeMillis()): Boolean {
+        val end = endsAt(context) ?: return false
+        if (now < end) return false
+        disable(context, FocusPlanStore.task(context).orEmpty())
+        return true
+    }
+
     fun blockedMessage(label: String?): String = "${label ?: "This app"} is blocked during deep mode"
 
     /**
@@ -71,7 +102,12 @@ object DeepModeManager {
      * Starts a session. False when FTW has no Do Not Disturb access; the
      * settings screen to grant it is opened instead.
      */
-    fun enable(context: Context): Boolean {
+    fun enable(
+        context: Context,
+        endsAt: Long? = null,
+        allowed: Set<String> = emptySet(),
+        task: String? = null,
+    ): Boolean {
         val nm = notificationManager(context)
         if (!nm.isNotificationPolicyAccessGranted) {
             openDndAccess(context)
@@ -82,7 +118,9 @@ object DeepModeManager {
         val prefs = Prefs(context)
         prefs.deepModeKeepsDnd = keepsDnd
         prefs.deepModeStartedAt = System.currentTimeMillis()
+        FocusPlanStore.set(context, endsAt, allowed, task)
         prefs.deepModeActive = true
+        if (endsAt != null) DeepModeEndWorker.schedule(context, endsAt)
         showNotification(context)
         return true
     }
@@ -103,6 +141,8 @@ object DeepModeManager {
         prefs.deepModeActive = false
         prefs.deepModeStartedAt = 0L
         prefs.deepModeKeepsDnd = false
+        FocusPlanStore.clear(context)
+        DeepModeEndWorker.cancel(context)
         nm.cancel(NOTIFICATION_ID)
         if (startedAt > 0L) {
             val app = context.applicationContext

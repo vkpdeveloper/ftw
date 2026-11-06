@@ -87,6 +87,8 @@ import androidx.compose.animation.core.animateDpAsState
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_DOCK_GAP
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_HEIGHT
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTarget
 import com.vkpdeveloper.ftw.nowplaying.rememberNowPlaying
 import com.vkpdeveloper.ftw.otp.OtpLine
 import com.vkpdeveloper.ftw.otp.rememberHomeOtp
@@ -357,6 +359,7 @@ fun HomeScreen(
             taskSheet = null
             editPrompt = false
             editingHome = false
+            HomeRequests.fresh()?.let { homeView = it.view() }
         }
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
@@ -690,6 +693,13 @@ fun HomeScreen(
     LaunchedEffect(dockViews) {
         if (homeView !in dockViews) homeView = HomeView.ESSENTIALS
     }
+    // Lines and gate pages outside home ask for a view; Settings takes its page from there.
+    val homeRequest by HomeRequests.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(homeRequest) {
+        val target = homeRequest ?: return@LaunchedEffect
+        HomeRequests.pending.value = null
+        homeView = target.view()
+    }
     // Drawer search's "App lock" result. Settings takes it from here.
     val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
     LaunchedEffect(appLockRequested) {
@@ -1009,8 +1019,14 @@ fun HomeScreen(
             // away shows its own start, not the one before.
             val startedAt = remember(refreshTrigger) { prefs.deepModeStartedAt }
             if (startedAt > 0L) {
+                val endsAt = remember(refreshTrigger) { DeepModeManager.endsAt(context) }
                 DeepModeTimer(
                     startedAt = startedAt,
+                    endsAt = endsAt,
+                    onTimeUp = {
+                        DeepModeManager.endIfDue(context)
+                        deepModeActive = false
+                    },
                     onEnd = { showDescriptionDialog = true },
                     onSwipeDown = { expandNotificationDrawer(context) },
                     modifier = Modifier
@@ -2314,4 +2330,9 @@ private fun DeepModeDescriptionDialog(
             onSubmit(text)
         }
     }
+}
+
+private fun HomeTarget.view(): HomeView = when (this) {
+    HomeTarget.Tasks -> HomeView.TASKS
+    is HomeTarget.Settings -> HomeView.SETTINGS
 }

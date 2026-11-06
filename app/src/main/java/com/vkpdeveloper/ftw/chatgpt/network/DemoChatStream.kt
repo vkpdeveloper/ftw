@@ -43,6 +43,13 @@ object DemoChatStream {
                         "November is at ₹2,154 so far, from two shopping payments.",
                 )
             }
+            deepMode && "till" in userText.lowercase() -> emit(
+                CodexStreamEvent.ToolCall(
+                    "demo-deep",
+                    "set_deep_mode",
+                    """{"active":true,"description":"my thesis","minutes":135,"allowed_apps":["com.android.chrome","com.google.android.apps.docs"]}""",
+                ),
+            )
             deepMode -> emit(CodexStreamEvent.ToolCall("demo-deep", "set_deep_mode", """{"active":true,"description":null}"""))
             listOf("budget", "spend", "money").any { it in userText.lowercase() } -> {
                 think("Checking the budget", "Looking at this month's limits and what's been spent so far.")

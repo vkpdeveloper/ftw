@@ -160,6 +160,17 @@
             android:taskAffinity=".pausedapp"
             android:theme="@style/AppTheme" />
 
+        <!-- "What for?" before apps picked in Settings > Wellbeing. Own task,
+             like the paused-app screen, so it never joins the launcher's stack. -->
+        <activity
+            android:name=".wellbeing.WhatForActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=".whatfor"
+            android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+
         <!-- Lock screen for locked apps. Own task, like the paused-app screen,
              so the accessibility service can raise it over any app. Handles
              rotation itself so the fingerprint prompt isn't restarted. -->
