@@ -40,6 +40,7 @@ import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.uninstall
+import com.vkpdeveloper.ftw.notifications.LetThrough
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
@@ -61,6 +62,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeTimer
+import com.vkpdeveloper.ftw.ui.compose.screens.home.LetThroughSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
@@ -730,6 +732,10 @@ fun HomeScreen(
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
     LaunchedEffect(assistantHandoff) {
         if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) homeView = HomeView.SETTINGS
+        if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.NOTIFICATIONS) {
+            homeView = HomeView.NOTIFICATIONS
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.NOTIFICATIONS)
+        }
     }
     // Rules wait while a task is being typed.
     LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }
@@ -1033,6 +1039,7 @@ fun HomeScreen(
         // Home apps (hidden during deep mode, replaced by the session timer)
         var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
         var showDescriptionDialog by remember { mutableStateOf(false) }
+        var letThroughAfterDeepMode by remember { mutableStateOf<List<LetThrough.Seen>?>(null) }
         // The assistant's "End on home" chip opens the end card directly.
         LaunchedEffect(assistantHandoff, deepModeActive) {
             if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.DEEP_MODE_END) return@LaunchedEffect
@@ -1086,10 +1093,15 @@ fun HomeScreen(
                 onDismiss = { showDescriptionDialog = false },
                 onSubmit = { description ->
                     showDescriptionDialog = false
+                    val startedAt = prefs.deepModeStartedAt
                     DeepModeManager.disable(context, description)
                     deepModeActive = false
+                    letThroughAfterDeepMode = LetThrough.since(context, startedAt).ifEmpty { null }
                 },
             )
+        }
+        letThroughAfterDeepMode?.let { items ->
+            LetThroughSheet(items, onDismiss = { letThroughAfterDeepMode = null })
         }
 
         howItWentHabit?.let { (habitId, habitName) ->

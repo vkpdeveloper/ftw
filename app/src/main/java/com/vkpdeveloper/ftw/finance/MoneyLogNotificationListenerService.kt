@@ -7,6 +7,8 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.vkpdeveloper.ftw.homeline.LiveNotes
 import com.vkpdeveloper.ftw.notifications.DndHider
+import com.vkpdeveloper.ftw.notifications.LetThrough
+import com.vkpdeveloper.ftw.notifications.NotificationBatches
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
 import com.vkpdeveloper.ftw.notifications.history.NotificationHistory
 import com.vkpdeveloper.ftw.offers.OfferFilter
@@ -62,6 +64,8 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         NotificationHistory.onPosted(this, notification)
         // The rest read it when it first arrived.
         if (returning) return
+        LetThrough.onPosted(this, notification)
+        NotificationBatches.onPosted(this, notification)
         OfferFilter.onPosted(this, notification)
         if (notification.packageName != GMAIL_PACKAGE) return
         if (notification.isOngoing) return

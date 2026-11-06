@@ -71,6 +71,10 @@ object OtpOnHome {
         if (!Prefs(context).glanceShowCodes) return
         if (sbn.packageName != Telephony.Sms.getDefaultSmsPackage(context)) return
         val sms = codeIn(sbn.notification) ?: return
+        // With AI on, a message that looks like a scam never takes the home line (N25).
+        if (com.vkpdeveloper.ftw.ai.AiGate.isOn(context) &&
+            com.vkpdeveloper.ftw.notifications.ScamCheck.reason(sms.sender, sms.body) != null
+        ) return
         onMessage(context, sms.sender, sms.body, minOf(sms.sentAt, System.currentTimeMillis()))
     }
 
