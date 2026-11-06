@@ -90,8 +90,8 @@ object CustomRootAdopter {
      * Re-read `config.json` and `budget.json` from the new root, or seed them
      * if the folder has none, then run [done].
      *
-     * If the folder's config.json would turn App lock off or unlock apps, the
-     * rest loads and [activity] asks before the App lock part applies.
+     * If the folder's config.json changes App lock in any way, the rest loads
+     * and [activity] asks for the fingerprint before the App lock part applies.
      *
      * The sync runs on its own scope rather than the activity's, so leaving
      * early can't cancel it mid-write; only the question is dropped, which
@@ -115,7 +115,7 @@ object CustomRootAdopter {
         activity.lifecycleScope.launch {
             val held = sync.await()?.let { AppConfigStore.heldBackLock(Prefs(appContext), it) }
             if (held == null) return@launch done()
-            AppLock.confirm(activity, "Confirm it's you", onCancel = done) {
+            AppLock.changes(activity).ask(AppLock.APPLY_LOADED, onDenied = done) {
                 AppLock.apply(appContext, held)
                 done()
             }
