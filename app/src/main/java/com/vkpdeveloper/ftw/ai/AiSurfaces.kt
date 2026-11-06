@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.ai
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.vkpdeveloper.ftw.ai.capture.CaptureSaver
 import com.vkpdeveloper.ftw.ai.screen.FtwVoiceInteractionService
 import com.vkpdeveloper.ftw.ai.text.SelectedTextActivity
 
@@ -15,6 +16,7 @@ object AiSurfaces {
 
     fun start(context: Context) {
         val app = context.applicationContext
+        CaptureSaver.registerUndo()
         sync(app)
         if (listener != null) return
         val file = app.getSharedPreferences("com.vkpdeveloper.ftw", Context.MODE_PRIVATE)

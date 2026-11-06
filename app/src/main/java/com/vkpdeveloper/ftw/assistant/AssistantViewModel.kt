@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import org.json.JSONObject
 import com.vkpdeveloper.ftw.ai.AiBlock
 import com.vkpdeveloper.ftw.ai.AiReceipts
 import com.vkpdeveloper.ftw.ai.AiBlockedException
@@ -81,7 +82,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
 
     init {
         viewModelScope.launch {
-            val connected = demo || auth.currentAccount() != null
+            val connected = demo || auth.currentAccount() != null ||
+                com.vkpdeveloper.ftw.ai.AiRouter.readyKeyRoute(application, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT.tier) != null
             mutableState.update { it.copy(checkingAccount = false, connected = connected) }
         }
     }
@@ -126,7 +128,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                     " ${TimeZone.getDefault().id}",
                 aiAvailable = {
                     demo ||
-                        prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null)
+                        prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null ||
+                            com.vkpdeveloper.ftw.ai.AiRouter.readyKeyRoute(getApplication(), com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT.tier) != null)
                 },
                 online = ::online,
             )
@@ -247,6 +250,24 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         val retry = tool == null || tool !in AssistantSession.actionTools
         mutableState.update {
             it.copy(working = false, reply = AssistantReply(text, failed = true), canRetry = retry)
+        }
+    }
+
+    /** "Remember" on a suggested fact: saved like an explicit request, with Undo. */
+    fun remember(suggestion: com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion) {
+        viewModelScope.launch {
+            val output = tools.execute("remember_memory", JSONObject(suggestion.rememberArguments()))
+            val receipt = output.optJSONObject("receipt")
+            mutableState.update {
+                it.copy(
+                    reply = AssistantReply(
+                        if (output.optBoolean("ok")) "Saved to memory." else "Couldn't save that.",
+                        completedAction = true,
+                        failed = !output.optBoolean("ok"),
+                        receiptId = receipt?.optLong("id")?.takeIf { receipt.optBoolean("undo") },
+                    ),
+                )
+            }
         }
     }
 

@@ -171,6 +171,53 @@ class AssistantSessionTest {
         )
     }
 
+    @Test
+    fun `a fact said in passing comes back as an offer, not a save`() = runBlocking {
+        var rounds = 0
+        val session =
+            AssistantSession({
+                if (++rounds == 1)
+                    flowOf(
+                        alarm.copy(
+                            name = "suggest_memory",
+                            arguments = "{\"key\":\"dog_name\",\"question\":\"Dog?\",\"answer\":\"dog is Bruno\"}",
+                        ),
+                        completed,
+                    )
+                else flowOf(CodexStreamEvent.TextDelta("Hi Bruno."), completed)
+            }) { name, args ->
+                assertEquals("suggest_memory", name)
+                JSONObject().put("ok", true).put("data", JSONObject(args.toString()).put("suggested", true))
+            }
+        val reply = session.respond("My dog Bruno says hi.", "model", "low", "now")
+        assertEquals("Hi Bruno.", reply.text)
+        assertEquals("dog is Bruno", reply.memorySuggestion?.answer)
+        assertNull(reply.receiptId)
+    }
+
+    @Test
+    fun `an asked-for save says so and can be undone`() = runBlocking {
+        var rounds = 0
+        val session =
+            AssistantSession({
+                if (++rounds == 1)
+                    flowOf(
+                        alarm.copy(
+                            name = "remember_memory",
+                            arguments = "{\"key\":\"cat_name\",\"question\":\"Cat?\",\"answer\":\"Nori\"}",
+                        ),
+                        completed,
+                    )
+                else flowOf(CodexStreamEvent.TextDelta("Got it, Nori."), completed)
+            }) { _, _ ->
+                JSONObject().put("ok", true).put("data", JSONObject().put("written", true))
+                    .put("receipt", JSONObject().put("id", 7L).put("text", "Saved").put("undo", true))
+            }
+        val reply = session.respond("Remember my cat is Nori.", "model", "low", "now")
+        assertEquals("Got it, Nori. Saved to memory.", reply.text)
+        assertEquals(7L, reply.receiptId)
+    }
+
     private fun success(message: String) =
         JSONObject()
             .put("ok", true)

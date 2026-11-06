@@ -5,6 +5,7 @@ import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.actions.ActionsDemo
 import com.vkpdeveloper.ftw.ai.AiDemo
 import com.vkpdeveloper.ftw.ai.DemoQuick
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -24,8 +25,31 @@ object DemoChatStream {
         BuildConfig.DEBUG && File(context.filesDir, "chat_demo").exists()
 
     fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = flow {
+        if (request.promptCacheKey?.startsWith("ftw-life-") == true) {
+            // Life features (briefs, the week's story) get their input back, so
+            // the device shows the plain facts the model would have reworded.
+            val input = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text.orEmpty()
+            val answer = when (request.promptCacheKey) {
+                // A habit line in the fixed syntax, as the model would write it.
+                "ftw-life-habit" -> "drink water daily by 8pm"
+                // A bank text read as strict JSON: the first rupee amount, as a debit.
+                "ftw-life-txn" -> Regex("""(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
+                    .find(input)?.groupValues?.get(1)?.replace(",", "")
+                    ?.let { """{"direction":"debit","amount":$it,"merchant":"Demo Store","account_tail":"","bank":"Demo"}""" }
+                    .orEmpty()
+                else -> input.lines().filterNot { it.startsWith("#") }.joinToString("\n")
+            }
+            emit(CodexStreamEvent.TextDelta(answer))
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
             emit(CodexStreamEvent.TextDelta("Budget check"))
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
+        ActionsDemo.quick(request)?.let { answer ->
+            emit(CodexStreamEvent.TextDelta(answer))
             emit(CodexStreamEvent.Completed(null, null, null))
             return@flow
         }
@@ -46,9 +70,11 @@ object DemoChatStream {
         val deepMode = "deep mode" in lower
         val timer = "timer" in lower
         val screenTime = "screen time" in lower || "instagram" in lower
+        val sister = "sister" in lower
         val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
         val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
+            last is CodexInputItem.Message && "sign me out" in lower -> throw CodexAuthException("Signed out")
             last is CodexInputItem.Message && "limit" in lower ->
                 throw CodexUsageLimitException("The usage limit has been reached", System.currentTimeMillis() + 2 * 60 * 60_000L)
             last is CodexInputItem.ToolResult && last.callId.startsWith(AiDemo.CALL_PREFIX) -> write(AiDemo.reply(last.output))
@@ -58,6 +84,7 @@ object DemoChatStream {
             action != null -> emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + action.first, action.first, action.second.toString()))
             last is CodexInputItem.ToolResult && timer ->
                 write(if ("\"ok\":true" in last.output) "Sent a 25 minute timer to Clock." else "Okay, no timer.")
+            last is CodexInputItem.ToolResult && sister -> write("Pune is lovely in winter. Try the misal at Bedekar.")
             last is CodexInputItem.ToolResult && screenTime ->
                 write(
                     if ("usage_access_missing" in last.output) "I need usage access to read screen time."
@@ -76,6 +103,20 @@ object DemoChatStream {
                         "November is at ₹2,154 so far, from two shopping payments.",
                 )
             }
+            deepMode && "till" in userText.lowercase() -> emit(
+                CodexStreamEvent.ToolCall(
+                    "demo-deep",
+                    "set_deep_mode",
+                    """{"active":true,"description":"my thesis","minutes":135,"allowed_apps":["com.android.chrome","com.google.android.apps.docs"]}""",
+                ),
+            )
+            sister -> emit(
+                CodexStreamEvent.ToolCall(
+                    "demo-memory",
+                    "suggest_memory",
+                    """{"key":"sister_city","question":"Where does my sister live?","answer":"sister Priya lives in Pune"}""",
+                ),
+            )
             timer -> emit(CodexStreamEvent.ToolCall("demo-timer", "start_timer", """{"seconds":1500,"label":"Tea"}"""))
             screenTime -> {
                 val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())

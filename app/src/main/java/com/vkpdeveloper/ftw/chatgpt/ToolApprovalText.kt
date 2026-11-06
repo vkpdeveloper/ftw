@@ -45,11 +45,7 @@ internal class ToolApprovalText(context: Context) {
             )
             "manage_subscription" -> subscription(args)
             "set_deep_mode" -> if (args.optBoolean("active")) {
-                val minutes = args.optInt("minutes", 0)
-                ApprovalText(
-                    if (minutes > 0) "Start deep mode for ${durationLabel(minutes * 60L)}" else "Start deep mode",
-                    "Do Not Disturb on, social apps blocked",
-                )
+                com.vkpdeveloper.ftw.wellbeing.FocusSentence.approvalText(appContext, args)
             } else {
                 ApprovalText("End deep mode", args.text("description"))
             }
@@ -64,6 +60,11 @@ internal class ToolApprovalText(context: Context) {
                 "screenshot" -> ApprovalText("Take a screenshot")
                 else -> ApprovalText(humanToolName(name), args.text("command")?.let(::humanToolName))
             }
+            "create_event" -> ApprovalText(
+                "Add to calendar: ${args.text("title") ?: "an event"}",
+                listOfNotNull(args.text("start")?.replace('T', ' '), args.text("location")).joinToString(", ") +
+                    "\nYour calendar app opens to save it.",
+            )
             "propose_config_change" -> runCatching {
                 val lines = AiSettingsChanges.plan(
                     AppConfigStore.live(appContext),

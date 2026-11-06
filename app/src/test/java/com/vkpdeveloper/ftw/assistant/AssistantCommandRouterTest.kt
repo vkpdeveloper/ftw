@@ -39,6 +39,17 @@ class AssistantCommandRouterTest {
     }
 
     @Test
+    fun `a timed focus sentence starts deep mode with its end and task`() {
+        val command = AssistantCommandRouter.parse("focus on my thesis for 2 hours")!!
+        assertEquals("set_deep_mode", command.name)
+        assertTrue(command.arguments.getBoolean("active"))
+        assertEquals(120, command.arguments.getInt("minutes"))
+        assertEquals("my thesis", command.arguments.getString("description"))
+        // Without a time the AI picks the apps the task needs.
+        assertNull(AssistantCommandRouter.parse("focus on my thesis"))
+    }
+
+    @Test
     fun `all personal queries and complex actions go to AI`() {
         listOf(
                 "today's spending",

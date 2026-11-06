@@ -44,10 +44,13 @@ data class AppConfig(
     val habits: HabitsConfig = HabitsConfig(),
     /** Null when no profile was ever made, so the file reads as it did before profiles. */
     val profiles: List<com.vkpdeveloper.ftw.profiles.Profile>? = null,
+    val life: LifeConfig = LifeConfig(),
     /** Null when the file predates the AI switch, so loading it never turns AI off. */
     val ai: com.vkpdeveloper.ftw.ai.AiConfig? = null,
     /** Null when the file predates it, so loading it keeps the phone's notification history settings. */
     val actions: com.vkpdeveloper.ftw.actions.ActionsConfig? = null,
+    /** Null when the file predates it, so loading it keeps the phone's voice settings. */
+    val voice: com.vkpdeveloper.ftw.ai.voice.VoiceConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -68,8 +71,10 @@ data class AppConfig(
         .put("chatGpt", chatGpt.toJson())
         .put("habits", habits.toJson())
         .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
+        .put("life", life.toJson())
         .apply { ai?.let { put("ai", it.toJson()) } }
         .apply { actions?.let { put("actions", it.toJson()) } }
+        .apply { voice?.let { put("voice", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -127,8 +132,10 @@ data class AppConfig(
                 chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
                 profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
+                life = LifeConfig.fromJson(json.optJSONObject("life")),
                 ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
                 actions = json.optJSONObject("actions")?.let(com.vkpdeveloper.ftw.actions.ActionsConfig::fromJson),
+                voice = json.optJSONObject("voice")?.let(com.vkpdeveloper.ftw.ai.voice.VoiceConfig::fromJson),
             )
         }
     }

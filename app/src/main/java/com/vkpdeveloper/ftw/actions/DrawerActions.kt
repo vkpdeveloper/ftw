@@ -30,6 +30,7 @@ object DrawerActions {
             )
             is DrawerActionGrammar.Request.Message -> messageRows(context, request, contacts)
             is DrawerActionGrammar.Request.Play -> listOfNotNull(playRow(context, request))
+            is DrawerActionGrammar.Request.Remind -> listOfNotNull(remindRow(context, request))
         }
         val deepMode = DeepModeManager.isActive(context)
         return rows.filterNot { deepMode && DeepModeManager.isBlockedApp(it.packageName) }
@@ -103,6 +104,19 @@ object DrawerActions {
                 ?.model?.appPackage ?: return null
         } ?: players.first()
         return action("Play ${request.query}", label(context, pkg), pkg, AppIntents.playFromSearch(request.query, pkg))
+    }
+
+    /** A time read the same way as typed tasks, or a place saved on a profile. */
+    private fun remindRow(context: Context, request: DrawerActionGrammar.Request.Remind): SearchResult.AppAction? {
+        val args = ReminderTools.drawerArgs(context, request) ?: return null
+        val subtitle = args.optString("label")
+        args.remove("label")
+        return action(
+            "Remind me: ${args.getString("text")}",
+            subtitle,
+            context.packageName,
+            Intent(ReminderTools.ACTION_DRAWER).setPackage(context.packageName).putExtra(ReminderTools.EXTRA_ARGS, args.toString()),
+        )
     }
 
     private fun action(title: String, subtitle: String, pkg: String, intent: Intent) =

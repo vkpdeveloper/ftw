@@ -54,6 +54,10 @@ class AiSettings(context: Context) {
         get() = prefs.getInt(ACTIVITY_DAYS, 7).coerceIn(1, 90)
         set(value) = prefs.edit { putInt(ACTIVITY_DAYS, value.coerceIn(1, 90)) }
 
+    var customUrl: String
+        get() = prefs.getString(CUSTOM_URL, null).orEmpty()
+        set(value) = prefs.edit { putString(CUSTOM_URL, value.trim()) }
+
     fun snapshot() = AiConfig(
         mode = mode,
         scopes = scopes,
@@ -63,6 +67,7 @@ class AiSettings(context: Context) {
         thinking = thinkingRoute,
         onDeviceUse = onDeviceUse,
         activityDays = activityDays,
+        customUrl = customUrl,
     )
 
     fun apply(config: AiConfig) {
@@ -74,6 +79,7 @@ class AiSettings(context: Context) {
         thinkingRoute = config.thinking
         onDeviceUse = config.onDeviceUse
         activityDays = config.activityDays
+        customUrl = config.customUrl
     }
 
     companion object {
@@ -85,8 +91,9 @@ class AiSettings(context: Context) {
         private const val THINKING_ROUTE = "AI_THINKING_ROUTE"
         private const val ON_DEVICE_USE = "AI_ON_DEVICE_USE"
         private const val ACTIVITY_DAYS = "AI_ACTIVITY_DAYS"
+        private const val CUSTOM_URL = "AI_CUSTOM_URL"
 
         /** Keys AppConfigStore mirrors to config.json. */
-        val KEYS = setOf(MODE, SCOPES, HIDE_NUMBERS, DAILY_LIMIT, QUICK_ROUTE, THINKING_ROUTE, ON_DEVICE_USE, ACTIVITY_DAYS)
+        val KEYS = setOf(MODE, SCOPES, HIDE_NUMBERS, DAILY_LIMIT, QUICK_ROUTE, THINKING_ROUTE, ON_DEVICE_USE, ACTIVITY_DAYS, CUSTOM_URL)
     }
 }

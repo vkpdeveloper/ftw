@@ -89,6 +89,8 @@ data class AiConfig(
     /** What the on-device model is used for: "quick", "notifications", "rewrite", "everything". */
     val onDeviceUse: Set<String> = setOf("quick"),
     val activityDays: Int = 7,
+    /** Home server address (OpenAI-compatible, ends in /v1). Its optional key lives in AiKeyStore. */
+    val customUrl: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("mode", mode.id)
@@ -99,6 +101,7 @@ data class AiConfig(
         .put("thinking", thinking?.encode() ?: "")
         .put("onDeviceUse", org.json.JSONArray(onDeviceUse.sorted()))
         .put("activityDays", activityDays)
+        .put("customUrl", customUrl)
 
     companion object {
         val ON_DEVICE_USES = listOf("quick", "notifications", "rewrite", "everything")
@@ -118,6 +121,7 @@ data class AiConfig(
                 thinking = AiRoute.decode(json.optString("thinking")),
                 onDeviceUse = uses,
                 activityDays = json.optInt("activityDays", 7).coerceIn(1, 90),
+                customUrl = json.optString("customUrl").trim(),
             )
         }
     }

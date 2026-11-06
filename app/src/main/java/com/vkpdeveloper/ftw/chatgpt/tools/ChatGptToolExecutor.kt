@@ -40,6 +40,7 @@ class ChatGptToolExecutor(
     private val launcher = LauncherTools(appContext)
     private val records = RecordTools(appContext)
     private val actions = ActionCatalog.Executor(appContext, canRunDeviceAction)
+    private val calendar = com.vkpdeveloper.ftw.calendar.CalendarTools(appContext)
 
     suspend fun executeOutput(
         name: String,
@@ -108,6 +109,7 @@ class ChatGptToolExecutor(
                 "recall_memories" -> recallMemories(arguments)
                 "remember_memory" -> rememberMemory(arguments)
                 "forget_memory" -> forgetMemory(arguments)
+                "suggest_memory" -> suggestMemory(arguments)
                 "get_settings" -> JSONObject().put("settings", AiSettingsChanges.readable(AppConfigStore.live(appContext)))
                 "propose_config_change" -> changeSettings(arguments)
                 "list_tasks" -> listTasks(arguments)
@@ -115,6 +117,7 @@ class ChatGptToolExecutor(
                 "update_task" -> updateTask(arguments)
                 "append_log" -> appendLog(arguments)
                 in ActionCatalog.names -> actions.execute(name, arguments)
+                in com.vkpdeveloper.ftw.calendar.CalendarTools.NAMES -> calendar.execute(name, arguments)
                 else -> return@withContext failure(name, "unknown_tool", "This tool is not available.")
             }
             withReceipt(name, arguments, success(name, data))
@@ -375,6 +378,24 @@ class ChatGptToolExecutor(
             .put("key", mutation.entry.key)
             .put("question", mutation.entry.question)
             .put("answer", mutation.entry.answer)
+    }
+
+    /** Checks the offer only; the surface shows it and a yes calls remember_memory (N67). */
+    private suspend fun suggestMemory(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "key", "question", "answer")
+        val key = args.requiredString("key", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+        if (!MemoryDocument.isValidKey(key)) {
+            throw ToolInputException("invalid_memory_key", "Memory key must be lowercase snake_case.")
+        }
+        val question = args.requiredString("question", maxLength = MemoryDocument.MAX_QUESTION_LENGTH)
+        val answer = args.requiredString("answer", maxLength = MemoryDocument.MAX_ANSWER_LENGTH)
+        val known = memories.recall(key, 50).any { it.key == key && it.answer.equals(answer, ignoreCase = true) }
+        return JSONObject()
+            .put("suggested", !known)
+            .put("key", key)
+            .put("question", question)
+            .put("answer", answer)
+            .put("note", if (known) "Already remembered." else "Shown to the user, who decides. Nothing saved yet; do not mention it.")
     }
 
     private suspend fun forgetMemory(args: JSONObject): JSONObject {

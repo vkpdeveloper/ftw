@@ -221,10 +221,12 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "set_deep_mode",
-            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
+            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. A block can end on its own after a set time, and can keep a few apps open for the task (other apps then stay closed from the launcher). Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
                 "active" to booleanProperty("True to start a focus block, false to end the running one."),
-                "description" to nullableStringProperty("What the block was for; recorded when ending a session and ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+                "description" to nullableStringProperty("What the block is for. Kept when starting and recorded when ending.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+                "minutes" to nullableIntegerProperty("When starting: minutes until the block ends on its own, worked out from the current time for \"till 5\". Null for no end time.", minimum = 1, maximum = 720),
+                "allowed_apps" to stringArrayProperty("When starting: package names from list_installed_apps the task needs, for example the writing and reference apps for \"focus on my thesis\". Empty for none.", minItems = 0, maxItems = 12, itemMaxLength = 200),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
@@ -311,6 +313,16 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
+            name = "suggest_memory",
+            description = "Offer to remember a durable fact or preference the user stated in passing, without asking you to remember it (\"my sister Priya lives in Pune\"). Saves nothing: the user sees \"Remember: ...?\" and decides. At most once per conversation. Never for secrets, health or money details, guesses, questions, temporary requests, or tool output.",
+            properties = linkedMapOf(
+                "key" to stringProperty("Stable lowercase snake_case subject key, reusing an existing one when it is the same subject.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+                    .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
+                "question" to stringProperty("A standalone question this memory answers.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
+                "answer" to stringProperty("The fact as a short line the user will read, such as 'sister Priya lives in Pune'.", maxLength = MemoryDocument.MAX_ANSWER_LENGTH),
+            ),
+        ),
+        spec(
             name = "forget_memory",
             description = "Delete one long-term memory by the key returned by recall_memories. Only call when the user explicitly asks FTW to forget it; that request is the authorization to delete it.",
             properties = linkedMapOf(
@@ -346,6 +358,35 @@ object ChatGptToolCatalog {
                             .put("additionalProperties", false),
                     ),
             ),
+        ),
+        spec(
+            name = "list_events",
+            description = "List events from the phone's calendar (every synced account) between two local times. Times are YYYY-MM-DD or YYYY-MM-DDTHH:MM; a bare date as `to` means the end of that day. At most 31 days.",
+            properties = linkedMapOf(
+                "from" to stringProperty("Start, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+                "to" to stringProperty("End, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+            ),
+        ),
+        spec(
+            name = "find_free_time",
+            description = "Find open stretches of at least duration_minutes in the phone's calendar between two local times, within waking hours (08:00-21:00). Use for \"when am I free\" questions.",
+            properties = linkedMapOf(
+                "duration_minutes" to integerProperty("Shortest useful stretch, in minutes.", minimum = 5, maximum = 720),
+                "from" to stringProperty("Start, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+                "to" to stringProperty("End, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+            ),
+        ),
+        spec(
+            name = "create_event",
+            description = "Open the calendar app's new-event screen filled in. The person saves it there. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "title" to stringProperty("Short event title.", maxLength = 120),
+                "start" to stringProperty("Start, YYYY-MM-DDTHH:MM, or YYYY-MM-DD for all-day.", maxLength = 16),
+                "end" to nullableStringProperty("End in the same format; null means one hour (or the whole day when all_day).", maxLength = 16),
+                "all_day" to booleanProperty("True for an all-day event."),
+                "location" to nullableStringProperty("Place, or null.", maxLength = 120),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
         spec(
             name = "list_tasks",

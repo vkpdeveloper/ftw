@@ -238,7 +238,7 @@ private fun ControlButton(@DrawableRes icon: Int, label: String, enabled: Boolea
 private fun openPlayer(context: Context, session: NowPlayingSession, onOpenApp: (String) -> Unit) {
     val pkg = session.controller.packageName
     val gated = !PausedAppsStore(context).isAllowed(pkg) ||
-        (DeepModeManager.isActive(context) && DeepModeManager.isBlockedApp(pkg))
+        DeepModeManager.blocksFromLauncher(context, pkg)
     val playerScreen = session.controller.sessionActivity
     if (gated || playerScreen == null || !playerScreen.sendFromHome()) onOpenApp(pkg)
 }

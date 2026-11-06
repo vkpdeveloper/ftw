@@ -47,6 +47,19 @@ internal object AssistantCommandRouter {
                 "date" to null,
             )
         }
+        // "focus on my thesis till 5", "deep mode for 25 minutes": a timed block
+        // is unambiguous. Untimed ones with a task go to AI to pick the apps.
+        com.vkpdeveloper.ftw.wellbeing.FocusSentence.parse(original)?.let { focus ->
+            val endsAt = focus.endsAt ?: return@let
+            val minutes = ((endsAt - System.currentTimeMillis() + 59_999) / 60_000).toInt()
+            return command(
+                "set_deep_mode",
+                "active" to true,
+                "description" to focus.task,
+                "minutes" to minutes,
+                "allowed_apps" to JSONArray(),
+            )
+        }
         alarm(s, now)?.let { return it }
         HindiCommands.parse(s)?.let { return it }
         Regex("(?:i )?(?:spent|paid) (?:rs\\.? ?|₹)?(\\d+(?:\\.\\d{1,2})?)(?: (?:rupees|rs|bucks|dollars))?(?: (?:on|for) (.+))?")

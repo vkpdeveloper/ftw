@@ -25,14 +25,19 @@ internal object DemoQuick {
         val lastResult = request.input.lastOrNull() as? CodexInputItem.ToolResult
         val text = when {
             lastResult != null -> "Done. " + JSONObject(lastResult.output).optJSONObject("data")?.optString("message").orEmpty()
+            "Break this task" in rules -> "[\"Pick dates with Ana\", \"Book flights\", \"Book stay\", \"Pack bags\"]"
+            "smaller first step" in rules -> "Pump the bike tyres"
             "warmer and kinder" in rules -> "So sorry, I can't make it today, something came up. Could we do tomorrow instead?"
             "Fix spelling" in rules -> "Can't make it today, something came up. Let's do tomorrow."
             "shorter" in rules -> "Can't today. Tomorrow?"
             "more formal" in rules -> "I'm afraid I can't make it today as something has come up. Could we meet tomorrow instead?"
             "Translate" in rules -> "आज नहीं आ पाऊँगा, कुछ काम आ गया। कल मिलते हैं?"
             "Explain what the selected text" in rules -> "You can't rent the flat, or any room in it, to someone else unless the owner agrees in writing first."
-            "<screen>" in user && "summar" in user -> "Suresh wants you to confirm by Friday if you're renewing for 11 months. Rent goes to ₹19,500 from December."
-            "<screen>" in user -> "This screen is about a lease renewal. They want an answer by Friday."
+            "You file one short sentence" in rules && "flat" in user ->
+                """{"kind":"remember","text":"Ana's flat is 4B","key":"ana_flat","question":"Which flat is Ana's?","answer":"Ana's flat is 4B"}"""
+            "You file one short sentence" in rules -> """{"kind":"note","text":"${user.replace("\"", "")}"}"""
+            "<screen " in user && "summar" in user -> "Suresh wants you to confirm by Friday if you're renewing for 11 months. Rent goes to ₹19,500 from December."
+            "<screen " in user -> "This screen is about a lease renewal. They want an answer by Friday."
             "metro" in user -> "Yes. Purple and Green lines run 5 AM to 11 PM today. Yellow Line trains every 15 minutes."
             "rice" in user -> "About 185 to 200 g of uncooked rice in a 240 ml cup. Cooked, the same cup is about 160 g because the grains hold water."
             else -> "Here is a short demo answer."

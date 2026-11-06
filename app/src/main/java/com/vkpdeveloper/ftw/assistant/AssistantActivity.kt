@@ -404,6 +404,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             null -> Unit
         }
         reply?.receiptId?.let { id -> actions += CapsuleAction("Undo") { model.undo(id) } }
+        reply?.memorySuggestion?.let { suggestion ->
+            actions += CapsuleAction("Remember: ${suggestion.answer.take(40)}") { model.remember(suggestion) }
+        }
         if (reply?.failed == true && canRetry) actions += CapsuleAction("Try again") { model.retry() }
         return actions
     }
@@ -424,8 +427,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     /** Long enough to read the reply, longer for TalkBack users who asked for it. */
     private fun closeDelay(reply: AssistantReply): Long {
-        // An Undo chip stays long enough to reach for it.
-        val base = readingTime(reply.text, reply.failed).let { if (reply.receiptId != null) maxOf(it, 5000) else it }
+        // An Undo or Remember chip stays long enough to reach for it.
+        val base = readingTime(reply.text, reply.failed).let {
+            if (reply.receiptId != null || reply.memorySuggestion != null) maxOf(it, 5000) else it
+        }
         if (Build.VERSION.SDK_INT < 29) return base
         val accessibility = getSystemService(AccessibilityManager::class.java) ?: return base
         return accessibility
@@ -641,7 +646,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         typing = false
         try {
             val generation = speechGeneration
-            val language = OnDeviceSpeech.language()
+            // The first language picked in Settings > AI > Languages (N60), else the phone's.
+            val language = com.vkpdeveloper.ftw.ai.voice.VoiceLanguages.main(this)
             val installed = OnDeviceSpeech.cached(this, language)
             usingOnDeviceSpeech =
                 !forceDefault &&
@@ -688,6 +694,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                    .let { com.vkpdeveloper.ftw.ai.voice.VoiceLanguages.addTo(it, this) }
             if (Build.VERSION.SDK_INT >= 33)
                 request.putStringArrayListExtra(
                     RecognizerIntent.EXTRA_BIASING_STRINGS,
@@ -880,7 +887,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
                     )
         ) {
-            OnDeviceSpeech.remember(this, OnDeviceSpeech.language(), false)
+            OnDeviceSpeech.remember(this, com.vkpdeveloper.ftw.ai.voice.VoiceLanguages.main(this), false)
             startListening(forceDefault = true)
             partial = "Please speak again. Using your default speech service."
             return
