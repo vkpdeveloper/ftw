@@ -60,7 +60,6 @@ class MyAccessibilityService : AccessibilityService() {
 
     private val pausedApps by lazy { PausedAppsStore(this) }
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var foregroundPackage: String? = null
 
     /**
      * Watches which app is in front, for app lock and paused apps. Only the
@@ -135,6 +134,15 @@ class MyAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     private companion object {
+        /**
+         * The app in front at the last window change. Kept outside the
+         * instance because Android builds a new service each time it rebinds
+         * it (another accessibility client such as a UI test tool can force
+         * that), and the screen-off cover still has to know what was in front.
+         */
+        @Volatile
+        var foregroundPackage: String? = null
+
         val IGNORED_PACKAGES = setOf(
             "com.android.systemui",
             "com.google.android.inputmethod.latin",
