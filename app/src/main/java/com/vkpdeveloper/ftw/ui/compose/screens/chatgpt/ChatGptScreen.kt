@@ -88,6 +88,10 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import com.vkpdeveloper.ftw.ai.AiPermissionAsk
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -123,7 +127,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.chatgpt.ApprovalText
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilityUi
-import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -174,6 +177,12 @@ fun ChatGptScreen(
 ) {
     var renaming by remember { mutableStateOf(false) }
     val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
+    // A tool that needs a permission (calendar, say) asks here, at first use.
+    val context = LocalContext.current
+    CapabilityEnabler(remember { Prefs(context) }) { enable ->
+        val ask by AiPermissionAsk.asks.collectAsState()
+        LaunchedEffect(ask) { AiPermissionAsk.handTo(enable) }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()

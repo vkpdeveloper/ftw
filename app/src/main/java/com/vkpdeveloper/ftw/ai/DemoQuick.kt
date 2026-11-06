@@ -25,6 +25,8 @@ internal object DemoQuick {
         val lastResult = request.input.lastOrNull() as? CodexInputItem.ToolResult
         val text = when {
             lastResult != null -> "Done. " + JSONObject(lastResult.output).optJSONObject("data")?.optString("message").orEmpty()
+            "Break this task" in rules -> "[\"Pick dates with Ana\", \"Book flights\", \"Book stay\", \"Pack bags\"]"
+            "smaller first step" in rules -> "Pump the bike tyres"
             "warmer and kinder" in rules -> "So sorry, I can't make it today, something came up. Could we do tomorrow instead?"
             "Fix spelling" in rules -> "Can't make it today, something came up. Let's do tomorrow."
             "shorter" in rules -> "Can't today. Tomorrow?"

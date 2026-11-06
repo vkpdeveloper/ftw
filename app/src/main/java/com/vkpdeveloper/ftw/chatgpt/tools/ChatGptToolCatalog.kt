@@ -348,6 +348,35 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
+            name = "list_events",
+            description = "List events from the phone's calendar (every synced account) between two local times. Times are YYYY-MM-DD or YYYY-MM-DDTHH:MM; a bare date as `to` means the end of that day. At most 31 days.",
+            properties = linkedMapOf(
+                "from" to stringProperty("Start, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+                "to" to stringProperty("End, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+            ),
+        ),
+        spec(
+            name = "find_free_time",
+            description = "Find open stretches of at least duration_minutes in the phone's calendar between two local times, within waking hours (08:00-21:00). Use for \"when am I free\" questions.",
+            properties = linkedMapOf(
+                "duration_minutes" to integerProperty("Shortest useful stretch, in minutes.", minimum = 5, maximum = 720),
+                "from" to stringProperty("Start, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+                "to" to stringProperty("End, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+            ),
+        ),
+        spec(
+            name = "create_event",
+            description = "Open the calendar app's new-event screen filled in. The person saves it there. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "title" to stringProperty("Short event title.", maxLength = 120),
+                "start" to stringProperty("Start, YYYY-MM-DDTHH:MM, or YYYY-MM-DD for all-day.", maxLength = 16),
+                "end" to nullableStringProperty("End in the same format; null means one hour (or the whole day when all_day).", maxLength = 16),
+                "all_day" to booleanProperty("True for an all-day event."),
+                "location" to nullableStringProperty("Place, or null.", maxLength = 120),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
+        ),
+        spec(
             name = "list_tasks",
             description = "List the user's tasks for one day. Tasks live on the launcher home screen and unfinished ones roll over automatically.",
             properties = linkedMapOf(

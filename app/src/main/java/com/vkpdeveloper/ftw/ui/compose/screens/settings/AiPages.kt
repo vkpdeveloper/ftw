@@ -114,6 +114,7 @@ private val AiScope.capability: PermissionStatus.Capability?
     get() = when (this) {
         AiScope.NOTIFICATIONS -> PermissionStatus.Capability.NOTIFICATION_LISTENER
         AiScope.CONTACTS -> PermissionStatus.Capability.CONTACTS
+        AiScope.CALENDAR -> PermissionStatus.Capability.CALENDAR
         else -> null
     }
 
@@ -121,6 +122,7 @@ private val AiScope.why: String
     get() = when (this) {
         AiScope.NOTIFICATIONS -> "AI reads your notifications only when you ask about them."
         AiScope.CONTACTS -> "AI looks up a contact only when you ask it to call or text someone."
+        AiScope.CALENDAR -> com.vkpdeveloper.ftw.calendar.CalendarTools.WHY
         else -> ""
     }
 
