@@ -41,6 +41,9 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -1762,6 +1765,8 @@ class ChatGptViewModel internal constructor(
                     },
                     reasoningEffort = mutableUiState.value.reasoningEffort,
                     promptCacheKey = cacheKey(),
+                    // Several lookups in one turn run together (C15).
+                    parallelToolCalls = meetStage == null,
                 ),
             ).collect { event ->
                 when (event) {
@@ -1930,6 +1935,18 @@ class ChatGptViewModel internal constructor(
             runConversationRound(nextRound)
             return
         }
+        // Leading read-only calls run together; their outputs keep call order (C15).
+        val reads = calls.takeWhile { runsInParallel(it) }
+        if (reads.size > 1) {
+            mutableUiState.update { it.copy(responsePhase = null) }
+            val messageIds = reads.map { beginToolMessage(it.name) }
+            val outputs = coroutineScope {
+                reads.map { call -> async { tools.executeOutput(call.name, call.arguments) } }.awaitAll()
+            }
+            reads.forEachIndexed { index, call -> finishToolCall(call, outputs[index], messageIds[index]) }
+            processToolCalls(calls.drop(reads.size), nextRound)
+            return
+        }
         val call = calls.first()
         val spec = ChatGptToolCatalog.find(call.name)
         val callArguments = runCatching { JSONObject(call.arguments) }.getOrNull()
@@ -1956,6 +1973,17 @@ class ChatGptViewModel internal constructor(
         mutableUiState.update { it.copy(responsePhase = null) }
         val toolMessageId = beginToolMessage(call.name)
         val output = tools.executeOutput(call.name, call.arguments)
+        finishToolCall(call, output, toolMessageId)
+        processToolCalls(calls.drop(1), nextRound)
+    }
+
+    private fun runsInParallel(call: PendingCall): Boolean {
+        val args = runCatching { JSONObject(call.arguments) }.getOrNull()
+        return com.vkpdeveloper.ftw.ai.AiTools.risk(call.name, args) == com.vkpdeveloper.ftw.ai.AiRisk.READ &&
+            ChatGptToolCatalog.find(call.name)?.requiresApprovalFor(args) != true
+    }
+
+    private fun finishToolCall(call: PendingCall, output: String, toolMessageId: String) {
         transcript += CodexInputItem.ToolResult(call.callId, output)
         showReceipt(output)
         noteBlocked(call, output)
@@ -1965,7 +1993,6 @@ class ChatGptViewModel internal constructor(
             id = toolMessageId,
             status = if (succeeded) ChatGptMessageUi.ToolStatus.COMPLETE else ChatGptMessageUi.ToolStatus.FAILED,
         )
-        processToolCalls(calls.drop(1), nextRound)
     }
 
     private fun beginAssistantMessage(): String {

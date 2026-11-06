@@ -282,6 +282,24 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `lookups in one turn run together and answer in call order`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "recall_memories", """{"query":"diet","limit":5}"""))
+            emit(CodexStreamEvent.ToolCall("call-2", "get_settings", "{}"))
+            emit(CodexStreamEvent.ToolCall("call-3", "recall_memories", """{"query":"gym","limit":5}"""))
+            emit(completed())
+        }
+        rounds += answer("Here you go.")
+        send("what do you know about me and my settings?")
+
+        assertTrue(requests.first().parallelToolCalls)
+        val outputs = requests.last().input.filterIsInstance<CodexInputItem.ToolResult>()
+        assertEquals(listOf("call-1", "call-2", "call-3"), outputs.map { it.callId })
+        assertTrue(outputs.all { JSONObject(it.output).getBoolean("ok") })
+        assertTrue(ChatTranscript.unansweredCalls(requests.last().input).isEmpty())
+    }
+
+    @Test
     fun `the next message clears a memory offer left unanswered`() {
         rounds += {
             emit(CodexStreamEvent.ToolCall("call-1", "suggest_memory", suggestion("coffee", "likes oat milk flat whites")))
