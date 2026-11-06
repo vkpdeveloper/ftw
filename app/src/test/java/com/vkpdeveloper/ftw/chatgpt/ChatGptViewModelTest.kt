@@ -390,6 +390,21 @@ class ChatGptViewModelTest {
         }
     }
 
+    @Test
+    fun `delete all chats clears history and the open chat`() {
+        rounds += answer("Monday is gym.")
+        send("plan my week")
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+        assertEquals(1, runBlocking { viewModel.savedChatCount() })
+
+        viewModel.deleteAllChats()
+        settleOn { viewModel.uiState.value.messages.isEmpty() }
+
+        assertEquals(0, runBlocking { viewModel.savedChatCount() })
+        assertTrue(viewModel.historyState.value.items.isEmpty())
+    }
+
     private fun settleOn(done: () -> Boolean) {
         repeat(300) {
             idle()

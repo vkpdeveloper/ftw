@@ -166,6 +166,22 @@ class ChatHistoryRepository(private val context: Context) {
         }
     }
 
+    /** Deletes every saved chat (C46); returns how many went. */
+    suspend fun deleteAll(): Int = withContext(Dispatchers.IO) {
+        val files = aiDirForRead()?.listFiles().orEmpty().filter { it.isFile && it.name?.endsWith(".json") == true }
+        val deleted = files.count { file ->
+            runCatching { file.delete() }.getOrDefault(false)
+                .also { gone -> if (gone) toolOutputs.delete(file.name.orEmpty().removeSuffix(".json")) }
+        }
+        synchronized(cacheLock) { fileIndex = null }
+        metaCache.clear()
+        searchCache.clear()
+        deleted
+    }
+
+    /** How many chats are saved. */
+    suspend fun count(): Int = withContext(Dispatchers.IO) { index().size }
+
     /**
      * Chats saved before C20 still hold raw tool outputs: rewrite them with
      * stubs, oldest first so the recency order holds. The internal root also

@@ -1349,6 +1349,20 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    suspend fun savedChatCount(): Int = history.count()
+
+    /** Settings > AI > Delete all chats, after its confirm sheet (C46). */
+    fun deleteAllChats() {
+        viewModelScope.launch {
+            val deleted = history.deleteAll()
+            historyTotal = 0
+            historyOffset = 0
+            mutableHistoryState.update { it.copy(items = emptyList(), canLoadMore = false) }
+            if (currentChatId != null) newChat()
+            FtwToast.show(getApplication(), ToastMessage(if (deleted == 1) "1 chat deleted" else "$deleted chats deleted"))
+        }
+    }
+
     private fun restoreHistoryChat(record: ChatHistoryRecord, meta: ChatHistoryMeta, index: Int) {
         viewModelScope.launch {
             if (!history.save(record)) return@launch

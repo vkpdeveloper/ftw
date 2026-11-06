@@ -236,6 +236,8 @@ fun SettingsScreen(
                         onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                         onSignOut = chatGptViewModel::disconnect,
                         onOpen = { pane = it },
+                        savedChatCount = chatGptViewModel::savedChatCount,
+                        onDeleteAllChats = chatGptViewModel::deleteAllChats,
                     )
                     SettingsPane.ASSISTANT -> AssistantPage(prefs, onBack = up)
                     SettingsPane.AI_USAGE -> AiUsagePage(state = chatGptState, onBack = up)

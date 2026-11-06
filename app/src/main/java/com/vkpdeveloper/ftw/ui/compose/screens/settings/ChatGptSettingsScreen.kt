@@ -51,6 +51,8 @@ fun AiPage(
     onSelectDefaultReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
     onOpen: (SettingsPane) -> Unit,
+    savedChatCount: suspend () -> Int,
+    onDeleteAllChats: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -70,6 +72,7 @@ fun AiPage(
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmDeleteChats by remember { mutableStateOf<Int?>(null) }
     // Chat, the bot and the assistant need the cloud: only with AI fully on.
     val enabled = mode == AiMode.ON
     val ready = enabled && state.accountState == ChatGptAccountState.READY
@@ -162,9 +165,12 @@ fun AiPage(
             }
         }
 
-        if (ready) {
+        if (mode != AiMode.OFF) {
             SettingsCard {
-                SettingsItem("Sign out", titleColor = DangerColor, onClick = { confirmSignOut = true })
+                SettingsItem("Delete all chats", titleColor = DangerColor, onClick = {
+                    scope.launch { confirmDeleteChats = savedChatCount() }
+                })
+                if (ready) SettingsItem("Sign out", titleColor = DangerColor, onClick = { confirmSignOut = true })
             }
         }
     }
@@ -196,6 +202,23 @@ fun AiPage(
                 onRefresh()
             },
         )
+    }
+    confirmDeleteChats?.let { count ->
+        FtwSheet(onDismiss = { confirmDeleteChats = null }, title = "Delete all chats?") {
+            SheetText(
+                when (count) {
+                    0 -> "No chats saved on this phone."
+                    1 -> "Deletes 1 chat from this phone. This can't be undone."
+                    else -> "Deletes $count chats from this phone. This can't be undone."
+                },
+            )
+            if (count > 0) {
+                SolidButton("Delete all chats", modifier = Modifier.padding(top = 12.dp)) {
+                    confirmDeleteChats = null
+                    onDeleteAllChats()
+                }
+            }
+        }
     }
     if (confirmSignOut) {
         FtwSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
