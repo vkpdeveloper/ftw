@@ -15,6 +15,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.config.AppLockConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import java.io.File
 
@@ -84,13 +85,22 @@ object AppLock {
 
     /**
      * Asks for the fingerprint or screen lock, then runs [onSuccess].
-     * Cancelling or failing runs nothing, so what it guards stays as it was.
+     * Cancelling or failing runs [onCancel] instead, so what it guards stays
+     * as it was.
      */
-    fun confirm(activity: FragmentActivity, title: String, onSuccess: () -> Unit) {
+    fun confirm(activity: FragmentActivity, title: String, onCancel: () -> Unit = {}, onSuccess: () -> Unit) {
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onCancel()
         }
         BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback).authenticate(promptInfo(title))
+    }
+
+    /** Applies App lock settings a load held back, once the owner confirmed them. config.json follows through the mirror. */
+    fun apply(context: Context, settings: AppLockConfig) {
+        val prefs = Prefs(context)
+        prefs.appLockEnabled = settings.enabled
+        prefs.appLockPackages = settings.packages.toSet()
     }
 
     fun canAuthenticate(context: Context): Boolean =

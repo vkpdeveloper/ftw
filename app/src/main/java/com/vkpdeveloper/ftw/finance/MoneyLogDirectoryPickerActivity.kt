@@ -2,8 +2,8 @@ package com.vkpdeveloper.ftw.finance
 
 import android.os.Bundle
 import android.util.Log
-import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.storage.CustomRootAdopter
 
@@ -16,7 +16,7 @@ import com.vkpdeveloper.ftw.storage.CustomRootAdopter
  * never fire reliably from there. This activity has no special launchMode,
  * so result delivery works normally.
  */
-class MoneyLogDirectoryPickerActivity : ComponentActivity() {
+class MoneyLogDirectoryPickerActivity : FragmentActivity() {
 
     private val pickFolder = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -30,14 +30,15 @@ class MoneyLogDirectoryPickerActivity : ComponentActivity() {
         when (val outcome = CustomRootAdopter.adopt(this, uri)) {
             is CustomRootAdopter.Outcome.Adopted -> {
                 showToast(CustomRootAdopter.summary(outcome))
-                CustomRootAdopter.syncStores(this)
+                // Stays open until the sync is done: it may ask for the fingerprint.
+                CustomRootAdopter.syncStores(this, done = ::finish)
             }
             is CustomRootAdopter.Outcome.Failed -> {
                 Log.e(TAG, "adopt failed: ${outcome.message}")
                 showToast(outcome.message)
+                finish()
             }
         }
-        finish()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
