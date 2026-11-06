@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import com.vkpdeveloper.ftw.ai.AiReceipt
+import com.vkpdeveloper.ftw.ai.AiReceipts
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -462,6 +464,15 @@ class ChatGptViewModel internal constructor(
                 it
             }
         }
+    }
+
+    /** What a tool changed, as a toast with Undo while it can still be undone. */
+    private fun showReceipt(output: String) {
+        val receipt = runCatching { JSONObject(output).optJSONObject("receipt") }.getOrNull() ?: return
+        AiReceipts.toast(
+            getApplication(),
+            AiReceipt(receipt.optLong("id"), receipt.optString("text"), receipt.optBoolean("undo")),
+        )
     }
 
     fun disconnect() {
@@ -1005,6 +1016,7 @@ class ChatGptViewModel internal constructor(
                     .toString()
             }
             transcript += CodexInputItem.ToolResult(pending.call.callId, output)
+            showReceipt(output)
             val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
             addToolMessage(
                 name = pending.call.name,
@@ -1620,6 +1632,7 @@ class ChatGptViewModel internal constructor(
         val toolMessageId = beginToolMessage(call.name)
         val output = tools.executeOutput(call.name, call.arguments)
         transcript += CodexInputItem.ToolResult(call.callId, output)
+        showReceipt(output)
         val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
         finishToolMessage(
             id = toolMessageId,

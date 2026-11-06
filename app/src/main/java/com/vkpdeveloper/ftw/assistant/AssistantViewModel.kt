@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.AiBlock
+import com.vkpdeveloper.ftw.ai.AiReceipts
+import com.vkpdeveloper.ftw.ai.AiBlockedException
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -116,6 +119,9 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (blocked: AiBlockedException) {
+                session = newSession()
+                mutableState.update { it.copy(working = false, reply = AssistantReply(blockedLine(blocked.block))) }
             } catch (_: Exception) {
                 // A failed connection is never automatically replayed, especially after a write.
                 session = newSession()
@@ -127,6 +133,15 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                 }
             } finally {
                 mutableState.update { it.copy(working = false) }
+            }
+        }
+    }
+
+    fun undo(receiptId: Long) {
+        viewModelScope.launch {
+            val done = AiReceipts.undo(getApplication(), receiptId)
+            mutableState.update {
+                it.copy(reply = AssistantReply(if (done) "Undone." else "Can't undo that now.", completedAction = true, failed = !done))
             }
         }
     }
@@ -144,4 +159,10 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         client.connectionPool.evictAll()
         super.onCleared()
     }
+}
+
+/** What the assistant says when AI can't run, with where to change it. */
+internal fun blockedLine(block: AiBlock): String = when (block) {
+    AiBlock.DAILY_LIMIT -> "${block.message} Raise it in Settings, AI, Usage."
+    else -> block.message
 }

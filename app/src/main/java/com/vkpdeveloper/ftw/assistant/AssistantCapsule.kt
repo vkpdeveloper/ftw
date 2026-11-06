@@ -94,6 +94,7 @@ internal fun AssistantCapsule(
     onConfirm: (String) -> Unit,
     onReject: () -> Unit,
     onHeight: (Int) -> Unit,
+    onUndo: (() -> Unit)? = null,
 ) {
     var controls by remember { mutableStateOf(false) }
     val inputFocus = remember { FocusRequester() }
@@ -109,7 +110,7 @@ internal fun AssistantCapsule(
     LaunchedEffect(listening, working) {
         if (listening || working) controls = false
     }
-    val expanded = controls || typing || choices.isNotEmpty() || needsHelp
+    val expanded = controls || typing || choices.isNotEmpty() || needsHelp || onUndo != null
     val base = rowStyle()
     val style = base.copy(lineHeight = base.fontSize * 1.4f)
     val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
@@ -197,6 +198,7 @@ internal fun AssistantCapsule(
         if (expanded) {
             CapsuleChips {
                 CapsuleChip(action, selected = true, onClick = onAction)
+                if (onUndo != null) CapsuleChip("Undo", onClick = onUndo)
                 if (!working)
                     CapsuleChip(if (typing) "Use voice" else "Type instead", onClick = onTyping)
                 if (action != "Close") CapsuleChip("Close", onClick = onClose)
