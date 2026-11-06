@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.onboarding
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -43,6 +44,7 @@ object PermissionStatus {
         USAGE_STATS("usage_stats"),
         ACCESSIBILITY("accessibility"),
         POST_NOTIFICATIONS("post_notifications"),
+        DND_ACCESS("dnd_access"),
     }
 
     fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
@@ -60,7 +62,11 @@ object PermissionStatus {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 isPermissionGranted(context, Manifest.permission.POST_NOTIFICATIONS)
             else true
+        Capability.DND_ACCESS -> isDndAccessGranted(context)
     }
+
+    fun isDndAccessGranted(context: Context): Boolean =
+        context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
 
     fun isSmsGranted(context: Context): Boolean =
         isPermissionGranted(context, Manifest.permission.RECEIVE_SMS) &&
@@ -110,6 +116,8 @@ object PermissionStatus {
             Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
         Capability.ACCESSIBILITY ->
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        Capability.DND_ACCESS ->
+            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
         Capability.DEFAULT_LAUNCHER, Capability.FINANCE_FOLDER,
         Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE,
         Capability.POST_NOTIFICATIONS -> null

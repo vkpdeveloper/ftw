@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SwitchRow
@@ -271,7 +272,7 @@ private fun PendingIntent.sendFromHome(): Boolean = try {
  * on only once access is there when the user comes back.
  */
 @Composable
-fun NowPlayingRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit) {
+fun NowPlayingRow(prefs: Prefs, onEnable: EnableCapability) {
     val context = LocalContext.current
     fun accessOn() = PermissionStatus.isNotificationListenerEnabled(context)
     var on by remember { mutableStateOf(prefs.nowPlayingEnabled && accessOn()) }
@@ -286,7 +287,10 @@ fun NowPlayingRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit)
     SwitchRow("Now playing", on) { turnOn ->
         if (turnOn && !accessOn()) {
             asked = true
-            onEnable(PermissionStatus.Capability.NOTIFICATION_LISTENER)
+            onEnable(
+                PermissionStatus.Capability.NOTIFICATION_LISTENER,
+                "Now playing reads the song from your music app's notification.",
+            )
         } else {
             prefs.nowPlayingEnabled = turnOn
             on = turnOn

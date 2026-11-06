@@ -41,6 +41,7 @@ import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.uninstall
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppNameList
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
@@ -57,6 +58,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeTimer
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
@@ -980,7 +982,7 @@ fun HomeScreen(
             }
         }
 
-        // Home apps (hidden during deep mode — replaced by elapsed timer)
+        // Home apps (hidden during deep mode, replaced by the session timer)
         var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
         var showDescriptionDialog by remember { mutableStateOf(false) }
         val endDialogLifecycleOwner = LocalLifecycleOwner.current
@@ -1003,42 +1005,18 @@ fun HomeScreen(
         )
 
         if (homeContentAlpha > 0f && (deepModeActive || deepModeAlpha > 0f)) {
-            val startedAt = remember { prefs.deepModeStartedAt }
-            var elapsedText by remember { mutableStateOf(formatElapsed(startedAt)) }
-
-            LaunchedEffect(startedAt) {
-                while (isActive) {
-                    elapsedText = formatElapsed(startedAt)
-                    delay(1000L)
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp)
-                    .alpha(deepModeAlpha * homeContentAlpha),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                FtwText(
-                    text = elapsedText,
-                    glow = true,
-                    style = FtwTheme.typography.textLarge.copy(
-                        fontSize = 48.sp,
-                    ),
-                    modifier = Modifier.ftwGestures(
-                        FtwGestures(
-                            onLongClick = { showDescriptionDialog = true },
-                            onSwipeDown = { expandNotificationDrawer(context) },
-                        )
-                    ),
-                )
-                FtwText(
-                    text = "deep work",
-                    style = FtwTheme.typography.textSmall,
-                    alpha = 0.5f,
-                    modifier = Modifier.padding(top = 8.dp),
+            // Keyed like deepModeActive, so a session restarted while home was
+            // away shows its own start, not the one before.
+            val startedAt = remember(refreshTrigger) { prefs.deepModeStartedAt }
+            if (startedAt > 0L) {
+                DeepModeTimer(
+                    startedAt = startedAt,
+                    onEnd = { showDescriptionDialog = true },
+                    onSwipeDown = { expandNotificationDrawer(context) },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp)
+                        .alpha(deepModeAlpha * homeContentAlpha),
                 )
             }
         }
@@ -1386,19 +1364,20 @@ fun HomeScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 val waitingSpends = waitingSpendCount()
                 when {
-                    !notificationAccess -> HomeEmptyState(
-                        icon = R.drawable.ic_hi_notifications_off,
-                        title = "Notification access is off",
-                        action = "Turn on",
-                        onAction = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    !notificationAccess -> CapabilityEnabler(prefs) { enable ->
+                        HomeEmptyState(
+                            icon = R.drawable.ic_hi_notifications_off,
+                            title = "Notification access is off",
+                            action = "Turn on",
+                            onAction = {
+                                enable(
+                                    PermissionStatus.Capability.NOTIFICATION_LISTENER,
+                                    "To show your notifications here, ftw needs to see them arrive.",
                                 )
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                            },
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
                     notifiedApps.isEmpty() -> if (waitingSpends == 0) HomeEmptyState(
                         icon = R.drawable.ic_hi_notifications_off,
                         title = "No notifications waiting",
@@ -2291,14 +2270,6 @@ private fun <T> androidx.lifecycle.LiveData<T>.observeAsStateNullable(): android
         onDispose { removeObserver(observer) }
     }
     return state
-}
-
-private fun formatElapsed(startedAt: Long): String {
-    val elapsed = (System.currentTimeMillis() - startedAt) / 1000L
-    val h = elapsed / 3600
-    val m = (elapsed % 3600) / 60
-    val s = elapsed % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
 
 @Composable

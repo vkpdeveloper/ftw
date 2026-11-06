@@ -64,7 +64,6 @@ import com.vkpdeveloper.ftw.ui.compose.screens.settings.Chevron
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.DangerColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.EditValueSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwChip
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwBottomSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.GhostButton
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.NavRow
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsCard
@@ -75,6 +74,7 @@ import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
@@ -423,7 +423,7 @@ fun WaitingSpendsRow(modifier: Modifier = Modifier) {
     }
 
     if (listOpen) {
-        FtwBottomSheet(onDismiss = { listOpen = false }, title = "To log") {
+        FtwSheet(onDismiss = { listOpen = false }, title = "To log") {
             SettingsCard {
                 spends.forEach { spend ->
                     val title = if (spend.isDayEndCheck) "Day-end check" else {
@@ -448,11 +448,11 @@ private fun SpendSheet(pending: PendingMoneyTransaction, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val draft = rememberSpendDraft(pending)
     var editing by remember { mutableStateOf<String?>(null) }
-    FtwBottomSheet(onDismiss = onClose) {
-        Column6 {
+    FtwSheet(onDismiss = onClose) {
+        Indented {
             if (draft.confirmDiscard) {
                 DiscardQuestion(draft, onDiscarded = onClose)
-                return@Column6
+                return@Indented
             }
             PopupMeta(pending.metaLine())
             SpendHeadline(draft)
@@ -465,7 +465,7 @@ private fun SpendSheet(pending: PendingMoneyTransaction, onClose: () -> Unit) {
             NavRow("Note", value = draft.note.ifBlank { "Add" }) { editing = "note" }
         }
         if (!draft.confirmDiscard) {
-            Column6 {
+            Indented {
                 if (pending.isDayEndCheck) {
                     PopupButtons(ghost = "Nothing", solid = "Save", onGhost = {
                         scope.launch { if (draft.save(context, 0.0)) onClose() }
@@ -496,8 +496,8 @@ private fun SpendSheet(pending: PendingMoneyTransaction, onClose: () -> Unit) {
     }
 }
 
-/** Lines the sheet's own content up with its card rows. */
+/** Lines the sheet's own content up with its title. */
 @Composable
-private fun Column6(content: @Composable () -> Unit) {
-    androidx.compose.foundation.layout.Column(modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 14.dp)) { content() }
+private fun Indented(content: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.Column(modifier = Modifier.padding(horizontal = 4.dp)) { content() }
 }

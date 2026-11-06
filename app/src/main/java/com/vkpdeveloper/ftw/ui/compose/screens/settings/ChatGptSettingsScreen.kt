@@ -27,7 +27,9 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import kotlinx.coroutines.launch
 
 @Composable
@@ -174,10 +176,9 @@ fun AiPage(
         )
     }
     if (confirmSignOut) {
-        FtwBottomSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
-            SettingsNote("Chat turns off until you connect again. Your chats stay on this phone.")
-            Spacer(Modifier.height(12.dp))
-            SolidButton("Sign out") {
+        FtwSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
+            SheetText("Chat turns off until you connect again. Your chats stay on this phone.")
+            SolidButton("Sign out", modifier = Modifier.padding(top = 12.dp)) {
                 confirmSignOut = false
                 // Leaving chat "on" with no account would make every AI surface
                 // offer itself and then fail.

@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SwitchRow
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -165,7 +166,7 @@ private fun OtpRow(
  * display over other apps; without that, codes show on home only.
  */
 @Composable
-fun ShowCodesRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit) {
+fun ShowCodesRow(prefs: Prefs, onEnable: EnableCapability) {
     val context = LocalContext.current
     fun smsOn() = PermissionStatus.isSmsGranted(context)
     var on by remember { mutableStateOf(prefs.glanceShowCodes && smsOn()) }
@@ -173,7 +174,9 @@ fun ShowCodesRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit) 
     fun switchOn() {
         prefs.glanceShowCodes = true
         on = true
-        if (!PermissionStatus.isOverlayGranted(context)) onEnable(PermissionStatus.Capability.OVERLAY)
+        if (!PermissionStatus.isOverlayGranted(context)) {
+            onEnable(PermissionStatus.Capability.OVERLAY, "So new codes can show over the app you're in. Without it, they show on home only.")
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (asked && smsOn()) switchOn()
@@ -183,7 +186,7 @@ fun ShowCodesRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit) 
         when {
             wantsOn && !smsOn() -> {
                 asked = true
-                onEnable(PermissionStatus.Capability.SMS)
+                onEnable(PermissionStatus.Capability.SMS, "To show sign-in codes, ftw reads them from your texts.")
             }
             wantsOn -> switchOn()
             else -> {

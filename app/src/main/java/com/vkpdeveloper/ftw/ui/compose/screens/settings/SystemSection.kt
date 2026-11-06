@@ -23,6 +23,7 @@ import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.notifications.DndHiding
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.storage.FtwRoot
@@ -33,7 +34,7 @@ import kotlinx.coroutines.launch
 fun SystemPage(
     prefs: Prefs,
     applyLoadedLock: (loaded: AppConfig?, then: () -> Unit) -> Unit,
-    onEnable: (PermissionStatus.Capability) -> Unit,
+    onEnable: EnableCapability,
     onBack: () -> Unit,
     onOpenPausedApps: () -> Unit,
     onOpenAppLock: () -> Unit,
@@ -100,7 +101,7 @@ fun SystemPage(
 
 /** Needs notification access; turning it on without that sends the user to grant it first. */
 @Composable
-private fun HideDuringDndRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit) {
+private fun HideDuringDndRow(prefs: Prefs, onEnable: EnableCapability) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(PermissionStatus.isNotificationListenerEnabled(context)) }
     var hide by remember { mutableStateOf(prefs.hideNotificationsDuringDnd) }
@@ -117,7 +118,10 @@ private fun HideDuringDndRow(prefs: Prefs, onEnable: (PermissionStatus.Capabilit
     SwitchRow("Hide notifications during Do Not Disturb", hide && access) { on ->
         if (on && !access) {
             waitingForAccess = true
-            onEnable(PermissionStatus.Capability.NOTIFICATION_LISTENER)
+            onEnable(
+                PermissionStatus.Capability.NOTIFICATION_LISTENER,
+                "To hide notifications during Do Not Disturb, ftw needs to see them arrive.",
+            )
         } else {
             prefs.hideNotificationsDuringDnd = on
             hide = on

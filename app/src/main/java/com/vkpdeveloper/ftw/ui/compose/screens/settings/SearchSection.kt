@@ -10,12 +10,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.config.SearchConfig
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.getAppsList
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -25,8 +30,12 @@ private val SCOPES = listOf(
 )
 
 @Composable
-fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onBack: () -> Unit) {
+fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapability, onBack: () -> Unit) {
     val context = LocalContext.current
+    var contactsOn by remember { mutableStateOf(PermissionStatus.isGranted(context, prefs, Capability.CONTACTS)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        contactsOn = PermissionStatus.isGranted(context, prefs, Capability.CONTACTS)
+    }
     var enabled by remember { mutableStateOf(prefs.drawerShortcutsEnabled) }
     var scope by remember { mutableStateOf(prefs.drawerShortcutScope) }
     val apps by produceState(emptyList<AppModel>()) {
@@ -47,6 +56,13 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onBack: () -> Unit) {
     }
 
     SettingsPage(title = "Search", onBack = onBack) {
+        if (!contactsOn) {
+            SettingsCard {
+                ActionRow("Find people", "Turn on") {
+                    onEnable(Capability.CONTACTS, "Type a name in search to find people.")
+                }
+            }
+        }
         SettingsCard {
             SwitchRow("App shortcuts", enabled, subtitle = "Show actions like \"new message\" in results") {
                 prefs.drawerShortcutsEnabled = it

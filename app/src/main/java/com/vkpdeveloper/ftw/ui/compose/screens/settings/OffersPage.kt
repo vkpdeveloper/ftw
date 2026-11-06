@@ -17,10 +17,11 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.offers.OfferFilter
 import com.vkpdeveloper.ftw.offers.OffersToday
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 
 @Composable
-fun OffersPage(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit, onBack: () -> Unit) {
+fun OffersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
     val context = LocalContext.current
     val access = PermissionStatus.Capability.NOTIFICATION_LISTENER
     var granted by remember { mutableStateOf(PermissionStatus.isGranted(context, prefs, access)) }
@@ -53,7 +54,7 @@ fun OffersPage(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit, on
                     }
                     else -> {
                         waitingForAccess = true
-                        onEnable(access)
+                        onEnable(access, "To hold offers and sales, ftw needs to see your notifications as they arrive.")
                     }
                 }
             }

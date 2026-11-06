@@ -14,6 +14,7 @@ import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingRow
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.otp.ShowCodesRow
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
@@ -42,7 +43,7 @@ fun AppearancePage(
     prefs: Prefs,
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    onEnable: (PermissionStatus.Capability) -> Unit,
+    onEnable: EnableCapability,
 ) {
     val context = LocalContext.current
     var font by remember { mutableStateOf(FtwFontController.selected) }

@@ -1,7 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +15,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
+import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import kotlinx.coroutines.delay
@@ -25,7 +26,7 @@ private val WAIT_CHOICES = listOf(1, 5, 10, 15, 30, 60)
 private val OPEN_CHOICES = listOf(1, 5, 15, 30, 60, 120)
 
 @Composable
-fun PausedAppsPage(viewModel: MainViewModel, onBack: () -> Unit) {
+fun PausedAppsPage(viewModel: MainViewModel, onEnable: EnableCapability, onBack: () -> Unit) {
     val context = LocalContext.current
     val store = remember { PausedAppsStore(context).also { it.applyDueChanges() } }
     var paused by remember { mutableStateOf(store.packages) }
@@ -57,6 +58,8 @@ fun PausedAppsPage(viewModel: MainViewModel, onBack: () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val apps = rememberAppList(viewModel)
+    var turnOff by remember { mutableStateOf(false) }
+    if (turnOff) AccessibilityOffSheet(onDismiss = { turnOff = false })
 
     SettingsPage(title = "Paused apps", onBack = onBack) {
         SettingsNote("Opening a paused app starts a wait. After it, the app stays open for a while, then locks again. Unpausing waits too.")
@@ -81,17 +84,19 @@ fun PausedAppsPage(viewModel: MainViewModel, onBack: () -> Unit) {
                     pendingOpen = store.pendingOpenMinutes()
                 },
             )
-            val openSettings = {
-                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
             if (serviceOn) {
-                NavRow("Block other ways in", value = "On", onClick = openSettings)
+                NavRow("Block other ways in", value = "On", onClick = { turnOff = true })
             } else {
                 ActionRow(
                     "Block other ways in",
                     "Turn on",
                     subtitle = "Also pause opens from notifications, recents and the Play Store",
-                    onClick = openSettings,
+                    onClick = {
+                        onEnable(
+                            PermissionStatus.Capability.ACCESSIBILITY,
+                            "To pause apps opened from notifications, recents or the Play Store, ftw needs to see which app comes up.",
+                        )
+                    },
                 )
             }
         }

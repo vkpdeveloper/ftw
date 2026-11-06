@@ -42,7 +42,11 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.screens.home.isDarkInk
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwChip
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SolidButton
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -898,18 +902,13 @@ private fun ToolApproval(title: String, onApprove: () -> Unit, onDeny: () -> Uni
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(dockSurface())
-            .padding(16.dp),
+            .padding(18.dp),
     ) {
-        FtwText(text = "Allow this change?", style = FtwTheme.typography.textSmallBold)
-        Spacer(Modifier.height(4.dp))
-        FtwText(text = title, style = FtwTheme.typography.textSmall)
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FtwChip("Allow", selected = true, onClick = onApprove)
-            FtwChip("Don't allow", onClick = onDeny)
-        }
+        FtwText(text = "Allow this change?", style = FtwTheme.typography.textMedium)
+        FtwText(text = title, style = rowStyle(), color = dimColor(), modifier = Modifier.padding(top = 6.dp))
+        PopupButtons(ghost = "Don't allow", solid = "Allow", onGhost = onDeny, onSolid = onApprove)
     }
 }
 
@@ -928,8 +927,8 @@ private fun SignedOutState(
             style = FtwTheme.typography.textMedium,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(16.dp))
-        FtwChip("Connect ChatGPT", selected = true, onClick = onConnect)
+        Spacer(Modifier.height(20.dp))
+        SolidButton("Connect ChatGPT", modifier = Modifier.widthIn(max = 280.dp), onClick = onConnect)
     }
 }
 

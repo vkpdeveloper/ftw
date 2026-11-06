@@ -41,6 +41,7 @@ import com.vkpdeveloper.ftw.ui.compose.screens.settings.GhostButton
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SolidButton
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
 
 enum class TourStep { HOME, SEARCH, LONG_PRESS, DEFAULT_HOME }
 
@@ -157,7 +158,7 @@ private fun BoxScope.TourPanel(
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(if (isDarkInk()) Color(0xFF141414) else Color(0xFFF3F3F3))
+            .background(sheetSurface())
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

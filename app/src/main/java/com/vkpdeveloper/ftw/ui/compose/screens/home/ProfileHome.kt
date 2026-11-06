@@ -25,9 +25,9 @@ import com.vkpdeveloper.ftw.profiles.ProfileAuto
 import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TasksRepository
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwBottomSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.OptionLine
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
 
@@ -106,7 +106,7 @@ fun ProfileOverlays(sheetOpen: Boolean, onSheetOpenChange: (Boolean) -> Unit, mo
 private fun ProfileListSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val snap by ProfileStore.state.collectAsStateWithLifecycle()
-    FtwBottomSheet(onDismiss = onDismiss, title = "Profiles") {
+    FtwSheet(onDismiss = onDismiss, title = "Profiles") {
         snap.profiles.forEach { profile ->
             OptionLine(text = profile.name, selected = profile.id == snap.activeId) {
                 if (profile.id != snap.activeId) {
