@@ -133,3 +133,77 @@ fun NotificationHistoryPage(viewModel: MainViewModel, prefs: Prefs, onEnable: En
         )
     }
 }
+
+/**
+ * Let important things through (N35): during Do Not Disturb and deep mode,
+ * people and words on the list, calls, a delivery or ride at the door and
+ * bank fraud alerts still ring once and stay in the shade.
+ */
+@Composable
+fun LetThroughPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { ActionsSettings(context) }
+    var config by remember { mutableStateOf(settings.config) }
+    var adding by remember { mutableStateOf(false) }
+    var asked by remember { mutableStateOf<PermissionStatus.Capability?>(null) }
+    fun save(next: ActionsConfig) {
+        settings.config = next
+        config = next
+    }
+    fun missing() = LET_THROUGH_NEEDS.firstOrNull { !PermissionStatus.isGranted(context, prefs, it) }
+    fun ask(capability: PermissionStatus.Capability) {
+        asked = capability
+        onEnable(capability, LET_THROUGH_REASONS.getValue(capability))
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val waited = asked ?: return@LifecycleEventEffect
+        asked = null
+        when (val next = missing()) {
+            null -> save(settings.config.copy(letImportantThrough = true))
+            waited -> Unit
+            else -> ask(next)
+        }
+    }
+
+    SettingsPage(title = "Let important things through", onBack = onBack) {
+        SettingsCard {
+            SwitchRow("Let important things through", config.letImportantThrough) { on ->
+                val next = missing()
+                if (on && next != null) ask(next) else save(config.copy(letImportantThrough = on))
+            }
+        }
+        SettingsCard(label = "Always let through") {
+            config.alwaysLetThrough.forEach { entry ->
+                ActionRow(entry, action = "Remove") { save(config.copy(alwaysLetThrough = config.alwaysLetThrough - entry)) }
+            }
+            AddRow("Add person or word") { adding = true }
+        }
+        SettingsNote("Calls, a delivery or ride at the door and bank fraud alerts also get through.")
+    }
+
+    if (adding) {
+        EditValueSheet(
+            title = "Always let through",
+            initial = "",
+            hint = "Amma, or door, urgent",
+            onDismiss = { adding = false },
+            onSave = { value ->
+                adding = false
+                val entry = value.trim()
+                if (entry.isNotEmpty()) save(config.copy(alwaysLetThrough = (config.alwaysLetThrough + entry).distinct().take(50)))
+            },
+        )
+    }
+}
+
+private val LET_THROUGH_NEEDS = listOf(
+    PermissionStatus.Capability.NOTIFICATION_LISTENER,
+    PermissionStatus.Capability.DND_ACCESS,
+    PermissionStatus.Capability.POST_NOTIFICATIONS,
+)
+
+private val LET_THROUGH_REASONS = mapOf(
+    PermissionStatus.Capability.NOTIFICATION_LISTENER to "To see what arrives during Do Not Disturb, ftw needs notification access.",
+    PermissionStatus.Capability.DND_ACCESS to "To ring for important ones during Do Not Disturb, ftw needs Do Not Disturb access.",
+    PermissionStatus.Capability.POST_NOTIFICATIONS to "To ring for important ones, ftw needs to post notifications.",
+)

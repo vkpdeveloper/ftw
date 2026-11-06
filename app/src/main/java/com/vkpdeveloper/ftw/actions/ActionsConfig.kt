@@ -81,6 +81,8 @@ data class ActionsConfig(
     /** Starred people, deliveries, rides, bank alerts and [alwaysLetThrough] get past hiding (N35). */
     val letImportantThrough: Boolean = false,
     val alwaysLetThrough: List<String> = emptyList(),
+    /** "package|conversation" the user marked Not important after it was let through. */
+    val neverLetThrough: List<String> = emptyList(),
     /** "HH:mm" times when held notifications come back together; empty = off (N36). */
     val batchTimes: List<String> = emptyList(),
     val writing: WritingStyle = WritingStyle(),
@@ -91,6 +93,7 @@ data class ActionsConfig(
         .put("historyExcluded", JSONArray(historyExcluded.sorted()))
         .put("letImportantThrough", letImportantThrough)
         .put("alwaysLetThrough", JSONArray(alwaysLetThrough))
+        .put("neverLetThrough", JSONArray(neverLetThrough))
         .put("batchTimes", JSONArray(batchTimes))
         .put("writing", writing.toJson())
         .put("scheduled", JSONArray().apply { scheduled.forEach { put(it.toJson()) } })
@@ -106,6 +109,7 @@ data class ActionsConfig(
                 historyExcluded = json.optJSONArray("historyExcluded").strings(500, 200).toSet(),
                 letImportantThrough = json.optBoolean("letImportantThrough", false),
                 alwaysLetThrough = json.optJSONArray("alwaysLetThrough").strings(50, 60),
+                neverLetThrough = json.optJSONArray("neverLetThrough").strings(200, 200),
                 batchTimes = json.optJSONArray("batchTimes").strings(6, 5).filter { TIME.matches(it) }.distinct().sorted(),
                 writing = WritingStyle.fromJson(json.optJSONObject("writing")),
                 scheduled = json.optJSONArray("scheduled")?.let { a ->

@@ -136,7 +136,8 @@ class DndHider(private val service: NotificationListenerService) {
         )
         handler.removeCallbacks(recheck)
         decision.recheckAt?.let { handler.postDelayed(recheck, it - now + RECHECK_SLACK_MS) }
-        val keys = decision.hide
+        // Important ones stay in the shade (N35); LetThrough rings for them.
+        val keys = decision.hide.filterNot { key -> active.firstOrNull { it.key == key }?.let { LetThrough.keeps(service, it) } == true }
         if (keys.isNotEmpty()) {
             val hideFor = DndHiding.hideFor(now)
             hidden.edit {

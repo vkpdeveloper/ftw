@@ -72,6 +72,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     SYSTEM(MAIN),
     PAUSED_APPS(SYSTEM),
     APP_LOCK(SYSTEM),
+    LET_THROUGH(SYSTEM),
     OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
@@ -268,7 +269,9 @@ fun SettingsScreen(
                             pane = SettingsPane.PAUSED_APPS
                         },
                         onOpenAppLock = ::openAppLock,
+                        onOpenLetThrough = { pane = SettingsPane.LET_THROUGH },
                     )
+                    SettingsPane.LET_THROUGH -> LetThroughPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(
                         viewModel = viewModel,
