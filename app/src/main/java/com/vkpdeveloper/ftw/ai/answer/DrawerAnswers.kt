@@ -43,7 +43,7 @@ class DrawerAnswers(context: Context) {
             emit(it)
             return@flow
         }
-        if (!ai.available()) return@flow
+        if (ai.unavailable() != null) return@flow
         val transcript = mutableListOf<CodexInputItem>(CodexInputItem.Message("user", query.trim().take(500)))
         var answer = DrawerAnswer(query)
         try {

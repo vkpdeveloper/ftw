@@ -141,6 +141,45 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity-alias>
+        <!-- FTW as the phone's assistant (hold power or home). Off until AI is
+             on; FtwVoiceInteractionService.sync follows the AI switch. -->
+        <activity
+            android:name=".ai.screen.ScreenAskActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.screen"
+            android:theme="@style/PinShortcutTheme"
+            android:windowSoftInputMode="adjustResize" />
+        <service
+            android:name=".ai.screen.FtwVoiceInteractionService"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/ftw_voice_interaction" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".ai.screen.FtwVoiceSessionService"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".ai.screen.FtwRecognitionService"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/ftw_recognition" />
+        </service>
         <service
             android:name=".assistant.AssistantOverlayService"
             android:exported="false"

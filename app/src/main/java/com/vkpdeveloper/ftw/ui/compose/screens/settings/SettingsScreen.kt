@@ -60,6 +60,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     SUBSCRIPTIONS(FINANCE),
     CURRENCY(FINANCE),
     AI(MAIN),
+    ASSISTANT(MAIN),
     AI_USAGE(AI),
     AI_SCOPES(AI),
     AI_ACTIVITY(AI),
@@ -161,6 +162,12 @@ fun SettingsScreen(
         onDispose { viewModel.isFtwDefault.removeObserver(observer) }
     }
 
+    val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(assistantHandoff) {
+        if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) return@LaunchedEffect
+        com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS)
+        pane = SettingsPane.AI
+    }
     val parent = pane.parent
     BackHandler(enabled = parent != null) { if (parent != null) pane = parent }
     val up: () -> Unit = { parent?.let { pane = it } }
@@ -223,11 +230,12 @@ fun SettingsScreen(
                         onOpenChat = onOpenChat,
                         onMeetYourBot = onMeetYourBot,
                         onRefresh = chatGptViewModel::refreshLocalSettings,
-                        onSelectModel = chatGptViewModel::selectModel,
-                        onSelectReasoning = chatGptViewModel::selectReasoning,
+                        onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
+                        onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                         onSignOut = chatGptViewModel::disconnect,
                         onOpen = { pane = it },
                     )
+                    SettingsPane.ASSISTANT -> AssistantPage(prefs, onBack = up)
                     SettingsPane.AI_USAGE -> AiUsagePage(state = chatGptState, onBack = up)
                     SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up, onOpen = { pane = it })
                     SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
@@ -324,6 +332,9 @@ private fun SettingsRoot(
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
             NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
+            // Over apps the assistant needs cloud AI; with AI off it stays out of sight.
+            if (com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(LocalContext.current))
+                NavRow("Assistant", value = if (prefs.assistantEnabled) "On" else "Off") { onOpen(SettingsPane.ASSISTANT) }
         }
         SettingsCard(label = "Device") {
             NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }

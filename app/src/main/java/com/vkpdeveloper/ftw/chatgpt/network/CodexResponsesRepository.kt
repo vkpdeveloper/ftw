@@ -71,6 +71,11 @@ sealed interface CodexStreamEvent {
         val outputTokens: Long?,
         /** Portion of [inputTokens] served from the prompt cache (0 on a cold shard). */
         val cachedInputTokens: Long = 0,
+        /**
+         * Set when the response stopped early ("max_output_tokens"): what
+         * arrived is kept, and the chat offers to continue (C30).
+         */
+        val incompleteReason: String? = null,
     ) : CodexStreamEvent
     data class Failed(val code: String?, val message: String) : CodexStreamEvent
 }
@@ -198,7 +203,13 @@ internal object CodexSseParser {
             "response.reasoning_summary_part.added" -> CodexStreamEvent.ReasoningDelta("\n\n")
             "response.output_item.done" -> parseOutputItem(json.optJSONObject("item"))
             "response.completed" -> parseCompleted(json.optJSONObject("response"))
-            "response.failed", "response.incomplete" -> parseFailure(json.optJSONObject("response"))
+            "response.incomplete" -> json.optJSONObject("response").let { response ->
+                parseCompleted(response).copy(
+                    incompleteReason = response?.optJSONObject("incomplete_details")?.optString("reason")
+                        ?.takeIf(String::isNotBlank) ?: "incomplete",
+                )
+            }
+            "response.failed" -> parseFailure(json.optJSONObject("response"))
             else -> null
         }
     }

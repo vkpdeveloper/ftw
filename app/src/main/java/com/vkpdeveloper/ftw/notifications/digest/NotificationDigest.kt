@@ -80,7 +80,7 @@ object NotificationDigest {
 
     private suspend fun summarize(context: Context, candidates: List<NotificationHistory.Live>): List<Line>? {
         val ai = QuickAi(context, AiSurface.NOTIFICATIONS)
-        if (!ai.available()) return null
+        if (ai.unavailable() != null) return null
         val list = candidates.mapIndexed { i, item ->
             "${i + 1}. ${appLabel(context, item.pkg)} | ${item.who()} | ${item.lastText.take(300)}"
         }.joinToString("\n")

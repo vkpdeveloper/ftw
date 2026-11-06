@@ -64,7 +64,7 @@ object NotificationActions {
 
     private suspend fun ask(context: Context, rules: String, input: String, sent: String): String? {
         val ai = QuickAi(context, AiSurface.NOTIFICATIONS)
-        if (!ai.available()) return null
+        if (ai.unavailable() != null) return null
         return runCatching {
             val out = StringBuilder()
             ai.ask(rules, listOf(CodexInputItem.Message("user", input)), cacheKey = CACHE_KEY, sent = listOf(sent))

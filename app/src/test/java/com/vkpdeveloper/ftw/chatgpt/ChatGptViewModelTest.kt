@@ -1,12 +1,15 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import android.app.AppOpsManager
 import android.app.Application
 import android.os.Looper
+import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
@@ -152,6 +155,93 @@ class ChatGptViewModelTest {
 
         val step = viewModel.uiState.value.messages.first { it.toolStatus == ChatGptMessageUi.ToolStatus.DENIED }
         assertTrue(step.approvalWaitMs >= 30)
+    }
+
+    @Test
+    fun `a denied step reads like the card it came from`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
+            emit(completed())
+        }
+        send("25 minute timer")
+        assertEquals("Start a 25 min timer", viewModel.uiState.value.pendingApproval?.text?.action)
+
+        rounds += answer("Okay.")
+        viewModel.denyPendingTool()
+        settle()
+
+        val step = viewModel.uiState.value.messages.first { it.toolStatus == ChatGptMessageUi.ToolStatus.DENIED }
+        assertEquals("Start a 25 min timer", step.toolLabel)
+    }
+
+    @Test
+    fun `a step blocked on usage access reruns its round once access is on`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val appOps = shadowOf(app.getSystemService(AppOpsManager::class.java))
+        appOps.setMode("android:get_usage_stats", Process.myUid(), app.packageName, AppOpsManager.MODE_IGNORED)
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val screenTime = """{"start_date":"$today","end_date":"$today","limit":5}"""
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "get_screen_time", screenTime))
+            emit(completed())
+        }
+        rounds += answer("I need usage access for that.")
+        send("how long was I on Instagram today?")
+        assertEquals(PermissionStatus.Capability.USAGE_STATS, viewModel.uiState.value.blockedCapability?.capability)
+
+        // Still off: nothing happens.
+        viewModel.recheckBlockedCapability()
+        assertEquals(2, requests.size)
+
+        Thread.sleep(30) // The user is off in system settings.
+        appOps.setMode("android:get_usage_stats", Process.myUid(), app.packageName, AppOpsManager.MODE_ALLOWED)
+        rounds += answer("About an hour.")
+        viewModel.recheckBlockedCapability()
+        settle()
+
+        assertEquals(3, requests.size)
+        assertEquals(requests.first().input.size, requests.last().input.size)
+        val state = viewModel.uiState.value
+        assertNull(state.blockedCapability)
+        assertFalse(state.messages.any { it.text == "I need usage access for that." })
+        assertEquals("About an hour.", state.messages.last().text)
+        // Time in settings is not thinking time.
+        assertTrue(state.messages.single { it.toolLabel == "Usage access on" }.approvalWaitMs >= 30)
+    }
+
+    @Test
+    fun `an answer cut short keeps its text and continues on request`() {
+        rounds += {
+            emit(CodexStreamEvent.TextDelta("Here is the first half"))
+            emit(CodexStreamEvent.Completed(null, null, null, incompleteReason = "max_output_tokens"))
+        }
+        send("write me a long plan")
+        val state = viewModel.uiState.value
+        assertTrue(state.cutShort)
+        assertNull(state.statusMessage)
+        assertEquals("Here is the first half", state.messages.last().text)
+
+        rounds += answer("and the second half.")
+        viewModel.continueAnswer()
+        settle()
+
+        val messages = viewModel.uiState.value.messages
+        assertFalse(viewModel.uiState.value.cutShort)
+        assertEquals("continue", messages.last { it.role == ChatGptMessageUi.Role.USER }.text)
+        assertEquals("and the second half.", messages.last().text)
+    }
+
+    @Test
+    fun `a new default model reaches the open unpinned chat`() {
+        val state = viewModel.uiState.value
+        val other = state.availableModels.first { it.id != state.model }.id
+        viewModel.selectDefaultModel(other)
+        assertEquals(other, viewModel.uiState.value.model)
+
+        rounds += answer("Hi.")
+        send("hello")
+        assertEquals(other, requests.last().model)
+        assertEquals(other, Prefs(ApplicationProvider.getApplicationContext()).chatGptModel)
     }
 
     private fun send(text: String) {

@@ -32,7 +32,7 @@ object NotificationReply {
     /** Three short replies in the user's voice, or none when AI can't help right now. */
     suspend fun drafts(context: Context, item: NotificationHistory.Live, messages: List<HistoryNote>): List<String> {
         val ai = QuickAi(context, AiSurface.NOTIFICATIONS)
-        if (!ai.available()) return emptyList()
+        if (ai.unavailable() != null) return emptyList()
         val style = ActionsSettings(context).config.writing
         val voice = listOfNotNull(
             style.friends.takeIf { it.isNotBlank() }?.let { "The user writes like this: $it." },

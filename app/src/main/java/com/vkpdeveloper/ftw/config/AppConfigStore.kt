@@ -81,6 +81,8 @@ object AppConfigStore {
         "ASSISTANT_ENABLED",
         "ASSISTANT_ON_LEFT",
         "ASSISTANT_HEIGHT_PERCENT",
+        "ASSISTANT_MODEL",
+        "ASSISTANT_READ_ALOUD",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
         "CHAT_GPT_BOT_NAME",
@@ -403,6 +405,25 @@ object AppConfigStore {
         pendingWrite.set(job)
     }
 
+    /** The config as Prefs hold it right now; AI settings changes diff against it. */
+    fun live(context: Context): AppConfig = snapshotLiveFromPrefs(context, Prefs(context))
+
+    /**
+     * Applies [config] to Prefs and writes config.json, as loading a file would
+     * (App lock excluded), then shows theme, font and ink right away.
+     */
+    suspend fun applyLive(context: Context, config: AppConfig) {
+        val prefs = Prefs(context)
+        withContext(Dispatchers.IO) { applyToPrefs(context, prefs, config) }
+        withContext(Dispatchers.Main) {
+            com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
+            com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController.init(prefs)
+            // Recreates open activities only when the mode actually changed.
+            androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
+        }
+        withContext(Dispatchers.IO) { snapshotNow(context) }
+    }
+
     private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig =
         com.vkpdeveloper.ftw.profiles.ProfileStore.foldIntoConfig(context, snapshotLiveFromPrefs(context, prefs))
 
@@ -476,6 +497,8 @@ object AppConfigStore {
             assistantEnabled = prefs.assistantEnabled,
             assistantOnLeft = prefs.assistantOnLeft,
             assistantHeightPercent = prefs.assistantHeightPercent,
+            assistantModel = prefs.assistantModel,
+            assistantReadAloud = prefs.assistantReadAloud,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
             botName = prefs.chatGptBotName,
@@ -605,6 +628,8 @@ object AppConfigStore {
         prefs.assistantEnabled = config.chatGpt.assistantEnabled
         prefs.assistantOnLeft = config.chatGpt.assistantOnLeft
         prefs.assistantHeightPercent = config.chatGpt.assistantHeightPercent
+        prefs.assistantModel = config.chatGpt.assistantModel
+        prefs.assistantReadAloud = config.chatGpt.assistantReadAloud
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
         prefs.chatGptBotName = config.chatGpt.botName
