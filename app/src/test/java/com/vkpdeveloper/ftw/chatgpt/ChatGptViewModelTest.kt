@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Looper
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
@@ -291,6 +292,30 @@ class ChatGptViewModelTest {
         rounds += answer("Sure.")
         send("what time is it")
         assertNull(viewModel.uiState.value.memorySuggestion)
+    }
+
+    @Test
+    fun `losing sign-in keeps the chat and it goes on after connecting`() {
+        rounds += answer("Rent is due on the 5th.")
+        send("when is rent due")
+        rounds += { throw CodexAuthException("Session expired") }
+        send("and the electricity bill?")
+
+        val signedOut = viewModel.uiState.value
+        assertEquals(ChatGptAccountState.SIGNED_OUT, signedOut.accountState)
+        assertEquals(2, requests.size) // never retried
+        assertEquals(
+            listOf("when is rent due", "Rent is due on the 5th.", "and the electricity bill?"),
+            signedOut.messages.map { it.text },
+        )
+
+        viewModel.connect()
+        rounds += answer("The 12th.")
+        send("electricity?")
+
+        val input = requests.last().input.filterIsInstance<CodexInputItem.Message>().map { it.text }
+        assertTrue(input.any { "when is rent due" in it })
+        assertEquals("The 12th.", viewModel.uiState.value.messages.last().text)
     }
 
     private fun suggestion(key: String, answer: String) =

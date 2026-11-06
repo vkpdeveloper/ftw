@@ -440,6 +440,10 @@ class ChatGptViewModel internal constructor(
             return
         }
         if (mutableUiState.value.accountState == ChatGptAccountState.CONNECTING) return
+        if (demoChat) {
+            mutableUiState.update { it.copy(accountState = ChatGptAccountState.READY, accountLabel = "Demo", statusMessage = null) }
+            return
+        }
         restoreJob?.cancel()
         restoreJob = null
         responseJob?.cancel()
@@ -1565,7 +1569,9 @@ class ChatGptViewModel internal constructor(
             }
             coroutineContext.ensureActive()
             if (account == null) {
-                if (mutableUiState.value.accountState != ChatGptAccountState.SIGNED_OUT) {
+                // Only a session that was live is torn down; a chat waiting on
+                // sign-in (signed out or a failed connect) keeps its turns (C29).
+                if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
                     cancelResponse()
                     launchPromptJob?.cancel()
                     launchPromptJob = null
@@ -2171,8 +2177,12 @@ class ChatGptViewModel internal constructor(
             showUsageLimit(error.resetsAtEpochMs ?: exhaustedWindowReset())
             return
         }
-        if (!demoChat && runCatching { auth.currentAccount() }.getOrNull() == null) {
-            transcript.clear()
+        val signedOut = error is CodexAuthException ||
+            (!demoChat && runCatching { auth.currentAccount() }.getOrNull() == null)
+        if (signedOut) {
+            // The chat stays, transcript and all (C29): after sign-in the same
+            // conversation goes on. Only the prompt is rebuilt for the new session.
+            promptSnapshot = null
             mutableUiState.update {
                 it.copy(
                     accountState = ChatGptAccountState.SIGNED_OUT,
@@ -2186,9 +2196,10 @@ class ChatGptViewModel internal constructor(
                     usageWindowLabel = null,
                     secondaryUsageRemainingPercent = null,
                     secondaryUsageWindowLabel = null,
-                    statusMessage = "Your ChatGPT account connection expired. Connect again.",
+                    statusMessage = null,
                 )
             }
+            persistCurrentChat()
         } else {
             finishWithError(safeError(error, "AI could not complete the response"))
         }
@@ -2244,6 +2255,8 @@ class ChatGptViewModel internal constructor(
 
     private fun Throwable.isRetryableConversationFailure(): Boolean = when (this) {
         is CodexResponseException -> retryable
+        // Signed out: trying again can't help, Connect can (C29).
+        is CodexAuthException -> false
         is IOException -> true
         else -> false
     }

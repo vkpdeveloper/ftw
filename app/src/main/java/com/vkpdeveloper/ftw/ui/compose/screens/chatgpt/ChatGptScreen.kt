@@ -221,7 +221,9 @@ fun ChatGptScreen(
         }
         Spacer(Modifier.height(12.dp))
 
-        when (state.accountState) {
+        // A chat that lost its sign-in stays on screen with a Connect line (C29).
+        val keepsChat = state.messages.isNotEmpty() && state.accountState != ChatGptAccountState.DISABLED
+        when (if (keepsChat) ChatGptAccountState.READY else state.accountState) {
             ChatGptAccountState.READY -> Conversation(
                 state = state,
                 onInputChange = onInputChange,
@@ -236,6 +238,7 @@ fun ChatGptScreen(
                 onRecheckBlocked = onRecheckBlocked,
                 onContinue = onContinue,
                 onAnswerMemory = onAnswerMemory,
+                onConnect = onConnect,
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
                 onClose = onClose,
@@ -377,6 +380,7 @@ private fun ColumnScope.Conversation(
     onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
+    onConnect: () -> Unit = {},
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
@@ -549,7 +553,23 @@ private fun ColumnScope.Conversation(
         }
         Spacer(Modifier.height(8.dp))
     }
-    state.statusMessage?.let { message ->
+    if (state.accountState != ChatGptAccountState.READY) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val connecting = state.accountState == ChatGptAccountState.CONNECTING
+            FtwText(
+                text = state.statusMessage ?: if (connecting) "Waiting for sign in" else "Signed out. Connect to keep going.",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.weight(1f),
+            )
+            if (!connecting) FtwChip("Connect", onClick = onConnect)
+        }
+        Spacer(Modifier.height(8.dp))
+    } else state.statusMessage?.let { message ->
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

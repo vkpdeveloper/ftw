@@ -5,6 +5,7 @@ import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.actions.ActionsDemo
 import com.vkpdeveloper.ftw.ai.AiDemo
 import com.vkpdeveloper.ftw.ai.DemoQuick
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -50,6 +51,7 @@ object DemoChatStream {
         val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
         val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
+            last is CodexInputItem.Message && "sign me out" in lower -> throw CodexAuthException("Signed out")
             last is CodexInputItem.Message && "limit" in lower ->
                 throw CodexUsageLimitException("The usage limit has been reached", System.currentTimeMillis() + 2 * 60 * 60_000L)
             last is CodexInputItem.ToolResult && last.callId.startsWith(AiDemo.CALL_PREFIX) -> write(AiDemo.reply(last.output))
