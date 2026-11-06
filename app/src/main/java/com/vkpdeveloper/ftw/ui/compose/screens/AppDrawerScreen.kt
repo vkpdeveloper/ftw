@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.SEARCH_ICON_SIZE
+import com.vkpdeveloper.ftw.ui.compose.screens.home.searchLabelStyle
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -495,6 +497,8 @@ fun AppDrawerScreen(
 /**
  * Same shape as the home dock's search pill, so opening search reads as the
  * pill coming alive: search field on the left, a round close button beside it.
+ * Icon, hint and sizes match the pill exactly, so the two can crossfade in
+ * place without a visible shift.
  */
 @Composable
 private fun SearchBar(
@@ -511,7 +515,7 @@ private fun SearchBar(
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val textStyle = FtwTheme.typography.textSmall
+    val textStyle = searchLabelStyle()
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -527,14 +531,14 @@ private fun SearchBar(
                     indication = null,
                     onClick = onFocusRequest,
                 )
-                .padding(start = 18.dp, end = if (renameLabel != null) 4.dp else 18.dp),
+                .padding(start = (DOCK_HEIGHT - SEARCH_ICON_SIZE) / 2, end = if (renameLabel != null) 4.dp else 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_hi_search),
                 contentDescription = null,
                 tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(SEARCH_ICON_SIZE),
             )
             Spacer(Modifier.width(10.dp))
             BasicTextField(

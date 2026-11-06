@@ -483,13 +483,14 @@ private fun DrawScope.drawHighlight(layout: TextLayoutResult, range: IntRange, c
     }
 }
 
+/** The search pill's label; search's field uses it too, so the two match when they swap. */
 @Composable
-private fun searchLabelStyle(): TextStyle =
+internal fun searchLabelStyle(): TextStyle =
     FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.9f)
 
 private const val TASK_FIELD_MAX_LINES = 4
 private val TASK_FIELD_VERTICAL_PADDING = 15.dp
-private val SEARCH_ICON_SIZE = 20.dp
+internal val SEARCH_ICON_SIZE = 20.dp
 private val SWITCHER_BUBBLE = 44.dp
 
 @OptIn(ExperimentalFoundationApi::class)
