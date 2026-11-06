@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.MainActivity
+import com.vkpdeveloper.ftw.ai.AiSurface
 import com.vkpdeveloper.ftw.ai.QuickAi
 import com.vkpdeveloper.ftw.ai.QuickEvent
 import com.vkpdeveloper.ftw.ai.SendField
@@ -80,7 +81,7 @@ class SelectedTextActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
-        val ai = QuickAi(this)
+        val ai = QuickAi(this, AiSurface.SELECTED_TEXT)
 
         setContent {
             FtwTheme(darkTheme = true) {

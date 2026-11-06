@@ -1,13 +1,14 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.AiBlock
+import com.vkpdeveloper.ftw.ai.AiReceipts
+import com.vkpdeveloper.ftw.ai.AiBlockedException
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
-import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
-import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.data.Prefs
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -40,7 +41,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             .callTimeout(60, TimeUnit.SECONDS)
             .build()
     private val auth = CodexAuthRepository(CodexCredentialStore(application), client)
-    private val responses = CodexResponsesRepository(CodexAuthenticatedClient(client, auth))
+    private val ai = com.vkpdeveloper.ftw.ai.AiClient(application, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT)
     private val tools = AssistantTools(application) { available() }
     private val memories = MemoryRepository(application)
     private val mutableState = MutableStateFlow(AssistantState())
@@ -65,7 +66,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
 
     private fun newSession() =
         AssistantSession(
-            responses::stream,
+            { ai.stream(it) },
             tools::confirm,
             tools::clearPending,
             memoryContext = memories::promptContext,
@@ -118,6 +119,9 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (blocked: AiBlockedException) {
+                session = newSession()
+                mutableState.update { it.copy(working = false, reply = AssistantReply(blockedLine(blocked.block))) }
             } catch (_: Exception) {
                 // A failed connection is never automatically replayed, especially after a write.
                 session = newSession()
@@ -129,6 +133,15 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                 }
             } finally {
                 mutableState.update { it.copy(working = false) }
+            }
+        }
+    }
+
+    fun undo(receiptId: Long) {
+        viewModelScope.launch {
+            val done = AiReceipts.undo(getApplication(), receiptId)
+            mutableState.update {
+                it.copy(reply = AssistantReply(if (done) "Undone." else "Can't undo that now.", completedAction = true, failed = !done))
             }
         }
     }
@@ -146,4 +159,10 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         client.connectionPool.evictAll()
         super.onCleared()
     }
+}
+
+/** What the assistant says when AI can't run, with where to change it. */
+internal fun blockedLine(block: AiBlock): String = when (block) {
+    AiBlock.DAILY_LIMIT -> "${block.message} Raise it in Settings, AI, Usage."
+    else -> block.message
 }

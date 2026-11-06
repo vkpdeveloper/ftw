@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.ai.answer
 
 import android.content.Context
+import com.vkpdeveloper.ftw.ai.AiSurface
 import com.vkpdeveloper.ftw.ai.QuickAi
 import com.vkpdeveloper.ftw.ai.QuickEvent
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
@@ -32,8 +33,8 @@ data class DrawerAnswer(
  */
 class DrawerAnswers(context: Context) {
     private val app = context.applicationContext
-    private val ai = QuickAi(app)
-    private val tools = ChatGptToolExecutor(app) { false }
+    private val ai = QuickAi(app, AiSurface.DRAWER)
+    private val tools = ChatGptToolExecutor(app, canRunDeviceAction = { false }, surface = AiSurface.DRAWER)
     private val cache = mutableMapOf<String, DrawerAnswer>()
 
     fun answer(query: String): Flow<DrawerAnswer> = flow {

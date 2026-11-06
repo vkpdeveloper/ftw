@@ -1,23 +1,17 @@
 package com.vkpdeveloper.ftw.ai
 
 import android.content.Context
+import com.vkpdeveloper.ftw.ai.providers.AiProviders
 import com.vkpdeveloper.ftw.chatgpt.CHAT_TITLE_MODEL
-import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
-import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
-import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
-import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.chatgpt.network.DemoChatStream
-import com.vkpdeveloper.ftw.data.Prefs
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
-import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,24 +30,27 @@ sealed interface QuickEvent {
 }
 
 /**
- * The fast model, for the one-shot answers FTW shows outside chat: the drawer's
- * answer row, selected text, the screen, capture. Chat stays in its own
- * view model; this only shares its account and network code.
+ * One-shot answers FTW shows outside chat: the drawer's answer row, selected
+ * text, the screen, capture. Requests go through [AiClient], so the AI switch,
+ * routing, daily limit and usage all apply; this adds the web search fallback
+ * and turns stream events into [QuickEvent]s.
  */
-class QuickAi(context: Context) {
+class QuickAi(context: Context, private val surface: AiSurface) {
     private val app = context.applicationContext
-    private val prefs = Prefs(app)
-    private val auth = CodexAuthRepository(CodexCredentialStore(app), client)
-    private val responses = CodexResponsesRepository(CodexAuthenticatedClient(client, auth))
-    private val demo = DemoChatStream.isOn(app)
+    private val client = AiClient(app, surface)
 
-    /** Chat is on and there is an account (or the debug demo stream) to answer with. */
-    suspend fun available(): Boolean =
-        prefs.chatGptEnabled && (demo || runCatching { auth.currentAccount() }.getOrNull() != null)
+    /** AI is on, allowed for this surface right now, and its model is set up. */
+    suspend fun available(): Boolean {
+        if (AiGate.block(app, surface, cloud = false) != null) return false
+        if (DemoChatStream.isOn(app)) return true
+        val route = AiRouter.route(app, surface.tier) ?: return false
+        return AiProviders.get(app, route.provider).isReady()
+    }
 
     /**
      * Streams one answer. With [web] the hosted web search tool rides along; a
      * backend that refuses it gets the same request again without it, once.
+     * [sent] names extra context for Activity ("Screen text from Chrome").
      */
     fun ask(
         instructions: String,
@@ -61,25 +58,22 @@ class QuickAi(context: Context) {
         web: Boolean = false,
         tools: JSONArray = JSONArray(),
         cacheKey: String? = null,
-        model: String = QUICK_MODEL,
+        sent: List<String> = emptyList(),
     ): Flow<QuickEvent> = flow {
         val withWeb = web && webSupported
         val request =
             CodexResponseRequest(
-                model = model,
+                model = QUICK_MODEL,
                 instructions = instructions,
                 input = input,
                 toolDefinitions = if (withWeb) JSONArray(tools.toString()).put(WEB_SEARCH) else tools,
                 reasoningEffort = QUICK_REASONING,
                 promptCacheKey = cacheKey,
             )
-        val stream = if (demo) DemoChatStream::stream else responses::stream
         var rejectedWeb = false
-        stream(request)
+        client.stream(request, sent)
             .catch { error ->
-                if (withWeb && error is CodexResponseException && !error.retryable && rejectsWebSearch(error.message)) {
-                    rejectedWeb = true
-                } else throw error
+                if (withWeb && dropWebSearchAfter(error)) rejectedWeb = true else throw error
             }
             .collect { event ->
                 when (event) {
@@ -97,8 +91,7 @@ class QuickAi(context: Context) {
                 }
             }
         if (rejectedWeb) {
-            webSupported = false
-            ask(instructions, input, web = false, tools, cacheKey, model).collect { emit(it) }
+            ask(instructions, input, web = false, tools, cacheKey, sent).collect { emit(it) }
         }
     }
 
@@ -109,12 +102,6 @@ class QuickAi(context: Context) {
 
         /** Cleared for the process once the backend says no, so later asks skip it. */
         @Volatile private var webSupported = true
-
-        private val client =
-            OkHttpClient.Builder()
-                .readTimeout(30, TimeUnit.SECONDS)
-                .callTimeout(60, TimeUnit.SECONDS)
-                .build()
 
         /** The hosted web search tool, while the backend hasn't refused it. Chat uses this too. */
         fun webSearchTool(): JSONObject? = if (webSupported) JSONObject(WEB_SEARCH.toString()) else null

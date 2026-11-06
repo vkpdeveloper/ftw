@@ -2,6 +2,8 @@ package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
 import androidx.compose.ui.text.style.TextDecoration
 import com.vkpdeveloper.ftw.ai.QuickAi
+import com.vkpdeveloper.ftw.ai.AiSurface
+import com.vkpdeveloper.ftw.ui.compose.widgets.AiAnswerMenu
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
@@ -123,6 +125,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptResponsePhase
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.chatgpt.MeetYourBotStage
+import com.vkpdeveloper.ftw.chatgpt.lowUsageLabel
 import com.vkpdeveloper.ftw.helper.hapticAlert
 import com.vkpdeveloper.ftw.helper.hapticConfirm
 import com.vkpdeveloper.ftw.helper.hapticTick
@@ -434,7 +437,11 @@ private fun ColumnScope.Conversation(
                     val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
                     Box(modifier = if (sent) Modifier.flyUpFrom { composerTop } else Modifier.riseIn(isNew)) {
                         when (row) {
-                            is ChatRow.Message -> ConversationMessage(row.message)
+                            is ChatRow.Message -> ConversationMessage(row.message) {
+                                // The question this answer replied to, for Report answer.
+                                state.messages.take(state.messages.indexOf(row.message))
+                                    .lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.text.orEmpty()
+                            }
                             is ChatRow.Work -> WorkBlock(row)
                         }
                     }
@@ -484,6 +491,17 @@ private fun ColumnScope.Conversation(
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+    if (state.statusMessage == null && state.meetYourBotStage == null) {
+        val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+        lowUsageLabel(state.usageRemainingPercent, state.usageResetsAtMs, is24Hour = is24Hour)?.let { line ->
+            FtwText(
+                text = line,
+                style = FtwTheme.typography.textSmall,
+                color = dimColor(),
+                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp),
+            )
+        }
     }
     when (state.meetYourBotStage) {
         MeetYourBotStage.VOICE -> {
@@ -703,27 +721,43 @@ private const val IME_SETTLE_STEP_MS = 40L
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ConversationMessage(message: ChatGptMessageUi) {
+private fun ConversationMessage(message: ChatGptMessageUi, question: () -> String) {
     val isUser = message.role == ChatGptMessageUi.Role.USER
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    // Text selection inside a message handles a partial copy; long-press
-    // copies the whole thing, which is what people actually reach for.
+    var menu by remember { mutableStateOf(false) }
+    fun copy() {
+        clipboard.setText(AnnotatedString(message.text))
+        context.hapticConfirm()
+        // Android 13+ shows its own copy confirmation.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            context.showToast("Copied")
+        }
+    }
+    // Text selection inside a message handles a partial copy. Long-press
+    // copies your own message whole; on an answer it also offers Report.
     val copyOnLongPress = Modifier.combinedClickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
         onClick = { },
         onLongClick = {
             if (message.text.isNotBlank()) {
-                clipboard.setText(AnnotatedString(message.text))
-                context.hapticConfirm()
-                // Android 13+ shows its own copy confirmation.
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    context.showToast("Copied")
+                if (isUser) copy() else {
+                    context.hapticConfirm()
+                    menu = true
                 }
             }
         },
     )
+    if (menu) {
+        AiAnswerMenu(
+            surface = AiSurface.CHAT,
+            question = question(),
+            answer = message.text,
+            onCopy = ::copy,
+            onDismiss = { menu = false },
+        )
+    }
     if (isUser) {
         // Only as wide as the text, up to most of the row.
         BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {

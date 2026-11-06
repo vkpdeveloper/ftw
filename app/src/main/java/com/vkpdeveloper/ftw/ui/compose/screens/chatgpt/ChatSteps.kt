@@ -150,6 +150,7 @@ private fun toolStep(message: ChatGptMessageUi): Step {
         ToolStatus.COMPLETE, ToolStatus.APPROVED -> Step(message.id, R.drawable.ic_hi_check_circle, done, null, StepState.DONE)
         ToolStatus.FAILED -> Step(message.id, R.drawable.ic_hi_cancel_circle, running, "Didn't work", StepState.FAILED)
         ToolStatus.DENIED -> Step(message.id, R.drawable.ic_hi_cancel_circle, running, "You said no", StepState.FAILED)
+        ToolStatus.STOPPED -> Step(message.id, R.drawable.ic_hi_cancel_circle, running, "Stopped", StepState.FAILED)
     }
 }
 
@@ -259,7 +260,9 @@ private fun headerLabel(work: ChatRow.Work, live: Boolean, now: Long): String {
         return if (work.startedAt > 0 && seconds >= ELAPSED_VISIBLE_AFTER_SECONDS) "Thinking · ${seconds}s" else "Thinking"
     }
     if (work.startedAt <= 0 || work.endedAt <= 0) return "Thought for a few seconds"
-    val seconds = ((work.endedAt - work.startedAt) / 1_000).coerceAtLeast(1)
+    // Time an approval card sat waiting on the user is not thinking.
+    val waited = work.steps.sumOf { it.approvalWaitMs }
+    val seconds = ((work.endedAt - work.startedAt - waited) / 1_000).coerceAtLeast(1)
     return "Thought for ${seconds}s"
 }
 
