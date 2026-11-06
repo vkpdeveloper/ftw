@@ -175,6 +175,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTour
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.capture.CaptureActivity
 import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep
 import com.vkpdeveloper.ftw.helper.AppAliasController
@@ -1578,6 +1579,13 @@ fun HomeScreen(
                     homeView = view
                 },
                 onSearch = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                // Capture (N55): hold Search for one sentence, filed without a chat.
+                onSearchLongPress = if (!AiGate.isOn(context)) null else {
+                    {
+                        context.hapticTick()
+                        context.startActivity(CaptureActivity.intent(context))
+                    }
+                },
                 views = dockViews,
                 onLongPress = if (!profileState.multiple) null else {
                     {

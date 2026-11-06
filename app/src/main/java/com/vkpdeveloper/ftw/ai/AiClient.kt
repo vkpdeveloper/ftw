@@ -57,6 +57,7 @@ class AiClient(
         val settings = AiSettings(appContext)
         val redactor = if (settings.hideNumbers && route.provider.cloud) AiRedactor() else null
         val outgoing = request.copy(
+            instructions = com.vkpdeveloper.ftw.ai.voice.VoiceLanguages.withReply(appContext, request.instructions),
             model = route.model.ifBlank { if (route.provider == AiProviderId.CHATGPT) request.model else provider.defaultModel },
             toolDefinitions = AiTools.filter(request.toolDefinitions, settings.scopes),
         ).let { redactor?.redact(it) ?: it }

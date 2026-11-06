@@ -146,6 +146,7 @@ fun HomeDock(
     taskField: DockTaskField? = null,
     views: List<HomeView> = HomeView.entries,
     onLongPress: (() -> Unit)? = null,
+    onSearchLongPress: (() -> Unit)? = null,
 ) {
     // 0 = search pill + view circle, 1 = search circle + switcher pill.
     val progress by animateFloatAsState(
@@ -193,6 +194,7 @@ fun HomeDock(
                         progress = shape,
                         expanded = expanded,
                         onClick = { if (expanded) onExpandedChange(false) else onSearch() },
+                        onLongClick = onSearchLongPress.takeIf { !expanded },
                         modifier = Modifier.width(searchWidth),
                     )
                 }
@@ -260,16 +262,25 @@ private fun WhenLabel(label: String?, onKeepAsText: () -> Unit) {
 }
 
 /** Search pill when collapsed; a close button once the switcher is open. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SearchShape(progress: Float, expanded: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SearchShape(
+    progress: Float,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
     Box(
         modifier = modifier
             .height(DOCK_HEIGHT)
             .clip(CircleShape)
             .background(dockSurface())
-            .clickable(
+            .combinedClickable(
                 onClickLabel = if (expanded) "Close" else "Search apps",
                 role = Role.Button,
+                onLongClickLabel = onLongClick?.let { "Capture" },
+                onLongClick = onLongClick,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.CenterStart,

@@ -208,11 +208,12 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         restartLauncherOrCheckTheme()
         MoneyLogRepository(this).enqueueNightlyReconciliationIfNeeded()
-        showPendingMoneyLogIfNeeded()
     }
 
     override fun onResume() {
         super.onResume()
+        // On resume, not start: a see-through sheet on top (Capture) only pauses home.
+        showPendingMoneyLogIfNeeded()
         com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(this)
         lifecycleScope.launch { com.vkpdeveloper.ftw.offers.OfferFilter.reviewUnsure(applicationContext) }
     }

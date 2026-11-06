@@ -49,6 +49,8 @@ data class AppConfig(
     val ai: com.vkpdeveloper.ftw.ai.AiConfig? = null,
     /** Null when the file predates it, so loading it keeps the phone's notification history settings. */
     val actions: com.vkpdeveloper.ftw.actions.ActionsConfig? = null,
+    /** Null when the file predates it, so loading it keeps the phone's voice settings. */
+    val voice: com.vkpdeveloper.ftw.ai.voice.VoiceConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -72,6 +74,7 @@ data class AppConfig(
         .put("life", life.toJson())
         .apply { ai?.let { put("ai", it.toJson()) } }
         .apply { actions?.let { put("actions", it.toJson()) } }
+        .apply { voice?.let { put("voice", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -132,6 +135,7 @@ data class AppConfig(
                 life = LifeConfig.fromJson(json.optJSONObject("life")),
                 ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
                 actions = json.optJSONObject("actions")?.let(com.vkpdeveloper.ftw.actions.ActionsConfig::fromJson),
+                voice = json.optJSONObject("voice")?.let(com.vkpdeveloper.ftw.ai.voice.VoiceConfig::fromJson),
             )
         }
     }

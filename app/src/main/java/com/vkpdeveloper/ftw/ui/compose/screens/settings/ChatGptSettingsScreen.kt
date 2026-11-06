@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import com.vkpdeveloper.ftw.ai.voice.VoiceSettings
 import com.vkpdeveloper.ftw.ai.answer.SettingsPages
 import com.vkpdeveloper.ftw.ai.screen.FtwVoiceInteractionService
 import androidx.compose.foundation.layout.Column
@@ -102,6 +103,7 @@ fun AiPage(
                 NavRow("Phone assistant", value = if (phoneAssistant) "FTW" else "Not FTW") {
                     context.startActivity(SettingsPages.intent(context, requireNotNull(SettingsPages.find("assistant"))))
                 }
+                NavRow("Languages", value = languagesSummary(VoiceSettings(context).config)) { onOpen(SettingsPane.AI_LANGUAGES) }
             }
         }
 
