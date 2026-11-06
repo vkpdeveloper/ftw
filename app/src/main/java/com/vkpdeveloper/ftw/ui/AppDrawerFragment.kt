@@ -363,7 +363,9 @@ class AppDrawerFragment : Fragment() {
         val missing = SystemCommandHelper.missingCapability(requireContext(), command.id)
         val enable = enableCapability
         if (missing != null && enable != null) {
-            val why = if (missing == Capability.DND_ACCESS) {
+            val why = if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
+                "Deep mode needs it to turn on Do Not Disturb."
+            } else if (missing == Capability.DND_ACCESS) {
                 "Search needs it to turn Do Not Disturb on and off."
             } else {
                 "Search needs it to lock the phone, take screenshots and open recents or the notification shade."

@@ -133,7 +133,7 @@ object SystemCommandHelper {
     fun missingCapability(context: Context, id: String): Capability? = when (id) {
         ID_LOCK, ID_SCREENSHOT, ID_POWER, ID_RECENTS, ID_NOTIFICATIONS, ID_QUICK_SETTINGS, ID_HOME, ID_BACK ->
             Capability.ACCESSIBILITY.takeUnless { isAccessServiceEnabled(context) }
-        ID_DND_ON, ID_DND_OFF -> Capability.DND_ACCESS.takeUnless { PermissionStatus.isDndAccessGranted(context) }
+        ID_DND_ON, ID_DND_OFF, ID_DEEP_MODE_ON -> Capability.DND_ACCESS.takeUnless { PermissionStatus.isDndAccessGranted(context) }
         else -> null
     }
 
