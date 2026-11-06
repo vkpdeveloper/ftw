@@ -1,7 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.content.Intent
-import android.os.Process
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -17,12 +16,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.MainViewModel
-import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
-import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
-import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import kotlinx.coroutines.delay
 
 private val WAIT_CHOICES = listOf(1, 5, 10, 15, 30, 60)
@@ -60,12 +56,7 @@ fun PausedAppsPage(viewModel: MainViewModel, onBack: () -> Unit) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var apps by remember { mutableStateOf(viewModel.appList.value) }
-    DisposableEffect(viewModel) {
-        val observer = androidx.lifecycle.Observer<List<AppModel>?> { apps = it }
-        viewModel.appList.observe(lifecycleOwner, observer)
-        onDispose { viewModel.appList.removeObserver(observer) }
-    }
+    val apps = rememberAppList(viewModel)
 
     SettingsPage(title = "Paused apps", onBack = onBack) {
         SettingsNote("Opening a paused app starts a wait. After it, the app stays open for a while, then locks again. Unpausing waits too.")
@@ -105,51 +96,35 @@ fun PausedAppsPage(viewModel: MainViewModel, onBack: () -> Unit) {
             }
         }
 
-        // Paused apps first, ordered once per app list load so rows don't
-        // jump while toggling.
-        val list = remember(apps) {
-            apps?.filter { it.user == Process.myUserHandle() }
-                ?.distinctBy { it.appPackage }
-                ?.sortedBy { it.appPackage !in store.packages }
-        }
-        if (list == null) {
-            SettingsNote("Loading apps")
-        } else {
-            SettingsCard(label = "Apps") {
-                list.forEach { app ->
-                    val isPaused = app.appPackage in paused
-                    // Read so the status re-renders every second.
-                    @Suppress("UNUSED_EXPRESSION") tick
-                    val unpauseIn = if (isPaused) store.unpauseRemaining(app.appPackage) else null
-                    val status = when {
-                        unpauseIn != null -> "Unpauses in ${minutesSeconds(unpauseIn)}"
-                        !isPaused -> null
-                        else -> when (val st = store.state(app.appPackage)) {
-                            is PausedAppGate.State.Waiting -> "Opens in ${minutesSeconds(st.remainingMillis)}"
-                            is PausedAppGate.State.Unlocked -> "Open for ${minutesSeconds(st.untilMillis - System.currentTimeMillis())}"
-                            PausedAppGate.State.Locked -> null
-                        }
-                    }
-                    SettingsItem(
-                        title = app.appLabel,
-                        subtitle = status,
-                        titleColor = if (isPaused) FtwTheme.colors.primary else dimColor(),
-                        onClick = {
-                            when {
-                                !isPaused -> store.pause(app.appPackage)
-                                unpauseIn != null -> store.cancelUnpause(app.appPackage)
-                                else -> store.requestUnpause(app.appPackage)
-                            }
-                            paused = store.packages
-                            tick++
-                        },
-                    ) {
-                        // A pending unpause still counts as paused.
-                        FtwSwitch(checked = isPaused && unpauseIn == null, onCheckedChange = null)
-                    }
+        AppSwitchCard(
+            apps = apps,
+            selected = paused,
+            onToggle = { app ->
+                when {
+                    app.appPackage !in paused -> store.pause(app.appPackage)
+                    store.unpauseRemaining(app.appPackage) != null -> store.cancelUnpause(app.appPackage)
+                    else -> store.requestUnpause(app.appPackage)
                 }
-            }
-        }
+                paused = store.packages
+                tick++
+            },
+            // A pending unpause still counts as paused, but its switch shows off.
+            checked = { it in paused && store.unpauseRemaining(it) == null },
+            subtitle = { pkg ->
+                // Read while the rows compose, so the statuses re-render every second.
+                @Suppress("UNUSED_EXPRESSION") tick
+                if (pkg in paused) status(store, pkg) else null
+            },
+        )
+    }
+}
+
+private fun status(store: PausedAppsStore, packageName: String): String? {
+    store.unpauseRemaining(packageName)?.let { return "Unpauses in ${minutesSeconds(it)}" }
+    return when (val st = store.state(packageName)) {
+        is PausedAppGate.State.Waiting -> "Opens in ${minutesSeconds(st.remainingMillis)}"
+        is PausedAppGate.State.Unlocked -> "Open for ${minutesSeconds(st.untilMillis - System.currentTimeMillis())}"
+        PausedAppGate.State.Locked -> null
     }
 }
 
