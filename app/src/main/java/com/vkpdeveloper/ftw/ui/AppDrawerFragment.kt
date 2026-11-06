@@ -215,6 +215,7 @@ class AppDrawerFragment : Fragment() {
                             onOverScrollExit = ::checkMessageAndExit,
                             onKeyboardHidden = {},
                             onAiSend = ::sendToAi,
+                            onAiSendPrivately = { sendToAi(it, private = true) },
                             followUpTitle = followUpChat?.title?.ifBlank { null },
                             onAiFollowUp = ::addToRecentChat,
                             chat = if (chatOpen) {
@@ -481,12 +482,12 @@ class AppDrawerFragment : Fragment() {
     /**
      * Starts a new chat with [prompt] right here: the conversation takes over
      * the page and is saved to history like any other, so closing search
-     * leaves it waiting on the chat page.
+     * leaves it waiting on the chat page. A [private] one is never saved.
      */
-    private fun sendToAi(prompt: String) {
+    private fun sendToAi(prompt: String, private: Boolean = false) {
         if (prompt.isBlank()) return
         chatGptViewModel.refreshLocalSettings()
-        chatGptViewModel.startNewChat(prompt)
+        chatGptViewModel.startNewChat(prompt, private)
         chatOpen = true
     }
 

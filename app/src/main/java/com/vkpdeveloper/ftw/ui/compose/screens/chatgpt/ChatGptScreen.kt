@@ -192,7 +192,8 @@ fun ChatGptScreen(
 ) {
     var renaming by remember { mutableStateOf(false) }
     var titleOptions by remember { mutableStateOf(false) }
-    val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
+    // A private chat is never saved, so there's nothing to rename (N16, C21).
+    val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty() && !state.privateChat
     val context = LocalContext.current
     LifecycleResumeEffect(Unit) {
         AssistantOverlayService.setChatOpen(context, true)
@@ -226,7 +227,7 @@ fun ChatGptScreen(
                     onDismiss = { renaming = false },
                 )
             } else {
-                val title = chatHeaderTitle(
+                val title = if (state.privateChat) PRIVATE_CHAT_TITLE else chatHeaderTitle(
                     title = state.chatTitle,
                     meetYourBot = state.meetYourBotStage != null,
                 )
@@ -293,7 +294,9 @@ fun ChatGptScreen(
     }
     if (titleOptions && onOpenHistory != null) {
         val close = { titleOptions = false }
-        FtwSheet(onDismiss = close, title = chatHeaderTitle(state.chatTitle, state.meetYourBotStage != null)) {
+        val sheetTitle = if (state.privateChat) PRIVATE_CHAT_TITLE else chatHeaderTitle(state.chatTitle, state.meetYourBotStage != null)
+        FtwSheet(onDismiss = close, title = sheetTitle) {
+            if (state.privateChat) SheetText("Not saved to your chats. Memory is off.")
             SheetAction(label = "All chats", onClick = {
                 close()
                 onOpenHistory()
@@ -307,6 +310,8 @@ fun ChatGptScreen(
         }
     }
 }
+
+private const val PRIVATE_CHAT_TITLE = "Private chat"
 
 /** Back on the left, a centred title, an optional round button on the right. */
 @Composable
@@ -1302,8 +1307,15 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
  * icon turns away and the new one turns in, so a change of role never reads
  * as a different control.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () -> Unit) {
+fun ComposerButton(
+    action: ComposerAction,
+    enabled: Boolean = true,
+    longClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val filled = enabled && action != ComposerAction.CLOSE && action != ComposerAction.MIC
     val fill by animateColorAsState(
         if (filled) FtwTheme.colors.primary else dockSurface(),
@@ -1324,7 +1336,14 @@ fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () 
             .size(DOCK_HEIGHT)
             .clip(CircleShape)
             .background(fill)
-            .clickable(enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick),
+            .combinedClickable(
+                enabled = enabled,
+                onClickLabel = action.label,
+                role = Role.Button,
+                onLongClickLabel = longClickLabel,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(

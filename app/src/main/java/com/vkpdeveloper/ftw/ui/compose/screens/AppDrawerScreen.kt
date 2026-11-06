@@ -190,7 +190,10 @@ fun AppDrawerScreen(
     // A chat used in the last half hour: a question can go there instead (C10).
     followUpTitle: String? = null,
     onAiFollowUp: (String) -> Unit = {},
+    // Long-press on send: a chat that is never saved and leaves memory alone (N16, C21).
+    onAiSendPrivately: ((String) -> Unit)? = null,
 ) {
+    var askPrivately by remember { mutableStateOf<String?>(null) }
     val results by state.searchResults.collectAsState()
     val aiPromptReady by state.aiPromptReady.collectAsState()
     // The answer row: once typing pauses on a question, a short answer streams
@@ -557,6 +560,11 @@ fun AppDrawerScreen(
                         textFieldValue = TextFieldValue("")
                         onAiSend(prompt)
                     },
+                    onSendLongPress = if (onAiSendPrivately != null && !sentToAi) {
+                        { askPrivately = textFieldValue.text.trim().takeIf { it.isNotEmpty() } }
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .padding(horizontal = 20.dp + horizontalPadding)
                         .padding(top = 8.dp, bottom = DOCK_BOTTOM_MARGIN),
@@ -647,6 +655,19 @@ fun AppDrawerScreen(
                 )
             }
         }
+
+        askPrivately?.let { prompt ->
+            val close = { askPrivately = null }
+            com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet(onDismiss = close, title = prompt) {
+                com.vkpdeveloper.ftw.ui.compose.widgets.SheetText("Not saved to your chats. Memory is off.")
+                com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction(label = "Ask privately", onClick = {
+                    close()
+                    sentToAi = true
+                    textFieldValue = TextFieldValue("")
+                    onAiSendPrivately?.invoke(prompt)
+                })
+            }
+        }
     }
 }
 
@@ -669,6 +690,7 @@ private fun SearchBar(
     onClose: () -> Unit,
     sendMode: Boolean,
     onSend: () -> Unit,
+    onSendLongPress: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val textStyle = searchLabelStyle()
@@ -733,7 +755,16 @@ private fun SearchBar(
         }
         Spacer(Modifier.width(10.dp))
         val context = LocalContext.current
-        ComposerButton(if (sendMode) ComposerAction.SEND else ComposerAction.CLOSE) {
+        ComposerButton(
+            action = if (sendMode) ComposerAction.SEND else ComposerAction.CLOSE,
+            longClickLabel = "Ask privately".takeIf { sendMode && onSendLongPress != null },
+            onLongClick = onSendLongPress?.takeIf { sendMode }?.let { longPress ->
+                {
+                    context.hapticTick()
+                    longPress()
+                }
+            },
+        ) {
             if (sendMode) {
                 context.hapticTick()
                 onSend()

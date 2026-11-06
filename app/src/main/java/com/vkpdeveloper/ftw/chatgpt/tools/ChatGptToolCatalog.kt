@@ -433,8 +433,11 @@ object ChatGptToolCatalog {
         ),
     ) + com.vkpdeveloper.ftw.actions.ActionCatalog.specs + com.vkpdeveloper.ftw.index.IndexTools.specs
 
-    fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
-        specs.forEach { put(JSONObject(it.definition.toString())) }
+    /** Tools that read or write saved memories; a private chat goes without them (N16, C21). */
+    val MEMORY_TOOLS = setOf("recall_memories", "remember_memory", "forget_memory", "suggest_memory")
+
+    fun responsesApiDefinitions(except: Set<String> = emptySet()): JSONArray = JSONArray().apply {
+        specs.filterNot { it.name in except }.forEach { put(JSONObject(it.definition.toString())) }
     }
 
     fun metadata(): JSONArray = JSONArray().apply {

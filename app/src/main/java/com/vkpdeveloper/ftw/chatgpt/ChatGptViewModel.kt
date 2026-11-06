@@ -340,6 +340,8 @@ data class ChatGptUiState(
     val canRetry: Boolean = false,
     /** Conversation starters for the empty state, drawn from real launcher data. */
     val starters: List<String> = emptyList(),
+    /** Never written to chat history; memory is neither read nor offered (N16, C21). */
+    val privateChat: Boolean = false,
 )
 
 class ChatGptViewModel internal constructor(
@@ -1137,10 +1139,11 @@ class ChatGptViewModel internal constructor(
         prefs.chatGptUserBirthYear = persona.birthYear
     }
 
-    fun startNewChat(prompt: String) {
+    fun startNewChat(prompt: String, private: Boolean = false) {
         val text = prompt.trim()
         newChat()
         closeHistory()
+        if (private) mutableUiState.update { it.copy(privateChat = true) }
         if (text.isEmpty()) return
         // A question from search is answered at once; Meet your bot waits for
         // an empty chat (C14).
@@ -1219,6 +1222,7 @@ class ChatGptViewModel internal constructor(
                 messages = emptyList(),
                 isResponding = false,
                 canRetry = false,
+                privateChat = false,
                 responsePhase = null,
                 pendingApproval = null,
                 statusMessage = null,
@@ -1391,7 +1395,7 @@ class ChatGptViewModel internal constructor(
     private fun persistCurrentChat() {
         if (!history.hasRoot()) return
         val state = mutableUiState.value
-        if (state.meetYourBotStage != null) return
+        if (state.meetYourBotStage != null || state.privateChat) return
         val messages = state.messages.drop(historyMessageOffset.coerceIn(0, state.messages.size))
         val hasUser = messages.any { it.role == ChatGptMessageUi.Role.USER && it.text.isNotBlank() }
         if (!hasUser) return
@@ -1616,6 +1620,7 @@ class ChatGptViewModel internal constructor(
         memoryOffered = false
         mutableUiState.update {
             it.copy(
+                privateChat = false,
                 chatTitle = record.title.takeIf { title -> title.isNotBlank() },
                 canRetry = false,
                 input = "",
@@ -1690,7 +1695,7 @@ class ChatGptViewModel internal constructor(
     }
 
     private fun startTitleGeneration(firstMessage: String, replaceExisting: Boolean = false) {
-        if (firstMessage.isBlank() || titleJob != null || titleIsUserChosen) return
+        if (firstMessage.isBlank() || titleJob != null || titleIsUserChosen || mutableUiState.value.privateChat) return
         if (!replaceExisting && !mutableUiState.value.chatTitle.isNullOrBlank()) return
         val chatId = cacheKey()
         val persona = pinnedPersona
@@ -1924,8 +1929,9 @@ class ChatGptViewModel internal constructor(
             // on the next round rather than marking older context as current.
             val memoryRevision = memories.revision()
             val cached = promptSnapshot?.takeIf { it.isFreshAt(now) && promptMemoryRevision == memoryRevision }
+            val private = mutableUiState.value.privateChat
             val memoryContext = if (cached != null) "" else listOf(
-                memories.promptContext(),
+                if (private) PRIVATE_CHAT_NOTE else memories.promptContext(),
                 com.vkpdeveloper.ftw.actions.ActionsSettings(getApplication()).config.writing.promptBlock(),
             ).filter(String::isNotBlank).joinToString("\n\n")
             val snapshot = ChatGptSystemPrompt.snapshot(
@@ -1947,7 +1953,9 @@ class ChatGptViewModel internal constructor(
                     instructions = snapshot.text,
                     input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
                     toolDefinitions = if (meetStage == null) {
-                        ChatGptToolCatalog.responsesApiDefinitions().apply {
+                        ChatGptToolCatalog.responsesApiDefinitions(
+                            except = if (private) ChatGptToolCatalog.MEMORY_TOOLS else emptySet(),
+                        ).apply {
                             QuickAi.webSearchTool()?.let(::put)
                         }
                     } else if (setupUpdateApplied) {
@@ -2313,7 +2321,7 @@ class ChatGptViewModel internal constructor(
     }
 
     private fun offerMemory(output: String) {
-        if (memoryOffered) return
+        if (memoryOffered || mutableUiState.value.privateChat) return
         val suggestion = MemorySuggestion.from(output) ?: return
         memoryOffered = true
         mutableUiState.update { it.copy(memorySuggestion = suggestion) }
@@ -2566,6 +2574,9 @@ class ChatGptViewModel internal constructor(
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
         const val USAGE_MAX_AGE_MS = 5 * 60_000L
         const val FOLLOW_UP_WINDOW_MS = 30 * 60_000L
+        /** Stands in for saved memories in a private chat's prompt (N16, C21). */
+        const val PRIVATE_CHAT_NOTE =
+            "This is a private chat: it is not saved and memory is off. Don't read, save or offer to remember anything from it."
         const val STREAM_FRAME_MS = 50L
         const val CHAT_TITLE_PROMPT_CACHE_KEY = "ftw-chat-title"
         /** Enough turns that the chat's real subject has emerged. */

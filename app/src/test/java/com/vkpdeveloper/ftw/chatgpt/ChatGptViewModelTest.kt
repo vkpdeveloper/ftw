@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
+import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
@@ -401,6 +402,32 @@ class ChatGptViewModelTest {
         val asked = requests.single().input.filterIsInstance<CodexInputItem.Message>().map { it.text }
         assertTrue(asked.toString(), asked.any { "will it rain today?" in it })
         assertEquals("Carry an umbrella.", viewModel.uiState.value.messages.last().text)
+    }
+
+    @Test
+    fun `a private chat is never saved and leaves memory alone`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        runBlocking { MemoryRepository(app).remember("sister_city", "Where does my sister live?", "sister Priya lives in Pune") }
+        rounds += answer("Try a quiet walk.")
+        viewModel.startNewChat("how do I sleep better?", private = true)
+        settle()
+
+        assertTrue(viewModel.uiState.value.privateChat)
+        val asked = requests.single()
+        assertFalse("Pune" in asked.instructions)
+        assertTrue("private chat" in asked.instructions)
+        val tools = (0 until asked.toolDefinitions.length()).map { asked.toolDefinitions.getJSONObject(it).optString("name") }
+        assertTrue(tools.isNotEmpty() && tools.none { it in ChatGptToolCatalog.MEMORY_TOOLS })
+        viewModel.openHistory()
+        idle()
+        assertTrue(runBlocking { ChatHistoryRepository(app).loadPage(0, 10) }.items.isEmpty())
+
+        // The next chat is an ordinary one again, with memory.
+        rounds += answer("Pune it is.")
+        viewModel.startNewChat("where does my sister live?")
+        settle()
+        assertFalse(viewModel.uiState.value.privateChat)
+        assertTrue("Pune" in requests.last().instructions)
     }
 
     @Test
