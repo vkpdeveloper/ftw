@@ -24,8 +24,8 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
 /**
  * The artwork retracts to the edge; the 48dp touch target stays in place.
  * Drawn like the app's pop-ups: the pop-up surface with the user's ink. The
- * service rebuilds the marker on any configuration change, so the theme read
- * here stays current.
+ * service rebuilds the marker on any configuration, theme or ink change, so the
+ * colors read here stay current.
  */
 internal class AssistantMarkerView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
@@ -46,11 +46,18 @@ internal class AssistantMarkerView(context: Context) : View(context) {
     private var animator: ValueAnimator? = null
     private var gestureCanceled = false
     private var gestureActivated = false
+    private var expandedAtDown = false
     private val gestures =
         GestureDetector(
             context,
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(event: MotionEvent) = true
+
+                // Once the marker is out of the edge, one tap is enough.
+                override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+                    if (expandedAtDown) activateGesture()
+                    return true
+                }
 
                 override fun onDoubleTapEvent(event: MotionEvent): Boolean {
                     if (event.actionMasked == MotionEvent.ACTION_UP) activateGesture()
@@ -72,13 +79,14 @@ internal class AssistantMarkerView(context: Context) : View(context) {
         microphone.setTint(ink)
         isClickable = true
         isFocusable = true
-        contentDescription = "FTW assistant. Double tap or hold to speak, drag to move."
+        contentDescription = "FTW assistant. Tap to speak, drag to move."
     }
 
     fun handleTouch(event: MotionEvent, dragging: Boolean) {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             gestureCanceled = false
             gestureActivated = false
+            expandedAtDown = retraction == 0f
         }
         if (
             dragging ||
@@ -110,7 +118,7 @@ internal class AssistantMarkerView(context: Context) : View(context) {
         val target = if (retracted) 1f else 0f
         contentDescription =
             if (retracted) "FTW assistant. Edge tab. Double tap or hold to speak, drag to move."
-            else "FTW assistant. Double tap or hold to speak, drag to move."
+            else "FTW assistant. Tap to speak, drag to move."
         if (retraction == target) return
         animator =
             ValueAnimator.ofFloat(retraction, target).apply {

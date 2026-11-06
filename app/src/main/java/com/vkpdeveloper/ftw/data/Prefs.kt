@@ -883,6 +883,11 @@ class Prefs(context: Context) {
         get() = prefs.getString("ASSISTANT_ASK_AGAIN", "").orEmpty()
         set(value) = prefs.edit { putString("ASSISTANT_ASK_AGAIN", value) }
 
+    /** App state: the marker stays hidden until this time, from "Hide 1 hour". */
+    internal var assistantHiddenUntil: Long
+        get() = prefs.getLong("ASSISTANT_HIDDEN_UNTIL", 0L)
+        set(value) = prefs.edit { putLong("ASSISTANT_HIDDEN_UNTIL", value) }
+
     /** App state: the capsule opens typing when it was last used that way. */
     internal var assistantTyping: Boolean
         get() = prefs.getBoolean("ASSISTANT_TYPING", false)
