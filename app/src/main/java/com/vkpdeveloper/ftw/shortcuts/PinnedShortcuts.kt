@@ -119,9 +119,13 @@ object PinnedShortcuts {
         }
     }
 
+    /**
+     * The long label first: rows have the full width, and apps such as Contacts
+     * cut their short label off themselves ("Alex Starre…").
+     */
     @RequiresApi(Build.VERSION_CODES.N_MR1)
     fun labelOf(info: ShortcutInfo): String? =
-        (info.shortLabel?.toString()?.takeIf { it.isNotBlank() } ?: info.longLabel?.toString())
+        (info.longLabel?.toString()?.takeIf { it.isNotBlank() } ?: info.shortLabel?.toString())
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
 
