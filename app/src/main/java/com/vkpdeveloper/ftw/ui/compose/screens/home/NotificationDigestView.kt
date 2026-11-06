@@ -157,7 +157,7 @@ fun NotificationDigestView(
 private fun ReplySheet(item: NotificationHistory.Live, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val who = item.lastSender.ifBlank { item.conversation }.ifBlank { NotificationDigest.appLabel(context, item.pkg) }
+    val who = item.conversation.ifBlank { item.lastSender }.ifBlank { NotificationDigest.appLabel(context, item.pkg) }
     var messages by remember { mutableStateOf<List<HistoryNote>>(emptyList()) }
     var drafts by remember { mutableStateOf<List<String>>(emptyList()) }
     var text by remember { mutableStateOf("") }

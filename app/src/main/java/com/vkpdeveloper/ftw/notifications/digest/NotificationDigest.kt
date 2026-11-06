@@ -86,7 +86,7 @@ object NotificationDigest {
     internal fun score(item: NotificationHistory.Live): Int {
         val text = "${item.conversation} ${item.lastText}".lowercase()
         if (PROMO.containsMatchIn(text)) return 0
-        if (item.isGroup) return 0
+        if (item.isGroup || item.lastSender == NotificationHistory.ME) return 0
         var score = 0
         if (item.isMessage) score += 3
         if (DEADLINE.containsMatchIn(text)) score += 2

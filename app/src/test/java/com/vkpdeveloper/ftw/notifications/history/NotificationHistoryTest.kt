@@ -52,6 +52,19 @@ class NotificationHistoryTest {
     }
 
     @Test
+    fun theUsersOwnRepliesAreMarkedAsTheirs() {
+        val style = NotificationCompat.MessagingStyle(Person.Builder().setName("Me").build())
+            .addMessage("7 or 7:30?", 1_000L, Person.Builder().setName("Priya").build())
+            .addMessage("7 works", 2_000L, null as Person?)
+        val notification = NotificationCompat.Builder(context, "c")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setStyle(style)
+            .build()
+        val notes = NotificationHistory.notesOf("com.whatsapp", "k7", notification)
+        assertEquals(listOf("Priya", NotificationHistory.ME), notes.map { it.sender })
+    }
+
+    @Test
     fun groupMessagesKeepTheGroupName() {
         val notes = NotificationHistory.notesOf("com.whatsapp", "k2", chat("Arun" to "who's in?", group = true))
         assertEquals("Flat 4B", notes.single().conversation)
