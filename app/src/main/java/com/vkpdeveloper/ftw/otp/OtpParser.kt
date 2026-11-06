@@ -211,15 +211,22 @@ object OtpParser {
      * A brand named in the text wins. A word we don't recognise only wins over
      * a sender header we don't know either; otherwise the header table decides.
      * From a phone number or short code, an unknown word is as likely a
-     * person's name, so it shows no brand.
+     * person's name, so it shows no brand, unless the message is in SMS
+     * Retriever form: no person types an app hash.
      */
     private fun brand(sender: String, text: String): String? {
         val fromText = brandInText(text)
         if (fromText != null && OtpBrands.known(fromText) != null) return OtpBrands.tidy(fromText)
-        val fromSender = OtpBrands.fromSender(sender) ?: return null
+        val fromSender = OtpBrands.fromSender(sender)
+            ?: return fromText?.takeIf { isRetrieverMessage(text) }?.let(OtpBrands::tidy)
         if (OtpBrands.isKnownSender(sender)) return fromSender
         return fromText?.let(OtpBrands::tidy) ?: fromSender
     }
+
+    /** "<#>" up front, or the 11-character app hash at the end ("… PB4eZdEbMPO"). */
+    private val RETRIEVER_HASH = Regex("""(?:^|\s)(?=\S*\d)(?=\S*[a-z])(?=\S*[A-Z])[A-Za-z0-9+/]{11}$""")
+
+    private fun isRetrieverMessage(text: String): Boolean = text.startsWith("<#>") || RETRIEVER_HASH.containsMatchIn(text)
 
     private fun brandInText(text: String): String? {
         for (pattern in BRAND_PATTERNS) {

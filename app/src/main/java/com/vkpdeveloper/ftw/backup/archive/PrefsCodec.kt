@@ -52,7 +52,7 @@ object PrefsCodec {
     /**
      * Never exported and never imported.
      *
-     * Three groups. **Device identity** — restoring another device's
+     * Four groups. **Device identity** — restoring another device's
      * `FIRST_OPEN_TIME` would trip the `backupRestored` heuristic in
      * `MainActivity.onCreate` and bounce the user back into onboarding; the SAF
      * grant behind `MONEY_LOG_DIRECTORY_URI` dies on uninstall, so this device's
@@ -60,7 +60,8 @@ object PrefsCodec {
      * / `*_FILE_ROOT_URI` markers must look stale after a restore so the stores
      * re-read from disk instead of clobbering restored files. **Caches and
      * counters** that would be actively wrong on another device or at another
-     * time.
+     * time. **App lock**, which only changes after a fingerprint: it comes
+     * back through config.json, whose App lock part waits for one.
      *
      * Literal strings on purpose: `Prefs` has at least one constant whose name
      * and value differ (`LAUNCHER_RESTART_TIMESTAMP` holds
@@ -117,6 +118,9 @@ object PrefsCodec {
         "BACKUP_LAST_DRIVE_FILE_ID",
         "BACKUP_LAST_SUCCESS_DAY",
         "PENDING_MESSAGE_CHECK",
+        // App lock
+        "APP_LOCK_ENABLED",
+        "APP_LOCK_PACKAGES",
     )
 
     private val DENY_PREFIXES = listOf("PERMISSION_ASKED_AT_", "TIP_LAST_SHOWN_")

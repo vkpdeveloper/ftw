@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tells the debug build apart from release in the launcher, Accessibility and notification access lists. -->
+    <string name="app_name" translatable="false">ftw debug</string>
+</resources>

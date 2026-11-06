@@ -37,6 +37,7 @@ import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
 import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
@@ -60,6 +61,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val checkForMessages = SingleLiveEvent<Unit?>()
     val resetLauncherLiveData = SingleLiveEvent<Unit?>()
     val showDeepModeEndDialog = SingleLiveEvent<Unit?>()
+
+    /**
+     * Set by drawer search's "App lock" result. Home switches to Settings,
+     * which clears it and asks for the fingerprint before opening the page.
+     */
+    val openAppLock = MutableStateFlow(false)
 
     // Undo auto-launch: stores query + timestamp so the drawer can restore it
     var autoLaunchUndoQuery: String? = null
