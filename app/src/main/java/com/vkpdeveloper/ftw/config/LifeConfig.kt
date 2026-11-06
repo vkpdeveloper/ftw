@@ -30,6 +30,8 @@ data class LifeConfig(
     val nextAppHint: Boolean = true,
     /** Offer to make a profile switch automatic when it follows a pattern. */
     val profileHints: Boolean = true,
+    /** A sleep line in the morning brief when last night was unusual (Health Connect). */
+    val briefSleep: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("whatForApps", JSONArray(whatForApps))
@@ -43,6 +45,7 @@ data class LifeConfig(
         .put("weeklyReview", weeklyReview)
         .put("nextAppHint", nextAppHint)
         .put("profileHints", profileHints)
+        .put("briefSleep", briefSleep)
 
     companion object {
         private const val DAY_MINUTES = 24 * 60
@@ -64,6 +67,7 @@ data class LifeConfig(
                 weeklyReview = json.optBoolean("weeklyReview", defaults.weeklyReview),
                 nextAppHint = json.optBoolean("nextAppHint", defaults.nextAppHint),
                 profileHints = json.optBoolean("profileHints", defaults.profileHints),
+                briefSleep = json.optBoolean("briefSleep", defaults.briefSleep),
             )
         }
 

@@ -13,6 +13,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsCalendar
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.helper.HealthSleep
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.formatAmount
 import kotlinx.coroutines.flow.first
@@ -81,6 +82,7 @@ object DayFactsLoader {
         }.getOrDefault(0.0)
         val events = if (Prefs(context).lifeConfig.homeLineOff.contains(HomeLineKind.EVENT.id)) null
         else runCatching { EventRules.dayLine(CalendarReader.today(context, now)) }.getOrNull()
+        val sleep = if (Prefs(context).lifeConfig.briefSleep) HealthSleep.briefLine(context) else null
         return DayFacts(
             events = events,
             openTasks = tasks.filter { !it.done }.sortedBy { it.order }.map { it.text },
@@ -91,6 +93,7 @@ object DayFactsLoader {
             pace = pace?.let(MoneyInsights::paceLine),
             spentToday = spent,
             deepMinutesToday = deepMinutesToday(context, now),
+            sleep = sleep,
         )
     }
 
@@ -138,7 +141,12 @@ object MorningBrief {
         val facts = DayFactsLoader.load(context)
         val plain = BriefLines.morning(facts)
         if (plain.isEmpty()) return emptyList()
-        val scopes = listOfNotNull(AiScope.TASKS, AiScope.MONEY, AiScope.CALENDAR.takeIf { facts.events != null })
+        val scopes = listOfNotNull(
+            AiScope.TASKS,
+            AiScope.MONEY,
+            AiScope.CALENDAR.takeIf { facts.events != null },
+            AiScope.HEALTH.takeIf { facts.sleep != null },
+        )
         if (!LifeAi.allows(context, *scopes.toTypedArray())) return plain
         val worded = LifeAi.lines(LifeAi.text(context, "morning", BriefLines.INSTRUCTIONS, plain.joinToString("\n")), BriefLines.MAX)
         return if (worded.size == plain.size) worded else plain

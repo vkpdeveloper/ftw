@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +11,7 @@ import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.briefs.EveningWrapWorker
 import com.vkpdeveloper.ftw.config.LifeConfig
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.HealthPermissionActivity
 import com.vkpdeveloper.ftw.homeline.HomeLineKind
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
@@ -104,6 +106,16 @@ fun BriefsPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
                     selected = MORNING_HOURS.indexOf(life.morningFrom / 60).coerceAtLeast(0),
                     onSelect = { save(life.copy(morningFrom = MORNING_HOURS[it] * 60)) },
                 )
+                SwitchRow("Sleep", life.briefSleep, subtitle = "Only when last night was unusual") { checked ->
+                    save(life.copy(briefSleep = checked))
+                    if (checked) {
+                        context.startActivity(
+                            Intent(context, HealthPermissionActivity::class.java)
+                                .putExtra(HealthPermissionActivity.EXTRA_SLEEP, true)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                }
             }
         }
         SettingsCard {
