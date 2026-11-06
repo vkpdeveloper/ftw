@@ -99,7 +99,7 @@ class AppDrawerState(
         if (AiGate.isOn(context) && DrawerActionGrammar.parse(rawQuery) != null) SavedPlaces.refresh(context)
         val results = withContext(Dispatchers.Default) {
             PerfLog.measure("drawer.filter") { performFiltering(rawQuery) }
-        }
+        }.let { found -> found + indexRows(rawQuery).filterNot { it in found } }
         if (_lastQuery.value == rawQuery) {
             _searchResults.value = results
             // Questions always qualify; anything else only when nothing in
@@ -112,6 +112,33 @@ class AppDrawerState(
                 !rawQuery.startsWith(" ") &&
                 results.none { it is SearchResult.Calculator || it is SearchResult.Currency || it is SearchResult.TimeZone || it is SearchResult.DateMath } &&
                 (DrawerQueryClassifier.isConversationalPrompt(rawQuery) || results.isEmpty())
+        }
+    }
+
+    /**
+     * Saved links found by what their page is about (N70) and screenshots
+     * found by their words (N69), after everything else. AI on only.
+     */
+    private suspend fun indexRows(rawQuery: String): List<SearchResult> {
+        val query = rawQuery.trim()
+        if (flag != Constants.FLAG_LAUNCH_APP || clipboardMode || subscriptionsMode || query.length < 3 || !AiGate.isOn(context)) return emptyList()
+        val hits = com.vkpdeveloper.ftw.index.PersonalIndex.search(
+            context,
+            query,
+            setOf(com.vkpdeveloper.ftw.index.IndexSource.LINK, com.vkpdeveloper.ftw.index.IndexSource.SCREENSHOT),
+            limit = 4,
+        )
+        return hits.mapNotNull { hit ->
+            when (hit.doc.source) {
+                com.vkpdeveloper.ftw.index.IndexSource.LINK.id -> LinkController.find(context, hit.doc.ref)?.let { SearchResult.Link(it) }
+                else -> SearchResult.AppAction(
+                    com.vkpdeveloper.ftw.index.IndexText.snippet(hit.doc.body, com.vkpdeveloper.ftw.index.IndexText.terms(query), width = 60),
+                    "From your screenshots, ${hit.doc.title}",
+                    context.packageName,
+                    com.vkpdeveloper.ftw.index.ScreenshotSearch.viewIntent(hit.doc.ref),
+                    SearchResult.AppAction.Source.DEEPLINK,
+                )
+            }
         }
     }
 
@@ -314,6 +341,16 @@ class AppDrawerState(
             results += com.vkpdeveloper.ftw.actions.SplitBill.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
             // "receipt" (N87): a photo of a receipt becomes a cash spend.
             val typed = query.trim().lowercase()
+            // "screenshots" (N69): picked screenshots become searchable by their words.
+            if ((typed.length >= 4 && "add screenshots".startsWith(typed)) || typed.startsWith("screenshot")) {
+                results += SearchResult.AppAction(
+                    "Add screenshots to search",
+                    "Pick screenshots, find them later by their words",
+                    context.packageName,
+                    com.vkpdeveloper.ftw.index.ScreenshotSearch.intent(context),
+                    SearchResult.AppAction.Source.DEEPLINK,
+                )
+            }
             if ((typed.length >= 4 && "add a receipt".startsWith(typed)) || typed.startsWith("receipt")) {
                 results += SearchResult.AppAction(
                     "Add a receipt",
