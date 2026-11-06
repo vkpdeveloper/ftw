@@ -93,6 +93,9 @@ object AppConfigStore {
         "GLANCE_BAR_OFFSET_Y",
         // tips
         "TIPS_ENABLED",
+        // offers
+        "OFFERS_FILTER_ENABLED",
+        "OFFER_CORRECTIONS",
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -446,6 +449,10 @@ object AppConfigStore {
         tips = TipsConfig(
             enabled = prefs.tipsEnabled,
         ),
+        offers = OffersConfig(
+            enabled = prefs.offersFilterEnabled,
+            corrections = com.vkpdeveloper.ftw.offers.OfferCorrections.parse(prefs.offerCorrectionsJson),
+        ),
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
             assistantEnabled = prefs.assistantEnabled,
@@ -561,6 +568,9 @@ object AppConfigStore {
         prefs.glanceItemOrder = config.glanceBar.itemOrder.joinToString(",")
         // Tips
         prefs.tipsEnabled = config.tips.enabled
+        // Offers
+        prefs.offersFilterEnabled = config.offers.enabled
+        prefs.offerCorrectionsJson = com.vkpdeveloper.ftw.offers.OfferCorrections.serialize(config.offers.corrections)
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.assistantEnabled = config.chatGpt.assistantEnabled

@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.config
 
 import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.offers.OfferCorrection
 
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
@@ -35,6 +36,7 @@ data class AppConfig(
     val search: SearchConfig = SearchConfig(),
     val glanceBar: GlanceBarConfig = GlanceBarConfig(),
     val tips: TipsConfig = TipsConfig(),
+    val offers: OffersConfig = OffersConfig(),
     val chatGpt: ChatGptConfig = ChatGptConfig(),
     val habits: HabitsConfig = HabitsConfig(),
     /** Null when no profile was ever made, so the file reads as it did before profiles. */
@@ -53,6 +55,7 @@ data class AppConfig(
         .put("search", search.toJson())
         .put("glanceBar", glanceBar.toJson())
         .put("tips", tips.toJson())
+        .put("offers", offers.toJson())
         .put("chatGpt", chatGpt.toJson())
         .put("habits", habits.toJson())
         .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
@@ -107,6 +110,7 @@ data class AppConfig(
                 search = SearchConfig.fromJson(json.optJSONObject("search")),
                 glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
                 tips = TipsConfig.fromJson(json.optJSONObject("tips")),
+                offers = OffersConfig.fromJson(json.optJSONObject("offers")),
                 chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
                 profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
@@ -501,6 +505,30 @@ data class TipsConfig(
             if (json == null) return TipsConfig()
             return TipsConfig(
                 enabled = json.optBoolean("enabled", true),
+            )
+        }
+    }
+}
+
+/**
+ * Settings > Offers: whether ads from shopping and food apps are held, and
+ * what the user taught from the Today list. Corrections carry a package and a
+ * channel id or a title with its numbers removed, never a whole notification.
+ */
+data class OffersConfig(
+    val enabled: Boolean = false,
+    val corrections: List<OfferCorrection> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("corrections", OfferCorrection.listToJson(corrections))
+
+    companion object {
+        fun fromJson(json: JSONObject?): OffersConfig {
+            if (json == null) return OffersConfig()
+            return OffersConfig(
+                enabled = json.optBoolean("enabled", false),
+                corrections = OfferCorrection.listFromJson(json.optJSONArray("corrections")),
             )
         }
     }
