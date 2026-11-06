@@ -4,6 +4,8 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
+import com.vkpdeveloper.ftw.shortcuts.ShortcutKeys
 
 /** One filled Essentials slot. */
 data class EssentialApp(
@@ -15,6 +17,9 @@ data class EssentialApp(
 ) {
     /** Set when this slot holds a saved link rather than an app. */
     val linkId: String? get() = LinkController.idFromEssentialKey(pkg)
+
+    /** True when this slot holds a pinned shortcut; [pkg] is then its key. */
+    val isShortcut: Boolean get() = ShortcutKeys.decode(pkg) != null
 }
 
 /**
@@ -46,6 +51,12 @@ object Essentials {
         add(prefs, link.name, LinkController.essentialKey(link.id), "", "")
 
     fun slotOfLink(prefs: Prefs, linkId: String): Int? = list(prefs).firstOrNull { it.linkId == linkId }?.slot
+
+    fun addShortcut(prefs: Prefs, shortcut: PinnedShortcut): Boolean =
+        add(prefs, shortcut.label, shortcut.key, "", shortcut.user.toString())
+
+    fun slotOfShortcut(prefs: Prefs, shortcut: PinnedShortcut): Int? =
+        list(prefs).firstOrNull { it.pkg == shortcut.key && it.user == shortcut.user.toString() }?.slot
 
     private fun add(prefs: Prefs, label: String, pkg: String, className: String, user: String): Boolean {
         val counted = prefs.homeAppsNum.coerceIn(0, MAX)

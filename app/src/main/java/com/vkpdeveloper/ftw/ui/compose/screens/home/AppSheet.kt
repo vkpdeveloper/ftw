@@ -53,7 +53,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.drawable.Drawable
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
@@ -74,6 +79,8 @@ import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkNames
 import com.vkpdeveloper.ftw.links.LinkUrls
 import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcuts
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -210,6 +217,72 @@ fun AnimatedVisibilityScope.LinkSheet(
 }
 
 /**
+ * Long-press sheet for a pinned shortcut, from the drawer or from home. Like
+ * [LinkSheet] it does the work itself; [onHomeChanged] refreshes Essentials.
+ */
+@Composable
+fun AnimatedVisibilityScope.ShortcutSheet(
+    shortcut: PinnedShortcut,
+    onDismiss: () -> Unit,
+    onHomeChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    val homeSlot = remember(shortcut) { Essentials.slotOfShortcut(prefs, shortcut) }
+    SheetScaffold(title = shortcut.label, titleMaxLines = 1, onDismiss = onDismiss) {
+        SheetAction(
+            icon = R.drawable.ic_hi_essentials,
+            label = if (homeSlot != null) "Remove from home" else "Add to home",
+            onClick = {
+                when {
+                    homeSlot != null -> {
+                        Essentials.remove(prefs, homeSlot)
+                        context.showToast("${shortcut.label} removed from home")
+                    }
+                    Essentials.addShortcut(prefs, shortcut) -> context.showToast("${shortcut.label} added to home")
+                    else -> context.showToast("Home holds ${Essentials.MAX} apps and links")
+                }
+                onHomeChanged()
+                onDismiss()
+            },
+        )
+        SheetAction(
+            icon = R.drawable.ic_hi_delete,
+            label = "Remove",
+            onClick = {
+                if (PinnedShortcuts.remove(context, shortcut)) {
+                    homeSlot?.let { Essentials.remove(prefs, it) }
+                    context.showToast("${shortcut.label} removed")
+                } else {
+                    context.showToast("Couldn't remove ${shortcut.label}")
+                }
+                onHomeChanged()
+                onDismiss()
+            },
+        )
+    }
+}
+
+/**
+ * Asks before another app's "Add to home screen" shortcut joins FTW. Shown by
+ * [com.vkpdeveloper.ftw.shortcuts.PinShortcutActivity] over that app.
+ */
+@Composable
+fun AnimatedVisibilityScope.PinShortcutSheet(
+    label: String,
+    icon: Drawable?,
+    onAdd: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sizePx = with(LocalDensity.current) { TITLE_ICON_SIZE.roundToPx() }
+    val bitmap = remember(icon, sizePx) { icon?.let { runCatching { it.toBitmap(sizePx, sizePx).asImageBitmap() }.getOrNull() } }
+    SheetScaffold(title = label, titleMaxLines = 2, titleIcon = bitmap, onDismiss = onDismiss) {
+        SheetAction(icon = R.drawable.ic_hi_plus, label = "Add", onClick = onAdd)
+        SheetAction(icon = R.drawable.ic_hi_close, label = "Cancel", onClick = onDismiss)
+    }
+}
+
+/**
  * The name step of "Save as link". Starts from a name read off the URL, then
  * swaps in the page's title once it loads, unless the user already typed.
  */
@@ -276,6 +349,7 @@ private fun AnimatedVisibilityScope.SheetScaffold(
     title: String,
     titleMaxLines: Int,
     onDismiss: () -> Unit,
+    titleIcon: ImageBitmap? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -340,13 +414,25 @@ private fun AnimatedVisibilityScope.SheetScaffold(
                     .clip(CircleShape)
                     .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
             )
-            FtwText(
-                text = title,
-                style = FtwTheme.typography.textLarge,
-                maxLines = titleMaxLines,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier.padding(top = 12.dp, bottom = 8.dp, start = 4.dp),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (titleIcon != null) {
+                    Image(
+                        bitmap = titleIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(TITLE_ICON_SIZE),
+                    )
+                    Spacer(Modifier.width(14.dp))
+                }
+                FtwText(
+                    text = title,
+                    style = FtwTheme.typography.textLarge,
+                    maxLines = titleMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             content()
         }
     }
@@ -457,6 +543,7 @@ private fun EditField(
     }
 }
 
+private val TITLE_ICON_SIZE = 32.dp
 private val DISMISS_DRAG = 96.dp
 private val DISMISS_VELOCITY = 900.dp
 
