@@ -151,6 +151,14 @@
             android:taskAffinity="${applicationId}.screen"
             android:theme="@style/PinShortcutTheme"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ai.capture.CaptureActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.capture"
+            android:theme="@style/PinShortcutTheme"
+            android:windowSoftInputMode="adjustResize" />
         <service
             android:name=".ai.screen.FtwVoiceInteractionService"
             android:enabled="false"
