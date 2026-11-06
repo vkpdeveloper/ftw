@@ -150,9 +150,10 @@ object DemoChatStream {
         val spending = listOf("budget", "spend", "money").any { it in ask }
         val several = if (last is CodexInputItem.Message) ActionsDemo.callsFor(ask) else emptyList()
         when {
-            several.size > 1 -> several.forEachIndexed { i, (name, args) ->
+            several.isNotEmpty() -> several.forEachIndexed { i, (name, args) ->
                 emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + name + "-" + i, name, args.toString()))
             }
+            last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) -> write(ActionsDemo.reply(last.output))
             last is CodexInputItem.ToolResult ->
                 write("You've spent ₹1,30,488 this month, about ₹9,500 under your target. November is at ₹2,154 so far.")
             spending -> {
