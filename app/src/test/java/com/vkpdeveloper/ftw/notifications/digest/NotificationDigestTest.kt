@@ -23,7 +23,8 @@ class NotificationDigestTest {
         val group = live("group", "who has the stumps?", "Sunil", "Office cricket", message = true, group = true, at = 4)
         val sale = live("sale", "Flat 50% off, sale ends tonight", conversation = "Myntra", at = 5)
         val parcel = live("parcel", "Arriving by 6 pm", conversation = "Amazon", at = 6)
-        val picked = NotificationDigest.candidates(listOf(sale, parcel, group, bill, priya))
+        val bank = live("bank", "Your OTP is valid for 10 minutes?", "AD-HDFCBK-S", message = true, at = 7)
+        val picked = NotificationDigest.candidates(listOf(sale, parcel, group, bill, priya, bank))
         assertEquals(listOf("priya", "bill"), picked.map { it.key })
     }
 
@@ -44,5 +45,24 @@ class NotificationDigestTest {
     fun draftsAreThreeCleanLines() {
         val drafts = NotificationReply.parseDrafts("1. \"Yes, 7 works\"\n- 7:30 is better for me\n\nCan I confirm tonight?\nOne more")
         assertEquals(listOf("Yes, 7 works", "7:30 is better for me", "Can I confirm tonight?"), drafts)
+    }
+
+    @Test
+    fun waitingNeedsAQuestionFromOnePersonAndSomeTime() {
+        val now = 10 * 60 * 60 * 1000L
+        val asked = live("a", "Are we still on for Friday?", "Priya", message = true, at = now - 3 * 60 * 60 * 1000L)
+        val fresh = live("b", "Can you call me?", "Arun", message = true, at = now - 60_000)
+        val statement = live("c", "Reached home", "Amma", message = true, at = now - 2 * 60 * 60 * 1000L)
+        val group = live("d", "who's in?", "Sunil", "Cricket", message = true, group = true, at = now - 2 * 60 * 60 * 1000L)
+        val mine = live("e", "see you?", com.vkpdeveloper.ftw.notifications.history.NotificationHistory.ME, "Priya", message = true, at = 0)
+        val waiting = NotificationActions.waiting(listOf(fresh, statement, group, mine, asked), { false }, now)
+        assertEquals(listOf("a"), waiting.map { it.key })
+        assertTrue(NotificationActions.waiting(listOf(asked), { it.key == "a" }, now).isEmpty())
+    }
+
+    @Test
+    fun aTaskKeepsItsDayWordForTheField() {
+        assertEquals("Send the deck to Arun thursday", NotificationActions.parseTask("Send the deck to Arun | Thursday"))
+        assertEquals("Call the bank", NotificationActions.parseTask("\"Call the bank | none\""))
     }
 }

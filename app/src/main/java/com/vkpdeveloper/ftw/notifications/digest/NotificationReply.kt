@@ -69,7 +69,7 @@ object NotificationReply {
         RemoteInput.addResultsToIntent(inputs, intent, results)
         return try {
             action.actionIntent.send(context, 0, intent)
-            NotificationDigest.dismiss(item.key)
+            NotificationDigest.dismiss(context, item)
             true
         } catch (_: PendingIntent.CanceledException) {
             false

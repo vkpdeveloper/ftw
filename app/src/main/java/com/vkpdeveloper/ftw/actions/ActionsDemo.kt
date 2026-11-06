@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.actions
 
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
+import com.vkpdeveloper.ftw.notifications.digest.NotificationActions
 import com.vkpdeveloper.ftw.notifications.digest.NotificationDigest
 import com.vkpdeveloper.ftw.notifications.digest.NotificationReply
 import org.json.JSONObject
@@ -62,6 +63,9 @@ object ActionsDemo {
                 "$n|" + if ('?' in row) "$who asked: $words" else "$who: $words"
             }.joinToString("\n").ifEmpty { "none" }
             NotificationReply.CACHE_KEY -> "Yes, 7 works\n7:30 is better for me\nCan I confirm tonight?"
+            NotificationActions.CACHE_KEY ->
+                if ("Catch the user up" in request.instructions) "Sunday lunch is at 1 pm at Meena aunty's.\nAmma asked everyone to bring a dessert.\nNothing for you to do."
+                else "Send the deck to Arun | thursday"
             else -> null
         }
     }

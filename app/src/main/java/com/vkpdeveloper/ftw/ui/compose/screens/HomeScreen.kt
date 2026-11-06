@@ -1,8 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
-import androidx.compose.ui.unit.Dp
-import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberNotificationDigest
-import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDigestView
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -90,6 +87,11 @@ import androidx.compose.animation.core.animateDpAsState
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_DOCK_GAP
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_HEIGHT
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDigestView
+import com.vkpdeveloper.ftw.ui.compose.screens.home.WAITING_LINE_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.WaitingLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberNotificationDigest
+import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberWaitingOnYou
 import com.vkpdeveloper.ftw.nowplaying.rememberNowPlaying
 import com.vkpdeveloper.ftw.otp.OtpLine
 import com.vkpdeveloper.ftw.otp.rememberHomeOtp
@@ -445,6 +447,14 @@ fun HomeScreen(
                 profileState.active.notifications == Profile.NOTIFICATIONS_ALL || essentials.any { it.pkg == app.appPackage }
             }
     }
+    val notifiedPackages = remember(notifiedApps) { notifiedApps.map { it.appPackage }.toSet() }
+    val notificationDigest = rememberNotificationDigest(notifiedPackages, homeView)
+    val waitingOnYou = rememberWaitingOnYou(notifiedPackages, homeView)
+    fun notifiedAppSheet(app: AppModel) = AppSheetTarget(
+        app = app,
+        essentialSlot = essentials.firstOrNull { it.pkg == app.appPackage && it.user == app.user.toString() }?.slot,
+        fromEssentials = false,
+    )
     // Essentials is app names only for now: habits and tasks modes, the
     // clock, date, habit chips, screen time and glance bar stay wired but
     // are not drawn while MINIMAL_HOME is on.
@@ -853,8 +863,15 @@ fun HomeScreen(
         val homeContentAlpha = (1f - dockAlpha) * essentialsAlpha
         val nowPlaying = rememberNowPlaying()
         // Essentials and the hint above the dock move up while the line is there.
+        // Now playing comes first; otherwise someone waiting on a reply (N33).
+        val showWaiting = nowPlaying == null && waitingOnYou.isNotEmpty()
         val nowPlayingRoom by animateDpAsState(
-            targetValue = if (nowPlaying != null && !dockActive) NOW_PLAYING_HEIGHT else 0.dp,
+            targetValue = when {
+                dockActive -> 0.dp
+                nowPlaying != null -> NOW_PLAYING_HEIGHT
+                showWaiting -> WAITING_LINE_HEIGHT
+                else -> 0.dp
+            },
             label = "nowPlayingRoom",
         )
         val homeOtp = rememberHomeOtp()
@@ -1388,30 +1405,35 @@ fun HomeScreen(
                         title = "No notifications waiting",
                         modifier = Modifier.align(Alignment.Center),
                     )
-                    else -> {
-                        val digest = rememberNotificationDigest(remember(notifiedApps) { notifiedApps.map { it.appPackage }.toSet() })
-                        val list: @Composable (Dp) -> Unit = { top -> AppNameList(
+                    // With AI reading notifications, what needs the user comes first (N32).
+                    notificationDigest != null -> NotificationDigestView(
+                        digest = notificationDigest,
+                        apps = notifiedApps,
+                        topInset = statusTop + 24.dp,
+                        bottomInset = dockTop + 8.dp + if (waitingSpends > 0) 62.dp else 0.dp,
+                        onOpenApp = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
+                        onAppLongPress = { app -> sheetTarget = notifiedAppSheet(app) },
+                        onMakeTask = { draft ->
+                            // The field reads the day words, so the task lands on its day.
+                            if (HomeView.TASKS in dockViews) {
+                                homeView = HomeView.TASKS
+                                taskDraft = draft
+                            } else {
+                                coroutineScope.launch { addTypedTask(draft, TaskLineParser.parse(draft, dayFirst = dayFirst), true) }
+                            }
+                        },
+                    )
+                    else -> AppNameList(
                         apps = notifiedApps,
                         horizontalAlignment = horizontalAlignment,
                         textAlign = textAlign,
                         bottomAligned = bottomAlignment,
-                        topInset = top,
+                        topInset = statusTop + 24.dp,
                         bottomInset = dockTop + 8.dp + if (waitingSpends > 0) 62.dp else 0.dp,
                         onOpen = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
-                        onLongPress = { app ->
-                            sheetTarget = AppSheetTarget(
-                                app = app,
-                                essentialSlot = essentials.firstOrNull {
-                                    it.pkg == app.appPackage && it.user == app.user.toString()
-                                }?.slot,
-                                fromEssentials = false,
-                            )
-                        },
+                        onLongPress = { app -> sheetTarget = notifiedAppSheet(app) },
                         onPullDownAtTop = { expandNotificationDrawer(context) },
-                    ) }
-                        // With AI reading notifications, what needs the user comes first (N32).
-                        if (digest != null) NotificationDigestView(digest, statusTop + 24.dp, list) else list(statusTop + 24.dp)
-                    }
+                    )
                 }
                 WaitingSpendsRow(
                     modifier = Modifier
@@ -1436,6 +1458,14 @@ fun HomeScreen(
             onOpenApp = { pkg ->
                 viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
             },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
+        )
+
+        WaitingLine(
+            waiting = waitingOnYou,
+            visible = showWaiting && homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),

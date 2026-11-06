@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 
 /**
  * Top of the Notifications view (N32): at most three things that need the
@@ -32,16 +33,39 @@ object NotificationDigest {
 
     private val handled = MutableStateFlow<Set<String>>(emptySet())
 
-    /** Keys the user dealt with from FTW (replied, Done); they leave the digest. */
+    @Volatile private var restored = false
+
+    /**
+     * Notifications the user dealt with from FTW (replied, Done, Not now,
+     * Later). Kept by key and post time, so a new message in that chat comes
+     * back, and on disk so they stay handled after the app restarts.
+     */
     val dismissed: StateFlow<Set<String>> = handled.asStateFlow()
 
-    fun dismiss(key: String) = handled.update { it + key }
+    fun restore(context: Context) {
+        if (restored) return
+        restored = true
+        val saved = store(context).getString(KEY_HANDLED, null).orEmpty().split('\n').filter { it.isNotEmpty() }
+        handled.update { saved.toSet() + it }
+    }
+
+    fun dismiss(context: Context, item: NotificationHistory.Live) {
+        restore(context)
+        val next = handled.updateAndGet { (it + token(item)).toList().takeLast(MAX_HANDLED).toSet() }
+        store(context).edit().putString(KEY_HANDLED, next.joinToString("\n")).apply()
+    }
+
+    private fun store(context: Context) = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+
+    fun isDismissed(item: NotificationHistory.Live, dismissed: Set<String> = handled.value) = token(item) in dismissed
+
+    private fun token(item: NotificationHistory.Live) = "${item.key}@${item.postedAt}"
 
     /** The model's last answer, reused until the notifications change. */
     @Volatile private var cached: Pair<String, List<Line>>? = null
 
     suspend fun build(context: Context, live: Collection<NotificationHistory.Live>): Digest {
-        val showing = live.filter { it.key !in handled.value }
+        val showing = live.filterNot { isDismissed(it) }
         val candidates = candidates(showing).take(MAX_CANDIDATES)
         val signature = candidates.joinToString("|") { "${it.key}@${it.postedAt}" }
         val needs = when {
@@ -87,12 +111,17 @@ object NotificationDigest {
         val text = "${item.conversation} ${item.lastText}".lowercase()
         if (PROMO.containsMatchIn(text)) return 0
         if (item.isGroup || item.lastSender == NotificationHistory.ME) return 0
+        val person = fromPerson(item)
         var score = 0
-        if (item.isMessage) score += 3
+        if (person) score += 3
         if (DEADLINE.containsMatchIn(text)) score += 2
-        if (item.isMessage && '?' in item.lastText) score += 1
+        if (person && '?' in item.lastText) score += 1
         return score
     }
+
+    /** A chat message from someone, not a bank or shop texting from a sender header like "AD-HDFCBK-S". */
+    internal fun fromPerson(item: NotificationHistory.Live): Boolean =
+        item.isMessage && !SENDER_HEADER.matches(item.lastSender.ifBlank { item.conversation }.trim())
 
     /** "2|Priya asked about Friday dinner" lines, in the model's order, at most three. */
     internal fun parse(answer: String, candidates: List<NotificationHistory.Live>): List<Line> =
@@ -121,6 +150,10 @@ object NotificationDigest {
     private const val MAX_LINES = 3
     private const val MAX_CANDIDATES = 8
 
+    private const val STORE = "ftw_notification_digest"
+    private const val KEY_HANDLED = "handled"
+    private const val MAX_HANDLED = 200
+    private val SENDER_HEADER = Regex("[A-Z]{2}-[A-Z0-9]{5,9}(-[A-Z])?")
     private val PROMO = Regex("\\b(sale|offer|cashback|coupon|discount|deal|% off|flat \\d+|limited time|shop now)\\b")
     private val DEADLINE = Regex("\\b(due|pay by|overdue|expires?|last date|renew|deadline|action required|confirm|by (mon|tue|wed|thu|fri|sat|sun|today|tomorrow|tonight))")
 
