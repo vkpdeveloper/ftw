@@ -103,5 +103,5 @@ fun AssistantPage(prefs: Prefs, onBack: () -> Unit) {
 /** Newest first, each request with the start of its answer. */
 private fun todaysRequests(context: Context): List<Pair<String, String>> =
     AssistantConversation.today(context).messages.chunked(2).reversed().map { (asked, answer) ->
-        asked.text to answer.text.lineSequence().first().take(120)
+        asked.text.trim() to answer.text.trim().lineSequence().first().take(120)
     }
