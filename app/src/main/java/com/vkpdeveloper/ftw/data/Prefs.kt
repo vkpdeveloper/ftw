@@ -122,6 +122,8 @@ class Prefs(context: Context) {
     private val GLANCE_BAR_OFFSET_Y = "GLANCE_BAR_OFFSET_Y"
     private val GLANCE_ITEM_ORDER = "GLANCE_ITEM_ORDER"
     private val TIPS_ENABLED = "TIPS_ENABLED"
+    private val OFFERS_FILTER_ENABLED = "OFFERS_FILTER_ENABLED"
+    private val OFFER_CORRECTIONS = "OFFER_CORRECTIONS"
     private val TIP_INDEX = "TIP_INDEX"
     private val TIP_LAST_SHOWN_YEAR = "TIP_LAST_SHOWN_YEAR"
     private val TIP_LAST_SHOWN_DAY_OF_YEAR = "TIP_LAST_SHOWN_DAY_OF_YEAR"
@@ -738,6 +740,15 @@ class Prefs(context: Context) {
     var tipsEnabled: Boolean
         get() = prefs.getBoolean(TIPS_ENABLED, true)
         set(value) = prefs.edit { putBoolean(TIPS_ENABLED, value).apply() }
+
+    var offersFilterEnabled: Boolean
+        get() = prefs.getBoolean(OFFERS_FILTER_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(OFFERS_FILTER_ENABLED, value).apply() }
+
+    /** JSON array of [com.vkpdeveloper.ftw.offers.OfferCorrection]. */
+    var offerCorrectionsJson: String
+        get() = prefs.getString(OFFER_CORRECTIONS, "").orEmpty()
+        set(value) = prefs.edit { putString(OFFER_CORRECTIONS, value).apply() }
 
     /**
      * Snooze notifications Do Not Disturb would silence until it ends, for

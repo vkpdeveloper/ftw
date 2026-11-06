@@ -95,6 +95,9 @@ object AppConfigStore {
         "TIPS_ENABLED",
         // notifications
         Prefs.HIDE_NOTIFICATIONS_DURING_DND,
+        // offers
+        "OFFERS_FILTER_ENABLED",
+        "OFFER_CORRECTIONS",
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -451,6 +454,10 @@ object AppConfigStore {
         notifications = NotificationsConfig(
             hideDuringDnd = prefs.hideNotificationsDuringDnd,
         ),
+        offers = OffersConfig(
+            enabled = prefs.offersFilterEnabled,
+            corrections = com.vkpdeveloper.ftw.offers.OfferCorrections.parse(prefs.offerCorrectionsJson),
+        ),
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
             assistantEnabled = prefs.assistantEnabled,
@@ -568,6 +575,9 @@ object AppConfigStore {
         prefs.tipsEnabled = config.tips.enabled
         // Notifications
         prefs.hideNotificationsDuringDnd = config.notifications.hideDuringDnd
+        // Offers
+        prefs.offersFilterEnabled = config.offers.enabled
+        prefs.offerCorrectionsJson = com.vkpdeveloper.ftw.offers.OfferCorrections.serialize(config.offers.corrections)
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.assistantEnabled = config.chatGpt.assistantEnabled
