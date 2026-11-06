@@ -36,9 +36,10 @@ object ScreenshotSearch {
 
     fun intent(context: Context): Intent = Intent(context, ScreenshotPickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    fun viewIntent(uri: String): Intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(Uri.parse(uri), "image/*")
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    /** Shown by FTW itself: gallery apps often can't open photo picker links. */
+    fun viewIntent(context: Context, uri: String): Intent = Intent(context, ScreenshotViewActivity::class.java)
+        .setData(Uri.parse(uri))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun label(at: Long): String = day.format(at)
 
@@ -89,6 +90,31 @@ class ScreenshotPickActivity : ComponentActivity() {
                 },
             )
             finish()
+        }
+    }
+}
+
+/** The picked screenshot, full screen. Tap or Back closes it. */
+class ScreenshotViewActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val uri = intent.data ?: return finish()
+        val view = android.widget.ImageView(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setOnClickListener { finish() }
+        }
+        setContentView(view)
+        lifecycleScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching { contentResolver.openInputStream(uri)?.use(android.graphics.BitmapFactory::decodeStream) }.getOrNull()
+            }
+            if (bitmap == null) {
+                showToast("That screenshot is gone")
+                finish()
+            } else {
+                view.setImageBitmap(bitmap)
+            }
         }
     }
 }
