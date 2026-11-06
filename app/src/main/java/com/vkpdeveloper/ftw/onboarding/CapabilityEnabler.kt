@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.onboarding
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -14,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
 import com.vkpdeveloper.ftw.helper.openHomeSettings
@@ -113,10 +115,17 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: (Capability) -
 
     if (disclosure) {
         FtwBottomSheet(onDismiss = { disclosure = false }, title = "Accessibility access") {
+            val name = context.getString(R.string.app_name)
+            // Android 13+ greys out the switch for apps installed outside a store.
+            val restricted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                "\n\nSwitch greyed out? Open App info for $name, tap ⋮, choose Allow restricted settings, then try again."
+            } else {
+                ""
+            }
             SettingsNote(
                 "FTW uses Android's Accessibility API only for features you turn on: double-tap to lock, paused apps, app lock, plus lock and screenshot commands from search.\n\n" +
                     "It never reads your screen, collects nothing, and nothing leaves your device.\n\n" +
-                    "On the next screen, choose ftw and turn it on.",
+                    "On the next screen, choose $name and turn it on." + restricted,
             )
             Spacer(Modifier.height(12.dp))
             SolidButton("Continue") {
