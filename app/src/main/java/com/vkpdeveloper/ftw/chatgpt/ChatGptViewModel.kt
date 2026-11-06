@@ -23,6 +23,7 @@ import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
+import com.vkpdeveloper.ftw.chatgpt.network.isUserMessage
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsWorker
 import com.vkpdeveloper.ftw.chatgpt.network.codexMetadataHttpClient
@@ -226,6 +227,28 @@ internal fun titleModel(available: List<ChatGptModelOption>, chatModel: String):
     val effort = LOW_EFFORTS.firstOrNull { it in model?.reasoningEfforts.orEmpty() } ?: CHAT_TITLE_REASONING_EFFORT
     return (model?.id ?: chatModel) to effort
 }
+
+/**
+ * "thanks" or "ok" right after a plain answer doesn't need deep thinking: a
+ * user message under [QUICK_REPLY_CHARS] after a turn with no tools gets low
+ * effort for its first round only (C44). Tools later in the turn use the
+ * chat's own effort.
+ */
+internal fun quickReplyEffort(transcript: List<CodexInputItem>, effort: String, supported: List<String>): String {
+    if (effort in LOW_EFFORTS || "low" !in supported) return effort
+    val lastUser = transcript.indexOfLast { it.isUserMessage() }
+    val text = (transcript.getOrNull(lastUser) as? CodexInputItem.Message)?.text ?: return effort
+    if (text.trim().length >= QUICK_REPLY_CHARS) return effort
+    val previousUser = (lastUser - 1 downTo 0).firstOrNull { transcript[it].isUserMessage() } ?: -1
+    val usedTools = transcript.subList(previousUser + 1, lastUser).any { item ->
+        item is CodexInputItem.ToolResult ||
+            item is CodexInputItem.Raw && runCatching { JSONObject(item.json).optString("type") }.getOrNull()
+                ?.startsWith("function_call") == true
+    }
+    return if (usedTools) effort else "low"
+}
+
+private const val QUICK_REPLY_CHARS = 40
 
 private val SMALL_MODEL_HINTS = listOf("nano", "mini", "luna")
 private val LOW_EFFORTS = listOf("none", "minimal", "low")
@@ -1777,7 +1800,13 @@ class ChatGptViewModel internal constructor(
                     } else {
                         MeetYourBotInterpreter.definitions(meetStage)
                     },
-                    reasoningEffort = mutableUiState.value.reasoningEffort,
+                    reasoningEffort = mutableUiState.value.let { state ->
+                        if (round == 0 && meetStage == null) {
+                            quickReplyEffort(transcript, state.reasoningEffort, state.availableReasoningEfforts)
+                        } else {
+                            state.reasoningEffort
+                        }
+                    },
                     promptCacheKey = cacheKey(),
                     // Several lookups in one turn run together (C15).
                     parallelToolCalls = meetStage == null,
