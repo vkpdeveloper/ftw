@@ -197,6 +197,7 @@ class MainActivity : AppCompatActivity() {
         // requested just-in-time at money-log entry points and from the
         // Settings → System → Setup hub.
         binding.root.post { startDeferredInitialization() }
+        if (savedInstanceState == null) openChatFromIntent(intent)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
@@ -247,6 +248,14 @@ class MainActivity : AppCompatActivity() {
         // Setting FTW as default launcher redelivers a HOME intent here;
         // same guard keeps SetupFragment on screen.
         if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
+        openChatFromIntent(intent)
+    }
+
+    /** "Continue in chat" from a surface outside the app: a new chat with that prompt. */
+    private fun openChatFromIntent(intent: Intent) {
+        val prompt = intent.getStringExtra(EXTRA_CHAT_PROMPT)?.takeIf { it.isNotBlank() } ?: return
+        intent.removeExtra(EXTRA_CHAT_PROMPT)
+        com.vkpdeveloper.ftw.chatgpt.ChatGptFragment.open(navController, newChat = true, initialPrompt = prompt, backToHome = true)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -542,5 +551,15 @@ class MainActivity : AppCompatActivity() {
             )
                 restartLauncherOrCheckTheme(true)
         }
+    }
+
+    companion object {
+        private const val EXTRA_CHAT_PROMPT = "chat_prompt"
+
+        /** Opens FTW on a new chat that starts with [prompt]. */
+        fun chatIntent(context: Context, prompt: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_CHAT_PROMPT, prompt.take(20_000))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 }
