@@ -66,6 +66,8 @@ object ActionsDemo {
             NotificationActions.CACHE_KEY ->
                 if ("Catch the user up" in request.instructions) "Sunday lunch is at 1 pm at Meena aunty's.\nAmma asked everyone to bring a dessert.\nNothing for you to do."
                 else "Send the deck to Arun | thursday"
+            com.vkpdeveloper.ftw.profiles.PlainRules.CACHE_KEY ->
+                "{\"profile\":\"Drive\",\"when\":{\"type\":\"headphones\"},\"dnd\":true,\"ringer\":null,\"skipped\":[\"text Riya\"]}"
             else -> null
         }
     }
