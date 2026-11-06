@@ -27,6 +27,8 @@ class FtwVoiceInteractionService : VoiceInteractionService() {
             FtwVoiceInteractionService::class.java,
             FtwVoiceSessionService::class.java,
             FtwRecognitionService::class.java,
+            com.vkpdeveloper.ftw.ai.voice.AskEntryActivity::class.java,
+            com.vkpdeveloper.ftw.ai.voice.AskTileService::class.java,
         )
 
         /** Off with AI off, so FTW doesn't show up as an assistant choice at all. */
@@ -85,9 +87,15 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
         if (opened) return
         opened = true
         handler.removeCallbacks(withoutScreen)
-        ScreenContext.hand(snapshot)
-        val intent = Intent(context, ScreenAskActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        // On the lock screen there's no screen to ask about: the spoken assistant
+        // opens instead, and decides whether to answer or ask to unlock (N57).
+        val intent = if (com.vkpdeveloper.ftw.ai.voice.LockScreen.locked(context)) {
+            com.vkpdeveloper.ftw.assistant.AssistantActivity.intent(context, talk = true)
+        } else {
+            ScreenContext.hand(snapshot)
+            Intent(context, ScreenAskActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
         startAssistantActivity(intent)
         hide()
     }

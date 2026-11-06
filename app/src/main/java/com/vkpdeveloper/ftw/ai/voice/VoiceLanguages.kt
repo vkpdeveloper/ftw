@@ -15,6 +15,9 @@ object VoiceLanguages {
     fun main(context: Context): String =
         VoiceSettings(context).config.speakIn.firstOrNull() ?: Locale.getDefault().toLanguageTag()
 
+    /** The language replies are read aloud in: the reply language, else the main one. */
+    fun reply(context: Context): String = VoiceSettings(context).config.replyIn.ifEmpty { main(context) }
+
     /** Speech that may switch between the picked languages (Android 14+ can tell them apart). */
     fun addTo(request: Intent, context: Context): Intent {
         val spoken = VoiceSettings(context).config.speakIn

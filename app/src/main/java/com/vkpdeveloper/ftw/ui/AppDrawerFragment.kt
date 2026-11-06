@@ -30,6 +30,7 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.chatgpt.ChatGptFragment
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
+import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatGptScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
@@ -115,6 +116,9 @@ class AppDrawerFragment : Fragment() {
 
     /** True once a message was sent to the AI from here: the chat replaces the results. */
     private var chatOpen by mutableStateOf(false)
+
+    /** A chat used in the last half hour; a question can be added to it (C10). */
+    private var followUpChat by mutableStateOf<ChatHistoryMeta?>(null)
     private var suppressAutoLaunch = false
 
     /** Set while the drawer is on screen: explains a missing grant before a command sends the user to Android. */
@@ -152,6 +156,9 @@ class AppDrawerFragment : Fragment() {
 
         if (flag == Constants.FLAG_LAUNCH_APP) {
             ClipboardWatcher.start(requireContext())
+        }
+        if (flag == Constants.FLAG_LAUNCH_APP && prefs.chatGptEnabled) {
+            lifecycleScope.launch { followUpChat = runCatching { chatGptViewModel.recentChat() }.getOrNull() }
         }
 
         return ComposeView(requireContext()).apply {
@@ -208,6 +215,8 @@ class AppDrawerFragment : Fragment() {
                             onOverScrollExit = ::checkMessageAndExit,
                             onKeyboardHidden = {},
                             onAiSend = ::sendToAi,
+                            followUpTitle = followUpChat?.title?.ifBlank { null },
+                            onAiFollowUp = ::addToRecentChat,
                             chat = if (chatOpen) {
                                 { SearchChat() }
                             } else null,
@@ -481,6 +490,14 @@ class AppDrawerFragment : Fragment() {
         chatOpen = true
     }
 
+    private fun addToRecentChat(prompt: String) {
+        val chat = followUpChat ?: return sendToAi(prompt)
+        if (prompt.isBlank()) return
+        chatGptViewModel.refreshLocalSettings()
+        chatGptViewModel.continueChat(chat.id, prompt)
+        chatOpen = true
+    }
+
     @Composable
     private fun SearchChat() {
         val state = chatGptViewModel.uiState.collectAsStateWithLifecycle().value
@@ -503,6 +520,7 @@ class AppDrawerFragment : Fragment() {
             onAnswerMemory = chatGptViewModel::answerMemorySuggestion,
             onRenameChat = chatGptViewModel::renameChat,
             onStarterSelected = chatGptViewModel::sendStarter,
+            onOpenHistory = ::openChatGptHistory,
             // Lines the composer up with the search bar it replaces.
             horizontalPadding = 20.dp,
             fromSearch = true,

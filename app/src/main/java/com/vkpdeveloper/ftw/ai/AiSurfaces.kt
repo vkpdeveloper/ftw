@@ -29,5 +29,6 @@ object AiSurfaces {
         val on = AiGate.isOn(context)
         SelectedTextActivity.sync(context, on)
         FtwVoiceInteractionService.sync(context, on)
+        com.vkpdeveloper.ftw.ai.voice.AskShortcuts.sync(context, on)
     }
 }

@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
+import com.vkpdeveloper.ftw.ai.AiScope
+import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ai.AiSettingsChanges
 import com.vkpdeveloper.ftw.config.AppConfig
 import com.vkpdeveloper.ftw.config.AppConfigStore
@@ -106,10 +108,10 @@ class ChatGptToolExecutor(
                 "get_deep_work_history" -> launcher.getDeepWorkHistory(arguments)
                 "get_device_glance" -> launcher.getDeviceGlance(arguments)
                 "get_steps" -> launcher.getSteps(arguments)
-                "recall_memories" -> recallMemories(arguments)
-                "remember_memory" -> rememberMemory(arguments)
+                "recall_memories" -> recallMemories(requireMemoryOn(arguments))
+                "remember_memory" -> rememberMemory(requireMemoryOn(arguments))
                 "forget_memory" -> forgetMemory(arguments)
-                "suggest_memory" -> suggestMemory(arguments)
+                "suggest_memory" -> suggestMemory(requireMemoryOn(arguments))
                 "get_settings" -> JSONObject().put("settings", AiSettingsChanges.readable(AppConfigStore.live(appContext)))
                 "propose_config_change" -> changeSettings(arguments)
                 "list_tasks" -> listTasks(arguments)
@@ -118,6 +120,7 @@ class ChatGptToolExecutor(
                 "append_log" -> appendLog(arguments)
                 in ActionCatalog.names -> actions.execute(name, arguments)
                 in com.vkpdeveloper.ftw.calendar.CalendarTools.NAMES -> calendar.execute(name, arguments)
+                in com.vkpdeveloper.ftw.index.IndexTools.NAMES -> com.vkpdeveloper.ftw.index.IndexTools.execute(appContext, name, arguments)
                 else -> return@withContext failure(name, "unknown_tool", "This tool is not available.")
             }
             withReceipt(name, arguments, success(name, data))
@@ -343,6 +346,14 @@ class ChatGptToolExecutor(
                 }
             })
             .put("truncated", checkIns.size > limit)
+    }
+
+    /** Pause memory (Settings > AI > Memory) stops reads and saves; forgetting still works. */
+    private fun requireMemoryOn(args: JSONObject): JSONObject {
+        if (!AiGate.allows(appContext, AiScope.MEMORY)) {
+            throw ToolInputException("memory_paused", "Memory is paused in Settings. Nothing was read or saved.")
+        }
+        return args
     }
 
     private suspend fun recallMemories(args: JSONObject): JSONObject {

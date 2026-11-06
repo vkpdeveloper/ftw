@@ -73,10 +73,15 @@ fun AnswerRow(answer: DrawerAnswer, onContinue: (String) -> Unit, modifier: Modi
             }
         }
         val page = answer.settingsPage
-        if (answer.done && (expanded || page != null)) {
+        if (answer.done && (expanded || page != null || answer.apps.isNotEmpty())) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 if (page != null) PillButton("Open ${page.label}") {
                     context.startActivity(SettingsPages.intent(context, page))
+                }
+                answer.apps.forEach { pick ->
+                    PillButton(pick.label) {
+                        context.packageManager.getLaunchIntentForPackage(pick.pkg)?.let(context::startActivity)
+                    }
                 }
                 if (expanded) {
                     PillButton("Copy") {

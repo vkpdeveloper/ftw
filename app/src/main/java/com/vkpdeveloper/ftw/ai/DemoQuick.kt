@@ -23,7 +23,16 @@ internal object DemoQuick {
             request.toolDefinitions.optJSONObject(it)?.optString("type") == "web_search"
         }
         val lastResult = request.input.lastOrNull() as? CodexInputItem.ToolResult
+        if (lastResult == null && "edit photo" in user && "show_apps" in request.toolDefinitions.toString()) {
+            emit(CodexStreamEvent.ToolCall("demo-apps", "show_apps", """{"names":["Photos","Snapseed","Gallery"],"kinds":["photos"]}"""))
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return
+        }
         val text = when {
+            "set up FTW" in rules -> setup(request.input.filterIsInstance<CodexInputItem.Message>().last().text)
+            lastResult?.callId == "demo-apps" -> JSONObject(lastResult.output).optJSONObject("data")?.optJSONArray("shown")
+                ?.let { shown -> List(shown.length()) { shown.optString(it) } }?.takeIf { it.isNotEmpty() }
+                ?.let { "${it.joinToString(" or ")} can do that." } ?: "Nothing on your phone does that yet."
             lastResult != null -> "Done. " + JSONObject(lastResult.output).optJSONObject("data")?.optString("message").orEmpty()
             "Break this task" in rules -> "[\"Pick dates with Ana\", \"Book flights\", \"Book stay\", \"Pack bags\"]"
             "smaller first step" in rules -> "Pump the bike tyres"
@@ -62,5 +71,24 @@ internal object DemoQuick {
             )
         }
         emit(CodexStreamEvent.Completed(null, null, null))
+    }
+
+    /** Apps named in the description become Essentials, or pauses when wanted less. */
+    private fun setup(message: String): String {
+        val facts = JSONObject(message.substringBefore("\n\nHow I use my phone: "))
+        val said = message.substringAfter("How I use my phone: ").lowercase()
+        val apps = facts.optJSONArray("installedApps") ?: JSONArray()
+        val essentials = JSONArray()
+        val pause = JSONArray()
+        for (i in 0 until apps.length()) {
+            val (label, pkg) = apps.optString(i).split(" = ").let { it.first().lowercase() to it.last() }
+            when {
+                "less $label" in said -> pause.put(pkg)
+                label in said -> essentials.put(pkg)
+            }
+        }
+        val settings = JSONArray()
+        if ("music" in said) settings.put(JSONObject().put("path", "appearance.nowPlaying").put("value", "true"))
+        return JSONObject().put("essentials", essentials).put("pause", pause).put("settings", settings).toString()
     }
 }

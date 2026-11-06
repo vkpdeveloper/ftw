@@ -71,12 +71,29 @@ object DemoChatStream {
         val timer = "timer" in lower
         val screenTime = "screen time" in lower || "instagram" in lower
         val sister = "sister" in lower
+        val files = "did i write" in lower || "my files" in lower
         val actions = if (last is CodexInputItem.Message) ActionsDemo.callsFor(userText) else emptyList()
         val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
             last is CodexInputItem.Message && "sign me out" in lower -> throw CodexAuthException("Signed out")
             last is CodexInputItem.Message && "limit" in lower ->
                 throw CodexUsageLimitException("The usage limit has been reached", System.currentTimeMillis() + 2 * 60 * 60_000L)
+            last is CodexInputItem.ToolResult && last.callId == "demo-files" -> {
+                val results = runCatching { org.json.JSONObject(last.output).getJSONObject("data").getJSONArray("results") }.getOrNull()
+                write(
+                    if (results == null || results.length() == 0) "I couldn't find that in your notes."
+                    else (0 until results.length()).joinToString("\n") { i ->
+                        results.getJSONObject(i).let { "- ${it.optString("text")} (${it.optString("source")})" }
+                    },
+                )
+            }
+            last is CodexInputItem.Message && files -> emit(
+                CodexStreamEvent.ToolCall(
+                    "demo-files",
+                    "search_my_files",
+                    org.json.JSONObject().put("query", lower.substringAfter("about ").trim('?', ' ')).put("limit", org.json.JSONObject.NULL).toString(),
+                ),
+            )
             last is CodexInputItem.ToolResult && last.callId.startsWith(AiDemo.CALL_PREFIX) -> write(AiDemo.reply(last.output))
             aiCall != null -> emit(CodexStreamEvent.ToolCall(AiDemo.CALL_PREFIX + aiCall.first, aiCall.first, aiCall.second.toString()))
             last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) ->

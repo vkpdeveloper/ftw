@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.assistant
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.provider.ContactsContract
 import android.view.accessibility.AccessibilityManager
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -41,6 +44,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +81,15 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private val prefs by lazy { Prefs(this) }
     private var recognizer: SpeechRecognizer? = null
     private var listening by mutableStateOf(false)
+    /** The mic button's size while listening, from the voice level. */
+    private var level by mutableFloatStateOf(1f)
+    private var levelAt = 0L
+    /** The last request was spoken, so a question back is answered by voice too. */
+    private var spokeLast = false
+    /** Listening for an answer to the reply's question, opened without a tap. */
+    private var followingUp by mutableStateOf(false)
+    private var followedUp: AssistantReply? = null
+    private var heardSpeech = false
     private var finishingSpeech by mutableStateOf(false)
     private var setup by mutableStateOf(false)
     private var defaultLauncher by mutableStateOf(false)
@@ -100,6 +113,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     /** What the user asked before connecting their account, offered again once connected. */
     private var askAgain by mutableStateOf("")
     private var steps by mutableStateOf(emptyList<Pair<String, Boolean>>())
+    /** Talk mode (N56): replies are spoken and the mic opens again after each one. */
+    private var talk by mutableStateOf(false)
     private val homeChanged =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -121,6 +136,18 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 if (granted) "" else "Microphone access is needed to speak. You can type instead."
             if (granted && !setup) startOnFocus = true
         }
+    /** A request that stopped for Contacts access, sent again once the capsule is back. */
+    private var retryOnFocus = ""
+    private val contactsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            permissionTrip = false
+            if (granted) {
+                retryOnFocus = model.state.value.heard
+                lifecycleScope.launch {
+                    runCatching { model.speechHints() }.onSuccess { speechHints = it }
+                }
+            } else status = "Contacts are off. You can allow them in Android settings."
+        }
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             permissionTrip = false
@@ -129,8 +156,12 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private val overlayPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             permissionTrip = false
-            status =
-                if (Settings.canDrawOverlays(this)) "" else "Allow FTW to display over other apps."
+            if (Settings.canDrawOverlays(this)) {
+                status = ""
+                continueSetup()
+            } else {
+                status = "Allow FTW to display over other apps."
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -152,7 +183,15 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         setup = intent.getBooleanExtra(ENABLE, false) || !prefs.assistantEnabled
         startOnFocus = !setup && savedInstanceState == null
         // Opens the way it was last used: someone who types isn't greeted by the mic.
-        if (startOnFocus && prefs.assistantTyping) {
+        talk = !setup && intent.getBooleanExtra(TALK, false)
+        model.talking = talk
+        // Asked before unlock (N57): shown over the lock screen, and answering
+        // there only when Settings > AI allows it.
+        if (!setup && Build.VERSION.SDK_INT >= 27 && com.vkpdeveloper.ftw.ai.voice.LockScreen.locked(this)) {
+            setShowWhenLocked(true)
+            if (!com.vkpdeveloper.ftw.ai.voice.VoiceSettings(this).config.answerOnLockScreen) askToUnlock()
+        }
+        if (startOnFocus && prefs.assistantTyping && !talk) {
             typing = true
             startOnFocus = false
         }
@@ -192,21 +231,23 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     }
                 }
                 // A touch restarts the wait, so a reply being read never vanishes under a finger.
-                LaunchedEffect(state.reply, listening, typing, state.working, touches, askAgain) {
+                var spoken by remember(state.reply) { mutableStateOf(false) }
+                LaunchedEffect(state.speaking) { if (state.speaking) spoken = true }
+                LaunchedEffect(state.reply, listening, typing, state.working, touches, askAgain, state.speaking, talk) {
                     val reply = state.reply ?: return@LaunchedEffect
                     if (
-                        listening ||
+                        talk ||
+                            listening ||
                             typing ||
                             state.working ||
+                            state.speaking ||
                             askAgain.isNotBlank() ||
-                            reply.choices.isNotEmpty() ||
-                            reply.plan.isNotEmpty() ||
-                            reply.link?.waits == true ||
-                            reply.text.endsWith("?") ||
-                            reply.text.endsWith("؟")
+                            reply.awaitsAnswer() ||
+                            reply.link?.waits == true
                     )
                         return@LaunchedEffect
-                    delay(closeDelay(reply))
+                    // Heard rather than read: a moment after the voice stops is enough.
+                    delay(if (spoken) 1500 else closeDelay(reply))
                     if (!model.visible || isFinishing || permissionTrip) return@LaunchedEffect
                     if (reply.goHome)
                         startActivity(
@@ -214,6 +255,16 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                         )
                     finish()
+                }
+                // Asked by voice, answered by voice: the mic reopens after a question,
+                // and after every reply in a talk (N56).
+                LaunchedEffect(state.reply, state.working, state.speaking, talk) {
+                    val reply = state.reply ?: return@LaunchedEffect
+                    if (!spokeLast || state.working || state.speaking || listening || typing) return@LaunchedEffect
+                    if (followedUp === reply || !(talk || reply.awaitsAnswer())) return@LaunchedEffect
+                    followedUp = reply
+                    delay(250)
+                    startListening(followUp = true)
                 }
                 if (!setup && defaultLauncher) {
                     val reply = state.reply
@@ -226,12 +277,17 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             else -> "Speak"
                         }
                     val idle = !listening && !state.working && !typing
+                    val answering = listening && followingUp && !finishingSpeech
                     AssistantCapsule(
                         text =
                             when {
                                 listening ->
                                     partial.ifBlank {
-                                        if (finishingSpeech) "Finishing speech..." else "Listening..."
+                                        when {
+                                            finishingSpeech -> "Finishing speech..."
+                                            followingUp && reply != null -> reply.text
+                                            else -> "Listening..."
+                                        }
                                     }
                                 state.working -> state.progress.ifBlank { "Working..." }
                                 status.isNotBlank() -> status
@@ -243,13 +299,14 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         action = action,
                         onLeft = prefs.assistantOnLeft,
                         listening = listening,
+                        level = { level },
                         typing = typing,
                         typed = typed,
                         announce = !(listening && partial.isNotBlank()),
-                        tall = idle && reply != null && status.isBlank(),
-                        choices = if (idle) reply?.choices.orEmpty() else emptyList(),
-                        plan = if (idle) reply?.plan.orEmpty() else emptyList(),
-                        done = if (idle) reply?.done.orEmpty() else emptyList(),
+                        tall = (idle || answering) && reply != null && status.isBlank(),
+                        choices = if (idle || answering) reply?.choices.orEmpty() else emptyList(),
+                        plan = if (idle || answering) reply?.plan.orEmpty() else emptyList(),
+                        done = if (idle || answering) reply?.done.orEmpty() else emptyList(),
                         onRunPlan = {
                             status = ""
                             model.runPlan(it)
@@ -266,6 +323,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                 }
                                 typing -> {
                                     status = ""
+                                    spokeLast = false
                                     model.submit(typed)
                                     typed = ""
                                     typing = false
@@ -278,11 +336,15 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         onTyping = ::startTyping,
                         onTyped = { typed = it.take(2000) },
                         onConfirm = {
+                            cancelSpeech()
                             status = ""
+                            spokeLast = false
                             model.confirm(it)
                         },
                         onReject = {
+                            cancelSpeech()
                             status = ""
+                            spokeLast = false
                             model.submit("no")
                         },
                         onTouch = { touches++ },
@@ -299,6 +361,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             SETUP_NOTES.forEach { SheetText(it) }
                             SetupSteps(steps)
                             if (status.isNotBlank()) SheetText(status)
+                            else if (steps.firstOrNull()?.second == false)
+                                SheetText("Continue opens a list. Find FTW in it and turn it on.")
                         }
                         SolidButton(
                             text = if (defaultLauncher) "Continue" else "Choose home app",
@@ -340,6 +404,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     }
                     finish()
                 }
+            AssistantLink.ALLOW_CONTACTS ->
+                actions += CapsuleAction(AssistantLink.ALLOW_CONTACTS.label) {
+                    permissionTrip = true
+                    contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+                }
             AssistantLink.CONNECT ->
                 actions += CapsuleAction(AssistantLink.CONNECT.label) {
                     prefs.assistantAskAgain = model.state.value.heard
@@ -356,6 +425,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             null -> Unit
         }
         reply?.receiptId?.let { id -> actions += CapsuleAction("Undo") { model.undo(id) } }
+        when {
+            talk -> actions += CapsuleAction("End talk", ::endTalk)
+            reply != null && !reply.failed -> actions += CapsuleAction("Talk", ::startTalk)
+        }
         reply?.memorySuggestion?.let { suggestion ->
             actions += CapsuleAction("Remember: ${suggestion.answer.take(40)}") { model.remember(suggestion) }
         }
@@ -368,8 +441,45 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         finish()
     }
 
+    @RequiresApi(27)
+    private fun askToUnlock() {
+        startOnFocus = false
+        status = com.vkpdeveloper.ftw.ai.voice.LockScreen.UNLOCK_FIRST
+        getSystemService(KeyguardManager::class.java).requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    status = ""
+                    startOnFocus = !prefs.assistantTyping || talk
+                    maybeStartListening()
+                }
+
+                override fun onDismissCancelled() = finish()
+
+                override fun onDismissError() = finish()
+            },
+        )
+    }
+
+    private fun startTalk() {
+        talk = true
+        model.talking = true
+        spokeLast = true
+        followedUp = model.state.value.reply
+        startListening(followUp = true)
+    }
+
+    private fun endTalk() {
+        if (!talk) return
+        talk = false
+        model.talking = false
+        model.stopSpeaking()
+    }
+
     private fun startTyping() {
+        endTalk()
         cancelSpeech()
+        model.stopSpeaking()
         typing = !typing
         prefs.assistantTyping = typing
         status = ""
@@ -468,6 +578,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         Uri.parse("package:$packageName"),
                     )
                 )
+                comeBackWhenOverlayAllowed()
             }
             !microphoneAsked &&
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
@@ -482,6 +593,21 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             else -> enableAssistant()
+        }
+    }
+
+    // Android doesn't return from the overlay list on its own. Once the switch is on, the
+    // overlay permission also lets FTW bring this sheet back from the background.
+    private fun comeBackWhenOverlayAllowed() {
+        lifecycleScope.launch {
+            repeat(120) {
+                delay(500)
+                if (!permissionTrip) return@launch
+                if (Settings.canDrawOverlays(this@AssistantActivity)) {
+                    startActivity(intent(this@AssistantActivity))
+                    return@launch
+                }
+            }
         }
     }
 
@@ -529,6 +655,12 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         focusLoss?.cancel()
         if (hasFocus) {
             model.visible = true
+            if (retryOnFocus.isNotBlank()) {
+                val text = retryOnFocus
+                retryOnFocus = ""
+                startOnFocus = false
+                model.submit(text)
+            }
             maybeStartListening()
         } else
             // The shade or a system dialog can take focus for a moment; don't drop the
@@ -548,8 +680,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         }
     }
 
-    private fun startListening(forceDefault: Boolean = false) {
+    private fun startListening(forceDefault: Boolean = false, followUp: Boolean = false) {
         if (!hasWindowFocus() || !isDefaultLauncher() || setup || model.state.value.working) return
+        model.stopSpeaking()
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED
@@ -564,7 +697,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             return
         }
         cancelSpeech()
-        if (!forceDefault) speechEndNotified = false
+        // A retry on the default recognizer is still the same follow-up.
+        if (!forceDefault) {
+            speechEndNotified = false
+            followingUp = followUp
+        }
         status = ""
         partial = ""
         typing = false
@@ -628,6 +765,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 supportTimeout?.cancel()
                 if (generation != speechGeneration || !hasWindowFocus()) return
                 partial = ""
+                heardSpeech = false
                 try {
                     speechStarted = true
                     recognizer?.startListening(request)
@@ -640,7 +778,16 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     return
                 }
                 speechTimeout = lifecycleScope.launch {
-                    delay(20_000)
+                    // A follow-up nobody answers closes quietly and leaves the question up.
+                    if (followingUp) {
+                        delay(6000)
+                        if (!heardSpeech) {
+                            cancelSpeech()
+                            endTalk()
+                            return@launch
+                        }
+                        delay(14_000)
+                    } else delay(20_000)
                     stopListening()
                 }
             }
@@ -700,6 +847,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         acceptingSpeech = false
         listening = false
         finishingSpeech = false
+        level = 1f
         speechTimeout?.cancel()
         recognizer?.cancel()
         recognizer?.destroy()
@@ -711,6 +859,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         AssistantOverlayService.setSessionVisible(this, false)
         model.visible = false
         cancelSpeech()
+        endTalk()
         super.onPause()
     }
 
@@ -724,6 +873,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun finish() {
         if (isFinishing) return
         model.visible = false
+        endTalk()
         cancelSpeech()
         model.cancel()
         // This translucent activity owns a separate, temporary task. Leaving the empty
@@ -739,9 +889,18 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onReadyForSpeech(params: Bundle?) = Unit
 
-    override fun onBeginningOfSpeech() = Unit
+    override fun onBeginningOfSpeech() {
+        heardSpeech = true
+    }
 
-    override fun onRmsChanged(rmsdB: Float) = Unit
+    // About 15 updates a second; quiet levels (some recognizers report noise) stay still.
+    override fun onRmsChanged(rmsdB: Float) {
+        if (!acceptingSpeech) return
+        val now = SystemClock.uptimeMillis()
+        if (now - levelAt < 66) return
+        levelAt = now
+        level = 1f + ((rmsdB - 2f) / 8f).coerceIn(0f, 1f) * 0.15f
+    }
 
     override fun onBufferReceived(buffer: ByteArray?) = Unit
 
@@ -758,6 +917,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     .orEmpty()
+        if (partial.isNotBlank()) heardSpeech = true
     }
 
     override fun onResults(results: Bundle?) {
@@ -771,8 +931,16 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         val text = alternatives.firstOrNull().orEmpty()
         if (text.isNotBlank()) notifySpeechEnd()
         cancelSpeech()
+        // Silence ends a talk; the last reply stays until it closes.
+        if (text.isBlank() && talk) {
+            endTalk()
+            return
+        }
         status = if (text.isBlank()) "Didn't catch that. Please try again." else ""
-        if (text.isNotBlank() && model.visible) model.submit(text, alternatives.drop(1))
+        if (text.isNotBlank() && model.visible) {
+            spokeLast = true
+            model.submit(text, alternatives.drop(1))
+        }
     }
 
     override fun onError(error: Int) {
@@ -793,7 +961,13 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             partial = "Please speak again. Using your default speech service."
             return
         }
+        val quietFollowUp =
+            followingUp && !heardSpeech &&
+                error in listOf(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH)
         cancelSpeech()
+        // Silence ends a talk too; the last reply stays until it closes.
+        endTalk()
+        if (quietFollowUp) return
         status =
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
@@ -808,24 +982,30 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     companion object {
         private const val ENABLE = "enable_assistant"
+        private const val TALK = "talk"
 
         /** What turning it on means, shown before the first use. */
         private const val ASSISTANT_ON = "Assistant on. Tap the mic or use the floating button."
         private const val MARKER_FAILED = "Couldn't show the marker. Check Display over other apps access."
         /** Setup outcomes, not speech problems: typing is no way around them. */
-        private val SETUP_RESULTS = setOf(ASSISTANT_ON, MARKER_FAILED)
+        private val SETUP_RESULTS = setOf(ASSISTANT_ON, MARKER_FAILED, com.vkpdeveloper.ftw.ai.voice.LockScreen.UNLOCK_FIRST)
 
         private val SETUP_NOTES = listOf(
             "Today's requests stay on this phone until 6 AM so follow-ups work.",
             "Useful facts you say may be saved to memory. You can see and remove them in Chat.",
         )
 
-        fun intent(context: Context, enable: Boolean = false): Intent =
+        fun intent(context: Context, enable: Boolean = false, talk: Boolean = false): Intent =
             Intent(context, AssistantActivity::class.java)
                 .putExtra(ENABLE, enable)
+                .putExtra(TALK, talk)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }
+
+/** A question, a choice or a plan keeps the capsule open for the answer. */
+internal fun AssistantReply.awaitsAnswer() =
+    choices.isNotEmpty() || plan.isNotEmpty() || text.endsWith("?") || text.endsWith("؟")
 
 /** A reply stays for 2 s plus time to read it, at most 15 s; a failure stays 6 s. */
 internal fun readingTime(text: String, failed: Boolean): Long =

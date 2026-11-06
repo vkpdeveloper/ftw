@@ -7,6 +7,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -26,6 +27,8 @@ import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
@@ -89,6 +92,11 @@ internal class AssistantTools(private val context: Context, private val availabl
     }
 
     suspend fun execute(name: String, args: JSONObject): JSONObject {
+        // Before unlock only tools that show nothing personal run (N57).
+        if (com.vkpdeveloper.ftw.ai.voice.LockScreen.locked(context) && !com.vkpdeveloper.ftw.ai.voice.LockScreen.allowed(name))
+            return result(name) {
+                throw ToolInputException("locked", com.vkpdeveloper.ftw.ai.voice.LockScreen.UNLOCK_FIRST)
+            }
         // Ending a session asks what got done, which only home's end card does.
         if (name == "set_deep_mode" && !args.optBoolean("active") && DeepModeManager.isActive(context))
             return result(name) {
@@ -127,6 +135,8 @@ internal class AssistantTools(private val context: Context, private val availabl
                 "set_habit_done" -> habit(args)
                 "finish_task" -> finishTask(args)
                 "log_spend" -> logSpend(args)
+                "quick_setting" -> quickSetting(args)
+                "name_contact" -> nameContact(args)
                 else -> error("Unsupported assistant tool")
             }
         }
@@ -212,21 +222,27 @@ internal class AssistantTools(private val context: Context, private val availabl
             ToolInput.requireOnlyKeys(args, "query")
             val query = args.requiredString("query", 80)
             if (!hasPermission(Manifest.permission.READ_CONTACTS))
-                throw ToolInputException(
-                    "contacts_permission",
-                    "Allow Contacts access for FTW in Android settings, then try again.",
-                )
+                throw ToolInputException("contacts_permission", CONTACTS_NEEDED)
             ContactsHelper.clearCache()
             val contacts = ContactsHelper.getAllContacts(context)
-            val queries = queries("call_contact", query)
+            // "Mom" stands for the name it was taught or saved as; then only that name counts.
+            val queries = ContactNames.lookup(context, query).ifEmpty { queries("call_contact", query) }
             val shortlist =
                 VoiceMatcher.shortlist(
                     contacts.map { contact ->
                         contact to queries.maxOf { VoiceMatcher.score(it, contact.name) }
                     }
                 )
-            if (shortlist.isEmpty())
+            if (shortlist.isEmpty()) {
+                if (ContactNames.isRelation(ContactNames.spoken(query))) {
+                    val word = query.trim().removePrefix("my ")
+                    throw ToolInputException(
+                        "contact_not_found",
+                        "Who is your $word? Say \"My $word is\" and their name.",
+                    )
+                }
                 throw ToolInputException("contact_not_found", "No contact named $query.")
+            }
             suspend fun call(contact: com.vkpdeveloper.ftw.data.SearchResult.Contact): JSONObject {
                 ContactsHelper.clearCache()
                 if (
@@ -446,6 +462,73 @@ internal class AssistantTools(private val context: Context, private val availabl
             message("Opening $label.")
         }
 
+    // Lock screen and screenshot need FTW's accessibility service, which the assistant
+    // never drives; brightness needs the write-settings grant. Neither is offered here.
+    private suspend fun quickSetting(args: JSONObject): JSONObject =
+        withContext(Dispatchers.Main.immediate) {
+            ToolInput.requireOnlyKeys(args, "action")
+            val action = args.requiredString("action", 20)
+            val audio = context.getSystemService(AudioManager::class.java)
+            fun volume(direction: Int, text: String): JSONObject {
+                requireAvailable()
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+                return message(text)
+            }
+            fun panel(id: String, text: String): JSONObject {
+                requireAvailable()
+                SystemCommandHelper.perform(context, id)
+                return message(text)
+            }
+            fun dnd(on: Boolean): JSONObject {
+                requireAvailable()
+                if (!PermissionStatus.isDndAccessGranted(context)) {
+                    // Opens the access page; the request is not repeated on its own.
+                    SystemCommandHelper.perform(context, SystemCommandHelper.ID_DND_ON)
+                    throw ToolInputException(
+                        "dnd_permission",
+                        "Allow Do Not Disturb access for FTW, then ask again.",
+                    )
+                }
+                SystemCommandHelper.perform(
+                    context,
+                    if (on) SystemCommandHelper.ID_DND_ON else SystemCommandHelper.ID_DND_OFF,
+                )
+                return message(if (on) "Do Not Disturb on." else "Do Not Disturb off.")
+            }
+            when (action) {
+                "volume_up" -> volume(AudioManager.ADJUST_RAISE, "Volume up.")
+                "volume_down" -> volume(AudioManager.ADJUST_LOWER, "Volume down.")
+                "mute" -> volume(AudioManager.ADJUST_MUTE, "Media muted.")
+                "unmute" -> volume(AudioManager.ADJUST_UNMUTE, "Media unmuted.")
+                "dnd_on" -> dnd(true)
+                "dnd_off" -> dnd(false)
+                "wifi" -> panel(SystemCommandHelper.ID_WIFI_PANEL, "Wi-Fi controls are open.")
+                "bluetooth" -> panel(SystemCommandHelper.ID_BT_PANEL, "Bluetooth settings are open.")
+                else -> throw ToolInputException("invalid_argument", "That setting isn't available.")
+            }
+        }
+
+    private suspend fun nameContact(args: JSONObject): JSONObject =
+        withContext(Dispatchers.IO) {
+            ToolInput.requireOnlyKeys(args, "relation", "name")
+            val relation = ContactNames.spoken(args.requiredString("relation", 30))
+            val name = args.requiredString("name", 80)
+            if (!hasPermission(Manifest.permission.READ_CONTACTS))
+                throw ToolInputException("contacts_permission", CONTACTS_NEEDED)
+            ContactsHelper.clearCache()
+            val contacts = ContactsHelper.getAllContacts(context).distinctBy { it.name }
+            val contact =
+                VoiceMatcher.confident(
+                    VoiceMatcher.shortlist(contacts.map { it to VoiceMatcher.score(name, it.name) })
+                )
+                    // An input error, so a sentence like "mom is sick" goes to the model instead.
+                    ?: throw ToolInputException("invalid_argument", "No contact named $name.")
+            requireAvailable()
+            val prefs = Prefs(context)
+            prefs.assistantContactNames = prefs.assistantContactNames + (relation to contact.name)
+            message("Got it. Your $relation is ${contact.name}.")
+        }
+
     private suspend fun habit(args: JSONObject): JSONObject =
         withContext(Dispatchers.IO) {
             ToolInput.requireOnlyKeys(args, "query", "done")
@@ -627,3 +710,5 @@ internal class AssistantTools(private val context: Context, private val availabl
         val CHOICE_ACTIONS = setOf(ActionTools.DRAFT_MESSAGE, ActionTools.BOOK_RIDE, ActionTools.OPEN_SHORTCUT)
     }
 }
+
+private const val CONTACTS_NEEDED = "Allow Contacts so I can find who to call."

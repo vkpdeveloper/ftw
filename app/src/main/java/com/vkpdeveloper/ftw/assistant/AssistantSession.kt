@@ -21,6 +21,7 @@ internal data class AssistantChoice(val id: String, val label: String, val detai
  */
 internal enum class AssistantLink(val label: String, val waits: Boolean) {
     OPEN_CONTACTS("Open contacts", true),
+    ALLOW_CONTACTS("Allow contacts", true),
     CONNECT("Connect", true),
     END_DEEP_MODE("End on home", true),
     OPEN_IN_CHAT("Open in chat", false),
@@ -54,6 +55,8 @@ internal class AssistantSession(
     private val progress: (String) -> Unit = {},
     /** A plan step in plain words, from the tool name and its JSON arguments. */
     private val describe: suspend (String, String) -> String = { name, _ -> name },
+    /** Sums, conversions and the like, answered on the phone without the model. */
+    private val quickAnswer: (String) -> String? = { null },
     private val execute: suspend (String, JSONObject) -> JSONObject,
 ) {
     private val transcript = mutableListOf<CodexInputItem>()
@@ -227,6 +230,7 @@ internal class AssistantSession(
             pendingReply = null
             clearPending()
         }
+        if (local == null) quickAnswer(text)?.let { return AssistantReply(it) }
         if (local != null) {
             currentCoroutineContext().ensureActive()
             actionAttempted = true
@@ -554,8 +558,8 @@ internal class AssistantSession(
         internal const val OFFLINE_TEXT = "You're offline. Timers, calls and apps still work."
         private const val CLOSED_QUESTIONS =
             "The assistant was closed and opened again. Questions above are closed: if the user only says yes, no or picks an option, ask what they mean."
-        private val confirmWords = setOf("yes", "yes please", "confirm", "ok", "okay", "sure")
-        private val cancelWords = setOf("no", "no thanks", "cancel", "nevermind", "never mind")
+        private val confirmWords = setOf("yes", "yes please", "confirm", "ok", "okay", "sure") + HindiCommands.yes
+        private val cancelWords = setOf("no", "no thanks", "cancel", "nevermind", "never mind") + HindiCommands.no
 
         /** What the capsule says while a tool runs. */
         internal fun progressLabel(tool: String): String =
@@ -581,6 +585,7 @@ internal class AssistantSession(
         private fun errorLink(output: JSONObject): AssistantLink? =
             when (output.optJSONObject("error")?.optString("code")) {
                 "contact_not_found" -> AssistantLink.OPEN_CONTACTS
+                "contacts_permission" -> AssistantLink.ALLOW_CONTACTS
                 "end_on_home" -> AssistantLink.END_DEEP_MODE
                 else -> null
             }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -115,6 +116,7 @@ private fun AnimatedVisibilityScope.ScreenAskSheet(screen: ScreenSnapshot?, ai: 
         value = screen?.let { withContext(Dispatchers.Default) { ScreenFinds.find(context, it.text) } }.orEmpty()
     }
     val shared = screen.takeIf { useScreen }
+    val reading by ReadAloudService.reading.collectAsState()
 
     fun ask(next: String) {
         question = next
@@ -168,6 +170,12 @@ private fun AnimatedVisibilityScope.ScreenAskSheet(screen: ScreenSnapshot?, ai: 
             if (shared != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FtwChip("Summarise") { ask(ScreenPrompts.SUMMARISE) }
                 FtwChip("Explain") { ask(ScreenPrompts.EXPLAIN) }
+                // Reading goes on after the sheet closes; Pause and Stop sit in its notification.
+                if (reading) FtwChip("Stop reading") { ReadAloudService.stop(context) }
+                else FtwChip("Read aloud") {
+                    ReadAloudService.start(context, shared.appLabel, shared.text)
+                    onDone()
+                }
             }
             SendField(
                 value = typed,
