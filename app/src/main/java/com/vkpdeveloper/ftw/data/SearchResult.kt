@@ -38,7 +38,9 @@ sealed class SearchResult {
     data class Contact(
         val name: String,
         val phoneNumber: String,
-        val photoUri: String?
+        val photoUri: String?,
+        /** "mobile", "work" or a custom label; the assistant shows it before a call. */
+        val phoneType: String? = null,
     ) : SearchResult() {
         override val label: String = name
     }
