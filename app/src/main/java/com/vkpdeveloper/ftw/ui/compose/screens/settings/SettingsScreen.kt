@@ -115,6 +115,19 @@ fun SettingsScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (pane == SettingsPane.APP_LOCK) pane = SettingsPane.SYSTEM
     }
+    fun openAppLock() {
+        viewModel.getAppList()
+        appLock.ask("Open App lock") { pane = SettingsPane.APP_LOCK }
+    }
+    // From drawer search. Lands on System first, so a cancelled prompt still
+    // leaves the App lock row in view.
+    val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
+    LaunchedEffect(appLockRequested) {
+        if (!appLockRequested) return@LaunchedEffect
+        viewModel.openAppLock.value = false
+        pane = SettingsPane.SYSTEM
+        openAppLock()
+    }
     // A config.json load or a restore applies everything except App lock.
     // If it changes App lock, a successful prompt applies that part too;
     // [then] runs either way.
@@ -249,10 +262,7 @@ fun SettingsScreen(
                             viewModel.getAppList()
                             pane = SettingsPane.PAUSED_APPS
                         },
-                        onOpenAppLock = {
-                            viewModel.getAppList()
-                            appLock.ask("Open App lock") { pane = SettingsPane.APP_LOCK }
-                        },
+                        onOpenAppLock = ::openAppLock,
                     )
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(

@@ -688,6 +688,11 @@ fun HomeScreen(
     LaunchedEffect(dockViews) {
         if (homeView !in dockViews) homeView = HomeView.ESSENTIALS
     }
+    // Drawer search's "App lock" result. Settings takes it from here.
+    val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
+    LaunchedEffect(appLockRequested) {
+        if (appLockRequested) homeView = HomeView.SETTINGS
+    }
     // Rules wait while a task is being typed.
     LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }
 

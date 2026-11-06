@@ -7,6 +7,13 @@ import android.provider.Settings
 import com.vkpdeveloper.ftw.data.SettingsItem
 
 object SettingsHelper {
+    /**
+     * Marks the "App lock" result. It is never started as an activity: the
+     * drawer hands it to home, which opens Settings and asks for the
+     * fingerprint before the page shows.
+     */
+    const val ACTION_OPEN_APP_LOCK = "com.vkpdeveloper.ftw.action.OPEN_APP_LOCK"
+
     private var cachedSettings: List<SettingsItem>? = null
     private var trie: SettingsTrie? = null
 
@@ -47,6 +54,15 @@ object SettingsHelper {
     }
 
     private fun actionToIntent(action: String): Intent = Intent(action)
+
+    /** FTW's own settings pages, found by search like the system ones. */
+    private fun ftwSettings() = listOf(
+        SettingsItem(
+            label = "App lock",
+            intent = Intent(ACTION_OPEN_APP_LOCK),
+            keywords = listOf("app lock", "lock apps", "lock app", "applock", "fingerprint lock"),
+        ),
+    )
 
     private fun predefinedSettings(context: Context): List<SettingsItem> {
         val coreSettings = mutableListOf(
@@ -248,10 +264,7 @@ object SettingsHelper {
     fun getSettings(context: Context): List<SettingsItem> {
         cachedSettings?.let { return it }
 
-        val resolvedSettings = predefinedSettings(context)
-            .filter { settingsItem ->
-            isIntentResolvable(context, settingsItem.intent)
-        }
+        val resolvedSettings = (ftwSettings() + predefinedSettings(context).filter { isIntentResolvable(context, it.intent) })
             .distinctBy { SearchMatcher.normalize(it.label) }
 
         cachedSettings = resolvedSettings
