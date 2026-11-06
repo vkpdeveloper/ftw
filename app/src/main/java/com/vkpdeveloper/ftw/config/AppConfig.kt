@@ -131,6 +131,10 @@ data class ChatGptConfig(
     val assistantEnabled: Boolean = false,
     val assistantOnLeft: Boolean = false,
     val assistantHeightPercent: Int = 30,
+    /** "fast" (default) or "chat": which model answers the assistant. */
+    val assistantModel: String = "fast",
+    /** "off", "headphones" (default) or "always". */
+    val assistantReadAloud: String = "headphones",
     val model: String = "gpt-5.6-terra",
     val reasoningEffort: String = "medium",
     val botName: String = "Ponshi",
@@ -143,6 +147,8 @@ data class ChatGptConfig(
         .put("assistantEnabled", assistantEnabled)
         .put("assistantOnLeft", assistantOnLeft)
         .put("assistantHeightPercent", assistantHeightPercent)
+        .put("assistantModel", assistantModel)
+        .put("assistantReadAloud", assistantReadAloud)
         .put("model", model)
         .put("reasoningEffort", reasoningEffort)
         .put("botName", botName)
@@ -158,6 +164,9 @@ data class ChatGptConfig(
                 assistantEnabled = json.optBoolean("assistantEnabled", false),
                 assistantOnLeft = json.optBoolean("assistantOnLeft", false),
                 assistantHeightPercent = json.optInt("assistantHeightPercent", 30).coerceIn(0, 100),
+                assistantModel = json.optString("assistantModel", "fast").takeIf { it in setOf("fast", "chat") } ?: "fast",
+                assistantReadAloud = json.optString("assistantReadAloud", "headphones")
+                    .takeIf { it in setOf("off", "headphones", "always") } ?: "headphones",
                 model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },
                 reasoningEffort = when (json.optString("reasoningEffort", "medium").lowercase()) {
                     "none" -> "none"

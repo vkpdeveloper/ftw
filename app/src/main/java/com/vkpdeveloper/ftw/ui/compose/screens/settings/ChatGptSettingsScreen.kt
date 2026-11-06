@@ -47,12 +47,8 @@ fun AiPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var enabled by remember(state.accountState) { mutableStateOf(prefs.chatGptEnabled) }
-    var assistantOn by remember { mutableStateOf(prefs.assistantEnabled) }
-    var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         enabled = prefs.chatGptEnabled
-        assistantOn = prefs.assistantEnabled
-        defaultLauncher = context.isDefaultLauncher()
     }
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
@@ -64,11 +60,6 @@ fun AiPage(
             SwitchRow("Chat", enabled, subtitle = "Talk to your bot from search") {
                 enabled = it
                 prefs.chatGptEnabled = it
-                if (!it) {
-                    prefs.assistantEnabled = false
-                    assistantOn = false
-                    AssistantOverlayService.sync(context)
-                }
                 onRefresh()
             }
             if (enabled) {
@@ -121,22 +112,6 @@ fun AiPage(
                     ValueRow("Your words", state.persona.customInstructions.ifBlank { "Not set" }) { editCustom = true }
                 }
                 if (ready) NavRow("Meet your bot", value = "Run again", onClick = onMeetYourBot)
-            }
-            SettingsCard {
-                SwitchRow(
-                    "Assistant over apps",
-                    assistantOn && defaultLauncher,
-                    subtitle = if (defaultLauncher) null else "Needs ftw as your home app",
-                ) {
-                    if (!it) {
-                        prefs.assistantEnabled = false
-                        assistantOn = false
-                        AssistantOverlayService.sync(context)
-                        scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
-                    } else {
-                        context.startActivity(AssistantActivity.intent(context, enable = true))
-                    }
-                }
             }
         }
 

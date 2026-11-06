@@ -58,7 +58,7 @@ class AssistantOverlayService : Service() {
             }
         }
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == "ASSISTANT_ENABLED" || key == "CHAT_GPT_ENABLED") {
+        if (key == null || key == "ASSISTANT_ENABLED") {
             if (!stopping && !enabled(this)) {
                 stopSelf()
             }
@@ -192,6 +192,8 @@ class AssistantOverlayService : Service() {
                     dragged = false
                     idle?.cancel()
                     view.retract(false)
+                    // So the capsule finds the speech check already done.
+                    OnDeviceSpeech.warm(this)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
@@ -304,7 +306,6 @@ class AssistantOverlayService : Service() {
         fun enabled(context: Context): Boolean =
             Prefs(context).let {
                 it.assistantEnabled &&
-                    it.chatGptEnabled &&
                     Settings.canDrawOverlays(context) &&
                     context.isDefaultLauncher()
             }

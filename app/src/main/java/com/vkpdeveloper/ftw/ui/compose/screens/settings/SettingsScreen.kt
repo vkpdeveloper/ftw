@@ -58,6 +58,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     SUBSCRIPTIONS(FINANCE),
     CURRENCY(FINANCE),
     AI(MAIN),
+    ASSISTANT(MAIN),
     SETUP(MAIN),
     // Opened from Setup and from Finance; back returns to Setup.
     SPEND_WIZARD(SETUP),
@@ -155,6 +156,12 @@ fun SettingsScreen(
         onDispose { viewModel.isFtwDefault.removeObserver(observer) }
     }
 
+    val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(assistantHandoff) {
+        if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) return@LaunchedEffect
+        com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS)
+        pane = SettingsPane.AI
+    }
     val parent = pane.parent
     BackHandler(enabled = parent != null) { if (parent != null) pane = parent }
     val up: () -> Unit = { parent?.let { pane = it } }
@@ -221,6 +228,7 @@ fun SettingsScreen(
                         onSelectReasoning = chatGptViewModel::selectReasoning,
                         onSignOut = chatGptViewModel::disconnect,
                     )
+                    SettingsPane.ASSISTANT -> AssistantPage(prefs, onBack = up)
                     SettingsPane.SETUP -> SetupPage(
                         prefs = prefs,
                         onEnable = enable,
@@ -313,6 +321,7 @@ private fun SettingsRoot(
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
             NavRow("AI", value = aiName ?: "Off") { onOpen(SettingsPane.AI) }
+            NavRow("Assistant", value = if (prefs.assistantEnabled) "On" else "Off") { onOpen(SettingsPane.ASSISTANT) }
         }
         SettingsCard(label = "Device") {
             NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }
