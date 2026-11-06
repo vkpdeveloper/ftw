@@ -46,6 +46,7 @@ object DemoChatStream {
         val deepMode = "deep mode" in lower
         val timer = "timer" in lower
         val screenTime = "screen time" in lower || "instagram" in lower
+        val sister = "sister" in lower
         val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
         val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
@@ -58,6 +59,7 @@ object DemoChatStream {
             action != null -> emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + action.first, action.first, action.second.toString()))
             last is CodexInputItem.ToolResult && timer ->
                 write(if ("\"ok\":true" in last.output) "Sent a 25 minute timer to Clock." else "Okay, no timer.")
+            last is CodexInputItem.ToolResult && sister -> write("Pune is lovely in winter. Try the misal at Bedekar.")
             last is CodexInputItem.ToolResult && screenTime ->
                 write(
                     if ("usage_access_missing" in last.output) "I need usage access to read screen time."
@@ -76,6 +78,13 @@ object DemoChatStream {
                         "November is at ₹2,154 so far, from two shopping payments.",
                 )
             }
+            sister -> emit(
+                CodexStreamEvent.ToolCall(
+                    "demo-memory",
+                    "suggest_memory",
+                    """{"key":"sister_city","question":"Where does my sister live?","answer":"sister Priya lives in Pune"}""",
+                ),
+            )
             timer -> emit(CodexStreamEvent.ToolCall("demo-timer", "start_timer", """{"seconds":1500,"label":"Tea"}"""))
             screenTime -> {
                 val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())

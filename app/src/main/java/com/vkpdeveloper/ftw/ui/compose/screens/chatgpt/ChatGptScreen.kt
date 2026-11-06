@@ -163,6 +163,7 @@ fun ChatGptScreen(
     // Back from a system settings page, the chat checks if a blocked step can run now (C04).
     onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
+    onAnswerMemory: (Boolean) -> Unit = {},
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
     horizontalPadding: Dp = 18.dp,
@@ -234,6 +235,7 @@ fun ChatGptScreen(
                 onRetry = onRetry,
                 onRecheckBlocked = onRecheckBlocked,
                 onContinue = onContinue,
+                onAnswerMemory = onAnswerMemory,
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
                 onClose = onClose,
@@ -373,6 +375,7 @@ private fun ColumnScope.Conversation(
     // Back from a system settings page, the chat checks if a blocked step can run now (C04).
     onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
+    onAnswerMemory: (Boolean) -> Unit = {},
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
@@ -523,6 +526,26 @@ private fun ColumnScope.Conversation(
     }
     state.blockedCapability?.let { blocked ->
         BlockedCapabilityRow(blocked, onRecheck = onRecheckBlocked)
+        Spacer(Modifier.height(8.dp))
+    }
+    state.memorySuggestion?.takeIf { !state.isResponding }?.let { suggestion ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(
+                text = "Remember: ${suggestion.answer}?",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.weight(1f),
+            )
+            FtwChip("Yes") {
+                context.hapticTick()
+                onAnswerMemory(true)
+            }
+            FtwChip("No", dim = true) { onAnswerMemory(false) }
+        }
         Spacer(Modifier.height(8.dp))
     }
     state.statusMessage?.let { message ->

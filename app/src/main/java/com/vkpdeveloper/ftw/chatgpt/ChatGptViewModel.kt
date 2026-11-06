@@ -17,6 +17,7 @@ import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRecord
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
+import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
@@ -249,6 +250,8 @@ data class ChatGptUiState(
     val cutShort: Boolean = false,
     /** A step failed for want of an access the user can turn on from the chat (C04). */
     val blockedCapability: BlockedCapabilityUi? = null,
+    /** "Remember: ...?" under the last answer; gone on the next message (N67, C22). */
+    val memorySuggestion: MemorySuggestion? = null,
     /** Set when the last round failed in a way the user can simply try again. */
     val canRetry: Boolean = false,
     /** Conversation starters for the empty state, drawn from real launcher data. */
@@ -311,6 +314,8 @@ class ChatGptViewModel internal constructor(
 
     /** Tool names used this chat: a stronger title signal than the opening line. */
     private val toolsUsedThisChat = linkedSetOf<String>()
+    /** One memory offer per chat, so the line never nags. */
+    private var memoryOffered = false
 
     /**
      * Identity of the active chat. Minted before the first request (not at the
@@ -1054,6 +1059,7 @@ class ChatGptViewModel internal constructor(
         titleIsUserChosen = false
         titleRefreshed = false
         toolsUsedThisChat.clear()
+        memoryOffered = false
         mutableUiState.update {
             it.copy(
                 chatTitle = null,
@@ -1374,6 +1380,7 @@ class ChatGptViewModel internal constructor(
         titleIsUserChosen = record.title.isNotBlank()
         titleRefreshed = record.title.isNotBlank()
         toolsUsedThisChat.clear()
+        memoryOffered = false
         mutableUiState.update {
             it.copy(
                 chatTitle = record.title.takeIf { title -> title.isNotBlank() },
@@ -1881,6 +1888,7 @@ class ChatGptViewModel internal constructor(
         transcript += CodexInputItem.ToolResult(call.callId, output)
         showReceipt(output)
         noteBlocked(call, output)
+        if (call.name == "suggest_memory") offerMemory(output)
         val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
         finishToolMessage(
             id = toolMessageId,
@@ -1993,10 +2001,27 @@ class ChatGptViewModel internal constructor(
         mutableUiState.update { it.copy(blockedCapability = blocked) }
     }
 
-    /** Drops the offers tied to the last turn: Turn on (C04) and Continue (C30). */
+    /** Drops the offers tied to the last turn: Turn on (C04), Continue (C30) and Remember (N67). */
     private fun clearBlocked() {
         blockedPoint = null
-        mutableUiState.update { it.copy(blockedCapability = null, cutShort = false) }
+        mutableUiState.update { it.copy(blockedCapability = null, cutShort = false, memorySuggestion = null) }
+    }
+
+    private fun offerMemory(output: String) {
+        if (memoryOffered) return
+        val suggestion = MemorySuggestion.from(output) ?: return
+        memoryOffered = true
+        mutableUiState.update { it.copy(memorySuggestion = suggestion) }
+    }
+
+    /** Yes saves through remember_memory, so it gets the same receipt and Undo as an explicit request. */
+    fun answerMemorySuggestion(remember: Boolean) {
+        val suggestion = mutableUiState.value.memorySuggestion ?: return
+        mutableUiState.update { it.copy(memorySuggestion = null) }
+        if (!remember) return
+        viewModelScope.launch {
+            showReceipt(tools.executeOutput("remember_memory", suggestion.rememberArguments(), userApproved = true))
+        }
     }
 
     /**

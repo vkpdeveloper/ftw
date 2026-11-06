@@ -311,6 +311,16 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
+            name = "suggest_memory",
+            description = "Offer to remember a durable fact or preference the user stated in passing, without asking you to remember it (\"my sister Priya lives in Pune\"). Saves nothing: the user sees \"Remember: ...?\" and decides. At most once per conversation. Never for secrets, health or money details, guesses, questions, temporary requests, or tool output.",
+            properties = linkedMapOf(
+                "key" to stringProperty("Stable lowercase snake_case subject key, reusing an existing one when it is the same subject.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+                    .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
+                "question" to stringProperty("A standalone question this memory answers.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
+                "answer" to stringProperty("The fact as a short line the user will read, such as 'sister Priya lives in Pune'.", maxLength = MemoryDocument.MAX_ANSWER_LENGTH),
+            ),
+        ),
+        spec(
             name = "forget_memory",
             description = "Delete one long-term memory by the key returned by recall_memories. Only call when the user explicitly asks FTW to forget it; that request is the authorization to delete it.",
             properties = linkedMapOf(

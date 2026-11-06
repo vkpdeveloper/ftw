@@ -5,14 +5,18 @@ import android.app.Application
 import android.os.Looper
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatRow
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.chatRows
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -243,6 +247,54 @@ class ChatGptViewModelTest {
         assertEquals(other, requests.last().model)
         assertEquals(other, Prefs(ApplicationProvider.getApplicationContext()).chatGptModel)
     }
+
+    @Test
+    fun `a suggested memory saves only on yes and is offered once per chat`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val memory = MemoryRepository(app)
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "suggest_memory", suggestion("sister_city", "sister Priya lives in Pune")))
+            emit(completed())
+        }
+        rounds += answer("Pune is lovely in winter.")
+        send("my sister Priya lives in Pune, is it nice?")
+
+        assertEquals("sister Priya lives in Pune", viewModel.uiState.value.memorySuggestion?.answer)
+        assertTrue(runBlocking { memory.recall("sister", 5) }.isEmpty())
+        // The offer is a line under the answer, never a step.
+        assertTrue(chatRows(viewModel.uiState.value).none { it is ChatRow.Work })
+
+        viewModel.answerMemorySuggestion(true)
+        repeat(100) { if (runBlocking { memory.recall("sister", 5) }.isNotEmpty()) return@repeat; idle(); Thread.sleep(10) }
+        assertEquals("sister Priya lives in Pune", runBlocking { memory.recall("sister", 5) }.single().answer)
+        assertNull(viewModel.uiState.value.memorySuggestion)
+
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-2", "suggest_memory", suggestion("dog_name", "dog is Bruno")))
+            emit(completed())
+        }
+        rounds += answer("Hi Bruno.")
+        send("my dog Bruno says hi")
+        assertNull(viewModel.uiState.value.memorySuggestion)
+    }
+
+    @Test
+    fun `the next message clears a memory offer left unanswered`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "suggest_memory", suggestion("coffee", "likes oat milk flat whites")))
+            emit(completed())
+        }
+        rounds += answer("Noted your order.")
+        send("I always get an oat milk flat white")
+        assertNotNull(viewModel.uiState.value.memorySuggestion)
+
+        rounds += answer("Sure.")
+        send("what time is it")
+        assertNull(viewModel.uiState.value.memorySuggestion)
+    }
+
+    private fun suggestion(key: String, answer: String) =
+        JSONObject().put("key", key).put("question", "About $key?").put("answer", answer).toString()
 
     private fun send(text: String) {
         waitingOnHang = false
