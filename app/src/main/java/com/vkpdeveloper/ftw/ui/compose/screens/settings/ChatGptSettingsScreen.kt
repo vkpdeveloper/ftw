@@ -24,6 +24,9 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
+import com.vkpdeveloper.ftw.chatgpt.resetTimeLabel
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import androidx.compose.ui.text.style.TextAlign
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
@@ -193,14 +196,17 @@ fun AiPage(
 @Composable
 private fun UsageCard(state: ChatGptUiState) {
     val limits = listOfNotNull(
-        state.usageRemainingPercent?.let { it to (state.usageWindowLabel ?: "Usage") },
-        state.secondaryUsageRemainingPercent?.let { it to (state.secondaryUsageWindowLabel ?: "Weekly") },
+        state.usageRemainingPercent?.let { Triple(it, state.usageWindowLabel ?: "Usage", state.usageResetsAtMs) },
+        state.secondaryUsageRemainingPercent?.let {
+            Triple(it, state.secondaryUsageWindowLabel ?: "Weekly", state.secondaryUsageResetsAtMs)
+        },
     )
+    val is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
     SettingsCard(label = "Usage left") {
         if (limits.isEmpty()) {
             ValueRow("Usage", "Not available")
         }
-        limits.forEach { (percent, label) ->
+        limits.forEach { (percent, label, resetsAt) ->
             val left = percent.coerceIn(0, 100)
             Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -209,6 +215,16 @@ private fun UsageCard(state: ChatGptUiState) {
                 }
                 Spacer(Modifier.height(10.dp))
                 ProgressBar(left / 100f, height = 6.dp)
+                resetsAt?.takeIf { it > System.currentTimeMillis() }?.let {
+                    Spacer(Modifier.height(6.dp))
+                    FtwText(
+                        "Resets ${resetTimeLabel(it, is24Hour = is24Hour)}",
+                        style = FtwTheme.typography.textSmall,
+                        color = dimColor(),
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
