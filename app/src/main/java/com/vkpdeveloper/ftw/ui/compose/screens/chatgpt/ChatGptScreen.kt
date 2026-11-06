@@ -95,6 +95,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import com.vkpdeveloper.ftw.ai.AiPermissionAsk
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1196,13 +1199,19 @@ private fun MessageComposer(
             }
         }
         val context = LocalContext.current
+        val latestOnValueChange by rememberUpdatedState(onValueChange)
+        val speech = remember { ComposerSpeech(context) { latestOnValueChange(it) } }
+        DisposableEffect(speech) { onDispose { speech.stop() } }
         val canSend = value.isNotBlank()
         val action = when {
+            speech.listening -> ComposerAction.LISTENING
             isResponding -> ComposerAction.STOP
             !canSend && onClose != null -> ComposerAction.CLOSE
+            // The chat page's empty composer speaks instead (C17).
+            !canSend -> ComposerAction.MIC
             else -> ComposerAction.SEND
         }
-        ComposerButton(action = action, enabled = isResponding || canSend || action == ComposerAction.CLOSE) {
+        ComposerButton(action = action, enabled = isResponding || canSend || action != ComposerAction.SEND) {
             when (action) {
                 ComposerAction.STOP -> {
                     context.hapticTick()
@@ -1210,6 +1219,13 @@ private fun MessageComposer(
                 }
                 ComposerAction.CLOSE -> onClose?.invoke()
                 ComposerAction.SEND -> onSend()
+                ComposerAction.LISTENING -> speech.stop()
+                ComposerAction.MIC ->
+                    if (PermissionStatus.isGranted(context, Prefs(context), PermissionStatus.Capability.MICROPHONE)) {
+                        speech.start(value)
+                    } else {
+                        AiPermissionAsk.ask(PermissionStatus.Capability.MICROPHONE, "To type what you say into the message.")
+                    }
             }
         }
     }
@@ -1272,6 +1288,8 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
     CLOSE(R.drawable.ic_hi_close, "Close"),
     SEND(R.drawable.ic_hi_arrow_up, "Send"),
     STOP(R.drawable.ic_hi_stop, "Stop"),
+    MIC(R.drawable.ic_assistant_mic, "Speak"),
+    LISTENING(R.drawable.ic_assistant_mic, "Stop listening"),
 }
 
 /**
@@ -1282,7 +1300,7 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
  */
 @Composable
 fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () -> Unit) {
-    val filled = enabled && action != ComposerAction.CLOSE
+    val filled = enabled && action != ComposerAction.CLOSE && action != ComposerAction.MIC
     val fill by animateColorAsState(
         if (filled) FtwTheme.colors.primary else dockSurface(),
         tween(MORPH_MS),
