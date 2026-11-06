@@ -231,8 +231,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        AppConfigStore.stopMirroring(this)
-        com.vkpdeveloper.ftw.config.BudgetStore.stopMirroring(this)
+        // Mirroring stays on: its listener lives on the application context.
+        // A recreated activity starts before the old one is destroyed, so
+        // stopping here removed the only listener and settings stopped
+        // reaching config.json until FTW restarted.
         super.onDestroy()
     }
 

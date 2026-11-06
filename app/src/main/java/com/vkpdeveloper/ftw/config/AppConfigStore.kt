@@ -332,9 +332,10 @@ object AppConfigStore {
     }
 
     /**
-     * Start mirroring tracked Pref changes to `config.json`. Idempotent.
-     * Call from `MainActivity.onCreate`; pair with [stopMirroring] in
-     * `onDestroy`.
+     * Start mirroring tracked Pref changes to `config.json`. Idempotent and
+     * process-wide (the listener holds the application context). Call from
+     * `MainActivity.onCreate`; never stop it from `onDestroy`, which runs
+     * after a recreated activity has already started.
      */
     fun startMirroring(context: Context) {
         if (listener != null) return
