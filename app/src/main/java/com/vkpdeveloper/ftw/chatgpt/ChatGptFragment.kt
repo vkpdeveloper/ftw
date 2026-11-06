@@ -74,13 +74,14 @@ class ChatGptFragment : Fragment() {
                             state = historyState,
                             onBack = viewModel::closeHistory,
                             onQueryChange = viewModel::searchHistory,
-                            onNewChat = viewModel::newChatFromHistory,
-                            onSelectChat = viewModel::loadChat,
+                            onNewChat = { viewModel.newChatFromHistory(fromList = true) },
+                            onSelectChat = { viewModel.loadChat(it, fromList = true) },
                             onLoadMore = viewModel::loadMoreHistory,
                             onRenameChat = viewModel::renameHistoryChat,
                             onDeleteChat = viewModel::deleteHistoryChat,
                         )
                     } else {
+                        BackHandler(enabled = historyState.backToList) { viewModel.openHistory() }
                         ChatGptScreen(
                             state = state,
                             onBack = { requireActivity().onBackPressedDispatcher.onBackPressed() },
@@ -100,6 +101,7 @@ class ChatGptFragment : Fragment() {
                             onAnswerMemory = viewModel::answerMemorySuggestion,
                             onRenameChat = viewModel::renameChat,
                             onStarterSelected = viewModel::sendStarter,
+                            onOpenHistory = viewModel::openHistory,
                         )
                     }
                 }

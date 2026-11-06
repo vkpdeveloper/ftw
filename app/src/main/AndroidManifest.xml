@@ -337,6 +337,11 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
+            android:name=".index.ScreenshotViewActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Black.NoTitleBar" />
+
+        <activity
             android:name=".calls.CallerRoleActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />

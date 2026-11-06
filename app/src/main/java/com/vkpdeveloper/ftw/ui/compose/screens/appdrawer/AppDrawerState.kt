@@ -136,7 +136,7 @@ class AppDrawerState(
                     com.vkpdeveloper.ftw.index.IndexText.snippet(hit.doc.body, com.vkpdeveloper.ftw.index.IndexText.terms(query), width = 60),
                     "From your screenshots, ${hit.doc.title}",
                     context.packageName,
-                    com.vkpdeveloper.ftw.index.ScreenshotSearch.viewIntent(hit.doc.ref),
+                    com.vkpdeveloper.ftw.index.ScreenshotSearch.viewIntent(context, hit.doc.ref),
                     SearchResult.AppAction.Source.DEEPLINK,
                 )
             }
@@ -343,7 +343,7 @@ class AppDrawerState(
             // "receipt" (N87): a photo of a receipt becomes a cash spend.
             val typed = query.trim().lowercase()
             // "screenshots" (N69): picked screenshots become searchable by their words.
-            if ((typed.length >= 4 && "add screenshots".startsWith(typed)) || typed.startsWith("screenshot")) {
+            if ((typed.length >= 6 && ("add screenshots".startsWith(typed) || "screenshots".startsWith(typed))) || typed.startsWith("screenshot")) {
                 results += SearchResult.AppAction(
                     "Add screenshots to search",
                     "Pick screenshots, find them later by their words",
