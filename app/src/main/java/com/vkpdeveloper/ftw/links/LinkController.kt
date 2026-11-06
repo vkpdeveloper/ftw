@@ -54,17 +54,23 @@ object LinkController {
     fun add(context: Context, name: String, url: String): SavedLink {
         val link = SavedLink(UUID.randomUUID().toString(), name.trim(), LinkUrls.normalize(url))
         write(context, all(context) + link)
+        com.vkpdeveloper.ftw.index.LinkSummaries.onSaved(context, link)
         return link
     }
 
     fun update(context: Context, link: SavedLink) {
         val cleaned = link.copy(name = link.name.trim(), url = LinkUrls.normalize(link.url))
+        val before = find(context, link.id)
         write(context, all(context).map { if (it.id == link.id) cleaned else it })
+        if (before == null || before.url != cleaned.url || before.name != cleaned.name) {
+            com.vkpdeveloper.ftw.index.LinkSummaries.onSaved(context, cleaned)
+        }
     }
 
     /** Removes the link. Home drops its Essentials slot the next time it reads them. */
     fun delete(context: Context, id: String) {
         write(context, all(context).filterNot { it.id == id })
+        com.vkpdeveloper.ftw.index.LinkSummaries.onDeleted(context, id)
     }
 
     /** Replaces every link with the ones from `config.json`. */
