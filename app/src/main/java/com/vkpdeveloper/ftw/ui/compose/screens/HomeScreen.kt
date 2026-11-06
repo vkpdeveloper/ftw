@@ -78,6 +78,11 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import com.vkpdeveloper.ftw.otp.OTP_LINE_DOCK_GAP
+import com.vkpdeveloper.ftw.otp.OTP_LINE_HEIGHT
+import com.vkpdeveloper.ftw.otp.OtpLine
+import com.vkpdeveloper.ftw.otp.rememberHomeOtp
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -819,6 +824,12 @@ fun HomeScreen(
             label = "essentialsAlpha",
         )
         val homeContentAlpha = (1f - dockAlpha) * essentialsAlpha
+        val homeOtp = rememberHomeOtp()
+        // Essentials and the hint above the dock move up while a code shows.
+        val otpRoom by animateDpAsState(
+            targetValue = if (homeOtp != null && !dockActive) OTP_LINE_HEIGHT else 0.dp,
+            label = "otpRoom",
+        )
         val uiAlreadyLandscape =
             LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val dockClockRotation = when {
@@ -1062,7 +1073,7 @@ fun HomeScreen(
                         .fillMaxSize()
                         .padding(horizontal = 20.dp)
                         // Keep the slots clear of the first-run tip that sits bottom-left.
-                        .padding(top = 112.dp, bottom = dockTop + if (prefs.firstSettingsOpen) 88.dp else 48.dp)
+                        .padding(top = 112.dp, bottom = dockTop + otpRoom + if (prefs.firstSettingsOpen) 88.dp else 48.dp)
                         .alpha(appsAlpha * homeContentAlpha),
                     verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
                     horizontalAlignment = horizontalAlignment,
@@ -1398,6 +1409,15 @@ fun HomeScreen(
             settings(PaddingValues(top = statusTop, bottom = dockTop + 8.dp), showTour)
         }
 
+        // Where the glance line sat. Essentials only: Tasks and Notifications already use this slot.
+        OtpLine(
+            home = homeOtp,
+            visible = homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + OTP_LINE_DOCK_GAP),
+        )
+
         // Hidden while docked, and while typing elsewhere (a new habit): the
         // keyboard covers it anyway and its taps would land on the text. On
         // Tasks the dock holds the field, so it stays and rides the keyboard.
@@ -1524,7 +1544,7 @@ fun HomeScreen(
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 20.dp).padding(bottom = dockTop + 40.dp)
+                    .padding(horizontal = 20.dp).padding(bottom = dockTop + otpRoom + 40.dp)
                     .ftwGestures(
                         FtwGestures(
                             onClick = { viewModel.resetLauncherLiveData.call() },
