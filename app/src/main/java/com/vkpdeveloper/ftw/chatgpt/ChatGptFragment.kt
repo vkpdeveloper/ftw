@@ -95,6 +95,7 @@ class ChatGptFragment : Fragment() {
                             onSelectPersona = viewModel::selectMeetYourBotPersona,
                             onSkipMeetYourBotStep = viewModel::skipMeetYourBotStep,
                             onRetry = viewModel::retryLastMessage,
+                            onRecheckBlocked = viewModel::recheckBlockedCapability,
                             onRenameChat = viewModel::renameChat,
                             onStarterSelected = viewModel::sendStarter,
                         )

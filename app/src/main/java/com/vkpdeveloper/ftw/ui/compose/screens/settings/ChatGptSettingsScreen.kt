@@ -43,8 +43,8 @@ fun AiPage(
     onOpenChat: () -> Unit,
     onMeetYourBot: () -> Unit,
     onRefresh: () -> Unit,
-    onSelectModel: (String) -> Unit,
-    onSelectReasoning: (String) -> Unit,
+    onSelectDefaultModel: (String) -> Unit,
+    onSelectDefaultReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -52,6 +52,8 @@ fun AiPage(
     var enabled by remember(state.accountState) { mutableStateOf(prefs.chatGptEnabled) }
     var assistantOn by remember { mutableStateOf(prefs.assistantEnabled) }
     var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
+    var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
+    var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         enabled = prefs.chatGptEnabled
         assistantOn = prefs.assistantEnabled
@@ -85,20 +87,30 @@ fun AiPage(
 
         if (ready) {
             UsageCard(state)
-            SettingsCard(label = "Model") {
+            // The default for new chats, always from Prefs, never the open chat's own model (C11).
+            SettingsCard(label = "New chats") {
                 val models = state.availableModels
                 ChoiceRow(
-                    title = "Model",
+                    title = "Default model",
                     options = models.map { it.label },
-                    selected = models.indexOfFirst { it.label == state.modelLabel },
-                    onSelect = { onSelectModel(models[it].id) },
+                    selected = models.indexOfFirst { it.id == defaultModel },
+                    onSelect = {
+                        onSelectDefaultModel(models[it].id)
+                        defaultModel = prefs.chatGptModel
+                        defaultThinking = prefs.chatGptReasoningEffort
+                    },
                 )
-                val efforts = state.availableReasoningEfforts
+                val efforts = models.firstOrNull { it.id == defaultModel }?.reasoningEfforts
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf("low", "medium", "high")
                 ChoiceRow(
-                    title = "Thinking",
+                    title = "Default thinking",
                     options = efforts.map(::reasoningLabel),
-                    selected = efforts.indexOf(state.reasoningEffort),
-                    onSelect = { onSelectReasoning(efforts[it]) },
+                    selected = efforts.indexOf(defaultThinking),
+                    onSelect = {
+                        onSelectDefaultReasoning(efforts[it])
+                        defaultThinking = prefs.chatGptReasoningEffort
+                    },
                 )
             }
         }

@@ -1,12 +1,15 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import android.app.AppOpsManager
 import android.app.Application
 import android.os.Looper
+import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
@@ -169,6 +172,38 @@ class ChatGptViewModelTest {
 
         val step = viewModel.uiState.value.messages.first { it.toolStatus == ChatGptMessageUi.ToolStatus.DENIED }
         assertEquals("Start a 25 min timer", step.toolLabel)
+    }
+
+    @Test
+    fun `a step blocked on usage access reruns its round once access is on`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val appOps = shadowOf(app.getSystemService(AppOpsManager::class.java))
+        appOps.setMode("android:get_usage_stats", Process.myUid(), app.packageName, AppOpsManager.MODE_IGNORED)
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val screenTime = """{"start_date":"$today","end_date":"$today","limit":5}"""
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "get_screen_time", screenTime))
+            emit(completed())
+        }
+        rounds += answer("I need usage access for that.")
+        send("how long was I on Instagram today?")
+        assertEquals(PermissionStatus.Capability.USAGE_STATS, viewModel.uiState.value.blockedCapability?.capability)
+
+        // Still off: nothing happens.
+        viewModel.recheckBlockedCapability()
+        assertEquals(2, requests.size)
+
+        appOps.setMode("android:get_usage_stats", Process.myUid(), app.packageName, AppOpsManager.MODE_ALLOWED)
+        rounds += answer("About an hour.")
+        viewModel.recheckBlockedCapability()
+        settle()
+
+        assertEquals(3, requests.size)
+        assertEquals(requests.first().input.size, requests.last().input.size)
+        val state = viewModel.uiState.value
+        assertNull(state.blockedCapability)
+        assertFalse(state.messages.any { it.text == "I need usage access for that." })
+        assertEquals("About an hour.", state.messages.last().text)
     }
 
     private fun send(text: String) {

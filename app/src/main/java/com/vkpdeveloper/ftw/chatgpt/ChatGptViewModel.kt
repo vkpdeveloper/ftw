@@ -32,6 +32,7 @@ import com.vkpdeveloper.ftw.chatgpt.network.isRetryableResponseFailure
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
@@ -91,6 +92,8 @@ enum class ChatGptAccountState { DISABLED, SIGNED_OUT, CONNECTING, READY, ERROR 
 data class ChatGptModelOption(
     val id: String,
     val label: String,
+    /** Thinking levels this model takes; empty when unknown. */
+    val reasoningEfforts: List<String> = emptyList(),
 )
 
 /** Local humanizer for model ids, e.g. "gpt-5.6-terra" -> "GPT 5.6 Terra". No API metadata needed. */
@@ -237,6 +240,8 @@ data class ChatGptUiState(
     val responsePhase: ChatGptResponsePhase? = null,
     val pendingApproval: PendingToolApprovalUi? = null,
     val statusMessage: String? = null,
+    /** A step failed for want of an access the user can turn on from the chat (C04). */
+    val blockedCapability: BlockedCapabilityUi? = null,
     /** Set when the last round failed in a way the user can simply try again. */
     val canRetry: Boolean = false,
     /** Conversation starters for the empty state, drawn from real launcher data. */
@@ -280,6 +285,9 @@ class ChatGptViewModel internal constructor(
 
     /** Where the last failed round started, so Retry continues from there (C28). */
     private var retryPoint: RetryPoint? = null
+    /** Where the current round began; a blocked step reruns from here once access is on (C04). */
+    private var roundStart: RetryPoint? = null
+    private var blockedPoint: RetryPoint? = null
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
     private val assistantBuffers = mutableMapOf<String, StringBuilder>()
     private var meetYourBotRequested = false
@@ -516,6 +524,7 @@ class ChatGptViewModel internal constructor(
         personaBeforeMeet = null
         pendingRound = null
         retryPoint = null
+        clearBlocked()
         currentChatId = null
         currentChatCreatedAt = null
         promptSnapshot = null
@@ -653,6 +662,37 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    /**
+     * Settings' pickers set the default for new chats (C11). A chat that has
+     * pinned its own model keeps it; a fresh one follows the new default.
+     */
+    fun selectDefaultModel(model: String) {
+        if (mutableUiState.value.availableModels.none { it.id == model }) return
+        prefs.chatGptModel = model
+        prefs.chatGptReasoningEffort = validReasoning(model, prefs.chatGptReasoningEffort)
+        followDefaultsIfUnpinned()
+    }
+
+    fun selectDefaultReasoning(reasoning: String) {
+        val normalized = reasoning.lowercase()
+        if (normalized !in reasoningEfforts(prefs.chatGptModel)) return
+        prefs.chatGptReasoningEffort = validReasoning(prefs.chatGptModel, normalized)
+        followDefaultsIfUnpinned()
+    }
+
+    private fun followDefaultsIfUnpinned() {
+        if (isPinnedSession) return
+        val model = prefs.chatGptModel
+        mutableUiState.update {
+            it.copy(
+                model = model,
+                modelLabel = modelLabel(model),
+                reasoningEffort = prefs.chatGptReasoningEffort,
+                availableReasoningEfforts = reasoningEfforts(model),
+            )
+        }
+    }
+
     fun selectReasoning(reasoning: String) {
         val normalized = reasoning.lowercase()
         if (normalized !in mutableUiState.value.availableReasoningEfforts) return
@@ -677,6 +717,7 @@ class ChatGptViewModel internal constructor(
         // A new message over an approval card means "Don't allow" (C07).
         pendingRound?.let(::declinePendingRound)
         retryPoint = null
+        clearBlocked()
         // Nothing may reach the API with a call left open, whatever left it.
         transcript += ChatTranscript.closingOutputs(
             transcript,
@@ -976,6 +1017,7 @@ class ChatGptViewModel internal constructor(
         titleJob = null
         pendingRound = null
         retryPoint = null
+        clearBlocked()
         assistantBuffers.clear()
         transcript.clear()
         currentChatId = null
@@ -1078,7 +1120,10 @@ class ChatGptViewModel internal constructor(
                 ChatTranscript.toolErrorOutput(pending.call.name, ChatTranscript.USER_DENIED, ChatTranscript.USER_DENIED_MESSAGE)
             }
             transcript += CodexInputItem.ToolResult(pending.call.callId, output)
-            if (approved) showReceipt(output)
+            if (approved) {
+                showReceipt(output)
+                noteBlocked(pending.call, output)
+            }
             val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
             addToolMessage(
                 name = pending.call.name,
@@ -1262,6 +1307,7 @@ class ChatGptViewModel internal constructor(
         responseJob = null
         pendingRound = null
         retryPoint = null
+        clearBlocked()
         transcript.clear()
         transcript.addAll(record.transcript)
         val restoredRound = restoredPendingRound()
@@ -1523,7 +1569,9 @@ class ChatGptViewModel internal constructor(
             it.copy(
                 model = selected,
                 modelLabel = modelLabel(selected),
-                availableModels = available.map { model -> ChatGptModelOption(model.id, model.displayName) },
+                availableModels = available.map { model ->
+                    ChatGptModelOption(model.id, model.displayName, model.supportedReasoningEfforts)
+                },
                 reasoningEffort = reasoning,
                 availableReasoningEfforts = reasoningEfforts(selected),
             )
@@ -1544,6 +1592,7 @@ class ChatGptViewModel internal constructor(
         val transcriptSizeBeforeRound = transcript.size
         val messageCountBeforeRound = mutableUiState.value.messages.size
         val meetStage = mutableUiState.value.meetYourBotStage
+        roundStart = if (meetStage == null) RetryPoint(transcriptSizeBeforeRound, messageCountBeforeRound, round) else null
         mutableUiState.update { state ->
             if (state.isResponding && state.responsePhase == null) {
                 state.copy(responsePhase = ChatGptResponsePhase.WAITING)
@@ -1762,6 +1811,7 @@ class ChatGptViewModel internal constructor(
         val output = tools.executeOutput(call.name, call.arguments)
         transcript += CodexInputItem.ToolResult(call.callId, output)
         showReceipt(output)
+        noteBlocked(call, output)
         val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
         finishToolMessage(
             id = toolMessageId,
@@ -1856,6 +1906,46 @@ class ChatGptViewModel internal constructor(
                 if (message.id == id) message.copy(text = message.text + delta) else message
             })
         }
+    }
+
+    private fun noteBlocked(call: PendingCall, output: String) {
+        val blocked = BlockedCapabilities.from(call.arguments, output) ?: return
+        val point = roundStart ?: return
+        blockedPoint = point
+        mutableUiState.update { it.copy(blockedCapability = blocked) }
+    }
+
+    private fun clearBlocked() {
+        blockedPoint = null
+        mutableUiState.update { it.copy(blockedCapability = null) }
+    }
+
+    /**
+     * Back from granting a blocked step's access (C04): the round that hit
+     * it runs again from its start, so the question gets its real answer.
+     * Still missing, or the chat busy, leaves the row where it is.
+     */
+    fun recheckBlockedCapability() {
+        val state = mutableUiState.value
+        val blocked = state.blockedCapability ?: return
+        if (state.isResponding || pendingRound != null || state.accountState != ChatGptAccountState.READY) return
+        if (!PermissionStatus.isGranted(getApplication(), prefs, blocked.capability)) return
+        val point = blockedPoint?.takeIf { it.transcriptSize <= transcript.size }
+        clearBlocked()
+        point ?: return
+        retryPoint = null
+        trimTranscript(point.transcriptSize)
+        trimMessages(point.messageCount)
+        mutableUiState.update {
+            it.copy(
+                messages = it.messages + toolMessage("capability", ChatGptMessageUi.ToolStatus.COMPLETE, label = "${blocked.label} on"),
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+                statusMessage = null,
+                canRetry = false,
+            )
+        }
+        responseJob = viewModelScope.launch { runConversationRound(point.round) }
     }
 
     /** A change the AI made shows as a toast with Undo while undo is possible (N17). */
