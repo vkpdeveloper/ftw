@@ -246,6 +246,11 @@
              to an AI app). A custom SAF root already yields content:// Uris and
              does not go through here. -->
         <activity
+            android:name=".finance.ReceiptActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
             android:name=".calls.CallerRoleActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />

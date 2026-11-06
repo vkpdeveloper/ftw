@@ -50,6 +50,21 @@ object SmsTransactionParser {
         source = "sms",
     )
 
+    /** A cash spend read from a receipt photo (N87). */
+    fun fromReceipt(parts: DebitParts, text: String, receivedAt: Long): PendingMoneyTransaction = transaction(
+        amount = parts.amount,
+        bankName = "CASH",
+        accountLast4 = "",
+        merchant = parts.merchant,
+        paymentRail = "CASH",
+        upiMode = "",
+        reference = "",
+        bankReportedAt = "",
+        receivedAt = receivedAt,
+        rawMessage = text,
+        source = "receipt",
+    )
+
     fun parseGmailNotification(message: String, receivedAt: Long): PendingMoneyTransaction? {
         val normalized = message.lines()
             .map { it.trim() }

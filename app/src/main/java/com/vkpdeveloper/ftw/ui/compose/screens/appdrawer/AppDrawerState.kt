@@ -312,6 +312,17 @@ class AppDrawerState(
         // "split 2400 rahul ana" (N86).
         if (flag == Constants.FLAG_LAUNCH_APP && AiGate.isOn(context) && query.isNotBlank()) {
             results += com.vkpdeveloper.ftw.actions.SplitBill.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
+            // "receipt" (N87): a photo of a receipt becomes a cash spend.
+            val typed = query.trim().lowercase()
+            if ((typed.length >= 4 && "add a receipt".startsWith(typed)) || typed.startsWith("receipt")) {
+                results += SearchResult.AppAction(
+                    "Add a receipt",
+                    "Pick a photo, its total becomes a spend",
+                    context.packageName,
+                    com.vkpdeveloper.ftw.finance.Receipts.intent(context),
+                    SearchResult.AppAction.Source.DEEPLINK,
+                )
+            }
         }
         if (chatGptHit) {
             results += SearchResult.ChatGptNewChat
