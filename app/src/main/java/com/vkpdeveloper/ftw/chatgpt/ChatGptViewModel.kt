@@ -2018,15 +2018,24 @@ class ChatGptViewModel internal constructor(
         return id
     }
 
+    /**
+     * Deltas collect in the buffer and reach the screen at most every
+     * [STREAM_FRAME_MS], so markdown is parsed once per frame, not per token (C43).
+     */
     private fun appendAssistantText(id: String, delta: String) {
-        val bubbles = assistantBuffers.getOrPut(id, ::StringBuilder)
-            .append(delta)
-            .toString()
-            .let(::streamPersonaBubbles)
-        updateAssistantBubbles(id, bubbles, isStreaming = true)
+        assistantBuffers.getOrPut(id, ::StringBuilder).append(delta)
+        if (streamFrame?.isActive == true) return
+        streamFrame = viewModelScope.launch {
+            delay(STREAM_FRAME_MS)
+            val text = assistantBuffers[id]?.toString() ?: return@launch
+            updateAssistantBubbles(id, streamPersonaBubbles(text), isStreaming = true)
+        }
     }
 
+    private var streamFrame: Job? = null
+
     private suspend fun finishAssistantMessage(id: String) {
+        streamFrame?.cancel()
         val raw = assistantBuffers.remove(id)?.toString()
         val currentText = mutableUiState.value.messages
             .firstOrNull { it.id == id }
@@ -2371,6 +2380,7 @@ class ChatGptViewModel internal constructor(
         val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
         const val USAGE_MAX_AGE_MS = 5 * 60_000L
+        const val STREAM_FRAME_MS = 50L
         const val CHAT_TITLE_PROMPT_CACHE_KEY = "ftw-chat-title"
         /** Enough turns that the chat's real subject has emerged. */
         const val TITLE_REFRESH_AFTER_MESSAGES = 8

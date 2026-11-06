@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
+
 import android.app.AppOpsManager
 import android.app.Application
 import android.os.Looper
@@ -297,6 +300,29 @@ class ChatGptViewModelTest {
         assertEquals(listOf("call-1", "call-2", "call-3"), outputs.map { it.callId })
         assertTrue(outputs.all { JSONObject(it.output).getBoolean("ok") })
         assertTrue(ChatTranscript.unansweredCalls(requests.last().input).isEmpty())
+    }
+
+    @Test
+    fun `streamed words reach the screen once per frame, not per token`() {
+        rounds += {
+            "You have three tasks left today".split(" ").forEach { emit(CodexStreamEvent.TextDelta("$it ")) }
+            waitingOnHang = true
+            awaitCancellation()
+        }
+        val seen = mutableListOf<String>()
+        val watch = viewModel.viewModelScope.launch {
+            viewModel.uiState.collect { state ->
+                state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.ASSISTANT }?.text?.let(seen::add)
+            }
+        }
+        send("what's left?")
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+
+        assertEquals("You have three tasks left today", seen.last().trim())
+        assertTrue(seen.toString(), seen.distinct().size <= 2) // the empty start, then one frame
+        watch.cancel()
+        viewModel.cancelResponse()
+        idle()
     }
 
     @Test
