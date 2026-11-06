@@ -15,6 +15,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.ui.platform.LocalContext
 import com.vkpdeveloper.ftw.helper.hapticTick
+import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ComposerAction
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ComposerButton
 import androidx.compose.animation.core.Spring
@@ -580,15 +581,18 @@ fun AppDrawerScreen(
             label = "saveLinkSheet",
         ) { target ->
             target?.let { url ->
+                val context = LocalContext.current
                 SaveLinkSheet(
                     url = url,
                     onDismiss = { saveLinkUrl = null },
-                    onSaved = {
+                    onSaved = { link ->
                         saveLinkUrl = null
                         // The pasted URL has done its job: start the next search empty.
                         textFieldValue = TextFieldValue("")
                         onQueryChange("")
                         onHomeChanged()
+                        // The search is cleared, so say it worked.
+                        context.showToast("${link.name} saved")
                     },
                 )
             }

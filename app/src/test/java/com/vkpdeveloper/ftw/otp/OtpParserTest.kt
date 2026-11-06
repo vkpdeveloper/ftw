@@ -5,10 +5,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Every message here is synthetic: common Indian bank, app and service
+ * Almost every message here is synthetic: common Indian bank, app and service
  * phrasings with made-up codes, amounts, cards and references. The HDFC
  * "Sent Rs." alerts follow a real near-miss shape with every personal digit
- * rewritten.
+ * rewritten. The Venn login code is real and long expired, kept as sent.
  */
 class OtpParserTest {
 
@@ -97,6 +97,8 @@ class OtpParserTest {
         // Other shapes and senders
         Case("VM-KOOAPP-S", "Your verification code is K7Q2M9. It expires in 10 minutes.", "K7Q2M9", "Kooapp"),
         Case("56767", "Your verification code is 4821.", "4821", null),
+        // Real, sent from a numeric route on 0.0.63: SMS Retriever form with the app hash on its own line.
+        Case("56161702", "<#>Your Venn Login verification code is: 712061\nPB4eZdEbMPO", "712061", "Venn"),
         Case("+919812345678", "482913 is your OTP. Do not share it.", "482913", null),
         Case("VM-TATAPL-S", "482913 is your one time password. Do not share it.", "482913", "Tatapl"),
         Case("VM-TATAPL-S", "Your Tata Play OTP is 482913.", "482913", "Tata Play"),
