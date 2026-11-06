@@ -450,6 +450,25 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `try again answers the last question afresh and edit takes it back`() {
+        rounds += answer("Monday is gym.")
+        send("plan my week")
+        rounds += answer("Tuesday is gym.")
+        viewModel.tryAgain()
+        settleOn { viewModel.uiState.value.messages.lastOrNull()?.text == "Tuesday is gym." }
+
+        val texts = viewModel.uiState.value.messages.map { it.text }
+        assertEquals(listOf("plan my week", "Tuesday is gym."), texts)
+        // The new round never sees the answer it replaces.
+        val sent = requests.last().input.joinToString { (it as? CodexInputItem.Message)?.text.orEmpty() }
+        assertFalse(sent, "Monday is gym." in sent)
+
+        viewModel.editLastMessage()
+        assertEquals("plan my week", viewModel.uiState.value.input)
+        assertTrue(viewModel.uiState.value.messages.isEmpty())
+    }
+
+    @Test
     fun `delete all chats clears history and the open chat`() {
         rounds += answer("Monday is gym.")
         send("plan my week")

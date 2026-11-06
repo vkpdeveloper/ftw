@@ -688,6 +688,39 @@ class ChatGptViewModel internal constructor(
         responseJob = viewModelScope.launch { runConversationRound(round, setupUpdateApplied = setupUpdateApplied) }
     }
 
+    /**
+     * Drops the last turn back to its question (C16). [keepQuestion] keeps the
+     * question to answer again; otherwise it goes too and returns its text.
+     */
+    private fun rewindLastTurn(keepQuestion: Boolean): String? {
+        val state = mutableUiState.value
+        if (state.isResponding || pendingRound != null || state.meetYourBotStage != null) return null
+        val lastUser = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
+        val lastUserMessage = state.messages.indexOfLast { it.role == ChatGptMessageUi.Role.USER }
+        if (lastUser < transcriptWindowStart || lastUserMessage < historyMessageOffset) return null
+        retryPoint = null
+        clearBlocked()
+        trimTranscript(if (keepQuestion) lastUser + 1 else lastUser)
+        trimMessages(if (keepQuestion) lastUserMessage + 1 else lastUserMessage)
+        mutableUiState.update { it.copy(canRetry = false, cutShort = false, statusMessage = null) }
+        return state.messages[lastUserMessage].text
+    }
+
+    /** Answers the last question again, from scratch (C16). */
+    fun tryAgain() {
+        if (mutableUiState.value.accountState != ChatGptAccountState.READY) return
+        rewindLastTurn(keepQuestion = true) ?: return
+        mutableUiState.update { it.copy(isResponding = true, responsePhase = ChatGptResponsePhase.WAITING) }
+        responseJob = viewModelScope.launch { runConversationRound(0) }
+    }
+
+    /** Takes the last question back into the composer, and its answer away (C16). */
+    fun editLastMessage() {
+        val text = rewindLastTurn(keepQuestion = false) ?: return
+        mutableUiState.update { it.copy(input = text) }
+        persistCurrentChat()
+    }
+
     private fun trimTranscript(size: Int) {
         while (transcript.size > size) transcript.removeAt(transcript.lastIndex)
     }

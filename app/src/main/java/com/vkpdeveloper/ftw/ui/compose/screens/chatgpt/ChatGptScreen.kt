@@ -149,6 +149,7 @@ import com.vkpdeveloper.ftw.helper.hapticConfirm
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.helper.openUrl
@@ -174,6 +175,8 @@ fun ChatGptScreen(
     onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
+    onTryAgain: () -> Unit = {},
+    onEditLast: () -> Unit = {},
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
     horizontalPadding: Dp = 18.dp,
@@ -270,6 +273,8 @@ fun ChatGptScreen(
                 onRecheckBlocked = onRecheckBlocked,
                 onContinue = onContinue,
                 onAnswerMemory = onAnswerMemory,
+                onTryAgain = onTryAgain,
+                onEditLast = onEditLast,
                 onConnect = onConnect,
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
@@ -427,6 +432,8 @@ private fun ColumnScope.Conversation(
     onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
+    onTryAgain: () -> Unit = {},
+    onEditLast: () -> Unit = {},
     onConnect: () -> Unit = {},
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
@@ -533,10 +540,18 @@ private fun ColumnScope.Conversation(
     }
 
     optionsFor?.let { message ->
+        // Only the last turn can be answered again or taken back (C16).
+        val idle = !state.isResponding && state.pendingApproval == null && state.meetYourBotStage == null
+        val lastAnswer = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.ASSISTANT }
+        val lastQuestion = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }
+        val turn = state.messages.takeLastWhile { it.role != ChatGptMessageUi.Role.USER }
         MessageOptions(
             message = message,
             onSelectText = { selecting = message },
             onReport = { reporting = message }.takeIf { message.role == ChatGptMessageUi.Role.ASSISTANT },
+            onTryAgain = onTryAgain.takeIf { idle && message == lastAnswer && lastQuestion != null },
+            onEdit = onEditLast.takeIf { idle && message == lastQuestion },
+            madeChanges = turn.any { it.toolStatus == ChatGptMessageUi.ToolStatus.APPROVED },
             onDismiss = { optionsFor = null },
         )
     }
@@ -982,6 +997,9 @@ private fun MessageOptions(
     onSelectText: () -> Unit,
     onReport: (() -> Unit)?,
     onDismiss: () -> Unit,
+    onTryAgain: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
+    madeChanges: Boolean = false,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -999,6 +1017,20 @@ private fun MessageOptions(
             onDismiss()
             onSelectText()
         })
+        if (onTryAgain != null) {
+            SheetAction(label = "Try again", onClick = {
+                onDismiss()
+                onTryAgain()
+            })
+        }
+        if (onEdit != null) {
+            SheetAction(label = "Edit", onClick = {
+                onDismiss()
+                onEdit()
+            })
+        }
+        // Answering again never undoes a step that was allowed.
+        if (madeChanges && (onTryAgain != null || onEdit != null)) SheetText("Changes already made stay")
         if (onReport != null) {
             SheetAction(label = "Report answer", onClick = {
                 onDismiss()
