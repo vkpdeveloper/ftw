@@ -209,6 +209,7 @@ fun SettingsScreen(
                     )
                     SettingsPane.SYSTEM -> SystemPage(
                         prefs = prefs,
+                        onEnable = enable,
                         onBack = up,
                         onOpenPausedApps = {
                             viewModel.getAppList()

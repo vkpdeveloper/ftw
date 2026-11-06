@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -9,20 +10,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.notifications.DndHiding
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import kotlinx.coroutines.launch
 
 @Composable
-fun SystemPage(prefs: Prefs, onBack: () -> Unit, onOpenPausedApps: () -> Unit) {
+fun SystemPage(
+    prefs: Prefs,
+    onEnable: (PermissionStatus.Capability) -> Unit,
+    onBack: () -> Unit,
+    onOpenPausedApps: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val privacyMode = LocalPrivacyMode.current
@@ -48,6 +59,7 @@ fun SystemPage(prefs: Prefs, onBack: () -> Unit, onOpenPausedApps: () -> Unit) {
                 prefs.tipsEnabled = it
                 tips = it
             }
+            if (Build.VERSION.SDK_INT >= DndHiding.MIN_SDK) HideDuringDndRow(prefs, onEnable)
         }
         SettingsCard(label = "Files") {
             NavRow(
@@ -75,6 +87,33 @@ fun SystemPage(prefs: Prefs, onBack: () -> Unit, onOpenPausedApps: () -> Unit) {
                     (context as? Activity)?.recreate()
                 }
             }
+        }
+    }
+}
+
+/** Needs notification access; turning it on without that sends the user to grant it first. */
+@Composable
+private fun HideDuringDndRow(prefs: Prefs, onEnable: (PermissionStatus.Capability) -> Unit) {
+    val context = LocalContext.current
+    var access by remember { mutableStateOf(PermissionStatus.isNotificationListenerEnabled(context)) }
+    var hide by remember { mutableStateOf(prefs.hideNotificationsDuringDnd) }
+    // Set while the user is off granting access, so coming back finishes turning it on.
+    var waitingForAccess by rememberSaveable { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        access = PermissionStatus.isNotificationListenerEnabled(context)
+        if (waitingForAccess && access) {
+            prefs.hideNotificationsDuringDnd = true
+            hide = true
+        }
+        waitingForAccess = false
+    }
+    SwitchRow("Hide notifications during Do Not Disturb", hide && access) { on ->
+        if (on && !access) {
+            waitingForAccess = true
+            onEnable(PermissionStatus.Capability.NOTIFICATION_LISTENER)
+        } else {
+            prefs.hideNotificationsDuringDnd = on
+            hide = on
         }
     }
 }

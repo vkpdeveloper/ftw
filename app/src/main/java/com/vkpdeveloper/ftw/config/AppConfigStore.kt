@@ -93,6 +93,8 @@ object AppConfigStore {
         "GLANCE_BAR_OFFSET_Y",
         // tips
         "TIPS_ENABLED",
+        // notifications
+        Prefs.HIDE_NOTIFICATIONS_DURING_DND,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -446,6 +448,9 @@ object AppConfigStore {
         tips = TipsConfig(
             enabled = prefs.tipsEnabled,
         ),
+        notifications = NotificationsConfig(
+            hideDuringDnd = prefs.hideNotificationsDuringDnd,
+        ),
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
             assistantEnabled = prefs.assistantEnabled,
@@ -561,6 +566,8 @@ object AppConfigStore {
         prefs.glanceItemOrder = config.glanceBar.itemOrder.joinToString(",")
         // Tips
         prefs.tipsEnabled = config.tips.enabled
+        // Notifications
+        prefs.hideNotificationsDuringDnd = config.notifications.hideDuringDnd
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.assistantEnabled = config.chatGpt.assistantEnabled
