@@ -40,7 +40,7 @@ fun AiSetupPage(viewModel: MainViewModel, onBack: () -> Unit) {
     var proposals by remember { mutableStateOf<List<AiSetup.Change>?>(null) }
     var picked by remember { mutableStateOf<Set<AiSetup.Change>>(emptySet()) }
 
-    SettingsPage(title = "Tell FTW how you use your phone", onBack = onBack) {
+    SettingsPage(title = "Set up FTW", onBack = onBack) {
         val style = FtwTheme.typography.textSmall.copy(color = FtwTheme.colors.primary)
         BasicTextField(
             value = description,

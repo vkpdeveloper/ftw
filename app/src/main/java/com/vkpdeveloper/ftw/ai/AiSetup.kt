@@ -180,7 +180,8 @@ object AiSetup {
     private const val TIMEOUT_MS = 60_000L
     private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
     private const val MIN_FOREGROUND_MS = 5L * 60 * 1000
-    private const val CACHE_KEY = "ftw-setup"
+    // "ftw-quick" so the debug demo stream answers it too.
+    private const val CACHE_KEY = "ftw-quick-setup"
 
     private const val INSTRUCTIONS =
         "You help someone set up FTW, a quiet phone launcher. The user message starts with facts as JSON: " +
