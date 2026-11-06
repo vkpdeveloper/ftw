@@ -71,17 +71,36 @@ object DemoChatStream {
         val timer = "timer" in lower
         val screenTime = "screen time" in lower || "instagram" in lower
         val sister = "sister" in lower
-        val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
+        val files = "did i write" in lower || "my files" in lower
+        val actions = if (last is CodexInputItem.Message) ActionsDemo.callsFor(userText) else emptyList()
         val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
             last is CodexInputItem.Message && "sign me out" in lower -> throw CodexAuthException("Signed out")
             last is CodexInputItem.Message && "limit" in lower ->
                 throw CodexUsageLimitException("The usage limit has been reached", System.currentTimeMillis() + 2 * 60 * 60_000L)
+            last is CodexInputItem.ToolResult && last.callId == "demo-files" -> {
+                val results = runCatching { org.json.JSONObject(last.output).getJSONObject("data").getJSONArray("results") }.getOrNull()
+                write(
+                    if (results == null || results.length() == 0) "I couldn't find that in your notes."
+                    else (0 until results.length()).joinToString("\n") { i ->
+                        results.getJSONObject(i).let { "- ${it.optString("text")} (${it.optString("source")})" }
+                    },
+                )
+            }
+            last is CodexInputItem.Message && files -> emit(
+                CodexStreamEvent.ToolCall(
+                    "demo-files",
+                    "search_my_files",
+                    org.json.JSONObject().put("query", lower.substringAfter("about ").trim('?', ' ')).put("limit", org.json.JSONObject.NULL).toString(),
+                ),
+            )
             last is CodexInputItem.ToolResult && last.callId.startsWith(AiDemo.CALL_PREFIX) -> write(AiDemo.reply(last.output))
             aiCall != null -> emit(CodexStreamEvent.ToolCall(AiDemo.CALL_PREFIX + aiCall.first, aiCall.first, aiCall.second.toString()))
             last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) ->
                 write(ActionsDemo.reply(last.output))
-            action != null -> emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + action.first, action.first, action.second.toString()))
+            actions.isNotEmpty() -> actions.forEachIndexed { i, (name, args) ->
+                emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + name + "-" + i, name, args.toString()))
+            }
             last is CodexInputItem.ToolResult && timer ->
                 write(if ("\"ok\":true" in last.output) "Sent a 25 minute timer to Clock." else "Okay, no timer.")
             last is CodexInputItem.ToolResult && sister -> write("Pune is lovely in winter. Try the misal at Bedekar.")
@@ -146,7 +165,12 @@ object DemoChatStream {
     /** The assistant over apps takes one tool per round and answers in a sentence or two. */
     private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String) {
         val spending = listOf("budget", "spend", "money").any { it in ask }
+        val several = if (last is CodexInputItem.Message) ActionsDemo.callsFor(ask) else emptyList()
         when {
+            several.isNotEmpty() -> several.forEachIndexed { i, (name, args) ->
+                emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + name + "-" + i, name, args.toString()))
+            }
+            last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) -> write(ActionsDemo.reply(last.output))
             last is CodexInputItem.ToolResult ->
                 write("You've spent ₹1,30,488 this month, about ₹9,500 under your target. November is at ₹2,154 so far.")
             spending -> {

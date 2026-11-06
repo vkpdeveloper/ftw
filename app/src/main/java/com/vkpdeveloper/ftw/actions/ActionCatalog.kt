@@ -15,7 +15,7 @@ import org.json.JSONObject
  * carry one line for all of them.
  */
 object ActionCatalog {
-    val specs: List<ChatGptToolSpec> = ActionTools.specs + NotificationTools.specs + ReminderTools.specs + ScheduledAsks.specs
+    val specs: List<ChatGptToolSpec> = ActionTools.specs + NotificationTools.specs + ReminderTools.specs + ScheduledAsks.specs + Errands.specs
 
     val names: Set<String> = specs.map { it.name }.toSet()
 
@@ -30,7 +30,7 @@ object ActionCatalog {
         // anything that sends, pays or shares is confirmed first.
         specs.forEach { spec ->
             val risk = when {
-                spec.name == ReminderTools.SET_REMINDER || spec.name == ScheduledAsks.SCHEDULE_ASK -> AiRisk.REVERSIBLE
+                spec.name in setOf(ReminderTools.SET_REMINDER, ScheduledAsks.SCHEDULE_ASK, Errands.START_ERRAND) -> AiRisk.REVERSIBLE
                 spec.approvalPolicy == ToolApprovalPolicy.AUTOMATIC -> AiRisk.READ
                 else -> AiRisk.CONFIRM
             }
@@ -42,11 +42,13 @@ object ActionCatalog {
     fun receiptFor(name: String, data: JSONObject): Pair<String, AiUndo?>? = when (name) {
         ReminderTools.SET_REMINDER -> ReminderTools.receipt(data).let { (text, args) -> text to AiUndo(UNDO_REMINDER, args) }
         ScheduledAsks.SCHEDULE_ASK -> ScheduledAsks.receipt(data).let { (text, args) -> text to AiUndo(UNDO_SCHEDULED, args) }
+        Errands.START_ERRAND -> Errands.receipt(data).let { (text, args) -> text to AiUndo(UNDO_ERRAND, args) }
         else -> null
     }
 
     const val UNDO_REMINDER = "reminder"
     const val UNDO_SCHEDULED = "scheduled_ask"
+    const val UNDO_ERRAND = "errand"
 
     class Executor(context: Context, canRun: () -> Boolean) {
         private val appContext = context.applicationContext
@@ -58,6 +60,7 @@ object ActionCatalog {
             in NotificationTools.specs.map { it.name } -> notifications.execute(name, args)
             ReminderTools.SET_REMINDER -> reminders.execute(name, args)
             ScheduledAsks.SCHEDULE_ASK -> ScheduledAsks.execute(appContext, args)
+            Errands.START_ERRAND -> Errands.execute(appContext, args)
             else -> actions.execute(name, args)
         }
     }

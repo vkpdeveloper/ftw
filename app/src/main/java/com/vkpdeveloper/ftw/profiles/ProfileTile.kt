@@ -50,6 +50,16 @@ class ProfileTileService : TileService() {
 class ProfileTrampolineActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The app has one tile settings handler; holding Ask FTW lands in Settings > AI (N94).
+        @Suppress("DEPRECATION")
+        val tile = intent?.getParcelableExtra<ComponentName>(Intent.EXTRA_COMPONENT_NAME)
+        if (tile?.className == com.vkpdeveloper.ftw.ai.voice.AskTileService::class.java.name) {
+            startActivity(
+                com.vkpdeveloper.ftw.assistant.AssistantHandoff.intent(this, com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS),
+            )
+            finish()
+            return
+        }
         ProfileAuto.requestList()
         startActivity(
             Intent(this, MainActivity::class.java)

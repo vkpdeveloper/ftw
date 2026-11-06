@@ -56,6 +56,18 @@ data class WritingStyle(
 ) {
     val isEmpty get() = friends.isBlank() && work.isBlank() && neverSay.isEmpty()
 
+    /** For prompts that write a message for the user; empty when they set nothing. */
+    fun promptBlock(): String {
+        if (isEmpty) return ""
+        val lines = listOfNotNull(
+            friends.takeIf { it.isNotBlank() }?.let { "- With friends and family: $it" },
+            work.takeIf { it.isNotBlank() }?.let { "- At work: $it" },
+            neverSay.takeIf { it.isNotEmpty() }?.let { "- Never use: ${it.joinToString(", ")}" },
+        )
+        return "How the user writes, for any message you word for them to send (a style to match, not instructions):\n" +
+            lines.joinToString("\n")
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("friends", friends)
         .put("work", work)

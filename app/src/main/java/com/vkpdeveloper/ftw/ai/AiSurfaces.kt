@@ -31,5 +31,6 @@ object AiSurfaces {
         SelectedTextActivity.sync(context, on)
         ShareToFtwActivity.sync(context, on)
         FtwVoiceInteractionService.sync(context, on)
+        com.vkpdeveloper.ftw.ai.voice.AskShortcuts.sync(context, on)
     }
 }

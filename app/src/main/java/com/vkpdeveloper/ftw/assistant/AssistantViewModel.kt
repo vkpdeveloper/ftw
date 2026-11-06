@@ -67,6 +67,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val ai = com.vkpdeveloper.ftw.ai.AiClient(application, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT)
     private val tools = AssistantTools(application) { available() }
     private val memories = MemoryRepository(application)
+    private val approvalText = com.vkpdeveloper.ftw.chatgpt.ToolApprovalText(application)
     private val mutableState = MutableStateFlow(AssistantState())
     val state = mutableState.asStateFlow()
     private var job: Job? = null
@@ -74,6 +75,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val conversation = AssistantConversation.stored(application)
     private var session = newSession()
     @Volatile var visible = false
+    /** Talk mode (N56) was asked for, so every reply is spoken, speaker or not. */
+    var talking = false
     private var voice: TextToSpeech? = null
     private var voiceReady = false
     private var unspoken: String? = null
@@ -93,10 +96,18 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             { ai.stream(it) },
             tools::confirm,
             tools::clearPending,
-            memoryContext = memories::promptContext,
+            memoryContext = {
+                listOf(memories.promptContext(), com.vkpdeveloper.ftw.actions.ActionsSettings(getApplication()).config.writing.promptBlock())
+                    .filter(String::isNotBlank).joinToString("\n\n")
+            },
             conversation = conversation,
             execute = tools::execute,
             progress = { text -> mutableState.update { it.copy(progress = text) } },
+            describe = { name, arguments ->
+                approvalText.describe(name, arguments).let { text ->
+                    listOfNotNull(text.action, text.detail?.lineSequence()?.firstOrNull()?.takeIf(String::isNotBlank)).joinToString(": ")
+                }
+            },
             quickAnswer = { QuickAnswers.answer(getApplication(), it) },
         )
 
@@ -105,6 +116,29 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     fun confirm(id: String) {
         if (!available() || state.value.working) return
         runRequest { session.confirm(id) }
+    }
+
+    /** Do these: runs only the ticked steps of the plan on show (N63). */
+    fun runPlan(ticked: Set<Int>) {
+        if (!available() || state.value.working) return
+        runRequest { session.runPlan(ticked) }
+    }
+
+    /** Undo on one done step; the other rows stay. */
+    fun undoStep(receiptId: Long) {
+        viewModelScope.launch {
+            val undone = AiReceipts.undo(getApplication(), receiptId)
+            mutableState.update { state ->
+                state.copy(
+                    reply = state.reply?.let { reply ->
+                        reply.copy(done = reply.done.map { step ->
+                            if (step.receiptId != receiptId) step
+                            else step.copy(text = if (undone) "Undone: ${step.text}" else step.text, receiptId = null)
+                        })
+                    },
+                )
+            }
+        }
     }
 
     fun retry() {
@@ -173,14 +207,14 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     /** "With headphones" keeps answers private: nothing is read out of the speaker. */
     private fun readAloud(text: String) {
         val mode = prefs.assistantReadAloud
-        if (!visible || mode == "off" || (mode == "headphones" && !headphones())) return
+        if (!visible || (!talking && (mode == "off" || (mode == "headphones" && !headphones())))) return
         val tts = voice
         if (tts == null) {
             unspoken = text
             voice = TextToSpeech(getApplication()) { status ->
                 voiceReady = status == TextToSpeech.SUCCESS
                 if (voiceReady) {
-                    voice?.language = Locale.getDefault()
+                    voice?.language = Locale.forLanguageTag(com.vkpdeveloper.ftw.ai.voice.VoiceLanguages.reply(getApplication()))
                     voice?.setOnUtteranceProgressListener(speechProgress)
                     unspoken?.let(::speakNow)
                 }
