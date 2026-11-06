@@ -759,6 +759,15 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(HIDE_NOTIFICATIONS_DURING_DND, false)
         set(value) = prefs.edit { putBoolean(HIDE_NOTIFICATIONS_DURING_DND, value).apply() }
 
+    /** App lock: off by default. Mirrored to `config.json` with [appLockPackages]. */
+    var appLockEnabled: Boolean
+        get() = prefs.getBoolean(APP_LOCK_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(APP_LOCK_ENABLED, value) }
+
+    var appLockPackages: Set<String>
+        get() = prefs.getStringSet(APP_LOCK_PACKAGES, emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet(APP_LOCK_PACKAGES, value.toSortedSet()) }
+
     /**
      * Aesthetic "dock mode": when enabled, the home screen hides its content
      * and shows a large centered clock while the phone is charging AND held
@@ -994,5 +1003,7 @@ class Prefs(context: Context) {
         const val BACKUP_STATUS_OK = "ok"
         const val BACKUP_STATUS_ERROR = "error"
         const val HIDE_NOTIFICATIONS_DURING_DND = "HIDE_NOTIFICATIONS_DURING_DND"
+        const val APP_LOCK_ENABLED = "APP_LOCK_ENABLED"
+        const val APP_LOCK_PACKAGES = "APP_LOCK_PACKAGES"
     }
 }

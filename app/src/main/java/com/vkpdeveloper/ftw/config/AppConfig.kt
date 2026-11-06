@@ -38,6 +38,8 @@ data class AppConfig(
     val tips: TipsConfig = TipsConfig(),
     val notifications: NotificationsConfig = NotificationsConfig(),
     val offers: OffersConfig = OffersConfig(),
+    /** Null when the file predates app lock, so loading it never turns app lock off. */
+    val appLock: AppLockConfig? = null,
     val chatGpt: ChatGptConfig = ChatGptConfig(),
     val habits: HabitsConfig = HabitsConfig(),
     /** Null when no profile was ever made, so the file reads as it did before profiles. */
@@ -58,6 +60,7 @@ data class AppConfig(
         .put("tips", tips.toJson())
         .put("notifications", notifications.toJson())
         .put("offers", offers.toJson())
+        .apply { appLock?.let { put("appLock", it.toJson()) } }
         .put("chatGpt", chatGpt.toJson())
         .put("habits", habits.toJson())
         .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
@@ -114,6 +117,7 @@ data class AppConfig(
                 tips = TipsConfig.fromJson(json.optJSONObject("tips")),
                 notifications = NotificationsConfig.fromJson(json.optJSONObject("notifications")),
                 offers = OffersConfig.fromJson(json.optJSONObject("offers")),
+                appLock = json.optJSONObject("appLock")?.let(AppLockConfig::fromJson),
                 chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
                 profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
@@ -551,5 +555,24 @@ data class OffersConfig(
                 corrections = OfferCorrection.listFromJson(json.optJSONArray("corrections")),
             )
         }
+    }
+}
+
+/** Settings > System > App lock: the master switch and the apps that ask for a fingerprint. */
+data class AppLockConfig(
+    val enabled: Boolean = false,
+    val packages: List<String> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("packages", JSONArray(packages))
+
+    companion object {
+        fun fromJson(json: JSONObject): AppLockConfig = AppLockConfig(
+            enabled = json.optBoolean("enabled", false),
+            packages = json.optJSONArray("packages")?.let { array ->
+                List(array.length()) { array.optString(it) }
+            }.orEmpty().filter { it.isNotBlank() }.distinct().sorted(),
+        )
     }
 }

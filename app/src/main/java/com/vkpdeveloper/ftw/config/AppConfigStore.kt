@@ -98,6 +98,9 @@ object AppConfigStore {
         // offers
         "OFFERS_FILTER_ENABLED",
         "OFFER_CORRECTIONS",
+        // app lock
+        Prefs.APP_LOCK_ENABLED,
+        Prefs.APP_LOCK_PACKAGES,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -458,6 +461,10 @@ object AppConfigStore {
             enabled = prefs.offersFilterEnabled,
             corrections = com.vkpdeveloper.ftw.offers.OfferCorrections.parse(prefs.offerCorrectionsJson),
         ),
+        appLock = AppLockConfig(
+            enabled = prefs.appLockEnabled,
+            packages = prefs.appLockPackages.sorted(),
+        ),
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
             assistantEnabled = prefs.assistantEnabled,
@@ -578,6 +585,11 @@ object AppConfigStore {
         // Offers
         prefs.offersFilterEnabled = config.offers.enabled
         prefs.offerCorrectionsJson = com.vkpdeveloper.ftw.offers.OfferCorrections.serialize(config.offers.corrections)
+        // App lock: a file from before it leaves the live setting alone.
+        config.appLock?.let {
+            prefs.appLockEnabled = it.enabled
+            prefs.appLockPackages = it.packages.toSet()
+        }
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.assistantEnabled = config.chatGpt.assistantEnabled
