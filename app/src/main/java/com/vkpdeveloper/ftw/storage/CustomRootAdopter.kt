@@ -5,6 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.config.BudgetStore
 import com.vkpdeveloper.ftw.data.Prefs
@@ -12,6 +15,7 @@ import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /**
@@ -84,24 +88,37 @@ object CustomRootAdopter {
 
     /**
      * Re-read `config.json` and `budget.json` from the new root, or seed them
-     * if the folder has none.
+     * if the folder has none, then run [done].
      *
-     * Runs on its own scope rather than the caller's: the picker proxy activity
-     * calls `finish()` immediately after adopting, which would cancel a
-     * lifecycle-scoped job mid-write.
+     * If the folder's config.json would turn App lock off or unlock apps, the
+     * rest loads and [activity] asks before the App lock part applies.
+     *
+     * The sync runs on its own scope rather than the activity's, so leaving
+     * early can't cancel it mid-write; only the question is dropped, which
+     * keeps the current App lock settings.
      */
-    fun syncStores(context: Context) {
-        val appContext = context.applicationContext
-        scope.launch {
+    fun syncStores(activity: FragmentActivity, done: () -> Unit = {}) {
+        val appContext = activity.applicationContext
+        val sync = scope.async {
             runCatching {
-                if (AppConfigStore.configFileExists(appContext)) {
+                val loaded = if (AppConfigStore.configFileExists(appContext)) {
                     AppConfigStore.refresh(appContext)
                 } else {
                     AppConfigStore.ensureExists(appContext)
+                    null
                 }
                 val pulled = BudgetStore.refresh(appContext)
                 if (!pulled) BudgetStore.ensureExists(appContext)
-            }.onFailure { Log.w(TAG, "Could not sync stores into the new root", it) }
+                loaded
+            }.onFailure { Log.w(TAG, "Could not sync stores into the new root", it) }.getOrNull()
+        }
+        activity.lifecycleScope.launch {
+            val held = sync.await()?.let { AppConfigStore.heldBackLock(Prefs(appContext), it) }
+            if (held == null) return@launch done()
+            AppLock.confirm(activity, "Confirm it's you", onCancel = done) {
+                AppLock.apply(appContext, held)
+                done()
+            }
         }
     }
 

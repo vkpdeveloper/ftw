@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.helper
 
 import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.LruCache
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.applock.AppLock
@@ -63,7 +65,12 @@ class MyAccessibilityService : AccessibilityService() {
 
     /**
      * Watches which app is in front, for app lock and paused apps. Only the
-     * window's package name is read; no screen content.
+     * window's package and class names are read; no screen content.
+     *
+     * Only an activity counts as moving to another app. Popups, dialogs and
+     * overlays such as chat heads float over the app in front, so they
+     * neither start its grace nor end a paused app's open window. A locked
+     * app's own windows still raise the lock.
      *
      * App lock goes first: a locked app gets the lock screen, and only once
      * it is unlocked does the paused-app gate apply. Paused apps: whenever a
@@ -80,9 +87,11 @@ class MyAccessibilityService : AccessibilityService() {
         if (foreground in IGNORED_PACKAGES || foreground == currentKeyboard()) return
         // The lock screen and its prompt cover a locked app; the user hasn't left it.
         if (foreground == packageName && AppLockActivity.covers(event.className)) return
-        foregroundPackage = foreground
-        mainHandler.removeCallbacks(openWindowCheck)
-        AppLock.sessions.foreground(foreground, AppLock.now(), AppLock.graceMillis(this))
+        if (isActivity(foreground, event.className)) {
+            foregroundPackage = foreground
+            mainHandler.removeCallbacks(openWindowCheck)
+            AppLock.sessions.foreground(foreground, AppLock.now(), AppLock.graceMillis(this))
+        }
         if (foreground == packageName) return
         if (enforceLock(foreground)) return
         enforcePause(foreground)
@@ -102,6 +111,23 @@ class MyAccessibilityService : AccessibilityService() {
     private fun appLabel(packageName: String): String? = runCatching {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
     }.getOrNull()
+
+    private val activityClasses = LruCache<String, Boolean>(256)
+
+    /**
+     * Whether the window is an activity. A package FTW can't look into (say
+     * one only in a work profile) counts as one: when unsure, treat it as
+     * leaving, which only starts the grace sooner.
+     */
+    private fun isActivity(packageName: String, className: CharSequence?): Boolean {
+        val name = className?.toString() ?: return false
+        val key = "$packageName/$name"
+        activityClasses[key]?.let { return it }
+        val found = runCatching { packageManager.getActivityInfo(ComponentName(packageName, name), 0) }.isSuccess ||
+            runCatching { packageManager.getPackageInfo(packageName, 0) }.isFailure
+        activityClasses.put(key, found)
+        return found
+    }
 
     /** Package of the keyboard in use, whichever it is. */
     private fun currentKeyboard(): String? =
