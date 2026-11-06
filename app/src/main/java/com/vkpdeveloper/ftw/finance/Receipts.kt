@@ -66,6 +66,32 @@ object ReceiptRules {
         }?.takeIf { it > 0 && it < 10_000_000 }
 }
 
+/**
+ * Text recognition reads a receipt's names and prices as separate columns.
+ * Pieces whose vertical middles sit within half a line of each other are put
+ * back on one row, left to right, so "Grand Total" and "567.00" meet again.
+ */
+object ReceiptRows {
+    data class Piece(val text: String, val left: Int, val top: Int, val bottom: Int) {
+        val middle: Int get() = (top + bottom) / 2
+        val height: Int get() = bottom - top
+    }
+
+    fun join(pieces: List<Piece>): String {
+        val rows = mutableListOf<MutableList<Piece>>()
+        pieces.sortedBy { it.middle }.forEach { piece ->
+            val row = rows.lastOrNull()
+            val anchor = row?.first()
+            if (anchor != null && kotlin.math.abs(piece.middle - anchor.middle) <= maxOf(anchor.height, piece.height) / 2) {
+                row.add(piece)
+            } else {
+                rows.add(mutableListOf(piece))
+            }
+        }
+        return rows.joinToString("\n") { row -> row.sortedBy { it.left }.joinToString(" ") { it.text } }
+    }
+}
+
 object Receipts {
     private const val INSTRUCTIONS =
         "This is text read from a shop receipt. Reply with strict JSON only: " +
@@ -81,7 +107,12 @@ object Receipts {
 
     suspend fun recognize(context: Context, uri: Uri): String? = runCatching {
         val image = InputImage.fromFilePath(context, uri)
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await().text
+        val result = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).await()
+        ReceiptRows.join(
+            result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+                line.boundingBox?.let { ReceiptRows.Piece(line.text, it.left, it.top, it.bottom) }
+            },
+        )
     }.getOrNull()?.takeIf { it.isNotBlank() }
 
     fun intent(context: Context): Intent = Intent(context, ReceiptActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

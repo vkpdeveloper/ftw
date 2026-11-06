@@ -33,3 +33,18 @@ class ReceiptRulesTest {
         assertNull(ReceiptRules.read("Thank you\nVisit again\n12/10/2026"))
     }
 }
+
+class ReceiptRowsTest {
+    @Test
+    fun `label and price columns become rows again`() {
+        val pieces = listOf(
+            ReceiptRows.Piece("Cafe Mocha", 40, 60, 100),
+            ReceiptRows.Piece("Sub Total", 40, 420, 460),
+            ReceiptRows.Piece("Grand Total", 40, 690, 730),
+            ReceiptRows.Piece("540.00", 500, 422, 462),
+            ReceiptRows.Piece("567.00", 500, 688, 728),
+        )
+        assertEquals("Cafe Mocha\nSub Total 540.00\nGrand Total 567.00", ReceiptRows.join(pieces))
+        assertEquals(567.0, ReceiptRules.read(ReceiptRows.join(pieces))!!.amount, 0.0)
+    }
+}
