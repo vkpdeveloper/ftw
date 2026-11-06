@@ -290,9 +290,10 @@ fun HomeTasksColumn(
                     val shown = remember {
                         MutableTransitionState(!composing).apply { targetState = true }
                     }
-                    if (!shown.targetState && shown.isIdle) {
-                        LaunchedEffect(Unit) { onDelete(task) }
-                    }
+                    // Called unconditionally: a conditional effect inside key{}
+                    // shares the row's slots and can crash when it flips back.
+                    val gone = !shown.targetState && shown.isIdle
+                    LaunchedEffect(gone) { if (gone) onDelete(task) }
                     AnimatedVisibility(
                         visibleState = shown,
                         enter = expandVertically(tween(TASK_ROW_MS), expandFrom = Alignment.Top) +
@@ -568,9 +569,12 @@ fun HomeTasksList(
                         if (staggered && shown.isIdle && shown.currentState) {
                             SideEffect { staggered = false }
                         }
-                        if (task.id in leaving && open && shown.isIdle && !shown.currentState) {
-                            LaunchedEffect(Unit) { onLeft(task) }
-                        }
+                        // Gone once it has shrunk away, or when it was held from an expanded
+                        // Done group that then closed, leaving nothing on screen to animate.
+                        val gone = task.id in leaving && if (open) shown.isIdle && !shown.currentState else !doneExpanded
+                        // Always called: a LaunchedEffect under an `if` here gets no group of its
+                        // own, so its slots shift the row's and crash it once the `if` flips back.
+                        LaunchedEffect(gone) { if (gone) onLeft(task) }
                         val stagger = (index * TASK_STAGGER_MS).coerceAtMost(TASK_STAGGER_MAX_MS)
                         AnimatedVisibility(
                             visibleState = shown,
@@ -607,11 +611,6 @@ fun HomeTasksList(
                                     onHold(task)
                                 },
                             )
-                        }
-                        // A done task held from an expanded Done group, which
-                        // then closed: nothing is left on screen to animate.
-                        if (task.id in leaving && !open && !doneExpanded) {
-                            LaunchedEffect(Unit) { onLeft(task) }
                         }
                     }
                 }
@@ -653,9 +652,8 @@ fun HomeTasksList(
                                 val inDone = task.done && task.id !in lingering
                                 val shown = remember { MutableTransitionState(inDone) }
                                 shown.targetState = inDone && task.id !in leaving
-                                if (task.id in leaving && inDone && shown.isIdle && !shown.currentState) {
-                                    LaunchedEffect(Unit) { onLeft(task) }
-                                }
+                                val gone = task.id in leaving && inDone && shown.isIdle && !shown.currentState
+                                LaunchedEffect(gone) { if (gone) onLeft(task) }
                                 AnimatedVisibility(
                                     visibleState = shown,
                                     enter = expandVertically(TASK_SPRING_SIZE, expandFrom = Alignment.Top) +

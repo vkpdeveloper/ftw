@@ -71,6 +71,10 @@ android {
     lint {
         disable "MissingTranslation", "NullSafeMutableLiveData"
     }
+    // Robolectric needs the merged resources to host Compose UI tests.
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
     namespace 'com.vkpdeveloper.ftw'
 }
 
@@ -141,4 +145,7 @@ dependencies {
     // The android.jar on the unit-test classpath stubs org.json, so tools that
     // build JSON need a real implementation to be testable off-device.
     testImplementation 'org.json:json:20240303'
+    testImplementation 'org.robolectric:robolectric:4.16.1'
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }

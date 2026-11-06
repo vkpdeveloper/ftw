@@ -3,6 +3,8 @@ package com.vkpdeveloper.ftw.ui.compose.widgets
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
@@ -15,9 +17,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
@@ -26,8 +28,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,11 +40,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -96,14 +104,31 @@ object FtwToast {
     }
 }
 
-/** Pins the toast to the bottom centre of the window, wherever its host sits. */
-private object BottomOfWindow : PopupPositionProvider {
+/**
+ * Centres the toast pill [gap] px above the lowest spot a popup can reach in its [host] window:
+ * Android keeps popups off the navigation bar and keyboard, so that is [floor] px up from the
+ * window's bottom edge. While the pill slides, the popup also holds [track] px below it.
+ */
+private class BottomOfWindow(private val host: View) : PopupPositionProvider {
+    var floor by mutableIntStateOf(0)
+    var gap by mutableIntStateOf(0)
+
+    /** Set while measuring the popup, so it always matches the size passed in below. */
+    var track = 0
+
+    // Not windowSize: hosts drawn edge to edge with no layout limits report a huge one.
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
-    ) = IntOffset((windowSize.width - popupContentSize.width) / 2, windowSize.height - popupContentSize.height)
+    ): IntOffset {
+        val root = host.rootView
+        return IntOffset(
+            (root.width - popupContentSize.width) / 2,
+            root.height - floor - gap - popupContentSize.height + track,
+        )
+    }
 }
 
 /**
@@ -137,15 +162,39 @@ fun ToastHost(aboveDock: Boolean? = false) {
 
     val toast = shown ?: return
     if (!visible.currentState && !visible.targetState) return
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Popup(popupPositionProvider = BottomOfWindow, properties = PopupProperties(focusable = false)) {
-        AnimatedVisibility(
-            visibleState = visible,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 3 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 3 },
-        ) {
-            val lift = if (aboveDock ?: FtwToast.hosts.any { it.aboveDock == true }) DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + 10.dp else 12.dp
-            ToastPill(toast, Modifier.padding(start = 20.dp, end = 20.dp, bottom = bottom + lift))
+    val density = LocalDensity.current
+    val lift = if (aboveDock ?: FtwToast.hosts.any { it.aboveDock == true }) DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + 10.dp else 12.dp
+    val navBottom = WindowInsets.navigationBars.getBottom(density)
+    val floor = maxOf(navBottom, WindowInsets.ime.getBottom(density))
+    val gap = with(density) { (navBottom.toDp() + lift).roundToPx() }
+    val view = LocalView.current
+    val position = remember(view) { BottomOfWindow(view) }
+    SideEffect {
+        position.floor = floor
+        position.gap = gap
+    }
+    // A window takes every touch inside it, so at rest the popup is only as big as the pill,
+    // and only a resting pill with an action takes touches. The rest reaches the screen below.
+    val resting = visible.isIdle && visible.currentState
+    val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        if (toast.action != null && resting) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+    Popup(popupPositionProvider = position, properties = PopupProperties(flags = flags)) {
+        Layout(
+            content = {
+                AnimatedVisibility(
+                    visibleState = visible,
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { (it + position.gap) / 3 },
+                    exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { (it + position.gap) / 3 },
+                ) {
+                    ToastPill(toast)
+                }
+            },
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth - 2 * 20.dp.roundToPx()
+            val pill = measurables.single().measure(Constraints.fixedWidth(width))
+            // While sliding, the popup keeps the gap below the pill so the window doesn't clip it.
+            position.track = if (resting) 0 else position.gap
+            layout(pill.width, pill.height + position.track) { pill.place(0, 0) }
         }
     }
 }
