@@ -21,7 +21,8 @@ object DemoChatStream {
         BuildConfig.DEBUG && File(context.filesDir, "chat_demo").exists()
 
     fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = flow {
-        if (com.vkpdeveloper.ftw.ai.DemoQuick.handles(request)) {
+        val asksFresh = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text?.contains("metro", true) == true
+        if (com.vkpdeveloper.ftw.ai.DemoQuick.handles(request) || asksFresh) {
             with(com.vkpdeveloper.ftw.ai.DemoQuick) { reply(request) }
             return@flow
         }

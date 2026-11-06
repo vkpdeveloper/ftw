@@ -66,6 +66,8 @@ data class ChatGptMessageUi(
     val isStreaming: Boolean = false,
     val toolName: String? = null,
     val toolStatus: ToolStatus? = null,
+    /** Web pages the answer cited, shown as domains under it. */
+    val sources: List<String> = emptyList(),
     /** When it first appeared; the chat works out "Thought for 6s" from these. 0 if unknown. */
     val createdAt: Long = System.currentTimeMillis(),
 ) {
@@ -1452,7 +1454,9 @@ class ChatGptViewModel internal constructor(
                     instructions = snapshot.text,
                     input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
                     toolDefinitions = if (meetStage == null) {
-                        ChatGptToolCatalog.responsesApiDefinitions()
+                        ChatGptToolCatalog.responsesApiDefinitions().apply {
+                            com.vkpdeveloper.ftw.ai.QuickAi.webSearchTool()?.let(::put)
+                        }
                     } else if (setupUpdateApplied) {
                         JSONArray()
                     } else {
@@ -1468,7 +1472,15 @@ class ChatGptViewModel internal constructor(
                         if (assistantMessageId == null) assistantMessageId = beginAssistantMessage()
                         appendAssistantText(assistantMessageId!!, event.text)
                     }
-                    is CodexStreamEvent.OutputItem -> transcript += CodexInputItem.Raw(event.rawJson)
+                    is CodexStreamEvent.OutputItem -> {
+                        transcript += CodexInputItem.Raw(event.rawJson)
+                        val item = runCatching { JSONObject(event.rawJson) }.getOrNull()
+                        if (item?.optString("type") == "web_search_call") {
+                            addToolMessage("web_search", ChatGptMessageUi.ToolStatus.COMPLETE)
+                        }
+                        val sources = item?.let(com.vkpdeveloper.ftw.ai.QuickAi::citedUrls).orEmpty()
+                        if (sources.isNotEmpty()) assistantMessageId?.let { attachSources(it, sources) }
+                    }
                     is CodexStreamEvent.ToolCall -> {
                         transcript += CodexInputItem.Raw(
                             JSONObject()
@@ -1515,7 +1527,12 @@ class ChatGptViewModel internal constructor(
         } catch (_: CancellationException) {
             assistantMessageId?.let { finishAssistantMessage(it) }
         } catch (error: Throwable) {
-            if (error.isRetryableConversationFailure() && retryAttempt < MAX_RESPONSE_RETRIES) {
+            if (com.vkpdeveloper.ftw.ai.QuickAi.dropWebSearchAfter(error)) {
+                // This account's backend has no web search: ask again without it.
+                assistantMessageId?.let(::discardAssistantMessage)
+                while (transcript.size > transcriptSizeBeforeRound) transcript.removeAt(transcript.lastIndex)
+                runConversationRound(round, retryAttempt, setupUpdateApplied)
+            } else if (error.isRetryableConversationFailure() && retryAttempt < MAX_RESPONSE_RETRIES) {
                 assistantMessageId?.let(::discardAssistantMessage)
                 while (transcript.size > transcriptSizeBeforeRound) transcript.removeAt(transcript.lastIndex)
                 val nextAttempt = retryAttempt + 1
@@ -1707,6 +1724,14 @@ class ChatGptViewModel internal constructor(
         mutableUiState.update {
             it.copy(messages = it.messages.map { message ->
                 if (message.id == id) message.copy(toolStatus = status) else message
+            })
+        }
+    }
+
+    private fun attachSources(id: String, urls: List<String>) {
+        mutableUiState.update {
+            it.copy(messages = it.messages.map { message ->
+                if (message.id == id) message.copy(sources = (message.sources + urls).distinct().take(3)) else message
             })
         }
     }

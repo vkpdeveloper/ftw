@@ -116,6 +116,16 @@ class QuickAi(context: Context) {
                 .callTimeout(60, TimeUnit.SECONDS)
                 .build()
 
+        /** The hosted web search tool, while the backend hasn't refused it. Chat uses this too. */
+        fun webSearchTool(): JSONObject? = if (webSupported) JSONObject(WEB_SEARCH.toString()) else null
+
+        /** True when [error] is the backend refusing web search; it is then left out from here on. */
+        fun dropWebSearchAfter(error: Throwable): Boolean {
+            val refused = webSupported && error is CodexResponseException && !error.retryable && rejectsWebSearch(error.message)
+            if (refused) webSupported = false
+            return refused
+        }
+
         internal fun rejectsWebSearch(message: String?): Boolean {
             val text = message.orEmpty().lowercase()
             return "web_search" in text || ("tool" in text && ("support" in text || "invalid" in text))

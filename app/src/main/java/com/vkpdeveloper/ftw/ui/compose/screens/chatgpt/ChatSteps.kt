@@ -322,6 +322,7 @@ internal fun Modifier.riseIn(enabled: Boolean): Modifier = composed {
 
 /** What a tool call reads as while it runs, and once it's done. */
 private fun toolLabels(name: String?): Pair<String, String> = when (name) {
+    "web_search" -> "Searching the web" to "Searched the web"
     "get_spend_summary" -> "Reading spend summary" to "Read spend summary"
     "list_transactions" -> "Reading transactions" to "Read transactions"
     "get_budget_overview" -> "Reading budget" to "Read budget"
