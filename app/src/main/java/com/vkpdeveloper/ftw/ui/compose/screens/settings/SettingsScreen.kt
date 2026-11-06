@@ -34,6 +34,8 @@ import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.applock.AppLock
+import com.vkpdeveloper.ftw.config.AppConfig
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.data.Constants
@@ -103,18 +105,27 @@ fun SettingsScreen(
     // locked, so there is nothing to protect and nothing to ask with.
     var appLockConfirmed by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { appLockConfirmed = false }
-    fun confirmFirst(change: () -> Unit) {
-        if (appLockConfirmed || !AppLock.canAuthenticate(context)) return change()
-        (context as? FragmentActivity)?.let { activity ->
-            AppLock.confirm(activity, "Confirm it's you") {
-                appLockConfirmed = true
-                change()
-            }
+    fun askToUnlock(decide: (allowed: Boolean) -> Unit) {
+        if (appLockConfirmed || !AppLock.canAuthenticate(context)) return decide(true)
+        val activity = context as? FragmentActivity ?: return decide(false)
+        AppLock.confirm(activity, "Confirm it's you", onCancel = { decide(false) }) {
+            appLockConfirmed = true
+            decide(true)
         }
     }
-    // Reloading or restoring config.json can turn App lock off or unlock apps.
+    fun confirmFirst(change: () -> Unit) = askToUnlock { allowed -> if (allowed) change() }
+    // A restore writes App lock settings straight from the backup.
     fun confirmWhileLocked(change: () -> Unit) {
         if (prefs.appLockEnabled) confirmFirst(change) else change()
+    }
+    // A config.json load that would unlock apps holds the App lock part back
+    // and applies the rest. Confirming applies it too; then [then] runs either way.
+    fun confirmHeldBackLock(loaded: AppConfig?, then: () -> Unit) {
+        val held = loaded?.let { AppConfigStore.heldBackLock(prefs, it) } ?: return then()
+        askToUnlock { allowed ->
+            if (allowed) AppLock.apply(context, held)
+            then()
+        }
     }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -233,7 +244,7 @@ fun SettingsScreen(
                     )
                     SettingsPane.SYSTEM -> SystemPage(
                         prefs = prefs,
-                        confirmReload = ::confirmWhileLocked,
+                        confirmLoadedLock = ::confirmHeldBackLock,
                         onEnable = enable,
                         onBack = up,
                         onOpenPausedApps = {

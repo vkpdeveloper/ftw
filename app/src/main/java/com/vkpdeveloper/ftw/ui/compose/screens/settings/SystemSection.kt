@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.config.AppConfig
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
 import com.vkpdeveloper.ftw.habits.HabitsRepository
@@ -31,7 +32,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SystemPage(
     prefs: Prefs,
-    confirmReload: (() -> Unit) -> Unit,
+    confirmLoadedLock: (loaded: AppConfig?, then: () -> Unit) -> Unit,
     onEnable: (PermissionStatus.Capability) -> Unit,
     onBack: () -> Unit,
     onOpenPausedApps: () -> Unit,
@@ -75,25 +76,22 @@ fun SystemPage(
                 rootPicker.launch(Intent(context, MoneyLogDirectoryPickerActivity::class.java))
             }
             ActionRow("Reload config", "Reload", subtitle = "Read config.json again") {
-                confirmReload {
-                    scope.launch {
-                        if (AppConfigStore.refresh(context) == null) {
-                            context.showToast("config.json not found")
-                            return@launch
-                        }
-                        context.showToast("Config reloaded")
-                        (context as? Activity)?.recreate()
+                scope.launch {
+                    val loaded = AppConfigStore.refresh(context)
+                    if (loaded == null) {
+                        context.showToast("config.json not found")
+                        return@launch
                     }
+                    context.showToast("Config reloaded")
+                    confirmLoadedLock(loaded) { (context as? Activity)?.recreate() }
                 }
             }
             ActionRow("Load from files", "Load", subtitle = "Files win over what's in the app") {
-                confirmReload {
-                    scope.launch {
-                        AppConfigStore.refresh(context)
-                        val ok = HabitsRepository(context).importFromDisk()
-                        context.showToast(if (ok) "Loaded from files" else "habit.json not found")
-                        (context as? Activity)?.recreate()
-                    }
+                scope.launch {
+                    val loaded = AppConfigStore.refresh(context)
+                    val ok = HabitsRepository(context).importFromDisk()
+                    context.showToast(if (ok) "Loaded from files" else "habit.json not found")
+                    confirmLoadedLock(loaded) { (context as? Activity)?.recreate() }
                 }
             }
         }

@@ -506,6 +506,9 @@ fun AppDrawerScreen(
                     onDismiss = { saveLinkUrl = null },
                     onSaved = {
                         saveLinkUrl = null
+                        // The pasted URL has done its job: start the next search empty.
+                        textFieldValue = TextFieldValue("")
+                        onQueryChange("")
                         onHomeChanged()
                     },
                 )

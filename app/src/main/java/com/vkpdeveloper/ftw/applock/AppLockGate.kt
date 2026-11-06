@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.applock
 
+import com.vkpdeveloper.ftw.config.AppLockConfig
+
 /**
  * Pure rules for app lock. A locked app asks for a fingerprint or the device
  * PIN before it opens. Once unlocked it stays open while it is in front, and
@@ -33,6 +35,19 @@ object AppLockGate {
         alwaysOpen: Set<String>,
         isOpen: Boolean,
     ): Boolean = enabled && packageName in locked && packageName !in alwaysOpen && !isOpen
+
+    /** True when going from [current] to [incoming] unlocks something: App lock off, or an app taken off the list. */
+    fun unlocks(current: AppLockConfig, incoming: AppLockConfig): Boolean =
+        current.enabled && (!incoming.enabled || !incoming.packages.containsAll(current.packages))
+
+    /**
+     * The App lock settings a config.json or backup load leaves behind. A
+     * file can't unlock anything on its own: a load that would keeps
+     * [current], and the owner has to confirm the change. Loads that only
+     * lock more apply. With no screen lock nothing is locked anyway.
+     */
+    fun afterLoad(current: AppLockConfig, incoming: AppLockConfig, hasScreenLock: Boolean): AppLockConfig =
+        if (hasScreenLock && unlocks(current, incoming)) current else incoming
 }
 
 /**
