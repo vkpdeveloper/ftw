@@ -21,6 +21,8 @@ data class CodexModel(
     val defaultReasoningEffort: String?,
     val supportedReasoningEfforts: List<String>,
     val contextWindow: Long?,
+    /** False only when the model list says it takes text alone (C19). */
+    val acceptsImages: Boolean = true,
 )
 
 class CodexModelsRepository(
@@ -104,7 +106,8 @@ class CodexModelsRepository(
                     .put("description", model.description)
                     .put("default_reasoning_level", model.defaultReasoningEffort)
                     .put("supported_reasoning_levels", JSONArray(model.supportedReasoningEfforts))
-                    .put("context_window", model.contextWindow),
+                    .put("context_window", model.contextWindow)
+                    .put("input_modalities", if (model.acceptsImages) null else JSONArray(listOf("text"))),
             )
         }
         val bytes = JSONObject()

@@ -38,6 +38,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.width
+import com.vkpdeveloper.ftw.chatgpt.MAX_CHAT_PHOTOS
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -189,6 +198,8 @@ fun ChatGptScreen(
     // When set, an empty composer's button closes instead of sitting disabled.
     onClose: (() -> Unit)? = null,
     onOpenHistory: (() -> Unit)? = null,
+    onAttachPhotos: (List<Uri>) -> Unit = {},
+    onRemovePhoto: (Int) -> Unit = {},
 ) {
     var renaming by remember { mutableStateOf(false) }
     var titleOptions by remember { mutableStateOf(false) }
@@ -283,6 +294,8 @@ fun ChatGptScreen(
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
                 onClose = onClose,
+                onAttachPhotos = onAttachPhotos,
+                onRemovePhoto = onRemovePhoto,
             )
 
             ChatGptAccountState.DISABLED -> CenteredState("Turn on chat in Settings > AI")
@@ -446,6 +459,8 @@ private fun ColumnScope.Conversation(
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
+    onAttachPhotos: (List<Uri>) -> Unit,
+    onRemovePhoto: (Int) -> Unit,
 ) {
     val listState = rememberLazyListState()
     // Where the composer sits on screen, so a sent message can start there.
@@ -764,18 +779,31 @@ private fun ColumnScope.Conversation(
                 secondary = null,
             )
         }
-        null -> MessageComposer(
-            value = state.input,
-            placeholder = "Message ${state.persona.botName}",
-            isResponding = state.isResponding,
-            onValueChange = onInputChange,
-            onSend = sendWithHaptic,
-            onCancel = onCancel,
-            onFocused = { composerFocusTick++ },
-            autoFocus = fromSearch,
-            onClose = onClose,
-            onPlaced = { composerTop = it },
-        )
+        null -> {
+            // The system photo picker needs no permission (C19).
+            val pickPhotos = rememberLauncherForActivityResult(
+                ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_PHOTOS),
+            ) { uris -> onAttachPhotos(uris) }
+            MessageComposer(
+                value = state.input,
+                placeholder = "Message ${state.persona.botName}",
+                isResponding = state.isResponding,
+                onValueChange = onInputChange,
+                onSend = sendWithHaptic,
+                onCancel = onCancel,
+                onFocused = { composerFocusTick++ },
+                autoFocus = fromSearch,
+                onClose = onClose,
+                onPlaced = { composerTop = it },
+                photos = state.photos.map { it.thumb },
+                onAddPhoto = if (state.acceptsPhotos && state.photos.size < MAX_CHAT_PHOTOS) {
+                    { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                } else {
+                    null
+                },
+                onRemovePhoto = onRemovePhoto,
+            )
+        }
     }
 }
 
@@ -932,8 +960,16 @@ internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGp
             },
         )
     if (isUser) {
+        if (message.photos.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = if (message.text.isBlank()) 0.dp else 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+            ) {
+                message.photos.forEach { PhotoThumb(it, Modifier.size(96.dp)) }
+            }
+        }
         // Only as wide as the text, up to most of the row.
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        if (message.text.isNotBlank()) BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             MarkdownText(
                 markdown = message.text,
                 color = FtwTheme.colors.primary,
@@ -1125,6 +1161,9 @@ private fun MessageComposer(
     autoFocus: Boolean,
     onClose: (() -> Unit)?,
     onPlaced: (Float) -> Unit,
+    photos: List<String> = emptyList(),
+    onAddPhoto: (() -> Unit)? = null,
+    onRemovePhoto: (Int) -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
     // Takes focus over from the search field in the same frame it goes away,
@@ -1142,6 +1181,37 @@ private fun MessageComposer(
     )
     val textStyle = FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.95f)
 
+    // The photo button shows only in an empty composer (C19).
+    val showPhotoButton = onAddPhoto != null && value.isEmpty()
+    if (photos.isNotEmpty()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            photos.forEachIndexed { index, thumb ->
+                Box {
+                    PhotoThumb(thumb, Modifier.size(64.dp))
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(dockSurface())
+                            .clickable(role = Role.Button, onClickLabel = "Remove photo") { onRemovePhoto(index) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hi_close),
+                            contentDescription = "Remove photo",
+                            tint = FtwTheme.colors.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1150,15 +1220,32 @@ private fun MessageComposer(
         verticalAlignment = Alignment.Bottom,
     ) {
         CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
-            Box(
+            Row(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = DOCK_HEIGHT)
                     .clip(RoundedCornerShape(DOCK_HEIGHT / 2))
                     .background(dockSurface())
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                contentAlignment = Alignment.CenterStart,
+                    .padding(start = if (showPhotoButton) 8.dp else 20.dp, end = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (showPhotoButton) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = "Add a photo") { onAddPhoto?.invoke() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_hi_image),
+                            contentDescription = "Add a photo",
+                            tint = FtwTheme.colors.primary.copy(alpha = 0.55f),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 BasicTextField(
                     value = fieldValue,
                     onValueChange = { updated ->
@@ -1166,7 +1253,8 @@ private fun MessageComposer(
                         if (updated.text != value) onValueChange(updated.text)
                     },
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(vertical = 14.dp)
                         .heightIn(max = 144.dp)
                         .focusRequester(focusRequester)
                         .onFocusChanged { if (it.isFocused) onFocused() }
@@ -1175,7 +1263,7 @@ private fun MessageComposer(
                         .onPreviewKeyEvent { event ->
                             val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
                             if (event.type == KeyEventType.KeyDown && isEnter && !event.isShiftPressed) {
-                                if (!isResponding && value.isNotBlank()) onSend()
+                                if (!isResponding && (value.isNotBlank() || photos.isNotEmpty())) onSend()
                                 true
                             } else {
                                 false
@@ -1212,7 +1300,7 @@ private fun MessageComposer(
         val latestOnValueChange by rememberUpdatedState(onValueChange)
         val speech = remember { ComposerSpeech(context) { latestOnValueChange(it) } }
         DisposableEffect(speech) { onDispose { speech.stop() } }
-        val canSend = value.isNotBlank()
+        val canSend = value.isNotBlank() || photos.isNotEmpty()
         val action = when {
             speech.listening -> ComposerAction.LISTENING
             isResponding -> ComposerAction.STOP
@@ -1416,4 +1504,20 @@ private fun Modifier.flyUpFrom(composerTop: () -> Float): Modifier = composed {
                 translationY = (1f - progress.value) * distance
             }
         }
+}
+
+/** A `data:` image thumbnail, decoded once. */
+@Composable
+private fun PhotoThumb(dataUrl: String, modifier: Modifier) {
+    val bitmap = remember(dataUrl) {
+        runCatching {
+            val bytes = android.util.Base64.decode(dataUrl.substringAfter(","), android.util.Base64.DEFAULT)
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    Box(modifier.clip(RoundedCornerShape(14.dp)).background(dockSurface())) {
+        bitmap?.let {
+            Image(bitmap = it, contentDescription = "Photo", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        }
+    }
 }

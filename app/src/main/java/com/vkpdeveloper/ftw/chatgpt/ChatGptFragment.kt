@@ -91,6 +91,8 @@ class ChatGptFragment : Fragment() {
                             onCancel = viewModel::cancelResponse,
                             onApproveTool = viewModel::approvePendingTool,
                             onDenyTool = viewModel::denyPendingTool,
+                            onAttachPhotos = viewModel::attachPhotos,
+                            onRemovePhoto = viewModel::removePhoto,
                             onNewChat = viewModel::newChat,
                             onKeepBotName = viewModel::keepCurrentBotName,
                             onSelectPersona = viewModel::selectMeetYourBotPersona,

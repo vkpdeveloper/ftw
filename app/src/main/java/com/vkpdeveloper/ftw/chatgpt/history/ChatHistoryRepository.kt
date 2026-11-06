@@ -319,6 +319,7 @@ class ChatHistoryRepository(private val context: Context) {
                     ?.let { runCatching { ChatGptMessageUi.ToolStatus.valueOf(it) }.getOrNull() },
                 approvalWaitMs = obj.optLong("approvalWaitMs", 0L),
                 toolLabel = obj.optString("toolLabel").takeIf(String::isNotBlank),
+                photos = obj.optJSONArray("photos")?.let { a -> List(a.length()) { a.optString(it) }.filter(String::isNotBlank) }.orEmpty(),
             )
         }
 
@@ -363,6 +364,7 @@ class ChatHistoryRepository(private val context: Context) {
                         message.toolStatus?.let { put("toolStatus", it.name) }
                         if (message.approvalWaitMs > 0) put("approvalWaitMs", message.approvalWaitMs)
                         message.toolLabel?.let { put("toolLabel", it) }
+                        if (message.photos.isNotEmpty()) put("photos", JSONArray(message.photos))
                     },
             )
         }

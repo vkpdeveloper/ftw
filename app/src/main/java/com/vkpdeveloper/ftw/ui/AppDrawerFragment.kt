@@ -116,6 +116,7 @@ class AppDrawerFragment : Fragment() {
 
     /** True once a message was sent to the AI from here: the chat replaces the results. */
     private var chatOpen by mutableStateOf(false)
+    val showsChat: Boolean get() = chatOpen
 
     /** A chat used in the last half hour; a question can be added to it (C10). */
     private var followUpChat by mutableStateOf<ChatHistoryMeta?>(null)
@@ -511,6 +512,8 @@ class AppDrawerFragment : Fragment() {
             onCancel = chatGptViewModel::cancelResponse,
             onApproveTool = chatGptViewModel::approvePendingTool,
             onDenyTool = chatGptViewModel::denyPendingTool,
+            onAttachPhotos = chatGptViewModel::attachPhotos,
+            onRemovePhoto = chatGptViewModel::removePhoto,
             onNewChat = chatGptViewModel::newChat,
             onKeepBotName = chatGptViewModel::keepCurrentBotName,
             onSelectPersona = chatGptViewModel::selectMeetYourBotPersona,

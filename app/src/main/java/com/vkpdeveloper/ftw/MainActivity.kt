@@ -243,7 +243,10 @@ class MainActivity : AppCompatActivity() {
         // chat keep their place: this also fires for the system screens they
         // open (account picker, permission grants, browser sign-in), and
         // pressing home still returns home through onNewIntent.
-        if (navController.currentDestination?.id == R.id.appListFragment) backToHomeScreen()
+        // A chat opened from search counts as chat: the photo picker must not close it.
+        val drawer = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
+            ?.childFragmentManager?.primaryNavigationFragment as? com.vkpdeveloper.ftw.ui.AppDrawerFragment
+        if (navController.currentDestination?.id == R.id.appListFragment && drawer?.showsChat != true) backToHomeScreen()
         super.onUserLeaveHint()
     }
 

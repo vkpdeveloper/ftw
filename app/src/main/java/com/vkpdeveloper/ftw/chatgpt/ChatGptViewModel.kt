@@ -8,6 +8,7 @@ import com.vkpdeveloper.ftw.ai.QuickAi
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import com.vkpdeveloper.ftw.chatgpt.share.SharedPhotos
 import com.vkpdeveloper.ftw.helper.showToast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -94,6 +95,8 @@ data class ChatGptMessageUi(
     val approvalWaitMs: Long = 0,
     /** A confirmed step reads as its card did ("Start a 25 min timer"); null uses the tool's own words. */
     val toolLabel: String? = null,
+    /** Small `data:` thumbnails of the photos a user message carried (C19). */
+    val photos: List<String> = emptyList(),
 ) {
     /** THOUGHT holds the reasoning summary of one round; TOOL is one tool call. */
     enum class Role { USER, ASSISTANT, THOUGHT, TOOL }
@@ -101,6 +104,12 @@ data class ChatGptMessageUi(
 }
 
 enum class ChatGptResponsePhase { WAITING, THINKING }
+
+/** A photo waiting in the composer: what the model gets and the thumbnail shown (C19). */
+data class ChatPhoto(val dataUrl: String, val thumb: String)
+
+/** Photos one message may carry. */
+const val MAX_CHAT_PHOTOS = 4
 
 data class PendingToolApprovalUi(
     val toolName: String,
@@ -117,6 +126,7 @@ data class ChatGptModelOption(
     val label: String,
     /** Thinking levels this model takes; empty when unknown. */
     val reasoningEfforts: List<String> = emptyList(),
+    val acceptsImages: Boolean = true,
 )
 
 /** Local humanizer for model ids, e.g. "gpt-5.6-terra" -> "GPT 5.6 Terra". No API metadata needed. */
@@ -345,7 +355,12 @@ data class ChatGptUiState(
     val starters: List<String> = emptyList(),
     /** Never written to chat history; memory is neither read nor offered (N16, C21). */
     val privateChat: Boolean = false,
-)
+    /** Photos waiting in the composer, sent with the next message (C19). */
+    val photos: List<ChatPhoto> = emptyList(),
+) {
+    /** Whether the chat's model takes photos; the composer hides its photo button otherwise. */
+    val acceptsPhotos: Boolean get() = availableModels.firstOrNull { it.id == model }?.acceptsImages ?: true
+}
 
 class ChatGptViewModel internal constructor(
     application: Application,
@@ -864,9 +879,37 @@ class ChatGptViewModel internal constructor(
         mutableUiState.update { it.copy(reasoningEffort = selected) }
     }
 
+    /** Adds photos to the composer, shrunk off the main thread; at most [MAX_CHAT_PHOTOS] wait at once. */
+    fun attachPhotos(uris: List<Uri>) {
+        val room = MAX_CHAT_PHOTOS - mutableUiState.value.photos.size
+        if (uris.isEmpty() || room <= 0) return
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            val photos = withContext(Dispatchers.IO) {
+                uris.take(room).mapNotNull { uri ->
+                    val full = SharedPhotos.dataUrls(resolver, listOf(uri)).firstOrNull() ?: return@mapNotNull null
+                    val thumb = SharedPhotos.dataUrls(resolver, listOf(uri), SharedPhotos.THUMB_SIDE).firstOrNull() ?: return@mapNotNull null
+                    ChatPhoto(full, thumb)
+                }
+            }
+            mutableUiState.update {
+                if (photos.isEmpty()) {
+                    it.copy(statusMessage = "Couldn't read that photo")
+                } else {
+                    it.copy(photos = (it.photos + photos).take(MAX_CHAT_PHOTOS), statusMessage = null)
+                }
+            }
+        }
+    }
+
+    fun removePhoto(index: Int) {
+        mutableUiState.update { it.copy(photos = it.photos.filterIndexed { i, _ -> i != index }) }
+    }
+
     fun sendMessage() {
         val text = mutableUiState.value.input.trim()
-        if (text.isEmpty() || mutableUiState.value.accountState != ChatGptAccountState.READY ||
+        val photos = mutableUiState.value.photos
+        if ((text.isEmpty() && photos.isEmpty()) || mutableUiState.value.accountState != ChatGptAccountState.READY ||
             mutableUiState.value.isResponding
         ) return
 
@@ -887,18 +930,24 @@ class ChatGptViewModel internal constructor(
             ChatTranscript.INTERRUPTED,
             ChatTranscript.INTERRUPTED_MESSAGE,
         )
-        val firstUserMessage = text
+        val firstUserMessage = text.ifEmpty { PHOTO_TITLE }
         val shouldGenerateTitle = mutableUiState.value.chatTitle.isNullOrBlank() && titleJob == null
-        transcript += CodexInputItem.Message("user", text)
+        transcript += if (photos.isEmpty()) CodexInputItem.Message("user", text) else photoMessage(text, photos)
         mutableUiState.update {
             it.copy(
                 // Shown at once; the generated title replaces it when ready (C25).
-                chatTitle = if (shouldGenerateTitle) firstLineTitle(text) else it.chatTitle,
+                chatTitle = if (shouldGenerateTitle) firstLineTitle(firstUserMessage) else it.chatTitle,
                 input = "",
+                photos = emptyList(),
                 isResponding = true,
                 responsePhase = ChatGptResponsePhase.WAITING,
                 statusMessage = null,
-                messages = it.messages + ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, text),
+                messages = it.messages + ChatGptMessageUi(
+                    UUID.randomUUID().toString(),
+                    ChatGptMessageUi.Role.USER,
+                    text,
+                    photos = photos.map(ChatPhoto::thumb),
+                ),
             )
         }
         if (shouldGenerateTitle) startTitleGeneration(firstUserMessage, replaceExisting = true)
@@ -1741,6 +1790,13 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    private fun photoMessage(text: String, photos: List<ChatPhoto>): CodexInputItem {
+        val content = JSONArray()
+        if (text.isNotEmpty()) content.put(JSONObject().put("type", "input_text").put("text", text))
+        photos.forEach { content.put(JSONObject().put("type", "input_image").put("image_url", it.dataUrl)) }
+        return CodexInputItem.Raw(JSONObject().put("type", "message").put("role", "user").put("content", content).toString())
+    }
+
     private fun startTitleGeneration(firstMessage: String, replaceExisting: Boolean = false) {
         if (firstMessage.isBlank() || titleJob != null || titleIsUserChosen || mutableUiState.value.privateChat) return
         if (!replaceExisting && !mutableUiState.value.chatTitle.isNullOrBlank()) return
@@ -1936,7 +1992,7 @@ class ChatGptViewModel internal constructor(
                 model = selected,
                 modelLabel = modelLabel(selected),
                 availableModels = available.map { model ->
-                    ChatGptModelOption(model.id, model.displayName, model.supportedReasoningEfforts)
+                    ChatGptModelOption(model.id, model.displayName, model.supportedReasoningEfforts, model.acceptsImages)
                 },
                 reasoningEffort = reasoning,
                 availableReasoningEfforts = reasoningEfforts(selected),
@@ -2631,6 +2687,7 @@ class ChatGptViewModel internal constructor(
         const val MAX_RESPONSE_RETRIES = 3
         val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
+        const val PHOTO_TITLE = "A photo"
         const val EARLIER_SUMMARY_TIMEOUT_MS = 20_000L
         const val EARLIER_SUMMARY_PROMPT_CACHE_KEY = "ftw-chat-earlier"
         const val USAGE_MAX_AGE_MS = 5 * 60_000L
