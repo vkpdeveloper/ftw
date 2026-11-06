@@ -275,6 +275,8 @@ data class ChatHistoryUiState(
     val isLoading: Boolean = false,
     val isSearching: Boolean = false,
     val canLoadMore: Boolean = false,
+    // The open chat came from this list, so Back returns here (C09).
+    val backToList: Boolean = false,
 )
 
 data class ChatGptUiState(
@@ -1295,10 +1297,10 @@ class ChatGptViewModel internal constructor(
         if (mutableHistoryState.value.query.isBlank()) loadRecencyPage(reset = true)
     }
 
-    fun closeHistory() {
+    fun closeHistory(backToList: Boolean = false) {
         searchJob?.cancel()
         searchJob = null
-        mutableHistoryState.update { it.copy(visible = false) }
+        mutableHistoryState.update { it.copy(visible = false, backToList = backToList) }
     }
 
     /** Renames a chat from the history list, open or not. */
@@ -1392,9 +1394,9 @@ class ChatGptViewModel internal constructor(
         }
     }
 
-    fun newChatFromHistory() {
+    fun newChatFromHistory(fromList: Boolean = false) {
         newChat()
-        closeHistory()
+        closeHistory(backToList = fromList)
     }
 
     fun searchHistory(query: String) {
@@ -1442,18 +1444,23 @@ class ChatGptViewModel internal constructor(
         }
     }
 
-    fun loadChat(id: String) {
+    fun loadChat(id: String, fromList: Boolean = false) {
         responseJob?.cancel()
         titleJob?.cancel()
         titleJob = null
         viewModelScope.launch {
             val record = history.load(id) ?: return@launch
             val memoryRevision = memories.revision()
-            applyLoadedChat(record, memories.promptContext(), memoryRevision)
+            applyLoadedChat(record, memories.promptContext(), memoryRevision, fromList)
         }
     }
 
-    private suspend fun applyLoadedChat(record: ChatHistoryRecord, memoryContext: String, memoryRevision: Long) {
+    private suspend fun applyLoadedChat(
+        record: ChatHistoryRecord,
+        memoryContext: String,
+        memoryRevision: Long,
+        fromList: Boolean = false,
+    ) {
         promptMemoryRevision = memoryRevision
         responseJob = null
         pendingRound = null
@@ -1502,7 +1509,7 @@ class ChatGptViewModel internal constructor(
                 meetYourBotStage = null,
             )
         }
-        closeHistory()
+        closeHistory(backToList = fromList)
         if (record.title.isBlank()) {
             record.messages.firstOrNull { it.role == ChatGptMessageUi.Role.USER }
                 ?.text

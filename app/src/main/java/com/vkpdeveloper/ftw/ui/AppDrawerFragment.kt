@@ -503,6 +503,7 @@ class AppDrawerFragment : Fragment() {
             onAnswerMemory = chatGptViewModel::answerMemorySuggestion,
             onRenameChat = chatGptViewModel::renameChat,
             onStarterSelected = chatGptViewModel::sendStarter,
+            onOpenHistory = ::openChatGptHistory,
             // Lines the composer up with the search bar it replaces.
             horizontalPadding = 20.dp,
             fromSearch = true,

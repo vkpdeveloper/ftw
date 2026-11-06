@@ -404,6 +404,25 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `a chat opened from the list goes back to the list`() {
+        rounds += answer("Monday is gym.")
+        send("plan my week")
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+
+        viewModel.loadChat(viewModel.historyState.value.items.single().id, fromList = true)
+        settleOn { !viewModel.historyState.value.visible }
+        assertTrue(viewModel.historyState.value.backToList)
+
+        // Back from the list itself leaves the chat page as before.
+        viewModel.openHistory()
+        viewModel.closeHistory()
+        assertFalse(viewModel.historyState.value.backToList)
+        viewModel.startNewChat("")
+        assertFalse(viewModel.historyState.value.backToList)
+    }
+
+    @Test
     fun `delete all chats clears history and the open chat`() {
         rounds += answer("Monday is gym.")
         send("plan my week")
