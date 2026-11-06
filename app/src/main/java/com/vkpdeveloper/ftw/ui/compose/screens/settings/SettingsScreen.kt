@@ -65,6 +65,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     BACKUP(MAIN),
     SYSTEM(MAIN),
     PAUSED_APPS(SYSTEM),
+    APP_LOCK(SYSTEM),
     OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
@@ -216,8 +217,13 @@ fun SettingsScreen(
                             viewModel.getAppList()
                             pane = SettingsPane.PAUSED_APPS
                         },
+                        onOpenAppLock = {
+                            viewModel.getAppList()
+                            pane = SettingsPane.APP_LOCK
+                        },
                     )
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onBack = up)
+                    SettingsPane.APP_LOCK -> AppLockPage(viewModel, prefs, onEnable = enable, onBack = up)
                     SettingsPane.OFFERS -> OffersPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.PROFILES -> ProfilesPage(onBack = up, onOpen = {
                         profileId = it

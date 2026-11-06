@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
@@ -33,11 +34,13 @@ fun SystemPage(
     onEnable: (PermissionStatus.Capability) -> Unit,
     onBack: () -> Unit,
     onOpenPausedApps: () -> Unit,
+    onOpenAppLock: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val privacyMode = LocalPrivacyMode.current
     val pausedCount = remember { PausedAppsStore(context).packages.size }
+    val appLockOn = remember { prefs.appLockEnabled && AppLock.canAuthenticate(context) }
     var customRoot by remember { mutableStateOf(FtwRoot.isCustom(context)) }
     // The picker is a translucent proxy activity, so this page never sees
     // ON_RESUME. Read the root again when the picker finishes.
@@ -50,6 +53,7 @@ fun SystemPage(
     SettingsPage(title = "System", onBack = onBack) {
         SettingsCard {
             NavRow("Paused apps", value = if (pausedCount == 1) "1 app" else "$pausedCount apps", onClick = onOpenPausedApps)
+            NavRow("App lock", value = if (appLockOn) "On" else "Off", onClick = onOpenAppLock)
             SwitchRow("Hide amounts", privacy, subtitle = "Blur money values until you tap them") {
                 prefs.privacyMode = it
                 privacyMode.value = it
