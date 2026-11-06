@@ -33,7 +33,15 @@ data class ChatGptToolSpec(
      * to parse are treated as needing approval: the executor will reject them
      * anyway, and guessing "safe" on unreadable input is the wrong default.
      */
-    fun requiresApprovalFor(arguments: JSONObject?): Boolean = when (approvalPolicy) {
+    fun requiresApprovalFor(arguments: JSONObject?): Boolean =
+        // The risk table decides for every tool it knows; the policy here covers the rest.
+        if (com.vkpdeveloper.ftw.ai.AiTools.info(name) != null) {
+            com.vkpdeveloper.ftw.ai.AiTools.needsConfirm(name, arguments)
+        } else {
+            policyRequiresApproval(arguments)
+        }
+
+    private fun policyRequiresApproval(arguments: JSONObject?): Boolean = when (approvalPolicy) {
         ToolApprovalPolicy.AUTOMATIC -> false
         ToolApprovalPolicy.REQUIRE_USER_APPROVAL -> true
         ToolApprovalPolicy.DEPENDS_ON_ARGUMENTS -> {
@@ -353,7 +361,7 @@ object ChatGptToolCatalog {
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
-    )
+    ) + com.vkpdeveloper.ftw.actions.ActionTools.specs
 
     fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
         specs.forEach { put(JSONObject(it.definition.toString())) }

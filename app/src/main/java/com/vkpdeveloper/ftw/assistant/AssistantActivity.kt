@@ -347,6 +347,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 }
             null -> Unit
         }
+        reply?.receiptId?.let { id -> actions += CapsuleAction("Undo") { model.undo(id) } }
         if (reply?.failed == true && canRetry) actions += CapsuleAction("Try again") { model.retry() }
         return actions
     }
@@ -366,7 +367,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     /** Long enough to read the reply, longer for TalkBack users who asked for it. */
     private fun closeDelay(reply: AssistantReply): Long {
-        val base = readingTime(reply.text, reply.failed)
+        // An Undo chip stays long enough to reach for it.
+        val base = readingTime(reply.text, reply.failed).let { if (reply.receiptId != null) maxOf(it, 5000) else it }
         if (Build.VERSION.SDK_INT < 29) return base
         val accessibility = getSystemService(AccessibilityManager::class.java) ?: return base
         return accessibility

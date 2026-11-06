@@ -306,6 +306,7 @@ class AssistantOverlayService : Service() {
         fun enabled(context: Context): Boolean =
             Prefs(context).let {
                 it.assistantEnabled &&
+                    com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(context) &&
                     Settings.canDrawOverlays(context) &&
                     context.isDefaultLauncher()
             }

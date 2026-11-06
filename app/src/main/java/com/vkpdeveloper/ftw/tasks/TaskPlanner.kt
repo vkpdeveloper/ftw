@@ -3,10 +3,8 @@ package com.vkpdeveloper.ftw.tasks
 import android.content.Context
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
-import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
-import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CancellationException
@@ -34,11 +32,11 @@ class TaskPlanner(context: Context) {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val auth = CodexAuthRepository(CodexCredentialStore(appContext), httpClient)
-    private val responses = CodexResponsesRepository(CodexAuthenticatedClient(httpClient, auth))
+    private val ai = com.vkpdeveloper.ftw.ai.AiClient(appContext, com.vkpdeveloper.ftw.ai.AiSurface.TASKS)
 
     /** True only when the integration is switched on and an account is actually signed in. */
     suspend fun isAvailable(): Boolean = try {
-        prefs.chatGptEnabled && auth.currentAccount() != null
+        prefs.chatGptEnabled && com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(appContext) && auth.currentAccount() != null
     } catch (error: CancellationException) {
         throw error
     } catch (_: Throwable) {
@@ -55,7 +53,7 @@ class TaskPlanner(context: Context) {
             // split to take over while they still remember typing it.
             withTimeout(PLAN_TIMEOUT_MS) {
                 val buffer = StringBuilder()
-                responses.stream(
+                ai.stream(
                     CodexResponseRequest(
                         model = prefs.chatGptModel,
                         instructions = INSTRUCTIONS,

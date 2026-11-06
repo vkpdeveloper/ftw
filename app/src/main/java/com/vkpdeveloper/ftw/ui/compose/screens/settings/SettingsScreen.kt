@@ -37,6 +37,8 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
@@ -59,6 +61,9 @@ enum class SettingsPane(val parent: SettingsPane?) {
     CURRENCY(FINANCE),
     AI(MAIN),
     ASSISTANT(MAIN),
+    AI_USAGE(AI),
+    AI_SCOPES(AI),
+    AI_ACTIVITY(AI),
     SETUP(MAIN),
     // Opened from Setup and from Finance; back returns to Setup.
     SPEND_WIZARD(SETUP),
@@ -186,7 +191,7 @@ fun SettingsScreen(
                     SettingsPane.MAIN -> SettingsRoot(
                         prefs = prefs,
                         enable = enable,
-                        aiName = if (prefs.chatGptEnabled) chatGptState.persona.botName else null,
+                        aiName = AiGate.mode(context).let { if (it == AiMode.ON) chatGptState.persona.botName else it.label },
                         onOpen = { pane = it },
                     )
                     SettingsPane.HABITS -> HabitsPage(
@@ -227,8 +232,12 @@ fun SettingsScreen(
                         onSelectModel = chatGptViewModel::selectModel,
                         onSelectReasoning = chatGptViewModel::selectReasoning,
                         onSignOut = chatGptViewModel::disconnect,
+                        onOpen = { pane = it },
                     )
                     SettingsPane.ASSISTANT -> AssistantPage(prefs, onBack = up)
+                    SettingsPane.AI_USAGE -> AiUsagePage(state = chatGptState, onBack = up)
+                    SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up)
+                    SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
                     SettingsPane.SETUP -> SetupPage(
                         prefs = prefs,
                         onEnable = enable,
@@ -282,7 +291,7 @@ fun SettingsScreen(
 private fun SettingsRoot(
     prefs: Prefs,
     enable: EnableCapability,
-    aiName: String?,
+    aiName: String,
     onOpen: (SettingsPane) -> Unit,
 ) {
     val context = LocalContext.current
@@ -320,8 +329,10 @@ private fun SettingsRoot(
         SettingsCard(label = "Life") {
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
-            NavRow("AI", value = aiName ?: "Off") { onOpen(SettingsPane.AI) }
-            NavRow("Assistant", value = if (prefs.assistantEnabled) "On" else "Off") { onOpen(SettingsPane.ASSISTANT) }
+            NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
+            // Over apps the assistant needs cloud AI; with AI off it stays out of sight.
+            if (com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(LocalContext.current))
+                NavRow("Assistant", value = if (prefs.assistantEnabled) "On" else "Off") { onOpen(SettingsPane.ASSISTANT) }
         }
         SettingsCard(label = "Device") {
             NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }
