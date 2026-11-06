@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -56,7 +57,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -74,6 +78,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.LocalInSheet
+import java.util.Locale
 
 /*
  * Building blocks for every settings page: a big title, small caps group
@@ -674,6 +679,79 @@ fun EditValueSheet(
         }
     }
 }
+
+/**
+ * A time typed as hour and minute, "HH:mm" in and out. Follows the phone's
+ * 12 or 24 hour setting; in 12 hour time an am/pm choice sits under it.
+ * [onChange] only fires for a real time, so a half-typed hour keeps the last one.
+ */
+@Composable
+fun TimeInput(time: String, onChange: (String) -> Unit) {
+    val context = LocalContext.current
+    val is24 = remember { DateFormat.is24HourFormat(context) }
+    val (startHour, startMinute) = remember { time.split(":").map(String::toInt) }
+    var hour by remember {
+        val shown = if (is24) startHour else (startHour + 11) % 12 + 1
+        mutableStateOf(selectAllOf(shown.toString().padStart(2, '0')))
+    }
+    var minute by remember { mutableStateOf(selectAllOf(startMinute.toString().padStart(2, '0'))) }
+    var pm by remember { mutableStateOf(startHour >= 12) }
+    fun emit() {
+        val h = hour.text.toIntOrNull() ?: return
+        val m = minute.text.toIntOrNull()?.takeIf { it in 0..59 } ?: return
+        val h24 = when {
+            is24 -> h.takeIf { it in 0..23 }
+            h in 1..12 -> h % 12 + if (pm) 12 else 0
+            else -> null
+        } ?: return
+        onChange("%02d:%02d".format(Locale.US, h24, m))
+    }
+    val style = bigNumberStyle().copy(color = FtwTheme.colors.primary, textAlign = TextAlign.Center)
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TimeField(hour, style, "Hour") {
+                hour = it.copy(text = it.text.filter(Char::isDigit).take(2))
+                emit()
+            }
+            FtwText(text = ":", style = style, modifier = Modifier.padding(horizontal = 10.dp))
+            TimeField(minute, style, "Minute") {
+                minute = it.copy(text = it.text.filter(Char::isDigit).take(2))
+                emit()
+            }
+        }
+        if (!is24) {
+            Segmented(listOf("am", "pm"), if (pm) 1 else 0) {
+                pm = it == 1
+                emit()
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeField(value: TextFieldValue, style: TextStyle, label: String, onValueChange: (TextFieldValue) -> Unit) {
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = style,
+        cursorBrush = SolidColor(FtwTheme.colors.primary),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier
+            .width(IntrinsicSize.Min)
+            .widthIn(min = 88.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardColor())
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics { contentDescription = label },
+    )
+}
+
+private fun selectAllOf(text: String) = TextFieldValue(text, TextRange(0, text.length))
 
 /** A labelled text field for sheets that ask for more than one value. */
 @Composable

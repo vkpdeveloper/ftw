@@ -194,9 +194,10 @@ fun SettingsScreen(
                             pane = SettingsPane.HABIT
                         },
                     )
-                    SettingsPane.NEW_HABIT -> NewHabitPage(onBack = up, onAdded = up)
+                    SettingsPane.NEW_HABIT -> NewHabitPage(onEnable = enable, onBack = up, onAdded = up)
                     SettingsPane.HABIT -> HabitPage(
                         habitId = habitId,
+                        onEnable = enable,
                         onBack = up,
                         onOpenHistory = { pane = SettingsPane.HABIT_HISTORY },
                     )
