@@ -393,13 +393,15 @@ fun WaitingSpendsRow(modifier: Modifier = Modifier) {
     val spends = remember(version) { repo.allPending() }
     var listOpen by remember { mutableStateOf(false) }
     var openId by remember { mutableStateOf<String?>(null) }
-    if (spends.isEmpty()) {
-        LaunchedEffect(Unit) {
+    val none = spends.isEmpty()
+    // Called unconditionally so its slots don't shift when spends come back.
+    LaunchedEffect(none) {
+        if (none) {
             listOpen = false
             openId = null
         }
-        return
     }
+    if (none) return
     Row(
         modifier = modifier
             .fillMaxWidth()

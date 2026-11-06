@@ -290,9 +290,10 @@ fun HomeTasksColumn(
                     val shown = remember {
                         MutableTransitionState(!composing).apply { targetState = true }
                     }
-                    if (!shown.targetState && shown.isIdle) {
-                        LaunchedEffect(Unit) { onDelete(task) }
-                    }
+                    // Called unconditionally: a conditional effect inside key{}
+                    // shares the row's slots and can crash when it flips back.
+                    val gone = !shown.targetState && shown.isIdle
+                    LaunchedEffect(gone) { if (gone) onDelete(task) }
                     AnimatedVisibility(
                         visibleState = shown,
                         enter = expandVertically(tween(TASK_ROW_MS), expandFrom = Alignment.Top) +
