@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.chatgpt.network
 
 import android.content.Context
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.ai.DemoQuick
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -21,14 +22,15 @@ object DemoChatStream {
         BuildConfig.DEBUG && File(context.filesDir, "chat_demo").exists()
 
     fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = flow {
-        val asksFresh = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text?.contains("metro", true) == true
-        if (com.vkpdeveloper.ftw.ai.DemoQuick.handles(request) || asksFresh) {
-            with(com.vkpdeveloper.ftw.ai.DemoQuick) { reply(request) }
-            return@flow
-        }
         if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
             emit(CodexStreamEvent.TextDelta("Budget check"))
             emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
+        // Questions about the metro get the web answer with sources, in chat too.
+        val asksFresh = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text?.contains("metro", true) == true
+        if (DemoQuick.handles(request) || asksFresh) {
+            with(DemoQuick) { reply(request) }
             return@flow
         }
         val last = request.input.lastOrNull()

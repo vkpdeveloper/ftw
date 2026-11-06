@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import androidx.compose.ui.text.style.TextDecoration
+import com.vkpdeveloper.ftw.ai.QuickAi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
@@ -737,29 +739,29 @@ private fun ConversationMessage(message: ChatGptMessageUi) {
             )
         }
     } else {
-        MarkdownText(
-            markdown = message.text,
-            color = FtwTheme.colors.primary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(copyOnLongPress)
-                .padding(horizontal = 4.dp),
-        )
-        if (message.sources.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.padding(start = 4.dp, top = 8.dp),
-            ) {
-                message.sources.forEach { url ->
-                    FtwText(
-                        text = com.vkpdeveloper.ftw.ai.QuickAi.domain(url),
-                        style = FtwTheme.typography.textSmall.copy(
-                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                        ),
-                        alpha = 0.6f,
-                        maxLines = 1,
-                        modifier = Modifier.clickable { context.openUrl(url) },
-                    )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            MarkdownText(
+                markdown = message.text,
+                color = FtwTheme.colors.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(copyOnLongPress)
+                    .padding(horizontal = 4.dp),
+            )
+            if (message.sources.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                ) {
+                    message.sources.forEach { url ->
+                        FtwText(
+                            text = QuickAi.domain(url),
+                            style = FtwTheme.typography.textSmall.copy(textDecoration = TextDecoration.Underline),
+                            alpha = 0.6f,
+                            maxLines = 1,
+                            modifier = Modifier.clickable { context.openUrl(url) },
+                        )
+                    }
                 }
             }
         }
