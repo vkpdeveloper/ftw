@@ -7,11 +7,13 @@ import android.content.IntentFilter
 import android.os.Bundle
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -25,8 +27,14 @@ import org.robolectric.shadows.ShadowSpeechRecognizer
 class ComposerSpeechTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
 
+    // `listening` is Compose state; with a live composition its changes are applied
+    // here instead of leaking into the next Compose test in this JVM.
+    @get:Rule
+    val compose = createComposeRule()
+
     @Before
     fun speechServiceInstalled() {
+        compose.setContent { }
         val service = ComponentName("com.example.speech", "com.example.speech.Service")
         shadowOf(app.packageManager).apply {
             addServiceIfNotPresent(service)
@@ -51,6 +59,7 @@ class ComposerSpeechTest {
 
         assertEquals(listOf("remind me to call", "remind me to call mom"), composer)
         assertFalse(speech.listening)
+        compose.waitForIdle()
     }
 
     @Test
@@ -65,5 +74,6 @@ class ComposerSpeechTest {
 
         assertTrue(composer.isEmpty())
         assertFalse(speech.listening)
+        compose.waitForIdle()
     }
 }
