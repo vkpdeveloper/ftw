@@ -111,6 +111,9 @@ dependencies {
     implementation 'com.google.android.gms:play-services-auth:21.6.0'
     // Profiles: place rules use Android geofencing. 21.4.0 needs Kotlin 2.3.
     implementation 'com.google.android.gms:play-services-location:21.3.0'
+    // On this phone (N10): Gemini Nano via AICore. Needs API 26; every call is behind an SDK check.
+    // Pinned to beta2: beta3+ are built with Kotlin 2.3/2.4, newer than this project's 2.1.
+    implementation 'com.google.mlkit:genai-prompt:1.0.0-beta2'
     // Task.await(). Arrives transitively via play-services-auth, but this code
     // imports it directly, so declare it rather than depend on that staying true.
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.0'

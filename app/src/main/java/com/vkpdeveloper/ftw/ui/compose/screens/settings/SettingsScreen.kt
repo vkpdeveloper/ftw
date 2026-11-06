@@ -62,6 +62,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     AI(MAIN),
     ASSISTANT(MAIN),
     AI_USAGE(AI),
+    AI_MODEL(AI),
     AI_SCOPES(AI),
     AI_ACTIVITY(AI),
     NOTIFICATION_HISTORY(AI_SCOPES),
@@ -237,6 +238,12 @@ fun SettingsScreen(
                     )
                     SettingsPane.ASSISTANT -> AssistantPage(prefs, onBack = up)
                     SettingsPane.AI_USAGE -> AiUsagePage(state = chatGptState, onBack = up)
+                    SettingsPane.AI_MODEL -> AiModelPage(
+                        local = com.vkpdeveloper.ftw.ai.AiGate.mode(context) == com.vkpdeveloper.ftw.ai.AiMode.LOCAL,
+                        chatConnected = chatGptState.accountState == com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState.READY,
+                        onOpenChat = onOpenChat,
+                        onBack = up,
+                    )
                     SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up, onOpen = { pane = it })
                     SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
                     SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)

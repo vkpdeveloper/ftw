@@ -91,6 +91,7 @@ fun AiPage(
                         ActionRow("Account", "Connect", onClick = onOpenChat)
                     }
                 }
+                NavRow("Model") { onOpen(SettingsPane.AI_MODEL) }
                 NavRow("Usage", value = usageLine(asksToday, state)) { onOpen(SettingsPane.AI_USAGE) }
                 NavRow("What AI can use") { onOpen(SettingsPane.AI_SCOPES) }
                 NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }
