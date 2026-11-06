@@ -11,6 +11,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,14 +29,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,19 +48,28 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwChip
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
@@ -71,10 +80,14 @@ private val CAPSULE_HEIGHT = 48.dp
 
 internal const val TYPE_PROMPT = "Type a command"
 
+/** A chip under the capsule: a way forward the round button doesn't already offer. */
+internal data class CapsuleAction(val label: String, val run: () -> Unit)
+
 /**
  * The assistant over other apps, drawn like the home dock: a round button
  * beside a pill, both on the sheet surface so they read over any app.
- * Choices and controls sit below as the app's chips.
+ * In typing mode the pill is the text field and the button sends. A reply
+ * grows the pill to fit; choices sit below in one card.
  */
 @Composable
 internal fun AssistantCapsule(
@@ -82,21 +95,23 @@ internal fun AssistantCapsule(
     action: String,
     onLeft: Boolean,
     listening: Boolean,
-    working: Boolean,
     typing: Boolean,
     typed: String,
+    /** A reply or status, read out by TalkBack. Partial words are not. */
+    announce: Boolean,
+    /** A reply is showing, so the pill may grow past two lines. */
+    tall: Boolean,
     choices: List<AssistantChoice>,
-    needsHelp: Boolean,
+    actions: List<CapsuleAction>,
     onAction: () -> Unit,
     onClose: () -> Unit,
     onTyping: () -> Unit,
     onTyped: (String) -> Unit,
     onConfirm: (String) -> Unit,
     onReject: () -> Unit,
+    onTouch: () -> Unit,
     onHeight: (Int) -> Unit,
-    onUndo: (() -> Unit)? = null,
 ) {
-    var controls by remember { mutableStateOf(false) }
     val inputFocus = remember { FocusRequester() }
     val microphoneFirst = onLeft != (LocalLayoutDirection.current == LayoutDirection.Rtl)
     LaunchedEffect(typing) { if (typing) inputFocus.requestFocus() }
@@ -107,22 +122,33 @@ internal fun AssistantCapsule(
         bobble.animateTo(1.02f, tween(100))
         bobble.animateTo(1f, tween(120))
     }
-    LaunchedEffect(listening, working) {
-        if (listening || working) controls = false
-    }
-    val expanded = controls || typing || choices.isNotEmpty() || needsHelp || onUndo != null
+    val configuration = LocalConfiguration.current
+    val maxWidth = (configuration.screenWidthDp.dp - 32.dp).coerceIn(100.dp, 360.dp)
+    // Full width while an answer streams in, so the window doesn't resize on every word.
+    val expanded = typing || tall || action == "Cancel" || choices.isNotEmpty() || actions.isNotEmpty()
     val base = rowStyle()
     val style = base.copy(lineHeight = base.fontSize * 1.4f)
     val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
     // Centres one line in the pill; a very large font size just gets a smaller margin.
     val textInset = ((CAPSULE_HEIGHT - lineHeight) / 2).coerceAtLeast(8.dp)
+    // Status lines stay short; an answer may take six lines or 40% of the screen.
+    val textMax =
+        if (tall) minOf(lineHeight * 6, configuration.screenHeightDp.dp * 0.4f) else lineHeight * 2
     val textScroll = rememberScrollState()
     LaunchedEffect(text) { textScroll.scrollTo(0) }
     val pill = RoundedCornerShape(CAPSULE_HEIGHT / 2)
     Column(
-        Modifier.widthIn(min = 100.dp, max = 300.dp)
-            .then(if (expanded) Modifier.width(300.dp) else Modifier.width(IntrinsicSize.Max))
+        Modifier.widthIn(min = 100.dp, max = maxWidth)
+            .then(if (expanded) Modifier.width(maxWidth) else Modifier.width(IntrinsicSize.Max))
             .onSizeChanged { onHeight(it.height) }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        onTouch()
+                    }
+                }
+            }
             .graphicsLayer {
                 scaleX = bobble.value
                 scaleY = bobble.value
@@ -137,9 +163,8 @@ internal fun AssistantCapsule(
                     this@drawWithContent.drawContent()
                 }
             }
-            .heightIn(max = 340.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = 4.dp),
+            // Clear of the screen edge and its rounded corners.
+            .padding(vertical = 4.dp, horizontal = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
@@ -147,63 +172,112 @@ internal fun AssistantCapsule(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (microphoneFirst)
-                CapsuleMicrophone(action, listening, onAction, onClose, onTyping) {
-                    controls = !controls
-                }
-            FtwText(
-                text,
-                style = style,
-                modifier =
-                    Modifier.weight(1f)
-                        .surface(pill)
-                        .padding(horizontal = 18.dp, vertical = textInset)
-                        .heightIn(max = lineHeight * 2)
-                        .verticalScroll(textScroll),
-            )
-            if (!microphoneFirst)
-                CapsuleMicrophone(action, listening, onAction, onClose, onTyping) {
-                    controls = !controls
-                }
-        }
-        if (typing)
-            BasicTextField(
-                typed,
-                onTyped,
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .focusRequester(inputFocus)
-                        .surface(pill)
-                        .padding(horizontal = 18.dp, vertical = textInset),
-                textStyle = style.copy(color = FtwTheme.colors.primary),
-                maxLines = 2,
-                cursorBrush = SolidColor(FtwTheme.colors.primary),
-                decorationBox = { field ->
-                    Box {
-                        // The pill above already asks when nothing else is showing.
-                        if (typed.isBlank() && text != TYPE_PROMPT)
-                            FtwText(TYPE_PROMPT, style = style, alpha = 0.5f)
-                        field()
+            if (microphoneFirst) CapsuleMicrophone(action, listening, onAction, onClose, onTyping)
+            Row(
+                Modifier.weight(1f).surface(pill),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (typing)
+                    BasicTextField(
+                        typed,
+                        onTyped,
+                        modifier =
+                            Modifier.weight(1f)
+                                .focusRequester(inputFocus)
+                                .padding(horizontal = 18.dp, vertical = textInset),
+                        textStyle = style.copy(color = FtwTheme.colors.primary),
+                        maxLines = 3,
+                        cursorBrush = SolidColor(FtwTheme.colors.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { if (typed.isNotBlank()) onAction() }),
+                        decorationBox = { field ->
+                            Box {
+                                if (typed.isEmpty())
+                                    FtwText(text.ifBlank { TYPE_PROMPT }, style = style, alpha = 0.5f)
+                                field()
+                            }
+                        },
+                    )
+                else
+                    FtwText(
+                        text,
+                        style = style,
+                        modifier =
+                            Modifier.weight(1f)
+                                .semantics {
+                                    if (announce) liveRegion = LiveRegionMode.Polite
+                                }
+                                .padding(
+                                    start = 18.dp,
+                                    end = if (listening) 4.dp else 18.dp,
+                                    top = textInset,
+                                    bottom = textInset,
+                                )
+                                .heightIn(max = textMax)
+                                .verticalScroll(textScroll),
+                    )
+                if (listening)
+                    Box(
+                        Modifier.size(CAPSULE_HEIGHT)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = "Type instead", onClick = onTyping),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_hi_keyboard),
+                            contentDescription = "Type instead",
+                            tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
-                },
-            )
-        if (!working && !listening && choices.isNotEmpty()) {
-            CapsuleChips {
-                choices.forEach { choice ->
-                    CapsuleChip(choice.label) { onConfirm(choice.id) }
+            }
+            if (!microphoneFirst) CapsuleMicrophone(action, listening, onAction, onClose, onTyping)
+        }
+        when {
+            choices.size == 1 ->
+                CapsuleChips {
+                    CapsuleChip(choices.single().label, selected = true) { onConfirm(choices.single().id) }
+                    CapsuleChip("Cancel", onClick = onReject)
                 }
-                CapsuleChip("None of these", onClick = onReject)
+            choices.isNotEmpty() -> ChoiceCard(choices, onConfirm, onReject)
+        }
+        if (actions.isNotEmpty())
+            CapsuleChips { actions.forEach { CapsuleChip(it.label, onClick = it.run) } }
+    }
+}
+
+/** Several choices: one card, one row each, with a way out at the bottom. */
+@Composable
+private fun ChoiceCard(
+    choices: List<AssistantChoice>,
+    onConfirm: (String) -> Unit,
+    onReject: () -> Unit,
+) {
+    val view = LocalView.current
+    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).padding(vertical = 6.dp)) {
+        choices.forEach { choice ->
+            Column(
+                Modifier.fillMaxWidth()
+                    .clickable(role = Role.Button) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        onConfirm(choice.id)
+                    }
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                FtwText(choice.label, style = rowStyle())
+                if (choice.detail.isNotBlank())
+                    FtwText(choice.detail, style = subStyle(), color = dimColor())
             }
         }
-        if (expanded) {
-            CapsuleChips {
-                CapsuleChip(action, selected = true, onClick = onAction)
-                if (onUndo != null) CapsuleChip("Undo", onClick = onUndo)
-                if (!working)
-                    CapsuleChip(if (typing) "Use voice" else "Type instead", onClick = onTyping)
-                if (action != "Close") CapsuleChip("Close", onClick = onClose)
-            }
-        }
+        FtwText(
+            "None of these",
+            style = rowStyle(),
+            color = dimColor(),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = onReject)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+        )
     }
 }
 
@@ -221,7 +295,6 @@ private fun CapsuleMicrophone(
     onAction: () -> Unit,
     onClose: () -> Unit,
     onTyping: () -> Unit,
-    onControls: () -> Unit,
 ) {
     val view = LocalView.current
     // Solid while it is listening or about to send, like the chat composer's button.
@@ -234,8 +307,8 @@ private fun CapsuleMicrophone(
                     view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     onAction()
                 },
-                onLongClick = onControls,
-                onLongClickLabel = "Assistant options",
+                onLongClick = onTyping,
+                onLongClickLabel = "Type instead",
             )
             .semantics {
                 customActions =

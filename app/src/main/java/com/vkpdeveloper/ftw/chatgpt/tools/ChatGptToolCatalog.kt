@@ -313,12 +313,80 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
+            name = "suggest_memory",
+            description = "Offer to remember a durable fact or preference the user stated in passing, without asking you to remember it (\"my sister Priya lives in Pune\"). Saves nothing: the user sees \"Remember: ...?\" and decides. At most once per conversation. Never for secrets, health or money details, guesses, questions, temporary requests, or tool output.",
+            properties = linkedMapOf(
+                "key" to stringProperty("Stable lowercase snake_case subject key, reusing an existing one when it is the same subject.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+                    .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
+                "question" to stringProperty("A standalone question this memory answers.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
+                "answer" to stringProperty("The fact as a short line the user will read, such as 'sister Priya lives in Pune'.", maxLength = MemoryDocument.MAX_ANSWER_LENGTH),
+            ),
+        ),
+        spec(
             name = "forget_memory",
             description = "Delete one long-term memory by the key returned by recall_memories. Only call when the user explicitly asks FTW to forget it; that request is the authorization to delete it.",
             properties = linkedMapOf(
                 "key" to stringProperty("Exact memory key to delete.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
                     .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
             ),
+        ),
+        spec(
+            name = "get_settings",
+            description = "Read the launcher settings AI may change (appearance, gestures, search, glance bar, tips, notifications, offers, renamed apps, app aliases), as config.json sections. Call before propose_config_change.",
+            properties = linkedMapOf(),
+        ),
+        spec(
+            name = "propose_config_change",
+            description = "Change launcher settings when the user asks. Paths are dot paths into get_settings, e.g. appearance.theme. The user sees each change and approves it; it can be undone. App lock, AI settings, accounts and profiles can't be changed here: tell the user to use Settings.",
+            properties = linkedMapOf(
+                "changes" to JSONObject()
+                    .put("type", "array")
+                    .put("description", "The settings to change.")
+                    .put("minItems", 1)
+                    .put("maxItems", 10)
+                    .put(
+                        "items",
+                        JSONObject()
+                            .put("type", "object")
+                            .put(
+                                "properties",
+                                JSONObject()
+                                    .put("path", stringProperty("Dot path, e.g. appearance.theme.", maxLength = 80))
+                                    .put("value", stringProperty("New value as JSON, e.g. \"light\", true, 4 or [\"a\"].", maxLength = 2000)),
+                            )
+                            .put("required", JSONArray().put("path").put("value"))
+                            .put("additionalProperties", false),
+                    ),
+            ),
+        ),
+        spec(
+            name = "list_events",
+            description = "List events from the phone's calendar (every synced account) between two local times. Times are YYYY-MM-DD or YYYY-MM-DDTHH:MM; a bare date as `to` means the end of that day. At most 31 days.",
+            properties = linkedMapOf(
+                "from" to stringProperty("Start, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+                "to" to stringProperty("End, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+            ),
+        ),
+        spec(
+            name = "find_free_time",
+            description = "Find open stretches of at least duration_minutes in the phone's calendar between two local times, within waking hours (08:00-21:00). Use for \"when am I free\" questions.",
+            properties = linkedMapOf(
+                "duration_minutes" to integerProperty("Shortest useful stretch, in minutes.", minimum = 5, maximum = 720),
+                "from" to stringProperty("Start, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+                "to" to stringProperty("End, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
+            ),
+        ),
+        spec(
+            name = "create_event",
+            description = "Open the calendar app's new-event screen filled in. The person saves it there. The app must obtain explicit user approval before executing this tool.",
+            properties = linkedMapOf(
+                "title" to stringProperty("Short event title.", maxLength = 120),
+                "start" to stringProperty("Start, YYYY-MM-DDTHH:MM, or YYYY-MM-DD for all-day.", maxLength = 16),
+                "end" to nullableStringProperty("End in the same format; null means one hour (or the whole day when all_day).", maxLength = 16),
+                "all_day" to booleanProperty("True for an all-day event."),
+                "location" to nullableStringProperty("Place, or null.", maxLength = 120),
+            ),
+            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
         spec(
             name = "list_tasks",
@@ -363,7 +431,7 @@ object ChatGptToolCatalog {
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
-    ) + com.vkpdeveloper.ftw.actions.ActionTools.specs
+    ) + com.vkpdeveloper.ftw.actions.ActionCatalog.specs
 
     fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
         specs.forEach { put(JSONObject(it.definition.toString())) }

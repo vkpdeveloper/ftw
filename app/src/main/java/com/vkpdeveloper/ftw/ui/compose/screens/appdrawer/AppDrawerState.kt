@@ -271,7 +271,7 @@ class AppDrawerState(
         val chatGptHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
             query.isNotBlank() &&
-            matchesChatGptTrigger(query)
+            matchesChatGptTrigger(query, prefs.chatGptBotName)
 
         val chatGptHistoryHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
@@ -409,14 +409,6 @@ class AppDrawerState(
         return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
 
-    private fun matchesChatGptTrigger(query: String): Boolean {
-        val q = query.trim().lowercase()
-        if (q.length < 2) return false
-        // Prefix-match "new chat" only, so "ne", "new", "new c" surface New
-        // Chat while "chat"/"chatgpt"/"gpt" stay reserved for app search.
-        val phrases = listOf("new chat", "newchat")
-        return phrases.any { it == q || it.startsWith(q) }
-    }
 
     private fun matchesChatGptHistoryTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
@@ -527,4 +519,17 @@ class AppDrawerState(
 
     private fun sigmoid(value: Float): Float =
         (1f / (1f + exp(-value.toDouble()))).toFloat()
+}
+
+/**
+ * Prefix-matches "new chat", so "ne", "new", "new c" surface the chat row.
+ * "ai", "chat" and the bot's name match whole (C37): the row also stops a
+ * single app (Gmail for "ai") from opening on its own. "chatgpt" and "gpt"
+ * stay app search.
+ */
+internal fun matchesChatGptTrigger(query: String, botName: String): Boolean {
+    val q = query.trim().lowercase()
+    if (q.length < 2) return false
+    if (q == "ai" || q == "chat" || q == botName.trim().lowercase()) return true
+    return listOf("new chat", "newchat").any { it.startsWith(q) }
 }

@@ -3,7 +3,9 @@ package com.vkpdeveloper.ftw.chatgpt.network
 import android.content.Context
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.actions.ActionsDemo
+import com.vkpdeveloper.ftw.ai.AiDemo
 import com.vkpdeveloper.ftw.ai.DemoQuick
+import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -46,6 +48,11 @@ object DemoChatStream {
             emit(CodexStreamEvent.Completed(null, null, null))
             return@flow
         }
+        ActionsDemo.quick(request)?.let { answer ->
+            emit(CodexStreamEvent.TextDelta(answer))
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         // Questions about the metro get the web answer with sources, in chat too.
         val asksFresh = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text?.contains("metro", true) == true
         if (DemoQuick.handles(request) || asksFresh) {
@@ -54,12 +61,35 @@ object DemoChatStream {
         }
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
-        val deepMode = "deep mode" in userText.lowercase()
+        if (request.promptCacheKey?.startsWith("assistant-") == true) {
+            assistant(last, userText.substringBefore("\n\nNow:").lowercase())
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
+        val lower = userText.lowercase()
+        val deepMode = "deep mode" in lower
+        val timer = "timer" in lower
+        val screenTime = "screen time" in lower || "instagram" in lower
+        val sister = "sister" in lower
         val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
+        val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
+            last is CodexInputItem.Message && "sign me out" in lower -> throw CodexAuthException("Signed out")
+            last is CodexInputItem.Message && "limit" in lower ->
+                throw CodexUsageLimitException("The usage limit has been reached", System.currentTimeMillis() + 2 * 60 * 60_000L)
+            last is CodexInputItem.ToolResult && last.callId.startsWith(AiDemo.CALL_PREFIX) -> write(AiDemo.reply(last.output))
+            aiCall != null -> emit(CodexStreamEvent.ToolCall(AiDemo.CALL_PREFIX + aiCall.first, aiCall.first, aiCall.second.toString()))
             last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) ->
                 write(ActionsDemo.reply(last.output))
             action != null -> emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + action.first, action.first, action.second.toString()))
+            last is CodexInputItem.ToolResult && timer ->
+                write(if ("\"ok\":true" in last.output) "Sent a 25 minute timer to Clock." else "Okay, no timer.")
+            last is CodexInputItem.ToolResult && sister -> write("Pune is lovely in winter. Try the misal at Bedekar.")
+            last is CodexInputItem.ToolResult && screenTime ->
+                write(
+                    if ("usage_access_missing" in last.output) "I need usage access to read screen time."
+                    else "About **1 h 12 min** on Instagram today, 50 min of it after 10 PM.",
+                )
             last is CodexInputItem.ToolResult && deepMode ->
                 write(
                     if ("\"active\":true" in last.output) "Deep mode is on. Hold the timer on home when you're done."
@@ -80,6 +110,23 @@ object DemoChatStream {
                     """{"active":true,"description":"my thesis","minutes":135,"allowed_apps":["com.android.chrome","com.google.android.apps.docs"]}""",
                 ),
             )
+            sister -> emit(
+                CodexStreamEvent.ToolCall(
+                    "demo-memory",
+                    "suggest_memory",
+                    """{"key":"sister_city","question":"Where does my sister live?","answer":"sister Priya lives in Pune"}""",
+                ),
+            )
+            timer -> emit(CodexStreamEvent.ToolCall("demo-timer", "start_timer", """{"seconds":1500,"label":"Tea"}"""))
+            screenTime -> {
+                val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                think("Reading screen time", "Checking today's app use.")
+                emit(CodexStreamEvent.ToolCall("demo-screen", "get_screen_time", """{"start_date":"$today","end_date":"$today","limit":5}"""))
+            }
+            "slow" in lower -> {
+                think("Taking my time", "A long answer, so Stop can be tried halfway.")
+                repeat(40) { write("This answer keeps going so you can stop it. ") }
+            }
             deepMode -> emit(CodexStreamEvent.ToolCall("demo-deep", "set_deep_mode", """{"active":true,"description":null}"""))
             listOf("budget", "spend", "money").any { it in userText.lowercase() } -> {
                 think("Checking the budget", "Looking at this month's limits and what's been spent so far.")
@@ -94,6 +141,27 @@ object DemoChatStream {
             }
         }
         emit(CodexStreamEvent.Completed(null, null, null))
+    }
+
+    /** The assistant over apps takes one tool per round and answers in a sentence or two. */
+    private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String) {
+        val spending = listOf("budget", "spend", "money").any { it in ask }
+        when {
+            last is CodexInputItem.ToolResult ->
+                write("You've spent ₹1,30,488 this month, about ₹9,500 under your target. November is at ₹2,154 so far.")
+            spending -> {
+                delay(400)
+                emit(CodexStreamEvent.ToolCall("demo-assistant", "get_spend_summary", "{}"))
+            }
+            else -> {
+                delay(400)
+                write(
+                    "Paris is the capital of France. It sits on the Seine, and about two million people live in " +
+                        "the city itself, with more than eleven million in the wider region around it. " +
+                        "Its museums, cafes and old streets draw tens of millions of visitors every year.",
+                )
+            }
+        }
     }
 
     private suspend fun FlowCollector<CodexStreamEvent>.think(title: String, body: String) {

@@ -1,7 +1,10 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
+import com.vkpdeveloper.ftw.ai.AiSettingsChanges
+import com.vkpdeveloper.ftw.config.AppConfig
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import android.content.Context
-import com.vkpdeveloper.ftw.actions.ActionTools
+import com.vkpdeveloper.ftw.actions.ActionCatalog
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryDocument
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryStoreException
@@ -36,7 +39,8 @@ class ChatGptToolExecutor(
     private val memories = MemoryRepository(appContext)
     private val launcher = LauncherTools(appContext)
     private val records = RecordTools(appContext)
-    private val actions = ActionTools(appContext, canRunDeviceAction)
+    private val actions = ActionCatalog.Executor(appContext, canRunDeviceAction)
+    private val calendar = com.vkpdeveloper.ftw.calendar.CalendarTools(appContext)
 
     suspend fun executeOutput(
         name: String,
@@ -58,6 +62,10 @@ class ChatGptToolExecutor(
     ): JSONObject = withContext(Dispatchers.IO) {
         val spec = ChatGptToolCatalog.find(name)
             ?: return@withContext failure(name, "unknown_tool", "This tool is not available.")
+        if (name == "propose_config_change") {
+            AiSettingsChanges.refusal(AppConfigStore.live(appContext), arguments)
+                ?.let { return@withContext failure(name, "not_allowed", it) }
+        }
         if (spec.requiresApprovalFor(arguments) && !userApproved) {
             return@withContext failure(
                 name,
@@ -101,11 +109,15 @@ class ChatGptToolExecutor(
                 "recall_memories" -> recallMemories(arguments)
                 "remember_memory" -> rememberMemory(arguments)
                 "forget_memory" -> forgetMemory(arguments)
+                "suggest_memory" -> suggestMemory(arguments)
+                "get_settings" -> JSONObject().put("settings", AiSettingsChanges.readable(AppConfigStore.live(appContext)))
+                "propose_config_change" -> changeSettings(arguments)
                 "list_tasks" -> listTasks(arguments)
                 "add_tasks" -> addTasks(arguments)
                 "update_task" -> updateTask(arguments)
                 "append_log" -> appendLog(arguments)
-                in ActionTools.names -> actions.execute(name, arguments)
+                in ActionCatalog.names -> actions.execute(name, arguments)
+                in com.vkpdeveloper.ftw.calendar.CalendarTools.NAMES -> calendar.execute(name, arguments)
                 else -> return@withContext failure(name, "unknown_tool", "This tool is not available.")
             }
             withReceipt(name, arguments, success(name, data))
@@ -368,6 +380,24 @@ class ChatGptToolExecutor(
             .put("answer", mutation.entry.answer)
     }
 
+    /** Checks the offer only; the surface shows it and a yes calls remember_memory (N67). */
+    private suspend fun suggestMemory(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "key", "question", "answer")
+        val key = args.requiredString("key", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+        if (!MemoryDocument.isValidKey(key)) {
+            throw ToolInputException("invalid_memory_key", "Memory key must be lowercase snake_case.")
+        }
+        val question = args.requiredString("question", maxLength = MemoryDocument.MAX_QUESTION_LENGTH)
+        val answer = args.requiredString("answer", maxLength = MemoryDocument.MAX_ANSWER_LENGTH)
+        val known = memories.recall(key, 50).any { it.key == key && it.answer.equals(answer, ignoreCase = true) }
+        return JSONObject()
+            .put("suggested", !known)
+            .put("key", key)
+            .put("question", question)
+            .put("answer", answer)
+            .put("note", if (known) "Already remembered." else "Shown to the user, who decides. Nothing saved yet; do not mention it.")
+    }
+
     private suspend fun forgetMemory(args: JSONObject): JSONObject {
         ToolInput.requireOnlyKeys(args, "key")
         val key = args.requiredString("key", maxLength = MemoryDocument.MAX_KEY_LENGTH)
@@ -563,11 +593,23 @@ class ChatGptToolExecutor(
      * Saves a receipt for a change AI made and adds it as `receipt`
      * ({id, text, undo}), so the surface can show it with Undo.
      */
+    private suspend fun changeSettings(args: JSONObject): JSONObject {
+        val plan = try {
+            AiSettingsChanges.plan(AppConfigStore.live(appContext), args.optJSONArray("changes") ?: JSONArray())
+        } catch (e: AiSettingsChanges.Rejected) {
+            throw ToolInputException("not_allowed", e.message ?: "That setting can't change here.")
+        }
+        AppConfigStore.applyLive(appContext, AppConfig.fromJson(plan.next))
+        return JSONObject().put("changed", JSONArray(plan.lines)).put("undo", plan.undo)
+    }
+
     private suspend fun withReceipt(name: String, arguments: JSONObject, output: JSONObject): JSONObject {
         val (text, undo) = com.vkpdeveloper.ftw.ai.AiReceipts.forTool(name, arguments, output.getJSONObject("data"))
             ?: return output
         val receipt = com.vkpdeveloper.ftw.ai.AiReceipts.add(appContext, surface, text, undo)
+        // Inverse data is for the receipt only, never for the model.
         output.getJSONObject("data").remove("previous")
+        output.getJSONObject("data").remove("undo")
         return output.put(
             "receipt",
             JSONObject().put("id", receipt.id).put("text", receipt.text).put("undo", receipt.canUndo),

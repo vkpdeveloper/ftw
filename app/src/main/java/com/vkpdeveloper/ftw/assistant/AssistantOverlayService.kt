@@ -58,7 +58,7 @@ class AssistantOverlayService : Service() {
             }
         }
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == "ASSISTANT_ENABLED" || key == "CHAT_GPT_ENABLED") {
+        if (key == null || key == "ASSISTANT_ENABLED") {
             if (!stopping && !enabled(this)) {
                 stopSelf()
             }
@@ -192,6 +192,8 @@ class AssistantOverlayService : Service() {
                     dragged = false
                     idle?.cancel()
                     view.retract(false)
+                    // So the capsule finds the speech check already done.
+                    OnDeviceSpeech.warm(this)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
@@ -255,9 +257,10 @@ class AssistantOverlayService : Service() {
 
     private fun refreshMarker() {
         idle?.cancel()
-        if (sessionVisible) marker?.cancelGesture()
-        marker?.visibility = if (sessionVisible) View.INVISIBLE else View.VISIBLE
-        if (!sessionVisible) {
+        val hidden = hidden()
+        if (hidden) marker?.cancelGesture()
+        marker?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        if (!hidden) {
             marker?.retract(false)
             scheduleRetraction()
         }
@@ -267,7 +270,7 @@ class AssistantOverlayService : Service() {
         idle?.cancel()
         idle = scope.launch {
             delay(3000)
-            if (!sessionVisible) marker?.retract(true)
+            if (!hidden()) marker?.retract(true)
         }
     }
 
@@ -295,16 +298,25 @@ class AssistantOverlayService : Service() {
         private const val STOP = "assistant.stop"
         private const val REFRESH = "com.vkpdeveloper.ftw.assistant.REFRESH"
         private var sessionVisible = false
+        private var chatOpen = false
+
+        private fun hidden() = sessionVisible || chatOpen
 
         internal fun setSessionVisible(context: Context, visible: Boolean) {
             sessionVisible = visible
             context.sendBroadcast(Intent(REFRESH).setPackage(context.packageName))
         }
 
+        /** The chat page hides the tab, which would sit on its answer text (C38). */
+        fun setChatOpen(context: Context, open: Boolean) {
+            if (chatOpen == open) return
+            chatOpen = open
+            context.sendBroadcast(Intent(REFRESH).setPackage(context.packageName))
+        }
+
         fun enabled(context: Context): Boolean =
             Prefs(context).let {
                 it.assistantEnabled &&
-                    it.chatGptEnabled &&
                     com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(context) &&
                     Settings.canDrawOverlays(context) &&
                     context.isDefaultLauncher()

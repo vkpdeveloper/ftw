@@ -39,12 +39,12 @@ class QuickAi(context: Context, private val surface: AiSurface) {
     private val app = context.applicationContext
     private val client = AiClient(app, surface)
 
-    /** AI is on, allowed for this surface right now, and its model is set up. */
-    suspend fun available(): Boolean {
-        if (AiGate.block(app, surface, cloud = false) != null) return false
-        if (DemoChatStream.isOn(app)) return true
-        val route = AiRouter.route(app, surface.tier) ?: return false
-        return AiProviders.get(app, route.provider).isReady()
+    /** Why this surface can't ask right now, in one line, or null when it can. */
+    suspend fun unavailable(): String? {
+        AiGate.block(app, surface, cloud = false)?.let { return it.message }
+        if (DemoChatStream.isOn(app)) return null
+        val route = AiRouter.route(app, surface.tier) ?: return AiBlock.NO_MODEL.message
+        return if (AiProviders.get(app, route.provider).isReady()) null else AiBlock.NO_MODEL.message
     }
 
     /**

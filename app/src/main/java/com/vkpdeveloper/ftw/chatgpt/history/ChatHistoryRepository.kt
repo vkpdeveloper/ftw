@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -75,6 +76,7 @@ class ChatHistoryRepository(private val context: Context) {
     @Volatile private var fileIndex: List<FileEntry>? = null
     private val metaCache = ConcurrentHashMap<String, ChatHistoryMeta>()
     private val searchCache = ConcurrentHashMap<String, SearchDoc>()
+    private val toolOutputs = ToolOutputStash(context)
 
     fun hasRoot(): Boolean = FtwRoot.dir(context) != null
 
@@ -86,10 +88,13 @@ class ChatHistoryRepository(private val context: Context) {
             val file = dir.findFile(name)?.takeIf { it.isFile }
                 ?: FtwRoot.createFile(dir, "application/json", name)
                 ?: return@withContext false
-            val payload = record.toJson().toString()
+            val json = record.toJson()
+            // Raw tool outputs stay off the (possibly synced) root (C20).
+            val outputs = toolOutputs.strip(json.getJSONArray("transcript"))
             context.contentResolver.openOutputStream(file.uri, "wt")?.use {
-                it.write(payload.toByteArray())
+                it.write(json.toString().toByteArray())
             } ?: return@withContext false
+            toolOutputs.put(record.id, outputs)
             // Refresh caches: the row metadata and search text are known from the
             // record itself; drop the file index so the next open re-orders by the
             // new modification time.
@@ -135,8 +140,9 @@ class ChatHistoryRepository(private val context: Context) {
         try {
             val dir = aiDirForRead() ?: return@withContext null
             val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext null
-            val text = readText(file.uri) ?: return@withContext null
-            parseRecord(text)
+            val json = readText(file.uri)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withContext null
+            json.optJSONArray("transcript")?.let { toolOutputs.restore(id, it) }
+            parseRecord(json.toString())
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to load chat $id", t)
             null
@@ -149,6 +155,7 @@ class ChatHistoryRepository(private val context: Context) {
             val dir = aiDirForRead() ?: return@withContext false
             val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext false
             if (!file.delete()) return@withContext false
+            toolOutputs.delete(id)
             synchronized(cacheLock) { fileIndex = null }
             metaCache.remove(id)
             searchCache.remove(id)
@@ -157,6 +164,24 @@ class ChatHistoryRepository(private val context: Context) {
             Log.w(TAG, "Failed to delete chat $id", t)
             false
         }
+    }
+
+    /**
+     * Chats saved before C20 still hold raw tool outputs: rewrite them with
+     * stubs, oldest first so the recency order holds. The internal root also
+     * gets each file's old time back.
+     */
+    suspend fun stripSavedToolOutputs() = withContext(Dispatchers.IO) {
+        index().reversed().forEach { entry ->
+            runCatching {
+                val json = readText(entry.uri)?.let { JSONObject(it) } ?: return@runCatching
+                val transcript = json.optJSONArray("transcript") ?: return@runCatching
+                if (toolOutputs.strip(transcript).isEmpty()) return@runCatching
+                context.contentResolver.openOutputStream(entry.uri, "wt")?.use { it.write(json.toString().toByteArray()) }
+                if (entry.uri.scheme == "file") entry.uri.path?.let { File(it).setLastModified(entry.lastModified) }
+            }.onFailure { Log.w(TAG, "Failed to strip tool outputs from ${entry.id}", it) }
+        }
+        synchronized(cacheLock) { fileIndex = null }
     }
 
     // ── internals ────────────────────────────────────────────────────────────
@@ -276,6 +301,7 @@ class ChatHistoryRepository(private val context: Context) {
                 toolStatus = obj.optString("toolStatus").takeIf { it.isNotBlank() }
                     ?.let { runCatching { ChatGptMessageUi.ToolStatus.valueOf(it) }.getOrNull() },
                 approvalWaitMs = obj.optLong("approvalWaitMs", 0L),
+                toolLabel = obj.optString("toolLabel").takeIf(String::isNotBlank),
             )
         }
 
@@ -318,6 +344,7 @@ class ChatHistoryRepository(private val context: Context) {
                         message.toolName?.let { put("toolName", it) }
                         message.toolStatus?.let { put("toolStatus", it.name) }
                         if (message.approvalWaitMs > 0) put("approvalWaitMs", message.approvalWaitMs)
+                        message.toolLabel?.let { put("toolLabel", it) }
                     },
             )
         }

@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.assistant
 
+import android.content.Context
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.data.Prefs
 import java.util.Calendar
 import java.util.TimeZone
 import org.json.JSONArray
@@ -62,6 +64,14 @@ internal class AssistantConversation(
 
     companion object {
         private val lock = Any()
+
+        /** Today's turns from the phone's copy, the one the capsule keeps until 6 AM. */
+        fun stored(context: Context): AssistantConversation {
+            val prefs = Prefs(context)
+            return AssistantConversation({ prefs.assistantConversation }, { prefs.assistantConversation = it })
+        }
+
+        fun today(context: Context): Snapshot = stored(context).snapshot()
 
         internal fun dayStart(now: Long, zone: TimeZone): Long =
             Calendar.getInstance(zone)

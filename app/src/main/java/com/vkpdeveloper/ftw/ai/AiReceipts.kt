@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ai
 
+import com.vkpdeveloper.ftw.config.AppConfig
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -155,7 +157,11 @@ object AiReceipts {
             val previous = data.optJSONObject("previous")
             "Forgot ${data.optString("key").replace('_', ' ')}." to previous?.let { AiUndo("remember_memory", it) }
         }
-        else -> null
+        "propose_config_change" -> {
+            val lines = data.optJSONArray("changed")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
+            "${AiSettingsChanges.title(lines).replace("Change", "Changed")}: ${lines.joinToString("; ")}" to data.optJSONArray("undo")?.let { AiUndo("restore_settings", JSONObject().put("changes", it)) }
+        }
+        else -> com.vkpdeveloper.ftw.actions.ActionCatalog.receiptFor(name, data)
     }
 
     private fun quotedList(items: List<String>): String {
@@ -186,9 +192,17 @@ object AiReceipts {
                 JSONObject().put("habit_id", args.optString("habit_id")).put("action", args.optString("action")).put("note", JSONObject.NULL),
             ).optBoolean("written")
         }
+        registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_REMINDER, com.vkpdeveloper.ftw.actions.ReminderTools::undo)
         registerUndo("forget_memory") { context, args -> MemoryRepository(context).forget(args.optString("key")) }
         registerUndo("remember_memory") { context, args ->
             MemoryRepository(context).remember(args.optString("key"), args.optString("question"), args.optString("answer"))
+            true
+        }
+        registerUndo("restore_settings") { context, args ->
+            val plan = runCatching {
+                AiSettingsChanges.plan(AppConfigStore.live(context), args.optJSONArray("changes") ?: JSONArray())
+            }.getOrNull() ?: return@registerUndo false
+            AppConfigStore.applyLive(context, AppConfig.fromJson(plan.next))
             true
         }
         registerUndo("flashlight") { context, args ->

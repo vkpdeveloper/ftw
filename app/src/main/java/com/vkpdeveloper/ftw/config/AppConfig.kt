@@ -47,6 +47,8 @@ data class AppConfig(
     val life: LifeConfig = LifeConfig(),
     /** Null when the file predates the AI switch, so loading it never turns AI off. */
     val ai: com.vkpdeveloper.ftw.ai.AiConfig? = null,
+    /** Null when the file predates it, so loading it keeps the phone's notification history settings. */
+    val actions: com.vkpdeveloper.ftw.actions.ActionsConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -69,6 +71,7 @@ data class AppConfig(
         .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
         .put("life", life.toJson())
         .apply { ai?.let { put("ai", it.toJson()) } }
+        .apply { actions?.let { put("actions", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -128,6 +131,7 @@ data class AppConfig(
                 profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
                 life = LifeConfig.fromJson(json.optJSONObject("life")),
                 ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
+                actions = json.optJSONObject("actions")?.let(com.vkpdeveloper.ftw.actions.ActionsConfig::fromJson),
             )
         }
     }
@@ -138,6 +142,10 @@ data class ChatGptConfig(
     val assistantEnabled: Boolean = false,
     val assistantOnLeft: Boolean = false,
     val assistantHeightPercent: Int = 30,
+    /** "fast" (default) or "chat": which model answers the assistant. */
+    val assistantModel: String = "fast",
+    /** "off", "headphones" (default) or "always". */
+    val assistantReadAloud: String = "headphones",
     val model: String = "gpt-5.6-terra",
     val reasoningEffort: String = "medium",
     val botName: String = "Ponshi",
@@ -150,6 +158,8 @@ data class ChatGptConfig(
         .put("assistantEnabled", assistantEnabled)
         .put("assistantOnLeft", assistantOnLeft)
         .put("assistantHeightPercent", assistantHeightPercent)
+        .put("assistantModel", assistantModel)
+        .put("assistantReadAloud", assistantReadAloud)
         .put("model", model)
         .put("reasoningEffort", reasoningEffort)
         .put("botName", botName)
@@ -165,6 +175,9 @@ data class ChatGptConfig(
                 assistantEnabled = json.optBoolean("assistantEnabled", false),
                 assistantOnLeft = json.optBoolean("assistantOnLeft", false),
                 assistantHeightPercent = json.optInt("assistantHeightPercent", 30).coerceIn(0, 100),
+                assistantModel = json.optString("assistantModel", "fast").takeIf { it in setOf("fast", "chat") } ?: "fast",
+                assistantReadAloud = json.optString("assistantReadAloud", "headphones")
+                    .takeIf { it in setOf("off", "headphones", "always") } ?: "headphones",
                 model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },
                 reasoningEffort = when (json.optString("reasoningEffort", "medium").lowercase()) {
                     "none" -> "none"

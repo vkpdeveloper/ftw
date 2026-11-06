@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -65,15 +64,23 @@ import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.Text
 import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.Parser
+import org.commonmark.renderer.text.TextContentRenderer
 import androidx.compose.material3.Text as M3Text
 
-private val markdownParser: Parser by lazy {
-    val extensions: List<Extension> = listOf(
-        StrikethroughExtension.create(),
-        TablesExtension.create(),
-    )
-    Parser.builder().extensions(extensions).build()
+private val markdownExtensions: List<Extension> = listOf(
+    StrikethroughExtension.create(),
+    TablesExtension.create(),
+)
+
+private val markdownParser: Parser by lazy { Parser.builder().extensions(markdownExtensions).build() }
+
+private val plainTextRenderer: TextContentRenderer by lazy {
+    TextContentRenderer.builder().extensions(markdownExtensions).build()
 }
+
+/** What a message says without its markdown: "₹1,30,488", not "**₹1,30,488**". For Copy and Share. */
+fun markdownPlainText(markdown: String): String =
+    plainTextRenderer.render(markdownParser.parse(markdown)).trim()
 
 @Composable
 fun MarkdownText(
@@ -235,32 +242,28 @@ private fun CodeBlock(code: String, language: String?, color: Color) {
             )
             Spacer(Modifier.height(5.dp))
         }
-        SelectionContainer {
-            M3Text(
-                text = code.trimEnd(),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                style = readableStyle(
-                    FtwTheme.typography.textSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = FtwTheme.typography.textSmall.fontSize * 0.86f,
-                    ),
-                    color,
+        M3Text(
+            text = code.trimEnd(),
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            style = readableStyle(
+                FtwTheme.typography.textSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = FtwTheme.typography.textSmall.fontSize * 0.86f,
                 ),
-            )
-        }
+                color,
+            ),
+        )
     }
 }
 
 @Composable
 private fun MarkdownInline(node: Node, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val inline = remember(node, color) { buildInline(node, color) }
-    SelectionContainer {
-        M3Text(
-            text = inline,
-            modifier = modifier,
-            style = readableStyle(style.copy(lineHeight = style.fontSize * 1.38f), color),
-        )
-    }
+    M3Text(
+        text = inline,
+        modifier = modifier,
+        style = readableStyle(style.copy(lineHeight = style.fontSize * 1.38f), color),
+    )
 }
 
 @Composable

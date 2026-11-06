@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import com.vkpdeveloper.ftw.ai.answer.SettingsPages
+import com.vkpdeveloper.ftw.ai.screen.FtwVoiceInteractionService
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,8 +23,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ai.AiLog
 import com.vkpdeveloper.ftw.ai.AiMode
-import com.vkpdeveloper.ftw.assistant.AssistantActivity
-import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
@@ -32,7 +32,6 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.ui.text.style.TextAlign
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -46,21 +45,21 @@ fun AiPage(
     onOpenChat: () -> Unit,
     onMeetYourBot: () -> Unit,
     onRefresh: () -> Unit,
-    onSelectModel: (String) -> Unit,
-    onSelectReasoning: (String) -> Unit,
+    onSelectDefaultModel: (String) -> Unit,
+    onSelectDefaultReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
     onOpen: (SettingsPane) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var mode by remember(state.accountState) { mutableStateOf(AiGate.mode(context)) }
-    var assistantOn by remember { mutableStateOf(prefs.assistantEnabled) }
-    var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
+    var phoneAssistant by remember { mutableStateOf(FtwVoiceInteractionService.isActive(context)) }
     var asksToday by remember { mutableStateOf<Int?>(null) }
+    var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
+    var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = AiGate.mode(context)
-        assistantOn = prefs.assistantEnabled
-        defaultLauncher = context.isDefaultLauncher()
+        phoneAssistant = FtwVoiceInteractionService.isActive(context)
         scope.launch { asksToday = AiLog.countToday(context) }
     }
     var editName by remember { mutableStateOf(false) }
@@ -77,7 +76,6 @@ fun AiPage(
                     OptionLine(option.label, option == mode) {
                         AiGate.setMode(context, option)
                         mode = option
-                        assistantOn = prefs.assistantEnabled
                         onRefresh()
                     }
                 }
@@ -97,23 +95,39 @@ fun AiPage(
                 NavRow("What AI can use") { onOpen(SettingsPane.AI_SCOPES) }
                 NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }
             }
+            SettingsCard {
+                // Android lets only the person pick the assistant, in its own settings.
+                NavRow("Phone assistant", value = if (phoneAssistant) "FTW" else "Not FTW") {
+                    context.startActivity(SettingsPages.intent(context, requireNotNull(SettingsPages.find("assistant"))))
+                }
+            }
         }
 
         if (ready) {
-            SettingsCard(label = "Model") {
+            // The default for new chats, always from Prefs, never the open chat's own model (C11).
+            SettingsCard(label = "New chats") {
                 val models = state.availableModels
                 ChoiceRow(
-                    title = "Model",
+                    title = "Default model",
                     options = models.map { it.label },
-                    selected = models.indexOfFirst { it.label == state.modelLabel },
-                    onSelect = { onSelectModel(models[it].id) },
+                    selected = models.indexOfFirst { it.id == defaultModel },
+                    onSelect = {
+                        onSelectDefaultModel(models[it].id)
+                        defaultModel = prefs.chatGptModel
+                        defaultThinking = prefs.chatGptReasoningEffort
+                    },
                 )
-                val efforts = state.availableReasoningEfforts
+                val efforts = models.firstOrNull { it.id == defaultModel }?.reasoningEfforts
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf("low", "medium", "high")
                 ChoiceRow(
-                    title = "Thinking",
+                    title = "Default thinking",
                     options = efforts.map(::reasoningLabel),
-                    selected = efforts.indexOf(state.reasoningEffort),
-                    onSelect = { onSelectReasoning(efforts[it]) },
+                    selected = efforts.indexOf(defaultThinking),
+                    onSelect = {
+                        onSelectDefaultReasoning(efforts[it])
+                        defaultThinking = prefs.chatGptReasoningEffort
+                    },
                 )
             }
         }
@@ -139,22 +153,6 @@ fun AiPage(
                     ValueRow("Your words", state.persona.customInstructions.ifBlank { "Not set" }) { editCustom = true }
                 }
                 if (ready) NavRow("Meet your bot", value = "Run again", onClick = onMeetYourBot)
-            }
-            SettingsCard {
-                SwitchRow(
-                    "Assistant over apps",
-                    assistantOn && defaultLauncher,
-                    subtitle = if (defaultLauncher) null else "Needs ftw as your home app",
-                ) {
-                    if (!it) {
-                        prefs.assistantEnabled = false
-                        assistantOn = false
-                        AssistantOverlayService.sync(context)
-                        scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
-                    } else {
-                        context.startActivity(AssistantActivity.intent(context, enable = true))
-                    }
-                }
             }
         }
 

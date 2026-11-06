@@ -50,8 +50,9 @@ fun AiAnswerMenu(
 
 private val REASONS = listOf("Wrong", "Offensive", "Other")
 
+/** Reason, optional note, saved to the AI log. Chat opens it from its own message sheet. */
 @Composable
-private fun ReportAnswerSheet(surface: AiSurface, question: String, answer: String, onDone: () -> Unit) {
+fun ReportAnswerSheet(surface: AiSurface, question: String, answer: String, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var reason by remember { mutableStateOf<String?>(null) }

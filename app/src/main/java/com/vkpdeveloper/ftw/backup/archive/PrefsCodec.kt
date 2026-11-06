@@ -69,6 +69,7 @@ object PrefsCodec {
      * would silently miss keys.
      */
     private val DENY_KEYS = setOf(
+        "CHAT_TOOL_OUTPUTS_STRIPPED",
         // device identity / onboarding
         "FIRST_OPEN",
         "FIRST_OPEN_TIME",

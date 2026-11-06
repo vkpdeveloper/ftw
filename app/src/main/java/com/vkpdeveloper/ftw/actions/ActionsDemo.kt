@@ -1,5 +1,10 @@
 package com.vkpdeveloper.ftw.actions
 
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
+import com.vkpdeveloper.ftw.notifications.digest.NotificationActions
+import com.vkpdeveloper.ftw.notifications.digest.NotificationDigest
+import com.vkpdeveloper.ftw.notifications.digest.NotificationReply
 import org.json.JSONObject
 
 /**
@@ -17,6 +22,14 @@ object ActionsDemo {
         }
         val messageTo = Regex("\\b(?:tell|text|message) (\\p{L}+)").find(text)?.groupValues?.get(1)
         return when {
+            text.startsWith("remind me") -> ReminderTools.SET_REMINDER to JSONObject()
+                .put("text", "Buy milk")
+                .put("at", if ("leave" in text || "home" in text) JSONObject.NULL else java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", java.util.Locale.US).format(System.currentTimeMillis() + 2 * 60_000))
+                .put("place", if ("leave" in text) "work" else if ("home" in text) "home" else JSONObject.NULL)
+                .put("leaving", "leave" in text)
+            text.startsWith("what did ") -> NotificationTools.SEARCH_NOTIFICATIONS to JSONObject()
+                .put("query", Regex("what did (\\p{L}+)").find(text)?.groupValues?.get(1))
+                .put("app", JSONObject.NULL).put("hours", JSONObject.NULL)
             messageTo != null -> ActionTools.DRAFT_MESSAGE to JSONObject()
                 .put("contact", messageTo)
                 .put("text", "Running 10 minutes late, sorry!")
@@ -38,11 +51,37 @@ object ActionsDemo {
         }
     }
 
+    /** One-shot answers for the notification digest and reply drafts. */
+    fun quick(request: CodexResponseRequest): String? {
+        val user = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text.orEmpty()
+        return when (request.promptCacheKey) {
+            NotificationDigest.CACHE_KEY -> user.lines().take(3).mapNotNull { row ->
+                val parts = row.substringAfter(". ").split(" | ")
+                val n = row.substringBefore('.').toIntOrNull() ?: return@mapNotNull null
+                val who = parts.getOrNull(1).orEmpty()
+                val words = parts.getOrNull(2).orEmpty().split(' ').take(5).joinToString(" ")
+                "$n|" + if ('?' in row) "$who asked: $words" else "$who: $words"
+            }.joinToString("\n").ifEmpty { "none" }
+            NotificationReply.CACHE_KEY -> "Yes, 7 works\n7:30 is better for me\nCan I confirm tonight?"
+            NotificationActions.CACHE_KEY ->
+                if ("Catch the user up" in request.instructions) "Sunday lunch is at 1 pm at Meena aunty's.\nAmma asked everyone to bring a dessert.\nNothing for you to do."
+                else "Send the deck to Arun | thursday"
+            else -> null
+        }
+    }
+
     /** What the model would say after the tool ran. */
     fun reply(output: String): String {
         val json = runCatching { JSONObject(output) }.getOrNull() ?: return "Done."
         if (!json.optBoolean("ok")) return json.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "That didn't work." }
         val data = json.optJSONObject("data") ?: return "Done."
+        data.optJSONArray("notifications")?.let { rows ->
+            if (rows.length() == 0) return "Nothing kept matches that."
+            return (0 until rows.length()).joinToString("\n") {
+                val row = rows.getJSONObject(it)
+                "- ${row.optString("from")} (${row.optString("app")}, ${row.optString("when")}): ${row.optString("text")}"
+            }
+        }
         data.optJSONArray("shortcuts")?.let { rows ->
             if (rows.length() == 0) return "No app here offers shortcuts right now."
             return (0 until rows.length()).joinToString("\n") {

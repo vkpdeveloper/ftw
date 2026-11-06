@@ -2,11 +2,12 @@ package com.vkpdeveloper.ftw.ai
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.vkpdeveloper.ftw.ai.screen.FtwVoiceInteractionService
 import com.vkpdeveloper.ftw.ai.text.SelectedTextActivity
 
 /**
- * Keeps FTW's entries in other apps' menus in step with the AI switch, so
- * people with AI off never see "Ask FTW" anywhere.
+ * Keeps FTW's entries in other apps' menus, and FTW as an assistant choice,
+ * in step with the AI switch, so people with AI off never see them anywhere.
  */
 object AiSurfaces {
     // Held strongly: SharedPreferences only keeps a weak reference to listeners.
@@ -23,6 +24,8 @@ object AiSurfaces {
     }
 
     fun sync(context: Context) {
-        SelectedTextActivity.sync(context, AiGate.isOn(context))
+        val on = AiGate.isOn(context)
+        SelectedTextActivity.sync(context, on)
+        FtwVoiceInteractionService.sync(context, on)
     }
 }

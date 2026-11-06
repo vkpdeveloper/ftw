@@ -46,7 +46,9 @@ object ContactsHelper {
                 ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                 ContactsContract.CommonDataKinds.Phone.NUMBER,
-                ContactsContract.CommonDataKinds.Phone.PHOTO_URI
+                ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
+                ContactsContract.CommonDataKinds.Phone.TYPE,
+                ContactsContract.CommonDataKinds.Phone.LABEL,
             )
 
             val selection = "${ContactsContract.CommonDataKinds.Phone.NUMBER} IS NOT NULL AND ${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} IS NOT NULL"
@@ -62,6 +64,8 @@ object ContactsHelper {
                 val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
                 val photoUriIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_URI)
+                val typeIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
+                val labelIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL)
 
                 val seenNumbers = mutableSetOf<String>()
 
@@ -78,7 +82,12 @@ object ContactsHelper {
                         SearchResult.Contact(
                             name = name,
                             phoneNumber = number,
-                            photoUri = photoUri
+                            photoUri = photoUri,
+                            phoneType = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
+                                context.resources,
+                                cursor.getInt(typeIndex),
+                                cursor.getString(labelIndex),
+                            ).toString().lowercase(),
                         )
                     )
                 }

@@ -36,6 +36,16 @@ class CodexResponseFailureTest {
     }
 
     @Test
+    fun `an answer cut short completes with its reason instead of failing`() {
+        val event = CodexSseParser.parse(
+            """{"type":"response.incomplete","response":{"id":"r1","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":10,"output_tokens":4000}}}""",
+        )
+        assertTrue(event is CodexStreamEvent.Completed)
+        assertEquals("max_output_tokens", (event as CodexStreamEvent.Completed).incompleteReason)
+        assertNull((CodexSseParser.parse("""{"type":"response.completed","response":{"id":"r2"}}""") as CodexStreamEvent.Completed).incompleteReason)
+    }
+
+    @Test
     fun `a plain rate limit and server errors are still retried`() {
         assertTrue(responseFailure(429, """{"error":{"type":"rate_limit_exceeded"}}""").retryable)
         assertTrue(responseFailure(429, "not json").retryable)

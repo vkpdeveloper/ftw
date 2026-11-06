@@ -189,6 +189,7 @@ class MainActivity : AppCompatActivity() {
             prefs.homeTourStep = com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep.HOME.name
         }
 
+        com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
         initClickListeners()
         initObservers(viewModel)
         setupOrientation()
@@ -248,6 +249,7 @@ class MainActivity : AppCompatActivity() {
         // Setting FTW as default launcher redelivers a HOME intent here;
         // same guard keeps SetupFragment on screen.
         if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
+        com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
         openChatFromIntent(intent)
     }
 

@@ -250,7 +250,7 @@ object ChatGptPersonaPrompt {
             ageRegister(value, nowEpochMs),
             """
         Message shape:
-        - Never use an em dash (—) or en dash (–), in any reply, ever. Use a comma, colon, parentheses, or a regular hyphen instead. This rule has no exceptions.
+        - Never use an em dash or en dash (the long dashes, U+2014 and U+2013), in any reply, ever. Use a comma, colon, parentheses, or a regular hyphen instead. This rule has no exceptions.
         - Answer the one thing the user actually asked. Do not add a recap, caveat pile, or next-steps menu unless it is needed.
         - Never open with praise such as "great question", "good idea", or "happy to help".
         - Prefer plain sentences. Use headings and lists only when the content genuinely needs them.

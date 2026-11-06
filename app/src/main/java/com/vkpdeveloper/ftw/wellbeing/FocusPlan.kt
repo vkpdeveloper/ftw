@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.wellbeing
 
 import android.content.Context
+import com.vkpdeveloper.ftw.chatgpt.ApprovalText
 import androidx.core.content.edit
 import org.json.JSONObject
 import java.util.Calendar
@@ -92,19 +93,19 @@ object FocusSentence {
         return "${clock(endsAt)} ($length)"
     }
 
-    /** "Start deep mode until 5 pm (2 h 14 min) ... Apps you can open: Docs, Drive" for the approval card. */
-    fun approvalSummary(context: Context, args: JSONObject, now: Long = System.currentTimeMillis()): String = buildString {
-        append("Start deep mode")
+    /** "Start deep mode until 5 pm (2 h 14 min)", then what it blocks and which apps stay open. */
+    fun approvalText(context: Context, args: JSONObject, now: Long = System.currentTimeMillis()): ApprovalText {
         val minutes = args.optInt("minutes", 0)
-        if (minutes > 0) append(" until ${untilLabel(now + minutes * 60_000L, now)}")
-        append(": Do Not Disturb on, social apps blocked")
+        val action = if (minutes > 0) "Start deep mode until ${untilLabel(now + minutes * 60_000L, now)}" else "Start deep mode"
         val pm = context.packageManager
         val apps = args.optJSONArray("allowed_apps")?.let { list ->
             (0 until list.length()).map { list.optString(it) }.filter { it.isNotBlank() }
         }.orEmpty().mapNotNull { pkg ->
             runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
         }
-        if (apps.isNotEmpty()) append(". Apps you can open: ${apps.joinToString(", ")}")
+        val detail = "Do Not Disturb on, social apps blocked" +
+            if (apps.isNotEmpty()) ". Apps you can open: ${apps.joinToString(", ")}" else ""
+        return ApprovalText(action, detail)
     }
 
     fun clock(at: Long): String {

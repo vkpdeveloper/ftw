@@ -58,6 +58,7 @@ object AiTools {
         "recall_memories" to AiToolInfo(AiRisk.READ, memory),
         "remember_memory" to AiToolInfo(AiRisk.REVERSIBLE, memory),
         "forget_memory" to AiToolInfo(AiRisk.REVERSIBLE, memory),
+        "suggest_memory" to AiToolInfo(AiRisk.READ, memory),
         // Health
         "get_steps" to AiToolInfo(AiRisk.READ, setOf(AiScope.HEALTH)),
         // Phone and launcher
@@ -83,6 +84,7 @@ object AiTools {
         "call_contact" to AiToolInfo(AiRisk.CONFIRM, setOf(AiScope.CONTACTS)),
         // Settings by asking (N75): always shows the change first.
         "propose_config_change" to AiToolInfo(AiRisk.CONFIRM),
+        "get_settings" to AiToolInfo(AiRisk.READ),
         // Calendar (N06)
         "list_events" to AiToolInfo(AiRisk.READ, setOf(AiScope.CALENDAR)),
         "find_free_time" to AiToolInfo(AiRisk.READ, setOf(AiScope.CALENDAR)),

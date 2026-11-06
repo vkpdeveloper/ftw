@@ -299,10 +299,13 @@ fun AnimatedVisibilityScope.TaskSheet(
     onEdit: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    /** Break it down (N89); null when AI is off. */
+    onBreakDown: (() -> Unit)? = null,
 ) {
     FtwSheetInPlace(title = task.text, titleMaxLines = 3, onDismiss = onDismiss) {
         SheetAction(icon = R.drawable.ic_hi_rename, label = "Edit", onClick = onEdit)
         SheetAction(icon = R.drawable.ic_hi_arrow_right, label = moveLabel, onClick = onMove)
+        onBreakDown?.let { SheetAction(icon = R.drawable.ic_hi_tasks, label = "Break it down", onClick = it) }
         SheetAction(icon = R.drawable.ic_hi_delete, label = "Delete", onClick = onDelete)
     }
 }

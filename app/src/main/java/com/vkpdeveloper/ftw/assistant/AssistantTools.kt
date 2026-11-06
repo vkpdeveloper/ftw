@@ -14,6 +14,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Process
+import android.os.UserManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.chatgpt.tools.AppLaunchTools
@@ -24,7 +25,15 @@ import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
+import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
+import com.vkpdeveloper.ftw.finance.MoneyLogRepository
+import com.vkpdeveloper.ftw.finance.SmsTransactionParser
+import com.vkpdeveloper.ftw.tasks.TaskDay
+import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.actions.ActionTools
 import com.vkpdeveloper.ftw.actions.AppIntents
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
@@ -43,7 +52,12 @@ internal class AssistantTools(private val context: Context, private val availabl
     private val executor = ChatGptToolExecutor(context, available, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT)
     private val actions = ActionTools(context, available)
 
-    private data class Pending(val id: String, val label: String, val run: suspend () -> JSONObject)
+    private data class Pending(
+        val id: String,
+        val label: String,
+        val detail: String = "",
+        val run: suspend () -> JSONObject,
+    )
 
     private var pending = emptyList<Pending>()
     private var pendingTool = ""
@@ -111,12 +125,24 @@ internal class AssistantTools(private val context: Context, private val availabl
                 "set_flashlight" -> flashlight(args)
                 "open_settings" -> settings(args)
                 "set_habit_done" -> habit(args)
+                "finish_task" -> finishTask(args)
+                "log_spend" -> logSpend(args)
                 else -> error("Unsupported assistant tool")
             }
         }
     }
 
-    suspend fun speechBias(): List<String> =
+    /** Names that help the speech service hear app and contact names right. */
+    internal data class SpeechHints(val apps: List<String>, val contacts: List<String>) {
+        /** Contact names stay on the phone: only on-device recognition gets them. */
+        fun forRecognizer(onDevice: Boolean): List<String> =
+            (apps.take(180) + if (onDevice) contacts.take(180) else emptyList())
+                .filter { it.length in 1..80 }
+                .distinct()
+                .take(360)
+    }
+
+    suspend fun speechHints(): SpeechHints =
         withContext(Dispatchers.IO) {
             AppAliasController.ensureLoaded(context)
             val apps = AppIndex.apps(context)
@@ -128,10 +154,7 @@ internal class AssistantTools(private val context: Context, private val availabl
                 if (hasPermission(Manifest.permission.READ_CONTACTS))
                     ContactsHelper.getAllContacts(context).map { it.name }
                 else emptyList()
-            (names.take(180) + contacts.take(180))
-                .filter { it.length in 1..80 }
-                .distinct()
-                .take(360)
+            SpeechHints(names, contacts)
         }
 
     private suspend fun openApp(args: JSONObject): JSONObject =
@@ -151,30 +174,37 @@ internal class AssistantTools(private val context: Context, private val availabl
                             (profile == "personal") == (it.user == Process.myUserHandle())
                     }
             val queries = queries("open_app", query, profile)
-            val scored =
-                apps
-                    .map { app ->
+            val shortlist =
+                VoiceMatcher.shortlist(
+                    apps.map { app ->
                         val names =
                             listOf(app.appLabel.toString()) +
                                 AppAliasController.aliasesFor(app.appPackage)
                         app to queries.maxOf { q -> names.maxOf { VoiceMatcher.score(q, it) } }
                     }
-                    .sortedByDescending { it.second }
-            val best =
-                scored.firstOrNull()
-                    ?: throw ToolInputException("app_not_found", "No available apps found.")
-            if (best.second > 50 && scored.count { it.second == best.second } == 1) {
-                return@withContext AppLaunchTools.launch(context, best.first, available)
+                )
+            if (shortlist.isEmpty())
+                throw ToolInputException("app_not_found", "No app named $query.")
+            VoiceMatcher.confident(shortlist)?.let {
+                return@withContext AppLaunchTools.launch(context, it, available)
             }
+            // A profile is only worth naming when the same app is in both.
+            val profiles = context.getSystemService(UserManager::class.java).userProfiles.size
             val choices =
-                scored.take(3).map { (app, _) ->
-                    val label =
-                        "${app.appLabel} (${if (app.user == Process.myUserHandle()) "personal" else "work"})"
-                    Pending(UUID.randomUUID().toString(), label) {
+                shortlist.map { (app, _) ->
+                    val twin =
+                        profiles > 1 &&
+                            apps.any { it.appLabel == app.appLabel && it.user != app.user }
+                    val work = app.user != Process.myUserHandle()
+                    Pending(
+                        UUID.randomUUID().toString(),
+                        app.appLabel.toString(),
+                        if (twin) (if (work) "work" else "personal") else "",
+                    ) {
                         AppLaunchTools.launch(context, app, available)
                     }
                 }
-            requestChoice("open_app", "Do you want to open ${best.first.appLabel}?", choices)
+            requestChoice("open_app", "Open which app?", choices)
         }
 
     private suspend fun callContact(args: JSONObject): JSONObject =
@@ -189,18 +219,14 @@ internal class AssistantTools(private val context: Context, private val availabl
             ContactsHelper.clearCache()
             val contacts = ContactsHelper.getAllContacts(context)
             val queries = queries("call_contact", query)
-            val scored =
-                contacts
-                    .map { contact ->
+            val shortlist =
+                VoiceMatcher.shortlist(
+                    contacts.map { contact ->
                         contact to queries.maxOf { VoiceMatcher.score(it, contact.name) }
                     }
-                    .sortedByDescending { it.second }
-            val best =
-                scored.firstOrNull()
-                    ?: throw ToolInputException(
-                        "contact_not_found",
-                        "No saved phone contacts found.",
-                    )
+                )
+            if (shortlist.isEmpty())
+                throw ToolInputException("contact_not_found", "No contact named $query.")
             suspend fun call(contact: com.vkpdeveloper.ftw.data.SearchResult.Contact): JSONObject {
                 ContactsHelper.clearCache()
                 if (
@@ -236,16 +262,33 @@ internal class AssistantTools(private val context: Context, private val availabl
                     )
                 }
             }
-            if (best.second > 50 && scored.count { it.second == best.second } == 1)
-                return@withContext call(best.first)
+            fun detail(contact: com.vkpdeveloper.ftw.data.SearchResult.Contact) =
+                listOfNotNull(
+                        contact.phoneType,
+                        "··" + contact.phoneNumber.filter(Char::isDigit).takeLast(4),
+                    )
+                    .joinToString(" ")
+            val single = VoiceMatcher.confident(shortlist)
+            if (single != null) {
+                // The dialer still waits for a tap; a direct call never goes out unseen.
+                if (!hasPermission(Manifest.permission.CALL_PHONE)) return@withContext call(single)
+                val ending =
+                    listOfNotNull(
+                            single.phoneType,
+                            "ending " + single.phoneNumber.filter(Char::isDigit).takeLast(4),
+                        )
+                        .joinToString(" ")
+                return@withContext requestChoice(
+                    "call_contact",
+                    "Call ${single.name}, $ending?",
+                    listOf(Pending(UUID.randomUUID().toString(), "Call") { call(single) }),
+                )
+            }
             requestChoice(
                 "call_contact",
-                "Do you want to call ${best.first.name}?",
-                scored.take(3).map { (contact, _) ->
-                    Pending(
-                        UUID.randomUUID().toString(),
-                        "${contact.name} · ${contact.phoneNumber.filter(Char::isDigit).takeLast(4)}",
-                    ) {
+                "Call which $query?",
+                shortlist.map { (contact, _) ->
+                    Pending(UUID.randomUUID().toString(), contact.name, detail(contact)) {
                         call(contact)
                     }
                 },
@@ -443,6 +486,54 @@ internal class AssistantTools(private val context: Context, private val availabl
             )
         }
 
+    private suspend fun finishTask(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "query")
+        val query = args.requiredString("query", 80)
+        val repo = TasksRepository(context)
+        val open = repo.todayTasks().filterNot { it.done }
+        if (open.isEmpty()) throw ToolInputException("task_not_found", "No open tasks today.")
+        suspend fun finish(task: TaskItem): JSONObject {
+            requireAvailable()
+            if (!repo.setDone(task.id, true))
+                throw ToolInputException("task_not_found", "That task is gone.")
+            val text = "Marked ${task.text} done."
+            return message(text).withReceipt(
+                text,
+                AiUndo("task_done", JSONObject().put("id", task.id).put("date", TaskDay.today()).put("done", false)),
+            )
+        }
+        val shortlist = VoiceMatcher.shortlist(open.map { it to VoiceMatcher.score(query, it.text) })
+        VoiceMatcher.confident(shortlist)?.let { return finish(it) }
+        if (shortlist.isEmpty()) throw ToolInputException("task_not_found", "No task like \"$query\" today.")
+        // The same words twice: finishing either one is what was asked.
+        if (shortlist.map { VoiceMatcher.normalize(it.first.text) }.distinct().size == 1)
+            return finish(shortlist.first().first)
+        return requestChoice(
+            "finish_task",
+            "Which task?",
+            shortlist.map { (task, _) -> Pending(UUID.randomUUID().toString(), task.text) { finish(task) } },
+        )
+    }
+
+    /** The drawer's "spent 250 food": the spend card opens prefilled, the user saves it. */
+    private fun logSpend(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "amount", "note")
+        val amount = args.optDouble("amount").takeIf { it > 0 && it < 100_000_000 }
+            ?: throw ToolInputException("invalid_argument", "Say an amount above zero.")
+        val note = args.optionalString("note", maxLength = 80).orEmpty()
+        val repo = MoneyLogRepository(context)
+        if (repo.ensureFinanceDirectory().isFailure)
+            throw ToolInputException("spend_not_set_up", "Set up spending in Settings first.")
+        val transaction =
+            SmsTransactionParser.parseManualSpend("spent $amount $note".trim(), System.currentTimeMillis())
+                ?: throw ToolInputException("invalid_argument", "Say an amount above zero.")
+        requireAvailable()
+        repo.addPending(transaction)
+        context.startService(Intent(context, MoneyLogOverlayService::class.java))
+        val shown = CurrencyController.format(Prefs(context), amount, if (amount % 1.0 == 0.0) 0 else 2)
+        return message(if (note.isBlank()) "Spend card open for $shown." else "Spend card open for $shown, $note.")
+    }
+
     /** Shows the draft and who it goes to; nothing opens until the user picks (A45). */
     private suspend fun draftMessage(args: JSONObject): JSONObject {
         val draft = actions.prepareMessage(args)
@@ -483,7 +574,12 @@ internal class AssistantTools(private val context: Context, private val availabl
                     "choices",
                     JSONArray().apply {
                         choices.forEach {
-                            put(JSONObject().put("id", it.id).put("label", it.label))
+                            put(
+                                JSONObject()
+                                    .put("id", it.id)
+                                    .put("label", it.label)
+                                    .put("detail", it.detail)
+                            )
                         }
                     },
                 )

@@ -145,6 +145,7 @@ class Prefs(context: Context) {
     private val CHAT_GPT_USER_NAME = "CHAT_GPT_USER_NAME"
     private val CHAT_GPT_USER_BIRTH_YEAR = "CHAT_GPT_USER_BIRTH_YEAR"
     private val CHAT_GPT_PERSONA_ONBOARDING_DONE = "CHAT_GPT_PERSONA_ONBOARDING_DONE"
+    private val CHAT_TOOL_OUTPUTS_STRIPPED = "CHAT_TOOL_OUTPUTS_STRIPPED"
 
     private val DRIVE_ACCOUNT_EMAIL = "DRIVE_ACCOUNT_EMAIL"
     private val BACKUP_DAILY_ENABLED = "BACKUP_DAILY_ENABLED"
@@ -873,6 +874,27 @@ class Prefs(context: Context) {
         get() = prefs.getInt("ASSISTANT_HEIGHT_PERCENT", 30).coerceIn(0, 100)
         set(value) = prefs.edit { putInt("ASSISTANT_HEIGHT_PERCENT", value.coerceIn(0, 100)) }
 
+    /** "fast" or "chat"; see ChatGptConfig.assistantModel. */
+    var assistantModel: String
+        get() = prefs.getString("ASSISTANT_MODEL", "fast").takeIf { it == "chat" } ?: "fast"
+        set(value) = prefs.edit { putString("ASSISTANT_MODEL", value) }
+
+    /** "off", "headphones" or "always"; see ChatGptConfig.assistantReadAloud. */
+    var assistantReadAloud: String
+        get() = prefs.getString("ASSISTANT_READ_ALOUD", "headphones")
+            .takeIf { it in setOf("off", "headphones", "always") } ?: "headphones"
+        set(value) = prefs.edit { putString("ASSISTANT_READ_ALOUD", value) }
+
+    /** App state: the last request asked while signed out, offered again after Connect. */
+    internal var assistantAskAgain: String
+        get() = prefs.getString("ASSISTANT_ASK_AGAIN", "").orEmpty()
+        set(value) = prefs.edit { putString("ASSISTANT_ASK_AGAIN", value) }
+
+    /** App state: the capsule opens typing when it was last used that way. */
+    internal var assistantTyping: Boolean
+        get() = prefs.getBoolean("ASSISTANT_TYPING", false)
+        set(value) = prefs.edit { putBoolean("ASSISTANT_TYPING", value) }
+
     var chatGptModel: String
         get() = prefs.getString(CHAT_GPT_MODEL, "gpt-5.6-terra").orEmpty()
             .ifBlank { "gpt-5.6-terra" }
@@ -935,6 +957,11 @@ class Prefs(context: Context) {
     var chatGptPersonaOnboardingDone: Boolean
         get() = prefs.getBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, false)
         set(value) = prefs.edit { putBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, value).apply() }
+
+    /** Saved chats on this device no longer hold raw tool outputs (C20). Device state, not backed up. */
+    var chatToolOutputsStripped: Boolean
+        get() = prefs.getBoolean(CHAT_TOOL_OUTPUTS_STRIPPED, false)
+        set(value) = prefs.edit { putBoolean(CHAT_TOOL_OUTPUTS_STRIPPED, value).apply() }
 
     // ── Google Drive backup ──────────────────────────────────────────────────
     // All of these are device-local state and are deny-listed by PrefsCodec:

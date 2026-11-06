@@ -97,7 +97,11 @@ class AiClient(
                     ?.let { it.optString("call_id") to it.optString("name") }
             }.toMap()
             val lookups = request.input.filterIsInstance<CodexInputItem.ToolResult>()
-                .map { result -> callNames[result.callId]?.let(AiTools::scopes)?.firstOrNull()?.label ?: "Phone" }
+                .map { result ->
+                    val name = callNames[result.callId]
+                    name?.let(AiTools::scopes)?.firstOrNull()?.label
+                        ?: if (name == "get_settings" || name == "propose_config_change") "Settings" else "Phone"
+                }
                 .groupingBy { it }.eachCount()
             return buildList {
                 if (userTurns > 0) add("Your question")
