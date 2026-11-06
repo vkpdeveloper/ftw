@@ -73,6 +73,13 @@ class HomeFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 AssistantHandoff.pending.collect { handoff ->
+                    if (handoff == AssistantHandoff.SAVED_CHAT) {
+                        AssistantHandoff.consume(handoff)
+                        val id = AssistantHandoff.chatId ?: return@collect
+                        chatGptViewModel.loadChat(id)
+                        ChatGptFragment.open(findNavController())
+                        return@collect
+                    }
                     if (handoff != AssistantHandoff.CHAT) return@collect
                     AssistantHandoff.consume(handoff)
                     val turns = AssistantConversation.today(requireContext()).messages

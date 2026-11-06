@@ -10,11 +10,13 @@ import org.json.JSONObject
 data class ScheduledAsk(
     val id: String,
     val prompt: String,
-    /** Calendar.SUNDAY..SATURDAY; all seven means every day. */
+    /** ISO weekdays, Monday is 1, like profile time rules; all seven means every day. */
     val days: Set<Int>,
     val hour: Int,
     val minute: Int,
     val paused: Boolean = false,
+    /** 1..28 runs once a month on that date instead of on [days]; 0 is off. */
+    val monthDay: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -23,6 +25,7 @@ data class ScheduledAsk(
         .put("hour", hour)
         .put("minute", minute)
         .put("paused", paused)
+        .put("monthDay", monthDay)
 
     companion object {
         fun fromJson(json: JSONObject): ScheduledAsk? {
@@ -37,6 +40,7 @@ data class ScheduledAsk(
                 hour = json.optInt("hour", 20).coerceIn(0, 23),
                 minute = json.optInt("minute", 0).coerceIn(0, 59),
                 paused = json.optBoolean("paused", false),
+                monthDay = json.optInt("monthDay", 0).takeIf { it in 1..28 } ?: 0,
             )
         }
 

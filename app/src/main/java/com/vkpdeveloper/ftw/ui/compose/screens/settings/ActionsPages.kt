@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -17,6 +19,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.actions.ActionsConfig
 import com.vkpdeveloper.ftw.actions.ActionsSettings
+import com.vkpdeveloper.ftw.actions.ScheduledAsk
+import com.vkpdeveloper.ftw.actions.ScheduledAsks
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
+import androidx.compose.ui.Modifier
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ai.AiScope
 import com.vkpdeveloper.ftw.ai.AiSettings
@@ -272,3 +281,100 @@ private val BATCH_NEEDS = listOf(
     PermissionStatus.Capability.NOTIFICATION_LISTENER,
     PermissionStatus.Capability.POST_NOTIFICATIONS,
 )
+
+/** Settings > AI > Scheduled (N73): one row per ask; tap for Ask now, Pause, Delete. */
+@Composable
+fun ScheduledPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { ActionsSettings(context) }
+    var config by remember { mutableStateOf(settings.config) }
+    var open by remember { mutableStateOf<ScheduledAsk?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    val is24 = remember { android.text.format.DateFormat.is24HourFormat(context) }
+    fun save(next: List<ScheduledAsk>) {
+        settings.update { it.copy(scheduled = next) }
+        config = settings.config
+        ScheduledAsks.sync(context)
+    }
+
+    SettingsPage(title = "Scheduled", onBack = onBack) {
+        if (config.scheduled.isNotEmpty()) {
+            SettingsCard {
+                config.scheduled.forEach { ask ->
+                    NavRow(ask.prompt, value = if (ask.paused) "Paused" else null, subtitle = ScheduledAsks.label(ask, is24)) { open = ask }
+                }
+            }
+        }
+        if (config.scheduled.size < ScheduledAsks.MAX) {
+            SettingsCard {
+                AddRow("Add a scheduled ask") {
+                    if (PermissionStatus.isGranted(context, prefs, PermissionStatus.Capability.POST_NOTIFICATIONS)) adding = true
+                    else onEnable(PermissionStatus.Capability.POST_NOTIFICATIONS, "Answers arrive as a notification.")
+                }
+            }
+        }
+    }
+
+    open?.let { ask ->
+        FtwSheet(onDismiss = { open = null }, title = ask.prompt) {
+            SheetText(ScheduledAsks.label(ask, is24))
+            SolidButton("Ask now", modifier = Modifier.padding(top = 12.dp)) {
+                ScheduledAsks.askNow(context, ask.id)
+                open = null
+                FtwToast.show(context, ToastMessage("Asking now. The answer arrives as a notification."))
+            }
+            GhostButton(if (ask.paused) "Resume" else "Pause", modifier = Modifier.padding(top = 8.dp)) {
+                save(config.scheduled.map { if (it.id == ask.id) it.copy(paused = !it.paused) else it })
+                open = null
+            }
+            GhostButton("Delete", modifier = Modifier.padding(top = 8.dp)) {
+                save(config.scheduled.filterNot { it.id == ask.id })
+                open = null
+            }
+        }
+    }
+
+    if (adding) {
+        var days by remember { mutableStateOf((1..7).toSet()) }
+        var monthly by remember { mutableStateOf(false) }
+        var time by remember { mutableStateOf("20:00") }
+        var editingTime by remember { mutableStateOf(false) }
+        EditValueSheet(
+            title = "Add a scheduled ask",
+            initial = "",
+            hint = "How did my spending go this week?",
+            saveLabel = "Add",
+            onDismiss = { adding = false },
+            onSave = { prompt ->
+                if (prompt.isBlank() || (!monthly && days.isEmpty())) return@EditValueSheet
+                val (hour, minute) = time.split(':').map(String::toInt)
+                val ask = ScheduledAsk(
+                    id = java.util.UUID.randomUUID().toString(),
+                    prompt = prompt.take(ScheduledAsk.MAX_PROMPT),
+                    days = days,
+                    hour = hour,
+                    minute = minute,
+                    monthDay = if (monthly) 1 else 0,
+                )
+                save(config.scheduled + ask)
+                adding = false
+            },
+            extra = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    listOf("M", "T", "W", "T", "F", "S", "S").forEachIndexed { i, letter ->
+                        val day = i + 1
+                        FtwChip(letter, !monthly && day in days, Modifier.weight(1f), dim = monthly) {
+                            monthly = false
+                            days = if (day in days) days - day else days + day
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    FtwChip("1st of the month", selected = monthly) { monthly = !monthly }
+                    FtwChip("At ${com.vkpdeveloper.ftw.tasks.TaskWhen.time(time, is24)}", selected = editingTime) { editingTime = !editingTime }
+                }
+                if (editingTime) TimeInput(time) { time = it }
+            },
+        )
+    }
+}

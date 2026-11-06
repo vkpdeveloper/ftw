@@ -21,12 +21,23 @@ enum class AssistantHandoff {
     CHAT,
 
     /** Home on the Notifications view, from a batch's notification (N36). */
-    NOTIFICATIONS;
+    NOTIFICATIONS,
+
+    /** The saved chat in [chatId], from a scheduled ask's notification (N73). */
+    SAVED_CHAT;
 
     companion object {
         private const val EXTRA = "com.vkpdeveloper.ftw.assistant.HANDOFF"
+        private const val EXTRA_CHAT = "com.vkpdeveloper.ftw.assistant.CHAT_ID"
 
         val pending = MutableStateFlow<AssistantHandoff?>(null)
+
+        /** The chat [SAVED_CHAT] opens. */
+        @Volatile var chatId: String? = null
+            private set
+
+        internal fun chatIntent(context: Context, id: String): Intent =
+            intent(context, SAVED_CHAT).putExtra(EXTRA_CHAT, id)
 
         internal fun intent(context: Context, handoff: AssistantHandoff): Intent =
             Intent(context, MainActivity::class.java)
@@ -37,6 +48,8 @@ enum class AssistantHandoff {
         fun take(intent: Intent?) {
             val name = intent?.getStringExtra(EXTRA) ?: return
             intent.removeExtra(EXTRA)
+            chatId = intent.getStringExtra(EXTRA_CHAT)
+            intent.removeExtra(EXTRA_CHAT)
             pending.value = entries.firstOrNull { it.name == name }
         }
 
