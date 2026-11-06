@@ -1631,7 +1631,18 @@ class ChatGptViewModel internal constructor(
         }
     }
 
-    private suspend fun refreshRemoteMetadata(forceModelsRefresh: Boolean = false) {
+    /** Settings > AI opened: usage is worth a fresh look (C42). */
+    fun refreshUsage() {
+        if (mutableUiState.value.accountState != ChatGptAccountState.READY) return
+        viewModelScope.launch { refreshRemoteMetadata() }
+    }
+
+    /**
+     * Models, account and usage. After an answer, [usageMaxAgeMs] skips the
+     * usage call when the last one is recent: it changes slowly, and a used-up
+     * plan is caught from the 429 itself (C42).
+     */
+    private suspend fun refreshRemoteMetadata(forceModelsRefresh: Boolean = false, usageMaxAgeMs: Long = 0) {
         if (demoChat) return
         applyModelMetadata(models.cachedModels())
         applyModelMetadata(models.models(forceRefresh = forceModelsRefresh))
@@ -1642,8 +1653,9 @@ class ChatGptViewModel internal constructor(
             clearAccountSession()
             return
         }
+        if (System.currentTimeMillis() - usageFetchedAtMs < usageMaxAgeMs) return
         val currentUsage = try {
-            usage.usage()
+            usage.usage().also { usageFetchedAtMs = System.currentTimeMillis() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -1682,6 +1694,8 @@ class ChatGptViewModel internal constructor(
             )
         }
     }
+
+    private var usageFetchedAtMs = 0L
 
     private fun applyModelMetadata(available: List<CodexModel>) {
         modelMetadata = available
@@ -1829,7 +1843,7 @@ class ChatGptViewModel internal constructor(
                 completeMeetYourBotTurn(meetStage)
                 if (meetStage == null) maybeRefreshTitle()
                 if (meetStage == null) persistCurrentChat()
-                if (meetStage == null) refreshRemoteMetadata()
+                if (meetStage == null) refreshRemoteMetadata(usageMaxAgeMs = USAGE_MAX_AGE_MS)
             } else if (meetStage != null) {
                 processMeetYourBotCalls(toolCalls, round + 1, setupUpdateApplied)
             } else {
@@ -2356,6 +2370,7 @@ class ChatGptViewModel internal constructor(
         const val MAX_RESPONSE_RETRIES = 3
         val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
+        const val USAGE_MAX_AGE_MS = 5 * 60_000L
         const val CHAT_TITLE_PROMPT_CACHE_KEY = "ftw-chat-title"
         /** Enough turns that the chat's real subject has emerged. */
         const val TITLE_REFRESH_AFTER_MESSAGES = 8

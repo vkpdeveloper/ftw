@@ -46,6 +46,7 @@ fun AiPage(
     onOpenChat: () -> Unit,
     onMeetYourBot: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshUsage: () -> Unit,
     onSelectDefaultModel: (String) -> Unit,
     onSelectDefaultReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
@@ -63,6 +64,7 @@ fun AiPage(
         mode = AiGate.mode(context)
         phoneAssistant = FtwVoiceInteractionService.isActive(context)
         scope.launch { asksToday = AiLog.countToday(context) }
+        onRefreshUsage()
         scope.launch { memoryCount = runCatching { MemoryRepository(context).all().size }.getOrNull() }
     }
     var editName by remember { mutableStateOf(false) }

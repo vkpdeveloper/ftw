@@ -231,6 +231,7 @@ fun SettingsScreen(
                         onOpenChat = onOpenChat,
                         onMeetYourBot = onMeetYourBot,
                         onRefresh = chatGptViewModel::refreshLocalSettings,
+                        onRefreshUsage = chatGptViewModel::refreshUsage,
                         onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
                         onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                         onSignOut = chatGptViewModel::disconnect,
