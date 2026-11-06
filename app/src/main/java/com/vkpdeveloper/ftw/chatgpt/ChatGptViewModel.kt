@@ -1480,6 +1480,8 @@ class ChatGptViewModel internal constructor(
             logoutJob?.join()
             if (!prefs.chatGptEnabled) return@launch
             if (demoChat) {
+                // The built-in list, so model pickers can be tried without signing in.
+                applyModelMetadata(CodexModelsRepository.FALLBACK_MODELS)
                 mutableUiState.update { it.copy(accountState = ChatGptAccountState.READY, accountLabel = "Demo") }
                 return@launch
             }

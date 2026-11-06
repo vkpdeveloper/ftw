@@ -231,6 +231,19 @@ class ChatGptViewModelTest {
         assertEquals("and the second half.", messages.last().text)
     }
 
+    @Test
+    fun `a new default model reaches the open unpinned chat`() {
+        val state = viewModel.uiState.value
+        val other = state.availableModels.first { it.id != state.model }.id
+        viewModel.selectDefaultModel(other)
+        assertEquals(other, viewModel.uiState.value.model)
+
+        rounds += answer("Hi.")
+        send("hello")
+        assertEquals(other, requests.last().model)
+        assertEquals(other, Prefs(ApplicationProvider.getApplicationContext()).chatGptModel)
+    }
+
     private fun send(text: String) {
         waitingOnHang = false
         viewModel.updateInput(text)
