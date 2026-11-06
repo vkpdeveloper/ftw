@@ -35,6 +35,7 @@ data class AppConfig(
     val search: SearchConfig = SearchConfig(),
     val glanceBar: GlanceBarConfig = GlanceBarConfig(),
     val tips: TipsConfig = TipsConfig(),
+    val notifications: NotificationsConfig = NotificationsConfig(),
     val chatGpt: ChatGptConfig = ChatGptConfig(),
     val habits: HabitsConfig = HabitsConfig(),
     /** Null when no profile was ever made, so the file reads as it did before profiles. */
@@ -53,6 +54,7 @@ data class AppConfig(
         .put("search", search.toJson())
         .put("glanceBar", glanceBar.toJson())
         .put("tips", tips.toJson())
+        .put("notifications", notifications.toJson())
         .put("chatGpt", chatGpt.toJson())
         .put("habits", habits.toJson())
         .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
@@ -107,6 +109,7 @@ data class AppConfig(
                 search = SearchConfig.fromJson(json.optJSONObject("search")),
                 glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
                 tips = TipsConfig.fromJson(json.optJSONObject("tips")),
+                notifications = NotificationsConfig.fromJson(json.optJSONObject("notifications")),
                 chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
                 profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
@@ -505,6 +508,23 @@ data class TipsConfig(
             if (json == null) return TipsConfig()
             return TipsConfig(
                 enabled = json.optBoolean("enabled", true),
+            )
+        }
+    }
+}
+
+data class NotificationsConfig(
+    /** Hide notifications Do Not Disturb silences until it ends. Off by default. */
+    val hideDuringDnd: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("hideDuringDnd", hideDuringDnd)
+
+    companion object {
+        fun fromJson(json: JSONObject?): NotificationsConfig {
+            if (json == null) return NotificationsConfig()
+            return NotificationsConfig(
+                hideDuringDnd = json.optBoolean("hideDuringDnd", false),
             )
         }
     }
