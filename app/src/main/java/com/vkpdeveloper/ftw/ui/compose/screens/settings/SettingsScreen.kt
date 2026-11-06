@@ -64,6 +64,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     AI_USAGE(AI),
     AI_SCOPES(AI),
     AI_ACTIVITY(AI),
+    AI_MEMORY(AI),
     NOTIFICATION_HISTORY(AI_SCOPES),
     SETUP(MAIN),
     // Opened from Setup and from Finance; back returns to Setup.
@@ -239,6 +240,7 @@ fun SettingsScreen(
                     SettingsPane.AI_USAGE -> AiUsagePage(state = chatGptState, onBack = up)
                     SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up, onOpen = { pane = it })
                     SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
+                    SettingsPane.AI_MEMORY -> MemoryPage(onBack = up)
                     SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)
                     SettingsPane.SETUP -> SetupPage(
                         prefs = prefs,

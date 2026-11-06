@@ -28,6 +28,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.chatgpt.resetTimeLabel
+import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.ui.text.style.TextAlign
 import com.vkpdeveloper.ftw.config.AppConfigStore
@@ -55,12 +56,14 @@ fun AiPage(
     var mode by remember(state.accountState) { mutableStateOf(AiGate.mode(context)) }
     var phoneAssistant by remember { mutableStateOf(FtwVoiceInteractionService.isActive(context)) }
     var asksToday by remember { mutableStateOf<Int?>(null) }
+    var memoryCount by remember { mutableStateOf<Int?>(null) }
     var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = AiGate.mode(context)
         phoneAssistant = FtwVoiceInteractionService.isActive(context)
         scope.launch { asksToday = AiLog.countToday(context) }
+        scope.launch { memoryCount = runCatching { MemoryRepository(context).all().size }.getOrNull() }
     }
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
@@ -152,6 +155,7 @@ fun AiPage(
                 if (preset == ChatGptPersonaPreset.CUSTOM) {
                     ValueRow("Your words", state.persona.customInstructions.ifBlank { "Not set" }) { editCustom = true }
                 }
+                NavRow("Memory", value = memoryCount?.toString()) { onOpen(SettingsPane.AI_MEMORY) }
                 if (ready) NavRow("Meet your bot", value = "Run again", onClick = onMeetYourBot)
             }
         }

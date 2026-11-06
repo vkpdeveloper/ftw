@@ -64,6 +64,18 @@ class MemoryRepository(context: Context) {
         }
     }
 
+    /** Every memory, newest first; empty with no FTW root. For the Memory page (N66). */
+    suspend fun all(): List<MemoryEntry> = withContext(Dispatchers.IO) {
+        memoryLock.withLock { readEntries(requireRoot = false).sortedByDescending { it.updatedAt } }
+    }
+
+    /** Forget everything (Memory page, after a confirm). */
+    suspend fun forgetAll() = withContext(Dispatchers.IO) {
+        memoryLock.withLock {
+            if (readEntries(requireRoot = true).isNotEmpty()) writeEntries(emptyList())
+        }
+    }
+
     private fun readEntries(requireRoot: Boolean): List<MemoryEntry> {
         val root = rootDirectory(requireRoot) ?: return emptyList()
         val file = root.findFile(FILE_NAME) ?: return emptyList()
