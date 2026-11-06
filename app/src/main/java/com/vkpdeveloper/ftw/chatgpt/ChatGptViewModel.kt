@@ -1439,7 +1439,7 @@ class ChatGptViewModel internal constructor(
         titleJob = null
         viewModelScope.launch {
             val record = history.load(id) ?: return@launch
-            val memoryRevision = memories.revision
+            val memoryRevision = memories.revision()
             applyLoadedChat(record, memories.promptContext(), memoryRevision)
         }
     }
@@ -1770,7 +1770,7 @@ class ChatGptViewModel internal constructor(
             val now = System.currentTimeMillis()
             // Read the revision before the file so a concurrent write invalidates this snapshot
             // on the next round rather than marking older context as current.
-            val memoryRevision = memories.revision
+            val memoryRevision = memories.revision()
             val cached = promptSnapshot?.takeIf { it.isFreshAt(now) && promptMemoryRevision == memoryRevision }
             val memoryContext = if (cached != null) "" else memories.promptContext()
             val snapshot = ChatGptSystemPrompt.snapshot(

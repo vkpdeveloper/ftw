@@ -18,7 +18,17 @@ class MemoryStoreException(val code: String, message: String) : IllegalStateExce
 /** Owns bounded reads and full-document rewrites of `<FTW Root>/memory.md`. */
 class MemoryRepository(context: Context) {
     private val appContext = context.applicationContext
-    val revision: Long get() = updates.get()
+
+    /**
+     * Changes whenever memory.md does: from this app (the counter) or from
+     * outside, like a Drive restore or a file editor (the file's time and
+     * size, C45). Some providers report time 0; size and the counter still move.
+     */
+    suspend fun revision(): Long = withContext(Dispatchers.IO) {
+        val file = runCatching { FtwRoot.dir(appContext)?.findFile(FILE_NAME) }.getOrNull()
+        val stamp = file?.let { 31 * it.lastModified() + it.length() } ?: 0L
+        31 * stamp + updates.get()
+    }
 
     /** Empty when Memory is off in What AI can use. */
     suspend fun promptContext(): String = withContext(Dispatchers.IO) {
