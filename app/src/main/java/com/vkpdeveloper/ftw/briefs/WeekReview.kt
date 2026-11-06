@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.briefs
 
+import com.vkpdeveloper.ftw.habits.HabitDay
+import com.vkpdeveloper.ftw.habits.HabitCoach
 import android.content.Context
 import android.net.Uri
 import com.vkpdeveloper.ftw.ai.AiGate
@@ -43,6 +45,8 @@ data class WeekNumbers(
     val tasksTotal: Int,
     val spent: Double,
     val topCategories: List<Pair<String, Double>>,
+    /** N90: "Read: Often missed on Fridays (3 of 4)". */
+    val habitPatterns: List<String> = emptyList(),
 )
 
 /** N79: one concrete change from a fixed menu, applied in one tap. */
@@ -160,6 +164,12 @@ object WeekReview {
             val due = h.lastWeek.count { it == HabitDayStatus.DONE || it == HabitDayStatus.MISSED }
             Triple(h.definition.name, done, due)
         }.filter { it.third > 0 }
+        val today = HabitDay.today()
+        val late = runCatching { HabitCoach.lateNights(context, today) }.getOrDefault(emptySet())
+        val habitPatterns = runCatching { HabitsRepository(context).overview() }.getOrDefault(emptyList()).flatMap { h ->
+            runCatching { HabitCoach.forHabit(context, h.definition.id, today, late) }.getOrDefault(emptyList())
+                .map { "${h.definition.name}: ${it.replaceFirstChar { c -> c.lowercase() }}" }
+        }
         val repo = TasksRepository(context)
         val tasks = (0 until 7).flatMap { offset ->
             val day = iso(start + offset * DAY)
@@ -176,6 +186,7 @@ object WeekReview {
             deepMinutes = sessions.sumOf { it.totalMinutes },
             deepSessions = sessions.size,
             habits = habits,
+            habitPatterns = habitPatterns,
             tasksDone = tasks.count { it.done },
             tasksTotal = tasks.size,
             spent = debits.sumOf { it.amount },
@@ -221,6 +232,7 @@ object WeekReview {
         if (n.habits.isNotEmpty()) {
             appendLine("## Habits")
             n.habits.forEach { (name, done, due) -> appendLine("- $name: $done of $due") }
+            n.habitPatterns.forEach { appendLine("- $it") }
             appendLine()
         }
         appendLine("## Tasks")

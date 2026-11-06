@@ -486,6 +486,23 @@ private fun rememberHabitData(habitId: String, onMissing: () -> Unit): HabitData
     return data
 }
 
+/** N90: why this habit slips, with AI on. Never on home. */
+@Composable
+private fun HabitPatterns(data: HabitData) {
+    val context = LocalContext.current
+    if (!com.vkpdeveloper.ftw.ai.AiGate.isOn(context)) return
+    val lines by androidx.compose.runtime.produceState(emptyList<String>(), data) {
+        value = withContext(Dispatchers.IO) {
+            val coach = com.vkpdeveloper.ftw.habits.HabitCoach
+            val owed = coach.owed(data::status, data.today)
+            coach.patterns(owed, runCatching { coach.lateNights(context, data.today) }.getOrDefault(emptySet())) +
+                listOfNotNull(runCatching { coach.notesLine(context, data.notes.map { it.note.orEmpty() }) }.getOrNull())
+        }
+    }
+    if (lines.isEmpty()) return
+    SettingsCard(label = "Patterns") { lines.forEach { SettingsItem(title = it) } }
+}
+
 private enum class HabitSheet { NAME, DAYS, REMINDER, DELETE }
 
 @Composable
@@ -523,6 +540,7 @@ fun HabitPage(habitId: String, onEnable: EnableCapability, onBack: () -> Unit, o
                 data.notes.take(5).forEach { NoteRow(noteLabel(it.date, data.today), it.note.orEmpty()) }
             }
         }
+        HabitPatterns(data)
         data.firstDone?.let { first ->
             SettingsCard {
                 NavRow("Full history", value = "Since ${monthLabel(first, data.today, short = true)}", onClick = onOpenHistory)
