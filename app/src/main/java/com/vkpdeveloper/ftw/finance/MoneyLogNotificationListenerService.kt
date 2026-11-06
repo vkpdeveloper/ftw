@@ -7,6 +7,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.vkpdeveloper.ftw.notifications.DndHider
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
+import com.vkpdeveloper.ftw.offers.OfferFilter
 
 /**
  * The app's only notification listener, so the one notification-access grant
@@ -45,6 +46,7 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         NotifiedApps.onPosted(notification, packageName)
         // One hidden during Do Not Disturb, coming back: it was read when it first arrived.
         if (dndHider.onPosted(notification)) return
+        OfferFilter.onPosted(this, notification)
         if (notification.packageName != GMAIL_PACKAGE) return
         if (notification.isOngoing) return
 
