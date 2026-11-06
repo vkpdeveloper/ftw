@@ -25,6 +25,8 @@ import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
 import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
+import com.vkpdeveloper.ftw.actions.ActionTools
+import com.vkpdeveloper.ftw.actions.AppIntents
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
@@ -39,6 +41,7 @@ import org.json.JSONObject
 
 internal class AssistantTools(private val context: Context, private val available: () -> Boolean) {
     private val executor = ChatGptToolExecutor(context, available, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT)
+    private val actions = ActionTools(context, available)
 
     private data class Pending(val id: String, val label: String, val run: suspend () -> JSONObject)
 
@@ -77,6 +80,24 @@ internal class AssistantTools(private val context: Context, private val availabl
             return result(name) {
                 throw ToolInputException("end_on_home", "Hold the timer on home to end deep mode.")
             }
+        if (name in CHOICE_ACTIONS) return result(name) {
+            requireAvailable()
+            when (name) {
+                ActionTools.DRAFT_MESSAGE -> draftMessage(args)
+                ActionTools.BOOK_RIDE -> bookRide(args)
+                else -> actions.openShortcut(args) { options ->
+                    requestChoice(
+                        name,
+                        "Which app?",
+                        options.map { option ->
+                            Pending(UUID.randomUUID().toString(), "${option.appLabel}: ${option.label}") {
+                                actions.startShortcut(option)
+                            }
+                        },
+                    )
+                }
+            }
+        }
         if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
             withContext(Dispatchers.Main.immediate) { requireAvailable() }
             return executor.execute(name, args, userApproved = name in AssistantSession.actionTools)
@@ -422,6 +443,30 @@ internal class AssistantTools(private val context: Context, private val availabl
             )
         }
 
+    /** Shows the draft and who it goes to; nothing opens until the user picks (A45). */
+    private suspend fun draftMessage(args: JSONObject): JSONObject {
+        val draft = actions.prepareMessage(args)
+        val choices = listOf(Pending(UUID.randomUUID().toString(), "Open to send") { actions.openMessage(draft) }) +
+            draft.alternatives.map { channel ->
+                Pending(UUID.randomUUID().toString(), "Use ${channel.label}") {
+                    actions.openMessage(draft.copy(channel = channel))
+                }
+            }
+        return requestChoice(ActionTools.DRAFT_MESSAGE, "${draft.target}: \"${draft.text}\"", choices)
+    }
+
+    /** Opens the ride, then offers the other installed ride app. */
+    private suspend fun bookRide(args: JSONObject): JSONObject {
+        val opened = actions.bookRide(args, null)
+        val other = opened.optString("other_app").takeIf(String::isNotBlank) ?: return opened
+        val otherPackage = if (other == "Ola") AppIntents.OLA else AppIntents.UBER
+        return requestChoice(
+            ActionTools.BOOK_RIDE,
+            opened.getString("message"),
+            listOf(Pending(UUID.randomUUID().toString(), "Use $other instead") { actions.bookRide(args, otherPackage) }),
+        )
+    }
+
     private suspend fun requestChoice(
         name: String,
         prompt: String,
@@ -481,4 +526,8 @@ internal class AssistantTools(private val context: Context, private val availabl
                         ),
                 )
         }
+
+    private companion object {
+        val CHOICE_ACTIONS = setOf(ActionTools.DRAFT_MESSAGE, ActionTools.BOOK_RIDE, ActionTools.OPEN_SHORTCUT)
+    }
 }

@@ -2030,7 +2030,8 @@ class ChatGptViewModel internal constructor(
                 "screenshot" -> "Take a screenshot"
                 else -> "Run ${toolLabel(call.name)}"
             }
-            else -> "Run ${toolLabel(call.name)}"
+            else -> com.vkpdeveloper.ftw.actions.ActionTools.approvalSummary(call.name, args)
+                ?: "Run ${toolLabel(call.name)}"
         }
     }
 

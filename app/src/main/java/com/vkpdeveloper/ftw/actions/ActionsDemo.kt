@@ -1,0 +1,55 @@
+package com.vkpdeveloper.ftw.actions
+
+import org.json.JSONObject
+
+/**
+ * Debug demo stream only: the tool calls a model would make for the action
+ * requests, so chat and the assistant can be checked on an emulator with no
+ * sign-in. The tools themselves run for real.
+ */
+object ActionsDemo {
+    const val CALL_PREFIX = "demo-act-"
+
+    fun callFor(userText: String): Pair<String, JSONObject>? {
+        val text = userText.lowercase()
+        fun after(vararg words: String) = words.firstNotNullOfOrNull { w ->
+            text.indexOf(w).takeIf { it >= 0 }?.let { userText.substring(it + w.length).trim().trimEnd('.', '?', '!') }
+        }
+        val messageTo = Regex("\\b(?:tell|text|message) (\\p{L}+)").find(text)?.groupValues?.get(1)
+        return when {
+            messageTo != null -> ActionTools.DRAFT_MESSAGE to JSONObject()
+                .put("contact", messageTo)
+                .put("text", "Running 10 minutes late, sorry!")
+                .put("channel", if ("sms" in text) "sms" else JSONObject.NULL)
+            "cab to" in text || "ride to" in text -> ActionTools.BOOK_RIDE to JSONObject()
+                .put("drop", after("cab to ", "ride to ")).put("app", JSONObject.NULL)
+            "navigate to" in text || "directions to" in text -> ActionTools.NAVIGATE to JSONObject()
+                .put("destination", after("navigate to ", "directions to ")).put("mode", JSONObject.NULL)
+            text.startsWith("play ") -> ActionTools.PLAY_MEDIA to JSONObject()
+                .put("query", userText.substring(5).trim()).put("app", JSONObject.NULL)
+            "what shortcuts" in text -> ActionTools.LIST_APP_SHORTCUTS to JSONObject()
+                .put("query", JSONObject.NULL).put("app", JSONObject.NULL).put("limit", 10)
+            "shortcut " in text -> ActionTools.OPEN_SHORTCUT to JSONObject()
+                .put("query", after("shortcut ")).put("app", JSONObject.NULL)
+            "pay " in text && "@" in text -> ActionTools.PAY_UPI to JSONObject()
+                .put("upi_id", text.split(' ').first { "@" in it })
+                .put("payee", JSONObject.NULL).put("amount", 250).put("note", "dinner")
+            else -> null
+        }
+    }
+
+    /** What the model would say after the tool ran. */
+    fun reply(output: String): String {
+        val json = runCatching { JSONObject(output) }.getOrNull() ?: return "Done."
+        if (!json.optBoolean("ok")) return json.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "That didn't work." }
+        val data = json.optJSONObject("data") ?: return "Done."
+        data.optJSONArray("shortcuts")?.let { rows ->
+            if (rows.length() == 0) return "No app here offers shortcuts right now."
+            return (0 until rows.length()).joinToString("\n") {
+                val row = rows.getJSONObject(it)
+                "- ${row.optString("app")}: ${row.optString("label")}"
+            }
+        }
+        return data.optString("message").ifBlank { "Done." }
+    }
+}
