@@ -10,6 +10,15 @@ class LifeConfigTest {
         val life = LifeConfig(
             whatForApps = listOf("com.instagram.android"),
             purposeCheck = mapOf("com.google.android.youtube" to 30),
+            homeLineOff = listOf("spend"),
+            notSubscriptions = listOf("swiggy"),
+            morningBrief = false,
+            morningFrom = 7 * 60,
+            eveningWrap = true,
+            eveningAt = 22 * 60 + 30,
+            weeklyReview = false,
+            nextAppHint = false,
+            profileHints = false,
         )
         val restored = AppConfig.fromJson(JSONObject(AppConfig(life = life).toJson().toString()))
 

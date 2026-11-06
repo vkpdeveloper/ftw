@@ -857,9 +857,12 @@ fun HomeScreen(
         )
         val homeContentAlpha = (1f - dockAlpha) * essentialsAlpha
         val nowPlaying = rememberNowPlaying()
+        // The AI home line shares Now playing's slot; music wins while it plays.
+        val (homeLine, refreshHomeLine) = com.vkpdeveloper.ftw.homeline.rememberHomeLine(homeView)
+        val (morningLines, dismissMorning) = com.vkpdeveloper.ftw.briefs.rememberMorningBrief()
         // Essentials and the hint above the dock move up while the line is there.
         val nowPlayingRoom by animateDpAsState(
-            targetValue = if (nowPlaying != null && !dockActive) NOW_PLAYING_HEIGHT else 0.dp,
+            targetValue = if ((nowPlaying != null || homeLine != null) && !dockActive) NOW_PLAYING_HEIGHT else 0.dp,
             label = "nowPlayingRoom",
         )
         val homeOtp = rememberHomeOtp()
@@ -921,6 +924,7 @@ fun HomeScreen(
                             ),
                     )
                 }
+                com.vkpdeveloper.ftw.briefs.MorningBriefLines(morningLines, horizontalAlignment, dismissMorning)
                 if (habits.isNotEmpty() && !prefs.deepModeActive && homeContent != Constants.HomeContent.HABITS) {
                     val view = LocalView.current
                     // Wraps instead of running off the edge once three or more
@@ -1446,6 +1450,16 @@ fun HomeScreen(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
         )
+
+        com.vkpdeveloper.ftw.homeline.HomeLineView(
+            item = homeLine,
+            visible = nowPlaying == null && homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
+            onChanged = refreshHomeLine,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
+        )
+        if (homeView == HomeView.ESSENTIALS && !dockActive) com.vkpdeveloper.ftw.briefs.EveningWrapOnHome()
 
         // At the top, clear of the dock and Now playing, so Copy is hard to miss.
         // Essentials keeps 112dp free up there. Essentials only, like Now playing.

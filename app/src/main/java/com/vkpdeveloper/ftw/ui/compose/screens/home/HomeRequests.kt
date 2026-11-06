@@ -26,10 +26,15 @@ object HomeRequests {
     val pending = MutableStateFlow<HomeTarget?>(null)
     val settingsPane = MutableStateFlow<SettingsPane?>(null)
 
-    fun open(context: Context, target: HomeTarget) {
-        request.value = Request(target, System.currentTimeMillis())
+    /** From inside home (a home line, a settings row): no activity start. */
+    fun show(target: HomeTarget) {
         pending.value = target
         if (target is HomeTarget.Settings) settingsPane.value = target.pane
+    }
+
+    fun open(context: Context, target: HomeTarget) {
+        request.value = Request(target, System.currentTimeMillis())
+        show(target)
         context.startActivity(
             Intent(context, MainActivity::class.java)
                 .setAction(Intent.ACTION_MAIN)

@@ -163,6 +163,12 @@
         <!-- "What for?" before apps picked in Settings > Wellbeing. Own task,
              like the paused-app screen, so it never joins the launcher's stack. -->
         <activity
+            android:name=".briefs.ReportActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=".report"
+            android:theme="@style/AppTheme" />
+        <activity
             android:name=".wellbeing.WhatForActivity"
             android:excludeFromRecents="true"
             android:exported="false"

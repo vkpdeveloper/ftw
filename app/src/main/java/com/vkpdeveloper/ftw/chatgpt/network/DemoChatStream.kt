@@ -21,6 +21,14 @@ object DemoChatStream {
         BuildConfig.DEBUG && File(context.filesDir, "chat_demo").exists()
 
     fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = flow {
+        if (request.promptCacheKey?.startsWith("ftw-life-") == true) {
+            // Life features (briefs, the week's story) get their input back, so
+            // the device shows the plain facts the model would have reworded.
+            val input = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull()?.text.orEmpty()
+            emit(CodexStreamEvent.TextDelta(input.lines().filterNot { it.startsWith("#") }.joinToString("\n")))
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
             emit(CodexStreamEvent.TextDelta("Budget check"))
             emit(CodexStreamEvent.Completed(null, null, null))

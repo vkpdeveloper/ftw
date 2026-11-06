@@ -71,6 +71,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     WELLBEING(MAIN),
     WHAT_FOR(WELLBEING),
     PURPOSE(WELLBEING),
+    HOME_LINE(AI),
+    BRIEFS(AI),
 }
 
 /**
@@ -281,6 +283,8 @@ fun SettingsScreen(
                     })
                     SettingsPane.WHAT_FOR -> WhatForPage(viewModel, onBack = up)
                     SettingsPane.PURPOSE -> PurposePage(viewModel, prefs, onEnable = enable, onBack = up)
+                    SettingsPane.HOME_LINE -> HomeLinePage(prefs, onBack = up)
+                    SettingsPane.BRIEFS -> BriefsPage(prefs, onEnable = enable, onBack = up)
                 }
             }
         }
