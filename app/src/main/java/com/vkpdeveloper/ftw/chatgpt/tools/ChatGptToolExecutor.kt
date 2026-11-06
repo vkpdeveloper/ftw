@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
+import com.vkpdeveloper.ftw.ai.AiSettingsChanges
+import com.vkpdeveloper.ftw.config.AppConfig
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import android.content.Context
 import com.vkpdeveloper.ftw.actions.ActionTools
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryDocument
@@ -58,6 +61,10 @@ class ChatGptToolExecutor(
     ): JSONObject = withContext(Dispatchers.IO) {
         val spec = ChatGptToolCatalog.find(name)
             ?: return@withContext failure(name, "unknown_tool", "This tool is not available.")
+        if (name == "propose_config_change") {
+            AiSettingsChanges.refusal(AppConfigStore.live(appContext), arguments)
+                ?.let { return@withContext failure(name, "not_allowed", it) }
+        }
         if (spec.requiresApprovalFor(arguments) && !userApproved) {
             return@withContext failure(
                 name,
@@ -101,6 +108,8 @@ class ChatGptToolExecutor(
                 "recall_memories" -> recallMemories(arguments)
                 "remember_memory" -> rememberMemory(arguments)
                 "forget_memory" -> forgetMemory(arguments)
+                "get_settings" -> JSONObject().put("settings", AiSettingsChanges.readable(AppConfigStore.live(appContext)))
+                "propose_config_change" -> changeSettings(arguments)
                 "list_tasks" -> listTasks(arguments)
                 "add_tasks" -> addTasks(arguments)
                 "update_task" -> updateTask(arguments)
@@ -563,11 +572,23 @@ class ChatGptToolExecutor(
      * Saves a receipt for a change AI made and adds it as `receipt`
      * ({id, text, undo}), so the surface can show it with Undo.
      */
+    private suspend fun changeSettings(args: JSONObject): JSONObject {
+        val plan = try {
+            AiSettingsChanges.plan(AppConfigStore.live(appContext), args.optJSONArray("changes") ?: JSONArray())
+        } catch (e: AiSettingsChanges.Rejected) {
+            throw ToolInputException("not_allowed", e.message ?: "That setting can't change here.")
+        }
+        AppConfigStore.applyLive(appContext, AppConfig.fromJson(plan.next))
+        return JSONObject().put("changed", JSONArray(plan.lines)).put("undo", plan.undo)
+    }
+
     private suspend fun withReceipt(name: String, arguments: JSONObject, output: JSONObject): JSONObject {
         val (text, undo) = com.vkpdeveloper.ftw.ai.AiReceipts.forTool(name, arguments, output.getJSONObject("data"))
             ?: return output
         val receipt = com.vkpdeveloper.ftw.ai.AiReceipts.add(appContext, surface, text, undo)
+        // Inverse data is for the receipt only, never for the model.
         output.getJSONObject("data").remove("previous")
+        output.getJSONObject("data").remove("undo")
         return output.put(
             "receipt",
             JSONObject().put("id", receipt.id).put("text", receipt.text).put("undo", receipt.canUndo),

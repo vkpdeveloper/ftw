@@ -403,6 +403,25 @@ object AppConfigStore {
         pendingWrite.set(job)
     }
 
+    /** The config as Prefs hold it right now; AI settings changes diff against it. */
+    fun live(context: Context): AppConfig = snapshotLiveFromPrefs(context, Prefs(context))
+
+    /**
+     * Applies [config] to Prefs and writes config.json, as loading a file would
+     * (App lock excluded), then shows theme, font and ink right away.
+     */
+    suspend fun applyLive(context: Context, config: AppConfig) {
+        val prefs = Prefs(context)
+        withContext(Dispatchers.IO) { applyToPrefs(context, prefs, config) }
+        withContext(Dispatchers.Main) {
+            com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
+            com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController.init(prefs)
+            // Recreates open activities only when the mode actually changed.
+            androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
+        }
+        withContext(Dispatchers.IO) { snapshotNow(context) }
+    }
+
     private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig =
         com.vkpdeveloper.ftw.profiles.ProfileStore.foldIntoConfig(context, snapshotLiveFromPrefs(context, prefs))
 

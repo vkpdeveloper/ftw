@@ -1746,7 +1746,13 @@ class ChatGptViewModel internal constructor(
         val call = calls.first()
         val spec = ChatGptToolCatalog.find(call.name)
         val callArguments = runCatching { JSONObject(call.arguments) }.getOrNull()
-        if (spec?.requiresApprovalFor(callArguments) == true) {
+        // A settings change AI can't make is refused at once, never put up for approval.
+        val refused = call.name == "propose_config_change" &&
+            com.vkpdeveloper.ftw.ai.AiSettingsChanges.refusal(
+                com.vkpdeveloper.ftw.config.AppConfigStore.live(getApplication()),
+                callArguments,
+            ) != null
+        if (spec?.requiresApprovalFor(callArguments) == true && !refused) {
             pendingRound = PendingRound(call, calls.drop(1), nextRound, shownAt = System.currentTimeMillis())
             mutableUiState.update {
                 it.copy(
@@ -2000,6 +2006,13 @@ class ChatGptViewModel internal constructor(
                 args.optString("note").takeIf(String::isNotBlank)?.let { append(": ${it.take(120)}") }
             }
             "add_tasks" -> addTasksApprovalSummary(args)
+            "propose_config_change" -> runCatching {
+                val lines = com.vkpdeveloper.ftw.ai.AiSettingsChanges.plan(
+                    com.vkpdeveloper.ftw.config.AppConfigStore.live(getApplication()),
+                    args.optJSONArray("changes") ?: org.json.JSONArray(),
+                ).lines
+                com.vkpdeveloper.ftw.ai.AiSettingsChanges.title(lines) + "\n" + lines.joinToString("\n")
+            }.getOrElse { it.message ?: "Change settings" }
             "update_task" -> updateTaskApprovalSummary(args)
             "mark_habit" -> when (args.optString("action")) {
                 "unmark" -> "Unmark today for a habit"

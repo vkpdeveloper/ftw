@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.chatgpt.network
 import android.content.Context
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.actions.ActionsDemo
+import com.vkpdeveloper.ftw.ai.AiDemo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -31,7 +32,10 @@ object DemoChatStream {
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
         val deepMode = "deep mode" in userText.lowercase()
         val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
+        val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
+            last is CodexInputItem.ToolResult && last.callId.startsWith(AiDemo.CALL_PREFIX) -> write(AiDemo.reply(last.output))
+            aiCall != null -> emit(CodexStreamEvent.ToolCall(AiDemo.CALL_PREFIX + aiCall.first, aiCall.first, aiCall.second.toString()))
             last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) ->
                 write(ActionsDemo.reply(last.output))
             action != null -> emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + action.first, action.first, action.second.toString()))
