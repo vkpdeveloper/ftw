@@ -94,7 +94,13 @@ fun AiPage(
             SettingsCard {
                 if (enabled) {
                     if (ready) {
-                        NavRow("Account", value = "Connected", onClick = onOpenChat)
+                        // Who is signed in and on which plan (C35).
+                        NavRow(
+                            "Account",
+                            value = state.accountLabel ?: "Connected",
+                            subtitle = planName(state.planLabel),
+                            onClick = onOpenChat,
+                        )
                     } else {
                         ActionRow("Account", "Connect", onClick = onOpenChat)
                     }
@@ -273,6 +279,10 @@ internal fun PlanUsageCard(state: ChatGptUiState) {
 }
 
 /** "Today 23 asks · 40% of plan used", the plan part only when the account reports it. */
+/** "plus" from the account is shown as "Plus"; unknown or blank shows nothing. */
+internal fun planName(plan: String?): String? =
+    plan?.trim()?.takeIf(String::isNotEmpty)?.replace('_', ' ')?.replaceFirstChar(Char::uppercase)
+
 private fun usageLine(asks: Int?, state: ChatGptUiState): String? {
     if (asks == null) return null
     val today = "Today $asks ${if (asks == 1) "ask" else "asks"}"
