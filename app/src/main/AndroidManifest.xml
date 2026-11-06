@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-sdk tools:overrideLibrary="androidx.health.connect.client" />
+    <uses-sdk tools:overrideLibrary="androidx.health.connect.client,com.google.mlkit.genai.prompt,com.google.mlkit.genai.common" />
 
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -24,6 +24,7 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
@@ -54,6 +55,7 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Health Connect: today's step count for Glance Bar -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -152,6 +154,14 @@
             android:taskAffinity="${applicationId}.screen"
             android:theme="@style/PinShortcutTheme"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ai.capture.CaptureActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.capture"
+            android:theme="@style/PinShortcutTheme"
+            android:windowSoftInputMode="adjustResize" />
         <service
             android:name=".ai.screen.FtwVoiceInteractionService"
             android:enabled="false"
@@ -234,6 +244,23 @@
             android:taskAffinity=".pausedapp"
             android:theme="@style/AppTheme" />
 
+        <!-- "What for?" before apps picked in Settings > Wellbeing. Own task,
+             like the paused-app screen, so it never joins the launcher's stack. -->
+        <activity
+            android:name=".briefs.ReportActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=".report"
+            android:theme="@style/AppTheme" />
+        <activity
+            android:name=".wellbeing.WhatForActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=".whatfor"
+            android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+
         <!-- Lock screen for locked apps. Own task, like the paused-app screen,
              so the accessibility service can raise it over any app. Handles
              rotation itself so the fingerprint prompt isn't restarted. -->
@@ -266,6 +293,26 @@
         <!-- Hands files from the internal FTW Root to other apps (ACTION_SEND
              to an AI app). A custom SAF root already yields content:// Uris and
              does not go through here. -->
+        <activity
+            android:name=".finance.ReceiptActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
+            android:name=".calls.CallerRoleActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- N93: a clue for unknown callers. Always allows the call. -->
+        <service
+            android:name=".calls.CallerHintService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".helper.HealthPermissionActivity"
             android:exported="false"

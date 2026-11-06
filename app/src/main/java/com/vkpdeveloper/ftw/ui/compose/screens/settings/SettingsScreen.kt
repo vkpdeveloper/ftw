@@ -62,9 +62,12 @@ enum class SettingsPane(val parent: SettingsPane?) {
     AI(MAIN),
     ASSISTANT(MAIN),
     AI_USAGE(AI),
+    AI_MODEL(AI),
+    AI_SETUP(AI),
     AI_SCOPES(AI),
     AI_ACTIVITY(AI),
     AI_SCHEDULED(AI),
+    AI_LANGUAGES(AI),
     NOTIFICATION_HISTORY(AI_SCOPES),
     SETUP(MAIN),
     // Opened from Setup and from Finance; back returns to Setup.
@@ -78,6 +81,11 @@ enum class SettingsPane(val parent: SettingsPane?) {
     OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
+    WELLBEING(MAIN),
+    WHAT_FOR(WELLBEING),
+    PURPOSE(WELLBEING),
+    HOME_LINE(AI),
+    BRIEFS(AI),
 }
 
 /**
@@ -165,6 +173,14 @@ fun SettingsScreen(
         onDispose { viewModel.isFtwDefault.removeObserver(observer) }
     }
 
+    val requestedPane by com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests.settingsPane.collectAsStateWithLifecycle()
+    LaunchedEffect(requestedPane) {
+        val target = requestedPane ?: return@LaunchedEffect
+        com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests.settingsPane.value = null
+        viewModel.getAppList()
+        pane = target
+    }
+
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
     LaunchedEffect(assistantHandoff) {
         if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) return@LaunchedEffect
@@ -240,9 +256,17 @@ fun SettingsScreen(
                     )
                     SettingsPane.ASSISTANT -> AssistantPage(prefs, onBack = up)
                     SettingsPane.AI_USAGE -> AiUsagePage(state = chatGptState, onBack = up)
+                    SettingsPane.AI_MODEL -> AiModelPage(
+                        local = com.vkpdeveloper.ftw.ai.AiGate.mode(context) == com.vkpdeveloper.ftw.ai.AiMode.LOCAL,
+                        chatConnected = chatGptState.accountState == com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState.READY,
+                        onOpenChat = onOpenChat,
+                        onBack = up,
+                    )
+                    SettingsPane.AI_SETUP -> AiSetupPage(viewModel, onBack = up)
                     SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up, onOpen = { pane = it })
                     SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
                     SettingsPane.AI_SCHEDULED -> ScheduledPage(prefs, onEnable = enable, onBack = up)
+                    SettingsPane.AI_LANGUAGES -> AiLanguagesPage(onBack = up)
                     SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)
                     SettingsPane.SETUP -> SetupPage(
                         prefs = prefs,
@@ -291,6 +315,14 @@ fun SettingsScreen(
                         pane = SettingsPane.PROFILE
                     })
                     SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
+                    SettingsPane.WELLBEING -> WellbeingPage(prefs, onBack = up, onOpen = {
+                        viewModel.getAppList()
+                        pane = it
+                    })
+                    SettingsPane.WHAT_FOR -> WhatForPage(viewModel, onBack = up)
+                    SettingsPane.PURPOSE -> PurposePage(viewModel, prefs, onEnable = enable, onBack = up)
+                    SettingsPane.HOME_LINE -> HomeLinePage(prefs, onEnable = enable, onBack = up)
+                    SettingsPane.BRIEFS -> BriefsPage(prefs, onEnable = enable, onBack = up)
                 }
             }
         }
@@ -339,6 +371,7 @@ private fun SettingsRoot(
         SettingsCard(label = "Life") {
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
+            NavRow("Wellbeing") { onOpen(SettingsPane.WELLBEING) }
             NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
             // Over apps the assistant needs cloud AI; with AI off it stays out of sight.
             if (com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(LocalContext.current))

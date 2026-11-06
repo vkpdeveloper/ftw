@@ -122,4 +122,29 @@ class OfferClassifierTest {
         val second = OfferCorrection("a", hold = false, titlePattern = "x")
         assertEquals(listOf(second), OfferClassifier.withCorrection(listOf(first), second))
     }
+
+    @Test
+    fun `only notices no rule recognises are unsure, for the model on this phone`() {
+        assertEquals(null, OfferClassifier.decide(notice("Craving pizza?"), emptyList()))
+        assertEquals(true, OfferClassifier.decide(notice("40% off tonight"), emptyList()))
+        assertEquals(false, OfferClassifier.decide(notice("Payment successful", "₹349 paid"), emptyList()))
+        val taught = listOf(OfferClassifier.correctionFor(notice("Craving pizza?", channel = null), hold = false))
+        assertEquals(false, OfferClassifier.decide(notice("Craving pizza?"), taught))
+    }
+
+    @Test
+    fun `the model's corrections become examples and its answer reads as one word`() {
+        val prompt = OfferClassifier.aiPrompt(
+            notice("Craving pizza?", "Order now"),
+            "Swiggy",
+            listOf(OfferCorrection("in.swiggy.android", hold = true, titlePattern = "Hungry?")),
+        )
+        assertTrue("\"Hungry?\": ad" in prompt)
+        assertTrue(prompt.endsWith("App: Swiggy\nTitle: Craving pizza?\nText: Order now"))
+        assertEquals(true, OfferClassifier.aiVerdict("Ad"))
+        assertEquals(true, OfferClassifier.aiVerdict("**ad**"))
+        assertEquals(false, OfferClassifier.aiVerdict("not an ad"))
+        assertEquals(null, OfferClassifier.aiVerdict("I can't tell"))
+        assertEquals(null, OfferClassifier.aiVerdict(null))
+    }
 }

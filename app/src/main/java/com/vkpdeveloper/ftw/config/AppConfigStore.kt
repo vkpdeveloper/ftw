@@ -65,6 +65,7 @@ object AppConfigStore {
         "PROFILES",
         "AUTO_SHOW_KEYBOARD",
         "NOW_PLAYING",
+        "LIFE_CONFIG",
         // gestures
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
@@ -107,7 +108,8 @@ object AppConfigStore {
         // app lock
         Prefs.APP_LOCK_ENABLED,
         Prefs.APP_LOCK_PACKAGES,
-    ) + com.vkpdeveloper.ftw.ai.AiSettings.KEYS + com.vkpdeveloper.ftw.actions.ActionsSettings.KEYS + (1..8).flatMap { i ->
+    ) + com.vkpdeveloper.ftw.ai.AiSettings.KEYS + com.vkpdeveloper.ftw.actions.ActionsSettings.KEYS +
+        com.vkpdeveloper.ftw.ai.voice.VoiceSettings.KEYS + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
 
@@ -506,8 +508,10 @@ object AppConfigStore {
             customPersona = prefs.chatGptCustomPersona,
             userName = prefs.chatGptUserName,
         ),
+        life = prefs.lifeConfig,
         ai = com.vkpdeveloper.ftw.ai.AiSettings(context).snapshot(),
         actions = com.vkpdeveloper.ftw.actions.ActionsSettings(context).config,
+        voice = com.vkpdeveloper.ftw.ai.voice.VoiceSettings(context).config,
     )
 
     /**
@@ -596,6 +600,7 @@ object AppConfigStore {
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
         prefs.nowPlayingEnabled = config.appearance.nowPlaying
+        prefs.lifeConfig = config.life
         if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
@@ -649,6 +654,7 @@ object AppConfigStore {
             com.vkpdeveloper.ftw.notifications.NotificationBatches.arm(context)
             com.vkpdeveloper.ftw.actions.ScheduledAsks.sync(context)
         }
+        config.voice?.let { com.vkpdeveloper.ftw.ai.voice.VoiceSettings(context).config = it }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
@@ -792,6 +798,7 @@ object AppConfigStore {
             profiles = next.profiles ?: existingConfig.profiles,
             ai = next.ai ?: existingConfig.ai,
             actions = next.actions ?: existingConfig.actions,
+            voice = next.voice ?: existingConfig.voice,
         )
     }
 

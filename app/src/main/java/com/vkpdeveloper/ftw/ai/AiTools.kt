@@ -58,6 +58,7 @@ object AiTools {
         "recall_memories" to AiToolInfo(AiRisk.READ, memory),
         "remember_memory" to AiToolInfo(AiRisk.REVERSIBLE, memory),
         "forget_memory" to AiToolInfo(AiRisk.REVERSIBLE, memory),
+        "suggest_memory" to AiToolInfo(AiRisk.READ, memory),
         // Health
         "get_steps" to AiToolInfo(AiRisk.READ, setOf(AiScope.HEALTH)),
         // Phone and launcher

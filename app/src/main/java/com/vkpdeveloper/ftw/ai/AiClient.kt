@@ -1,7 +1,10 @@
 package com.vkpdeveloper.ftw.ai
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.vkpdeveloper.ftw.ai.providers.AiProviders
+import com.vkpdeveloper.ftw.ai.providers.OnDeviceProvider
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
@@ -44,14 +47,17 @@ class AiClient(
             }
             return@flow
         }
-        val route = AiRouter.route(appContext, tier) ?: throw AiBlockedException(
+        val picked = AiRouter.route(appContext, tier) ?: throw AiBlockedException(
             if (AiGate.mode(appContext) == AiMode.OFF) AiBlock.OFF else AiBlock.NO_MODEL,
         )
+        // Offline, a cloud route falls back to the model on this phone when there is one (N10).
+        val route = if (picked.provider.cloud && !online() && OnDeviceProvider().isReady()) AiRoute(AiProviderId.ON_DEVICE) else picked
         AiGate.block(appContext, surface, route.provider.cloud)?.let { throw AiBlockedException(it) }
         val provider = AiProviders.get(appContext, route.provider)
         val settings = AiSettings(appContext)
         val redactor = if (settings.hideNumbers && route.provider.cloud) AiRedactor() else null
         val outgoing = request.copy(
+            instructions = com.vkpdeveloper.ftw.ai.voice.VoiceLanguages.withReply(appContext, request.instructions),
             model = route.model.ifBlank { if (route.provider == AiProviderId.CHATGPT) request.model else provider.defaultModel },
             toolDefinitions = AiTools.filter(request.toolDefinitions, settings.scopes),
         ).let { redactor?.redact(it) ?: it }
@@ -77,6 +83,12 @@ class AiClient(
                 else -> emit(event)
             }
         }
+    }
+
+    private fun online(): Boolean {
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return true
+        val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private suspend fun kotlinx.coroutines.flow.FlowCollector<CodexStreamEvent>.emitAll(texts: List<String>) {

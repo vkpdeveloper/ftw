@@ -181,6 +181,8 @@ fun FinancePage(
             }
         }
 
+        MoneyInsightCards(onOpen)
+
         if (missing.isNotEmpty()) {
             SettingsCard {
                 ActionRow(
@@ -664,6 +666,7 @@ fun SubscriptionsPage(onEnable: EnableCapability, onBack: () -> Unit) {
             AddRow("Add subscription") { adding = true }
         }
         SettingsNote("You get a reminder on the day each one is charged.")
+        FoundSubscriptionsCard(Prefs(context)) { version++ }
     }
 
     if (adding) {
