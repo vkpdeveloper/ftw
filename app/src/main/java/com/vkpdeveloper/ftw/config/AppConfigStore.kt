@@ -105,7 +105,7 @@ object AppConfigStore {
         // app lock
         Prefs.APP_LOCK_ENABLED,
         Prefs.APP_LOCK_PACKAGES,
-    ) + com.vkpdeveloper.ftw.ai.AiSettings.KEYS + (1..8).flatMap { i ->
+    ) + com.vkpdeveloper.ftw.ai.AiSettings.KEYS + com.vkpdeveloper.ftw.actions.ActionsSettings.KEYS + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
 
@@ -484,6 +484,7 @@ object AppConfigStore {
             userName = prefs.chatGptUserName,
         ),
         ai = com.vkpdeveloper.ftw.ai.AiSettings(context).snapshot(),
+        actions = com.vkpdeveloper.ftw.actions.ActionsSettings(context).config,
     )
 
     /**
@@ -611,6 +612,7 @@ object AppConfigStore {
         prefs.chatGptCustomPersona = config.chatGpt.customPersona
         prefs.chatGptUserName = config.chatGpt.userName
         config.ai?.let { com.vkpdeveloper.ftw.ai.AiSettings(context).apply(it) }
+        config.actions?.let { com.vkpdeveloper.ftw.actions.ActionsSettings(context).config = it }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
@@ -753,6 +755,7 @@ object AppConfigStore {
             habits = existingConfig.habits,
             profiles = next.profiles ?: existingConfig.profiles,
             ai = next.ai ?: existingConfig.ai,
+            actions = next.actions ?: existingConfig.actions,
         )
     }
 

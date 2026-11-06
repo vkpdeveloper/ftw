@@ -349,6 +349,7 @@ internal class AssistantSession(
                     "get_spend_breakdown",
                     "get_budget_overview",
                     "get_device_glance",
+                    com.vkpdeveloper.ftw.actions.NotificationTools.SEARCH_NOTIFICATIONS,
                     "get_screen_time",
                     "get_steps",
                     "get_deep_work_history",

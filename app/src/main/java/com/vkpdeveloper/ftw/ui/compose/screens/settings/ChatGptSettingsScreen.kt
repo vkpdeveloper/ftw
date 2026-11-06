@@ -46,6 +46,8 @@ fun AiPage(
     onSelectModel: (String) -> Unit,
     onSelectReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
+    /** Cards other AI features add below the assistant. */
+    more: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -142,6 +144,7 @@ fun AiPage(
                 }
             }
         }
+        more()
 
         if (ready) {
             SettingsCard {

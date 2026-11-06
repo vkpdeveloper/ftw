@@ -58,6 +58,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     SUBSCRIPTIONS(FINANCE),
     CURRENCY(FINANCE),
     AI(MAIN),
+    NOTIFICATION_HISTORY(AI),
     SETUP(MAIN),
     // Opened from Setup and from Finance; back returns to Setup.
     SPEND_WIZARD(SETUP),
@@ -220,7 +221,9 @@ fun SettingsScreen(
                         onSelectModel = chatGptViewModel::selectModel,
                         onSelectReasoning = chatGptViewModel::selectReasoning,
                         onSignOut = chatGptViewModel::disconnect,
+                        more = { AiActionsCard(onOpen = { pane = it }) },
                     )
+                    SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)
                     SettingsPane.SETUP -> SetupPage(
                         prefs = prefs,
                         onEnable = enable,
