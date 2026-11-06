@@ -26,6 +26,7 @@ import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.DeepModeManager
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +69,11 @@ internal class AssistantTools(private val context: Context, private val availabl
     }
 
     suspend fun execute(name: String, args: JSONObject): JSONObject {
+        // Ending a session asks what got done, which only home's end card does.
+        if (name == "set_deep_mode" && !args.optBoolean("active") && DeepModeManager.isActive(context))
+            return result(name) {
+                throw ToolInputException("end_on_home", "Hold the timer on home to end deep mode.")
+            }
         if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
             withContext(Dispatchers.Main.immediate) { requireAvailable() }
             return executor.execute(name, args, userApproved = name in AssistantSession.actionTools)
