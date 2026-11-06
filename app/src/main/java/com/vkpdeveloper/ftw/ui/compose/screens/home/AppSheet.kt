@@ -1,47 +1,18 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
-import androidx.annotation.DrawableRes
+import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.layout.offset
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,24 +24,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import android.graphics.drawable.Drawable
-import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.AppModel
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.UrlTitleHelper
@@ -83,7 +49,10 @@ import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcuts
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheetInPlace
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.SHEET_TITLE_ICON_SIZE
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
 
 /**
  * What a long-press opened the sheet on. [essentialSlot] is set when the app
@@ -108,7 +77,7 @@ fun AnimatedVisibilityScope.AppSheet(
     onSetAliases: (List<String>) -> Unit,
 ) {
     var editing by remember(target) { mutableStateOf<Editing?>(null) }
-    SheetScaffold(title = target.app.appLabel, titleMaxLines = 1, onDismiss = onDismiss) {
+    FtwSheetInPlace(title = target.app.appLabel, titleMaxLines = 1, onDismiss = onDismiss) {
         when (editing) {
             Editing.RENAME -> EditRow(
                 initial = target.app.appLabel,
@@ -154,7 +123,7 @@ fun AnimatedVisibilityScope.LinkSheet(
     val prefs = remember { Prefs(context) }
     var editing by remember(link) { mutableStateOf<Editing?>(null) }
     val homeSlot = remember(link) { Essentials.slotOfLink(prefs, link.id) }
-    SheetScaffold(title = link.name, titleMaxLines = 1, onDismiss = onDismiss) {
+    FtwSheetInPlace(title = link.name, titleMaxLines = 1, onDismiss = onDismiss) {
         when (editing) {
             Editing.RENAME -> EditRow(
                 initial = link.name,
@@ -229,7 +198,7 @@ fun AnimatedVisibilityScope.ShortcutSheet(
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
     val homeSlot = remember(shortcut) { Essentials.slotOfShortcut(prefs, shortcut) }
-    SheetScaffold(title = shortcut.label, titleMaxLines = 1, onDismiss = onDismiss) {
+    FtwSheetInPlace(title = shortcut.label, titleMaxLines = 1, onDismiss = onDismiss) {
         SheetAction(
             icon = R.drawable.ic_hi_essentials,
             label = if (homeSlot != null) "Remove from home" else "Add to home",
@@ -274,9 +243,9 @@ fun AnimatedVisibilityScope.PinShortcutSheet(
     onAdd: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sizePx = with(LocalDensity.current) { TITLE_ICON_SIZE.roundToPx() }
+    val sizePx = with(LocalDensity.current) { SHEET_TITLE_ICON_SIZE.roundToPx() }
     val bitmap = remember(icon, sizePx) { icon?.let { runCatching { it.toBitmap(sizePx, sizePx).asImageBitmap() }.getOrNull() } }
-    SheetScaffold(title = label, titleMaxLines = 2, titleIcon = bitmap, onDismiss = onDismiss) {
+    FtwSheetInPlace(title = label, titleMaxLines = 2, titleIcon = bitmap, onDismiss = onDismiss) {
         SheetAction(icon = R.drawable.ic_hi_plus, label = "Add", onClick = onAdd)
         SheetAction(icon = R.drawable.ic_hi_close, label = "Cancel", onClick = onDismiss)
     }
@@ -299,7 +268,7 @@ fun AnimatedVisibilityScope.SaveLinkSheet(
         val title = UrlTitleHelper(context.applicationContext).fetchTitle(url)
         if (!typed) name = selectAll(LinkNames.detect(url, title))
     }
-    SheetScaffold(title = url.substringAfter("://"), titleMaxLines = 2, onDismiss = onDismiss) {
+    FtwSheetInPlace(title = url.substringAfter("://"), titleMaxLines = 2, onDismiss = onDismiss) {
         EditField(
             value = name,
             onValueChange = {
@@ -331,133 +300,10 @@ fun AnimatedVisibilityScope.TaskSheet(
     onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    SheetScaffold(title = task.text, titleMaxLines = 3, onDismiss = onDismiss) {
+    FtwSheetInPlace(title = task.text, titleMaxLines = 3, onDismiss = onDismiss) {
         SheetAction(icon = R.drawable.ic_hi_rename, label = "Edit", onClick = onEdit)
         SheetAction(icon = R.drawable.ic_hi_arrow_right, label = moveLabel, onClick = onMove)
         SheetAction(icon = R.drawable.ic_hi_delete, label = "Delete", onClick = onDelete)
-    }
-}
-
-/**
- * The floating sheet itself: scrim, panel and drag to dismiss. Called inside
- * the host's AnimatedContent so the scrim can fade while the panel slides up
- * from the bottom edge. Dragging anywhere pulls the panel down; let go past
- * [DISMISS_DRAG] or with a downward flick and it closes.
- */
-@Composable
-private fun AnimatedVisibilityScope.SheetScaffold(
-    title: String,
-    titleMaxLines: Int,
-    onDismiss: () -> Unit,
-    titleIcon: ImageBitmap? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val dragOffset = remember { Animatable(0f) }
-    val density = LocalDensity.current
-    val dismissDragPx = with(density) { DISMISS_DRAG.toPx() }
-    val dismissVelocityPx = with(density) { DISMISS_VELOCITY.toPx() }
-    val dragState = rememberDraggableState { delta ->
-        scope.launch { dragOffset.snapTo((dragOffset.value + delta).coerceAtLeast(0f)) }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .draggable(
-                state = dragState,
-                orientation = Orientation.Vertical,
-                onDragStopped = { velocity ->
-                    if (dragOffset.value > dismissDragPx || velocity > dismissVelocityPx) onDismiss()
-                    else dragOffset.animateTo(0f)
-                },
-            ),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .animateEnterExit(enter = fadeIn(tween(200)), exit = fadeOut(tween(200)))
-                .background(FtwTheme.colors.dialogShade)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-        )
-        Column(
-            modifier = Modifier
-                .animateEnterExit(
-                    enter = slideInVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) { it },
-                    exit = slideOutVertically(tween(220)) { it },
-                )
-                .offset { IntOffset(0, dragOffset.value.roundToInt()) }
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(sheetColor())
-                // Swallow taps so they don't reach the scrim and dismiss.
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 12.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(width = 36.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
-            )
-            Row(
-                modifier = Modifier.padding(top = 12.dp, bottom = 8.dp, start = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (titleIcon != null) {
-                    Image(
-                        bitmap = titleIcon,
-                        contentDescription = null,
-                        modifier = Modifier.size(TITLE_ICON_SIZE),
-                    )
-                    Spacer(Modifier.width(14.dp))
-                }
-                FtwText(
-                    text = title,
-                    style = FtwTheme.typography.textLarge,
-                    maxLines = titleMaxLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            content()
-        }
-    }
-}
-
-@Composable
-private fun SheetAction(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(dockSurface())
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = null,
-            tint = FtwTheme.colors.primary.copy(alpha = 0.8f),
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(14.dp))
-        FtwText(text = label, style = FtwTheme.typography.textSmall, maxLines = 1)
     }
 }
 
@@ -542,10 +388,3 @@ private fun EditField(
         }
     }
 }
-
-private val TITLE_ICON_SIZE = 32.dp
-private val DISMISS_DRAG = 96.dp
-private val DISMISS_VELOCITY = 900.dp
-
-@Composable
-private fun sheetColor(): Color = if (isDarkInk()) Color(0xFF141414) else Color(0xFFF3F3F3)

@@ -28,12 +28,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -41,11 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +54,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
@@ -73,20 +65,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import com.vkpdeveloper.ftw.ui.compose.dialogs.popupColor
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
+import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
-import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
+import com.vkpdeveloper.ftw.ui.compose.widgets.LocalInSheet
 
 /*
  * Building blocks for every settings page: a big title, small caps group
@@ -107,8 +94,9 @@ internal fun settingsInsets(): PaddingValues = LocalSettingsInsets.current ?: Pa
     bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
 )
 
+/** Fill of cards and fields. Inside a sheet it matches the sheet's rows. */
 @Composable
-internal fun cardColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.07f)
+internal fun cardColor(): Color = if (LocalInSheet.current) dockSurface() else FtwTheme.colors.primary.copy(alpha = 0.07f)
 
 @Composable
 internal fun raisedColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.12f)
@@ -560,69 +548,13 @@ fun SettingsNote(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/**
- * The app's bottom sheet: a floating rounded card like the pop-ups, inset from
- * the screen edges so curved display corners never clip it.
- */
-@OptIn(ExperimentalMaterial3Api::class)
+@Deprecated("Use FtwSheet", ReplaceWith("FtwSheet(onDismiss, title, content)", "com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet"))
 @Composable
 fun FtwBottomSheet(
     onDismiss: () -> Unit,
     title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
-) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // Read before the sheet opens its own window, which would show the bar.
-    val hostView = LocalView.current
-    val statusBarHidden = remember {
-        ViewCompat.getRootWindowInsets(hostView)?.isVisible(WindowInsetsCompat.Type.statusBars()) == false
-    }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = state,
-        // The sheet itself is invisible; the card inside is what shows.
-        containerColor = Color.Transparent,
-        tonalElevation = 0.dp,
-        scrimColor = Color.Black.copy(alpha = 0.6f),
-        shape = RectangleShape,
-        dragHandle = null,
-        contentWindowInsets = { WindowInsets(0) },
-    ) {
-        if (statusBarHidden) HideStatusBarInDialog()
-        // The sheet is its own window, so toasts from inside it need their own host.
-        ToastHost()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(12.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(popupColor())
-                .verticalScroll(rememberScrollState())
-                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 10.dp, bottom = 12.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
-            )
-            if (title != null) {
-                FtwText(
-                    text = title,
-                    style = FtwTheme.typography.textMedium,
-                    modifier = Modifier.padding(start = 8.dp, bottom = 12.dp),
-                )
-            }
-            content()
-        }
-    }
-}
+) = FtwSheet(onDismiss = onDismiss, title = title, content = content)
 
 /**
  * The app's one chip: a pill, filled white when [selected]. Used for every
@@ -655,27 +587,13 @@ fun FtwChip(
     )
 }
 
-/** A row inside a sheet: one action, full width. */
+@Deprecated(
+    "Use the sheet action in widgets",
+    ReplaceWith("SheetAction(label = text, onClick = onClick)", "com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction"),
+)
 @Composable
-fun SheetAction(text: String, onClick: () -> Unit, leading: (@Composable () -> Unit)? = null) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp)
-            .heightIn(min = 54.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(cardColor())
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(14.dp))
-        }
-        FtwText(text = text, style = rowStyle())
-    }
-}
+fun SheetAction(text: String, onClick: () -> Unit) =
+    com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction(label = text, onClick = onClick)
 
 /**
  * Sheet for typing one value: a big centred field, Cancel and Save.
@@ -697,7 +615,7 @@ fun EditValueSheet(
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    FtwBottomSheet(onDismiss = onDismiss, title = title) {
+    FtwSheet(onDismiss = onDismiss, title = title) {
         val style = if (number) {
             bigNumberStyle().copy(color = FtwTheme.colors.primary)
         } else {
@@ -750,8 +668,7 @@ fun EditValueSheet(
             )
         }
         extra?.invoke(this)
-        Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GhostButton("Cancel", modifier = Modifier.weight(1f), onClick = onDismiss)
             SolidButton(saveLabel, modifier = Modifier.weight(1f)) { onSave(value.text.trim()) }
         }
@@ -788,26 +705,4 @@ fun SheetField(
             }
         },
     )
-}
-
-/**
- * The sheet is its own window, and a new window shows the status bar again.
- * Hide it there too so home doesn't jump down while a sheet is open.
- */
-@Composable
-private fun HideStatusBarInDialog() {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val window = generateSequence(view.parent) { it.parent }
-            .filterIsInstance<DialogWindowProvider>()
-            .firstOrNull()
-            ?.window
-        if (window != null) {
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                hide(WindowInsetsCompat.Type.statusBars())
-            }
-        }
-        onDispose {}
-    }
 }
