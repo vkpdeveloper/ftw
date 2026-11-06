@@ -83,6 +83,7 @@ object AiTools {
         "call_contact" to AiToolInfo(AiRisk.CONFIRM, setOf(AiScope.CONTACTS)),
         // Settings by asking (N75): always shows the change first.
         "propose_config_change" to AiToolInfo(AiRisk.CONFIRM),
+        "get_settings" to AiToolInfo(AiRisk.READ),
         // Calendar (N06)
         "list_events" to AiToolInfo(AiRisk.READ, setOf(AiScope.CALENDAR)),
         "find_free_time" to AiToolInfo(AiRisk.READ, setOf(AiScope.CALENDAR)),
