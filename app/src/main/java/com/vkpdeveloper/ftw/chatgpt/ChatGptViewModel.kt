@@ -115,6 +115,7 @@ fun humanizeModelId(modelId: String): String = modelId
     }
     .ifBlank { modelId }
 
+/** Quick answers' model. Chat titles pick theirs from the account's list (see [titleModel]). */
 internal const val CHAT_TITLE_MODEL = "gpt-5.6-luna"
 internal const val CHAT_TITLE_REASONING_EFFORT = "low"
 internal const val CHAT_TITLE_MAX_WORDS = 15
@@ -195,6 +196,34 @@ internal fun toolTitleHints(toolNames: List<String>): String = toolNames
 private val MONEY_TOOL_WORDS =
     setOf("spend", "budget", "transactions", "subscription", "subscriptions", "monthly")
 private val FOCUS_TOOL_WORDS = setOf("screen", "usage", "deep")
+
+/**
+ * The chat's title until the generated one arrives, and for good if that
+ * fails (C25): the first line, cut at a word near 40 characters.
+ */
+internal fun firstLineTitle(text: String): String? {
+    val line = text.lineSequence().map { it.trim().replace(Regex("\\s+"), " ") }.firstOrNull { it.isNotEmpty() } ?: return null
+    if (line.length <= FIRST_LINE_TITLE_LENGTH) return line
+    val cut = line.take(FIRST_LINE_TITLE_LENGTH).substringBeforeLast(' ').ifBlank { line.take(FIRST_LINE_TITLE_LENGTH) }
+    return cut.trimEnd(',', '.', ':', ';', ' ') + "…"
+}
+
+private const val FIRST_LINE_TITLE_LENGTH = 40
+
+/**
+ * Titles go to a small model when the account has one, else to the chat's own
+ * model at its lowest thinking (C25). Ids carry no size, so small ones are
+ * known by name.
+ */
+internal fun titleModel(available: List<ChatGptModelOption>, chatModel: String): Pair<String, String> {
+    val small = SMALL_MODEL_HINTS.firstNotNullOfOrNull { hint -> available.firstOrNull { hint in it.id } }
+    val model = small ?: available.firstOrNull { it.id == chatModel }
+    val effort = LOW_EFFORTS.firstOrNull { it in model?.reasoningEfforts.orEmpty() } ?: CHAT_TITLE_REASONING_EFFORT
+    return (model?.id ?: chatModel) to effort
+}
+
+private val SMALL_MODEL_HINTS = listOf("nano", "mini", "luna")
+private val LOW_EFFORTS = listOf("none", "minimal", "low")
 
 internal fun normalizeGeneratedChatTitle(raw: String): String? {
     val firstLine = raw.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty) ?: return null
@@ -756,6 +785,8 @@ class ChatGptViewModel internal constructor(
         transcript += CodexInputItem.Message("user", text)
         mutableUiState.update {
             it.copy(
+                // Shown at once; the generated title replaces it when ready (C25).
+                chatTitle = if (shouldGenerateTitle) firstLineTitle(text) else it.chatTitle,
                 input = "",
                 isResponding = true,
                 responsePhase = ChatGptResponsePhase.WAITING,
@@ -763,7 +794,7 @@ class ChatGptViewModel internal constructor(
                 messages = it.messages + ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, text),
             )
         }
-        if (shouldGenerateTitle) startTitleGeneration(firstUserMessage)
+        if (shouldGenerateTitle) startTitleGeneration(firstUserMessage, replaceExisting = true)
         persistCurrentChat()
         responseJob = viewModelScope.launch { runConversationRound(0) }
     }
@@ -1462,16 +1493,17 @@ class ChatGptViewModel internal constructor(
         val chatId = cacheKey()
         val persona = pinnedPersona
         val tools = toolsUsedThisChat.toList()
+        val (model, effort) = mutableUiState.value.let { titleModel(it.availableModels, it.model) }
         titleJob = viewModelScope.launch {
             try {
                 val output = StringBuilder()
                 withTimeout(CHAT_TITLE_TIMEOUT_MS) {
                     streamResponse(
                         CodexResponseRequest(
-                            model = CHAT_TITLE_MODEL,
+                            model = model,
                             instructions = chatTitleInstructions(persona, toolTitleHints(tools)),
                             input = listOf(CodexInputItem.Message("user", firstMessage)),
-                            reasoningEffort = CHAT_TITLE_REASONING_EFFORT,
+                            reasoningEffort = effort,
                             // Per voice: the instructions differ by persona, so one
                             // shared shard would never hit anyway.
                             promptCacheKey = "$CHAT_TITLE_PROMPT_CACHE_KEY-${persona.preset.id}",

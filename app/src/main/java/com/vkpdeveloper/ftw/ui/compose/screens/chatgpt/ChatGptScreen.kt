@@ -358,7 +358,8 @@ private fun ChatTitleField(
 
 internal fun chatHeaderTitle(title: String?, meetYourBot: Boolean = false): String =
     if (meetYourBot) "Meet your bot"
-    else title?.trim()?.takeIf(String::isNotEmpty) ?: "Untitled chat"
+    // An empty chat has no title yet; the first message gives it one (C25).
+    else title?.trim().orEmpty()
 
 @Composable
 private fun ColumnScope.Conversation(
