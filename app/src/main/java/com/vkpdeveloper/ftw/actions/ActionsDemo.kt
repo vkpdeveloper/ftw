@@ -21,6 +21,11 @@ object ActionsDemo {
         }
         val messageTo = Regex("\\b(?:tell|text|message) (\\p{L}+)").find(text)?.groupValues?.get(1)
         return when {
+            text.startsWith("remind me") -> ReminderTools.SET_REMINDER to JSONObject()
+                .put("text", "Buy milk")
+                .put("at", if ("leave" in text || "home" in text) JSONObject.NULL else java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", java.util.Locale.US).format(System.currentTimeMillis() + 2 * 60_000))
+                .put("place", if ("leave" in text) "work" else if ("home" in text) "home" else JSONObject.NULL)
+                .put("leaving", "leave" in text)
             text.startsWith("what did ") -> NotificationTools.SEARCH_NOTIFICATIONS to JSONObject()
                 .put("query", Regex("what did (\\p{L}+)").find(text)?.groupValues?.get(1))
                 .put("app", JSONObject.NULL).put("hours", JSONObject.NULL)

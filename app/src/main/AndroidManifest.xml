@@ -293,6 +293,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".reminders.ReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".profiles.ProfileBluetoothReceiver"
             android:exported="true">
             <intent-filter>

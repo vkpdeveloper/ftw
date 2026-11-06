@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vkpdeveloper.ftw.reminders.Reminders
+import com.vkpdeveloper.ftw.reminders.placeLabel
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -438,6 +441,8 @@ fun HomeTasksList(
     onOtherToggle: (TaskItem) -> Unit = {},
 ) {
     val context = LocalContext.current
+    // Place reminders show their when ("When you leave Office") where a time would.
+    val reminders by remember { Reminders.list(context); Reminders.all }.collectAsStateWithLifecycle()
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     val scroll = rememberScrollState()
     // Opening Later grows the list under the fold; follow it down while it
@@ -594,7 +599,7 @@ fun HomeTasksList(
                                 task = task,
                                 now = task.id == nowId,
                                 editing = task.id == editingId,
-                                time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                 onToggle = {
                                     context.hapticTick()
                                     if (!task.done) {
@@ -666,7 +671,7 @@ fun HomeTasksList(
                                         task = task,
                                         now = false,
                                         editing = task.id == editingId,
-                                        time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                        time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                         onToggle = {
                                             context.hapticTick()
                                             onToggle(task)
@@ -716,7 +721,7 @@ fun HomeTasksList(
                                             task = task,
                                             now = false,
                                             editing = task.id == editingId,
-                                            time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                            time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                             onToggle = {
                                                 context.hapticTick()
                                                 onLaterToggle(task, date)

@@ -155,7 +155,7 @@ object AiReceipts {
             val previous = data.optJSONObject("previous")
             "Forgot ${data.optString("key").replace('_', ' ')}." to previous?.let { AiUndo("remember_memory", it) }
         }
-        else -> null
+        else -> com.vkpdeveloper.ftw.actions.ActionCatalog.receiptFor(name, data)
     }
 
     private fun quotedList(items: List<String>): String {
@@ -186,6 +186,7 @@ object AiReceipts {
                 JSONObject().put("habit_id", args.optString("habit_id")).put("action", args.optString("action")).put("note", JSONObject.NULL),
             ).optBoolean("written")
         }
+        registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_REMINDER, com.vkpdeveloper.ftw.actions.ReminderTools::undo)
         registerUndo("forget_memory") { context, args -> MemoryRepository(context).forget(args.optString("key")) }
         registerUndo("remember_memory") { context, args ->
             MemoryRepository(context).remember(args.optString("key"), args.optString("question"), args.optString("answer"))
