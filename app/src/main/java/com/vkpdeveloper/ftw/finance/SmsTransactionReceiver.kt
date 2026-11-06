@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Telephony
 import android.provider.Settings
+import com.vkpdeveloper.ftw.otp.OtpOnHome
 
 class SmsTransactionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -14,6 +15,7 @@ class SmsTransactionReceiver : BroadcastReceiver() {
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         val body = messages.joinToString("") { it.messageBody.orEmpty() }
         val receivedAt = messages.firstOrNull()?.timestampMillis ?: System.currentTimeMillis()
+        OtpOnHome.onSms(context, messages.firstOrNull()?.originatingAddress.orEmpty(), body)
         val transaction = SmsTransactionParser.parse(body, receivedAt) ?: return
 
         MoneyLogRepository(context.applicationContext).addPending(transaction)
