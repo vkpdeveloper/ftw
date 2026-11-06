@@ -6,9 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
-import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
-import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
-import com.vkpdeveloper.ftw.chatgpt.network.DemoChatStream
 import com.vkpdeveloper.ftw.data.Prefs
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,11 +38,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             .callTimeout(60, TimeUnit.SECONDS)
             .build()
     private val auth = CodexAuthRepository(CodexCredentialStore(application), client)
-    private val responses = CodexResponsesRepository(CodexAuthenticatedClient(client, auth))
-
-    /** Debug builds with `files/chat_demo`: a scripted model, so tools can be checked without sign-in. */
-    private val demo = DemoChatStream.isOn(application)
-
+    private val ai = com.vkpdeveloper.ftw.ai.AiClient(application, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT)
     private val tools = AssistantTools(application) { available() }
     private val memories = MemoryRepository(application)
     private val mutableState = MutableStateFlow(AssistantState())
@@ -63,14 +56,14 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
 
     init {
         viewModelScope.launch {
-            val connected = demo || auth.currentAccount() != null
+            val connected = auth.currentAccount() != null
             mutableState.update { it.copy(checkingAccount = false, connected = connected) }
         }
     }
 
     private fun newSession() =
         AssistantSession(
-            if (demo) DemoChatStream::stream else responses::stream,
+            { ai.stream(it) },
             tools::confirm,
             tools::clearPending,
             memoryContext = memories::promptContext,

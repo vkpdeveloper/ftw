@@ -11,6 +11,7 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.actions.DrawerActionGrammar
+import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.actions.DrawerActions
 import com.vkpdeveloper.ftw.actions.SavedPlaces
 import com.vkpdeveloper.ftw.helper.AppActionHelper
@@ -95,7 +96,7 @@ class AppDrawerState(
 
     suspend fun filter(rawQuery: String) {
         _lastQuery.value = rawQuery
-        if (prefs.chatGptEnabled && DrawerActionGrammar.parse(rawQuery) != null) SavedPlaces.refresh(context)
+        if (AiGate.isOn(context) && DrawerActionGrammar.parse(rawQuery) != null) SavedPlaces.refresh(context)
         val results = withContext(Dispatchers.Default) {
             PerfLog.measure("drawer.filter") { performFiltering(rawQuery) }
         }
@@ -305,7 +306,7 @@ class AppDrawerState(
             results += SearchResult.WhatsApp(detectedPhone.e164, detectedPhone.display)
         }
         // Typed requests like "navigate to office" or "text ana running late" (N61, N44).
-        if (flag == Constants.FLAG_LAUNCH_APP && prefs.chatGptEnabled && query.isNotBlank() && smartResults.isEmpty()) {
+        if (flag == Constants.FLAG_LAUNCH_APP && AiGate.isOn(context) && query.isNotBlank() && smartResults.isEmpty()) {
             results += DrawerActions.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
         }
         if (chatGptHit) {

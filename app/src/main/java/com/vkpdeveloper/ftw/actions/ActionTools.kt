@@ -15,6 +15,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import androidx.core.content.ContextCompat
+import com.vkpdeveloper.ftw.ai.AiRisk
+import com.vkpdeveloper.ftw.ai.AiScope
+import com.vkpdeveloper.ftw.ai.AiToolInfo
+import com.vkpdeveloper.ftw.ai.AiTools
 import com.vkpdeveloper.ftw.assistant.VoiceMatcher
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolSpec
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolApprovalPolicy
@@ -532,6 +536,16 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         )
 
         val names: Set<String> = specs.map { it.name }.toSet()
+
+        init {
+            // Opening an app with details filled in changes nothing by itself;
+            // anything that sends, pays or shares is confirmed first.
+            specs.forEach { spec ->
+                val risk = if (spec.approvalPolicy == ToolApprovalPolicy.AUTOMATIC) AiRisk.READ else AiRisk.CONFIRM
+                val scopes = if (spec.name == DRAFT_MESSAGE) setOf(AiScope.CONTACTS) else emptySet()
+                AiTools.register(spec.name, AiToolInfo(risk, scopes))
+            }
+        }
 
         /** One line for the chat approval card, so the user sees exactly what opens. */
         fun approvalSummary(name: String, args: JSONObject): String? = when (name) {

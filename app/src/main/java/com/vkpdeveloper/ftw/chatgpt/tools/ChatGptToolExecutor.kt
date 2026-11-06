@@ -29,6 +29,8 @@ import java.util.Locale
 class ChatGptToolExecutor(
     context: Context,
     private val canRunDeviceAction: () -> Boolean = { true },
+    /** Who is asking, for receipts. */
+    private val surface: com.vkpdeveloper.ftw.ai.AiSurface = com.vkpdeveloper.ftw.ai.AiSurface.CHAT,
 ) {
     private val appContext = context.applicationContext
     private val memories = MemoryRepository(appContext)
@@ -106,7 +108,7 @@ class ChatGptToolExecutor(
                 in ActionTools.names -> actions.execute(name, arguments)
                 else -> return@withContext failure(name, "unknown_tool", "This tool is not available.")
             }
-            success(name, data)
+            withReceipt(name, arguments, success(name, data))
         } catch (e: ToolInputException) {
             failure(name, e.code, e.message ?: "Invalid tool arguments.")
         } catch (e: MemoryStoreException) {
@@ -372,10 +374,15 @@ class ChatGptToolExecutor(
         if (!MemoryDocument.isValidKey(key)) {
             throw ToolInputException("invalid_memory_key", "Memory key must be lowercase snake_case.")
         }
+        val previous = runCatching { memories.recall(key, 50).firstOrNull { it.key == key } }.getOrNull()
         if (!memories.forget(key)) {
             throw ToolInputException("memory_not_found", "No memory with that key exists.")
         }
         return JSONObject().put("written", true).put("forgotten", true).put("key", key)
+            .apply {
+                // Kept for Undo; the model sees only that it was forgotten.
+                previous?.let { put("previous", JSONObject().put("key", it.key).put("question", it.question).put("answer", it.answer)) }
+            }
     }
 
     private suspend fun listTasks(args: JSONObject): JSONObject {
@@ -451,6 +458,7 @@ class ChatGptToolExecutor(
         val text = args.optionalString("text", maxLength = TaskItem.MAX_TEXT_LENGTH)
         val date = taskDate(args)
         val repo = TasksRepository(appContext)
+        val before = (if (date == TaskDay.today()) repo.todayTasks() else repo.tasksOn(date)).firstOrNull { it.id == taskId }
         val applied = when (action) {
             "complete" -> repo.setDone(taskId, true, date)
             "reopen" -> repo.setDone(taskId, false, date)
@@ -469,6 +477,7 @@ class ChatGptToolExecutor(
             .put("date", date)
             .put("task_id", taskId)
             .put("action", action)
+            .apply { before?.let { put("text", it.text.safeText(TaskItem.MAX_TEXT_LENGTH)).put("previous_text", it.text) } }
     }
 
     /** Tasks are app-internal, so only the date needs validating here. */
@@ -548,6 +557,21 @@ class ChatGptToolExecutor(
         JSONObject(raw)
     } catch (_: Throwable) {
         throw ToolInputException("invalid_json", "Tool arguments must be a JSON object.")
+    }
+
+    /**
+     * Saves a receipt for a change AI made and adds it as `receipt`
+     * ({id, text, undo}), so the surface can show it with Undo.
+     */
+    private suspend fun withReceipt(name: String, arguments: JSONObject, output: JSONObject): JSONObject {
+        val (text, undo) = com.vkpdeveloper.ftw.ai.AiReceipts.forTool(name, arguments, output.getJSONObject("data"))
+            ?: return output
+        val receipt = com.vkpdeveloper.ftw.ai.AiReceipts.add(appContext, surface, text, undo)
+        output.getJSONObject("data").remove("previous")
+        return output.put(
+            "receipt",
+            JSONObject().put("id", receipt.id).put("text", receipt.text).put("undo", receipt.canUndo),
+        )
     }
 
     private fun success(name: String, data: JSONObject): JSONObject = JSONObject()
