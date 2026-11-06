@@ -47,10 +47,10 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
 
-/** Height of the line, a full tap target for Copy. */
-private val OTP_LINE_HEIGHT = 48.dp
+/** Height of the line, still a full tap target for Copy. */
+private val OTP_LINE_HEIGHT = 44.dp
 
-private val GAP = 12.dp
+private val GAP = 10.dp
 private const val BRAND_ALPHA = 0.55f
 
 /** The code home should show right now, or null. Hides itself when its ten minutes are up. */
@@ -115,7 +115,7 @@ fun OtpPill(otp: Otp, onCopy: () -> Unit) {
             .background(FtwTheme.colors.primaryInverse)
             .border(1.dp, ink.copy(alpha = 0.2f), CircleShape)
             // Copy's own padding makes up the rest of the end.
-            .padding(start = 20.dp, end = 20.dp - GAP),
+            .padding(start = 16.dp, end = 16.dp - GAP),
     )
 }
 
@@ -127,7 +127,10 @@ private fun OtpRow(
     arrangement: Arrangement.Horizontal = Arrangement.Start,
 ) {
     val ink = FtwTheme.colors.primary
-    val style = FtwTheme.typography.textSmall
+    val base = FtwTheme.typography.textSmall
+    // Brand and Copy sit a step below Now playing; the code matches its title.
+    val style = base.copy(fontSize = base.fontSize * 0.8f)
+    val codeStyle = base.copy(fontSize = base.fontSize * 0.9f, fontWeight = FontWeight.SemiBold)
     Row(
         modifier = modifier.height(OTP_LINE_HEIGHT),
         horizontalArrangement = arrangement,
@@ -145,7 +148,7 @@ private fun OtpRow(
             )
             Spacer(Modifier.width(GAP))
         }
-        FtwText(text = otp.code, style = style.copy(fontWeight = FontWeight.Bold), color = ink, maxLines = 1)
+        FtwText(text = otp.code, style = codeStyle, color = ink, maxLines = 1)
         Box(
             modifier = Modifier
                 .fillMaxHeight()

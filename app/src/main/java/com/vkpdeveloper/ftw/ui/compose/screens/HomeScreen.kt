@@ -1438,7 +1438,7 @@ fun HomeScreen(
             visible = homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = statusTop + 16.dp),
+                .padding(top = statusTop + 8.dp),
         )
 
         // Hidden while docked, and while typing elsewhere (a new habit): the
