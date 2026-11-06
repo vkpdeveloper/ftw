@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.nowplaying.NowPlayingRow
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.otp.ShowCodesRow
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
@@ -129,6 +130,7 @@ fun AppearancePage(
         SettingsCard {
             SwitchRow("Status bar", statusBar) { setStatusBar(it) }
             SwitchRow("Keyboard opens with search", keyboard) { setKeyboard(it) }
+            NowPlayingRow(prefs, onEnable)
             ShowCodesRow(prefs, onEnable)
         }
     }

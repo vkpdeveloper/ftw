@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pause: drawn to match the Hugeicons stroke rounded set the dock uses -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M6 6C6 5.17157 6.67157 4.5 7.5 4.5H8.5C9.32843 4.5 10 5.17157 10 6V18C10 18.8284 9.32843 19.5 8.5 19.5H7.5C6.67157 19.5 6 18.8284 6 18V6Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M14 6C14 5.17157 14.6716 4.5 15.5 4.5H16.5C17.3284 4.5 18 5.17157 18 6V18C18 18.8284 17.3284 19.5 16.5 19.5H15.5C14.6716 19.5 14 18.8284 14 18V6Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
