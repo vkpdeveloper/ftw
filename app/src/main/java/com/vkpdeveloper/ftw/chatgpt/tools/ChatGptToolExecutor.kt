@@ -40,6 +40,7 @@ class ChatGptToolExecutor(
     private val launcher = LauncherTools(appContext)
     private val records = RecordTools(appContext)
     private val actions = ActionCatalog.Executor(appContext, canRunDeviceAction)
+    private val calendar = com.vkpdeveloper.ftw.calendar.CalendarTools(appContext)
 
     suspend fun executeOutput(
         name: String,
@@ -116,6 +117,7 @@ class ChatGptToolExecutor(
                 "update_task" -> updateTask(arguments)
                 "append_log" -> appendLog(arguments)
                 in ActionCatalog.names -> actions.execute(name, arguments)
+                in com.vkpdeveloper.ftw.calendar.CalendarTools.NAMES -> calendar.execute(name, arguments)
                 else -> return@withContext failure(name, "unknown_tool", "This tool is not available.")
             }
             withReceipt(name, arguments, success(name, data))

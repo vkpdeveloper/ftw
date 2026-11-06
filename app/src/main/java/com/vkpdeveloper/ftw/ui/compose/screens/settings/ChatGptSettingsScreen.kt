@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import com.vkpdeveloper.ftw.ai.answer.SettingsPages
+import com.vkpdeveloper.ftw.ai.screen.FtwVoiceInteractionService
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,11 +53,13 @@ fun AiPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var mode by remember(state.accountState) { mutableStateOf(AiGate.mode(context)) }
+    var phoneAssistant by remember { mutableStateOf(FtwVoiceInteractionService.isActive(context)) }
     var asksToday by remember { mutableStateOf<Int?>(null) }
     var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = AiGate.mode(context)
+        phoneAssistant = FtwVoiceInteractionService.isActive(context)
         scope.launch { asksToday = AiLog.countToday(context) }
     }
     var editName by remember { mutableStateOf(false) }
@@ -90,6 +94,12 @@ fun AiPage(
                 NavRow("Usage", value = usageLine(asksToday, state)) { onOpen(SettingsPane.AI_USAGE) }
                 NavRow("What AI can use") { onOpen(SettingsPane.AI_SCOPES) }
                 NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }
+            }
+            SettingsCard {
+                // Android lets only the person pick the assistant, in its own settings.
+                NavRow("Phone assistant", value = if (phoneAssistant) "FTW" else "Not FTW") {
+                    context.startActivity(SettingsPages.intent(context, requireNotNull(SettingsPages.find("assistant"))))
+                }
             }
         }
 

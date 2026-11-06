@@ -54,6 +54,8 @@ import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkOpener
 import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TaskSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.BreakDownSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.StuckTaskSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
@@ -87,6 +89,11 @@ import androidx.compose.animation.core.animateDpAsState
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_DOCK_GAP
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_HEIGHT
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDigestView
+import com.vkpdeveloper.ftw.ui.compose.screens.home.WAITING_LINE_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.WaitingLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberNotificationDigest
+import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberWaitingOnYou
 import com.vkpdeveloper.ftw.nowplaying.rememberNowPlaying
 import com.vkpdeveloper.ftw.otp.OtpLine
 import com.vkpdeveloper.ftw.otp.rememberHomeOtp
@@ -303,6 +310,7 @@ fun HomeScreen(
     // A held task's sheet, and the task whose text is in the field for editing.
     // What was being typed before Edit is put back when editing ends.
     var taskSheet by remember { mutableStateOf<HeldTask?>(null) }
+    var coachSheet by remember { mutableStateOf<CoachSheet?>(null) }
     var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingDate by rememberSaveable { mutableStateOf("") }
     // "Keep as text" on the label: this draft's day words stay plain words.
@@ -442,6 +450,14 @@ fun HomeScreen(
                 profileState.active.notifications == Profile.NOTIFICATIONS_ALL || essentials.any { it.pkg == app.appPackage }
             }
     }
+    val notifiedPackages = remember(notifiedApps) { notifiedApps.map { it.appPackage }.toSet() }
+    val notificationDigest = rememberNotificationDigest(notifiedPackages, homeView)
+    val waitingOnYou = rememberWaitingOnYou(notifiedPackages, homeView)
+    fun notifiedAppSheet(app: AppModel) = AppSheetTarget(
+        app = app,
+        essentialSlot = essentials.firstOrNull { it.pkg == app.appPackage && it.user == app.user.toString() }?.slot,
+        fromEssentials = false,
+    )
     // Essentials is app names only for now: habits and tasks modes, the
     // clock, date, habit chips, screen time and glance bar stay wired but
     // are not drawn while MINIMAL_HOME is on.
@@ -855,8 +871,15 @@ fun HomeScreen(
         val homeContentAlpha = (1f - dockAlpha) * essentialsAlpha
         val nowPlaying = rememberNowPlaying()
         // Essentials and the hint above the dock move up while the line is there.
+        // Now playing comes first; otherwise someone waiting on a reply (N33).
+        val showWaiting = nowPlaying == null && waitingOnYou.isNotEmpty()
         val nowPlayingRoom by animateDpAsState(
-            targetValue = if (nowPlaying != null && !dockActive) NOW_PLAYING_HEIGHT else 0.dp,
+            targetValue = when {
+                dockActive -> 0.dp
+                nowPlaying != null -> NOW_PLAYING_HEIGHT
+                showWaiting -> WAITING_LINE_HEIGHT
+                else -> 0.dp
+            },
             label = "nowPlayingRoom",
         )
         val homeOtp = rememberHomeOtp()
@@ -1324,6 +1347,7 @@ fun HomeScreen(
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
                 },
                 onHold = { task -> taskSheet = HeldTask(task, TaskDay.today()) },
+                onStuck = if (AiGate.isOn(context)) { task, moved -> coachSheet = CoachSheet.Stuck(task, moved) } else null,
                 later = laterTasks,
                 laterOpen = laterOpen,
                 onLaterOpenChange = { laterOpen = it },
@@ -1396,6 +1420,24 @@ fun HomeScreen(
                         title = "No notifications waiting",
                         modifier = Modifier.align(Alignment.Center),
                     )
+                    // With AI reading notifications, what needs the user comes first (N32).
+                    notificationDigest != null -> NotificationDigestView(
+                        digest = notificationDigest,
+                        apps = notifiedApps,
+                        topInset = statusTop + 24.dp,
+                        bottomInset = dockTop + 8.dp + if (waitingSpends > 0) 62.dp else 0.dp,
+                        onOpenApp = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
+                        onAppLongPress = { app -> sheetTarget = notifiedAppSheet(app) },
+                        onMakeTask = { draft ->
+                            // The field reads the day words, so the task lands on its day.
+                            if (HomeView.TASKS in dockViews) {
+                                homeView = HomeView.TASKS
+                                taskDraft = draft
+                            } else {
+                                coroutineScope.launch { addTypedTask(draft, TaskLineParser.parse(draft, dayFirst = dayFirst), true) }
+                            }
+                        },
+                    )
                     else -> AppNameList(
                         apps = notifiedApps,
                         horizontalAlignment = horizontalAlignment,
@@ -1404,15 +1446,7 @@ fun HomeScreen(
                         topInset = statusTop + 24.dp,
                         bottomInset = dockTop + 8.dp + if (waitingSpends > 0) 62.dp else 0.dp,
                         onOpen = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
-                        onLongPress = { app ->
-                            sheetTarget = AppSheetTarget(
-                                app = app,
-                                essentialSlot = essentials.firstOrNull {
-                                    it.pkg == app.appPackage && it.user == app.user.toString()
-                                }?.slot,
-                                fromEssentials = false,
-                            )
-                        },
+                        onLongPress = { app -> sheetTarget = notifiedAppSheet(app) },
                         onPullDownAtTop = { expandNotificationDrawer(context) },
                     )
                 }
@@ -1439,6 +1473,14 @@ fun HomeScreen(
             onOpenApp = { pkg ->
                 viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
             },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
+        )
+
+        WaitingLine(
+            waiting = waitingOnYou,
+            visible = showWaiting && homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
@@ -1853,8 +1895,43 @@ fun HomeScreen(
                             coroutineScope.launch { deleteTask(context, tasksRepo, task, held.date, coroutineScope) }
                         }
                     },
+                    onBreakDown = if (AiGate.isOn(context)) {
+                        {
+                            taskSheet = null
+                            coachSheet = CoachSheet.BreakDown(task)
+                        }
+                    } else null,
                 )
             }
+        }
+
+        when (val coach = coachSheet) {
+            is CoachSheet.BreakDown -> BreakDownSheet(coach.task, tasksRepo, coroutineScope, onDismiss = { coachSheet = null })
+            is CoachSheet.Stuck -> StuckTaskSheet(
+                task = coach.task,
+                moved = coach.moved,
+                canAskAi = AiGate.isOn(context),
+                onUse = { text ->
+                    coachSheet = null
+                    coroutineScope.launch {
+                        val before = coach.task
+                        if (!runCatching { tasksRepo.rename(before.id, text, fresh = true) }.getOrDefault(false)) return@launch
+                        FtwToast.show(context, ToastMessage("Task changed", action = "Undo", onAction = {
+                            coroutineScope.launch { runCatching { tasksRepo.restoreText(before) } }
+                        }))
+                    }
+                },
+                onPickDay = { date ->
+                    coachSheet = null
+                    coroutineScope.launch { moveTask(context, tasksRepo, coach.task, TaskDay.today(), date, coroutineScope, is24Hour) }
+                },
+                onDrop = {
+                    coachSheet = null
+                    leavingTasks = leavingTasks + (coach.task.id to TaskLeave.DELETE)
+                },
+                onDismiss = { coachSheet = null },
+            )
+            null -> Unit
         }
     }
 }
@@ -1864,6 +1941,15 @@ private enum class TaskLeave { DELETE, TOMORROW }
 
 /** A held task and the day it lives on. */
 private data class HeldTask(val task: TaskItem, val date: String)
+
+/** The task coach sheet that's open (N88, N89). */
+private sealed interface CoachSheet {
+    val task: TaskItem
+
+    data class Stuck(override val task: TaskItem, val moved: Int) : CoachSheet
+
+    data class BreakDown(override val task: TaskItem) : CoachSheet
+}
 
 private suspend fun deleteTask(context: Context, repo: TasksRepository, task: TaskItem, date: String, scope: CoroutineScope) {
     if (!runCatching { repo.delete(task.id, date) }.getOrDefault(false)) return

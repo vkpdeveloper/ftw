@@ -64,6 +64,11 @@ internal class ToolApprovalText(context: Context) {
                 "screenshot" -> ApprovalText("Take a screenshot")
                 else -> ApprovalText(humanToolName(name), args.text("command")?.let(::humanToolName))
             }
+            "create_event" -> ApprovalText(
+                "Add to calendar: ${args.text("title") ?: "an event"}",
+                listOfNotNull(args.text("start")?.replace('T', ' '), args.text("location")).joinToString(", ") +
+                    "\nYour calendar app opens to save it.",
+            )
             "propose_config_change" -> runCatching {
                 val lines = AiSettingsChanges.plan(
                     AppConfigStore.live(appContext),

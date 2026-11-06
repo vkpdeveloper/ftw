@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vkpdeveloper.ftw.reminders.Reminders
+import com.vkpdeveloper.ftw.reminders.placeLabel
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -54,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import android.text.format.DateFormat
+import com.vkpdeveloper.ftw.tasks.TaskCoach
 import com.vkpdeveloper.ftw.tasks.TaskWhen
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.getValue
@@ -426,6 +430,8 @@ fun HomeTasksList(
     onToggle: (TaskItem) -> Unit,
     onHold: (TaskItem) -> Unit,
     onLeft: (TaskItem) -> Unit,
+    /** A task that keeps moving was nudged; null hides the nudge (AI off). */
+    onStuck: ((TaskItem, Int) -> Unit)? = null,
     onHabitToggle: (HabitOnHome) -> Unit,
     later: List<Pair<String, List<TaskItem>>>,
     laterOpen: Boolean,
@@ -438,6 +444,8 @@ fun HomeTasksList(
     onOtherToggle: (TaskItem) -> Unit = {},
 ) {
     val context = LocalContext.current
+    // Place reminders show their when ("When you leave Office") where a time would.
+    val reminders by remember { Reminders.list(context); Reminders.all }.collectAsStateWithLifecycle()
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     val scroll = rememberScrollState()
     // Opening Later grows the list under the fold; follow it down while it
@@ -594,7 +602,7 @@ fun HomeTasksList(
                                 task = task,
                                 now = task.id == nowId,
                                 editing = task.id == editingId,
-                                time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                 onToggle = {
                                     context.hapticTick()
                                     if (!task.done) {
@@ -610,6 +618,10 @@ fun HomeTasksList(
                                     context.hapticTick()
                                     onHold(task)
                                 },
+                                nudge = onStuck?.takeIf { TaskCoach.isStuck(task, day) }?.let {
+                                    "Moved ${TaskCoach.timesMoved(task, day)} times"
+                                },
+                                onNudge = { onStuck?.invoke(task, TaskCoach.timesMoved(task, day)) },
                             )
                         }
                     }
@@ -666,7 +678,7 @@ fun HomeTasksList(
                                         task = task,
                                         now = false,
                                         editing = task.id == editingId,
-                                        time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                        time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                         onToggle = {
                                             context.hapticTick()
                                             onToggle(task)
@@ -716,7 +728,7 @@ fun HomeTasksList(
                                             task = task,
                                             now = false,
                                             editing = task.id == editingId,
-                                            time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                            time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                             onToggle = {
                                                 context.hapticTick()
                                                 onLaterToggle(task, date)
@@ -936,6 +948,9 @@ private fun TaskCheckRow(
     time: String?,
     onToggle: () -> Unit,
     onLongPress: () -> Unit,
+    /** Muted second line ("Moved 3 times"); tapping it calls [onNudge]. */
+    nudge: String? = null,
+    onNudge: () -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -998,24 +1013,40 @@ private fun TaskCheckRow(
             TaskCheck(done = task.done)
         }
         Spacer(Modifier.width(CHECK_GAP))
-        FtwText(
-            text = task.text,
-            style = style,
-            textAlign = TextAlign.Start,
-            maxLines = TASK_MAX_LINES,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { layout = it },
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .alignBy(FirstBaseline)
-                .graphicsLayer { alpha = textAlpha }
-                .drawWithContent {
-                    drawContent()
-                    val result = layout ?: return@drawWithContent
-                    if (strikeProgress <= 0f) return@drawWithContent
-                    drawStrike(result, strikeProgress, strikeColor, strikeWidthPx)
-                },
-        )
+                .alignBy(FirstBaseline),
+        ) {
+            FtwText(
+                text = task.text,
+                style = style,
+                textAlign = TextAlign.Start,
+                maxLines = TASK_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { layout = it },
+                modifier = Modifier
+                    .graphicsLayer { alpha = textAlpha }
+                    .drawWithContent {
+                        drawContent()
+                        val result = layout ?: return@drawWithContent
+                        if (strikeProgress <= 0f) return@drawWithContent
+                        drawStrike(result, strikeProgress, strikeColor, strikeWidthPx)
+                    },
+            )
+            if (nudge != null) {
+                FtwText(
+                    text = nudge,
+                    style = style.copy(fontSize = style.fontSize * 0.55f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClickLabel = "Options for a stuck task", onClick = onNudge)
+                        .graphicsLayer { alpha = textAlpha * 0.5f },
+                )
+            }
+        }
         if (time != null) {
             FtwText(
                 text = time,
