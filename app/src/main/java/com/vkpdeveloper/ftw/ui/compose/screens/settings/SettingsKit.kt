@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -692,9 +693,9 @@ fun TimeInput(time: String, onChange: (String) -> Unit) {
     val (startHour, startMinute) = remember { time.split(":").map(String::toInt) }
     var hour by remember {
         val shown = if (is24) startHour else (startHour + 11) % 12 + 1
-        mutableStateOf(selectAllOf(shown.toString().padStart(2, '0')))
+        mutableStateOf(TextFieldValue(shown.toString().padStart(2, '0')))
     }
-    var minute by remember { mutableStateOf(selectAllOf(startMinute.toString().padStart(2, '0'))) }
+    var minute by remember { mutableStateOf(TextFieldValue(startMinute.toString().padStart(2, '0'))) }
     var pm by remember { mutableStateOf(startHour >= 12) }
     fun emit() {
         val h = hour.text.toIntOrNull() ?: return
@@ -714,12 +715,12 @@ fun TimeInput(time: String, onChange: (String) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TimeField(hour, style, "Hour") {
-                hour = it.copy(text = it.text.filter(Char::isDigit).take(2))
+                hour = it
                 emit()
             }
             FtwText(text = ":", style = style, modifier = Modifier.padding(horizontal = 10.dp))
             TimeField(minute, style, "Minute") {
-                minute = it.copy(text = it.text.filter(Char::isDigit).take(2))
+                minute = it
                 emit()
             }
         }
@@ -732,11 +733,27 @@ fun TimeInput(time: String, onChange: (String) -> Unit) {
     }
 }
 
+/**
+ * Two digits. A digit typed into a full field starts it again, so typing
+ * replaces the time wherever the cursor sits. Only the focused field shows
+ * a selection.
+ */
 @Composable
 private fun TimeField(value: TextFieldValue, style: TextStyle, label: String, onValueChange: (TextFieldValue) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     androidx.compose.foundation.text.BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value = if (focused) value else value.copy(selection = TextRange(value.text.length)),
+        onValueChange = { typed ->
+            val digits = typed.text.filter(Char::isDigit)
+            onValueChange(
+                if (digits.length <= 2) {
+                    typed.copy(text = digits)
+                } else {
+                    val last = typed.text.getOrNull(typed.selection.start - 1)?.takeIf(Char::isDigit)?.toString() ?: digits.take(2)
+                    TextFieldValue(last, TextRange(last.length))
+                },
+            )
+        },
         singleLine = true,
         textStyle = style,
         cursorBrush = SolidColor(FtwTheme.colors.primary),
@@ -747,11 +764,10 @@ private fun TimeField(value: TextFieldValue, style: TextStyle, label: String, on
             .clip(RoundedCornerShape(16.dp))
             .background(cardColor())
             .padding(horizontal = 16.dp, vertical = 10.dp)
+            .onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = label },
     )
 }
-
-private fun selectAllOf(text: String) = TextFieldValue(text, TextRange(0, text.length))
 
 /** A labelled text field for sheets that ask for more than one value. */
 @Composable
