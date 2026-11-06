@@ -4,7 +4,6 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -35,6 +34,9 @@ import com.vkpdeveloper.ftw.backup.drive.DriveException
 import com.vkpdeveloper.ftw.backup.drive.DriveFile
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -244,11 +246,14 @@ fun BackupPage(
     }
 
     pendingRestore?.let { file ->
-        FtwBottomSheet(onDismiss = { if (!busy) pendingRestore = null }, title = "Restore ${formatTimestamp(file.createdTimeMs)}?") {
-            SettingsNote("This replaces habits, tasks, money files and settings on this phone, then restarts ftw. It can't be undone.")
-            Spacer(Modifier.height(12.dp))
-            SolidButton(if (busy) "Restoring" else "Restore") {
-                if (busy) return@SolidButton
+        FtwSheet(onDismiss = { if (!busy) pendingRestore = null }, title = "Restore ${formatTimestamp(file.createdTimeMs)}?") {
+            SheetText("This replaces habits, tasks, money files and settings on this phone, then restarts ftw. It can't be undone.")
+            PopupButtons(
+                ghost = "Cancel",
+                solid = if (busy) "Restoring" else "Restore",
+                onGhost = { if (!busy) pendingRestore = null },
+            ) {
+                if (busy) return@PopupButtons
                 // A restore brings back that backup's App lock settings too.
                 confirmRestore {
                     busy = true
@@ -285,10 +290,9 @@ fun BackupPage(
     }
 
     if (confirmSignOut) {
-        FtwBottomSheet(onDismiss = { confirmSignOut = false }, title = "Disconnect Drive?") {
-            SettingsNote("Backups already in Drive are kept. Reconnecting takes one tap.")
-            Spacer(Modifier.height(12.dp))
-            SolidButton("Disconnect") {
+        FtwSheet(onDismiss = { confirmSignOut = false }, title = "Disconnect Drive?") {
+            SheetText("Backups already in Drive are kept. Reconnecting takes one tap.")
+            PopupButtons(ghost = "Cancel", solid = "Disconnect", danger = true, onGhost = { confirmSignOut = false }) {
                 confirmSignOut = false
                 scope.launch {
                     repository.signOut()
