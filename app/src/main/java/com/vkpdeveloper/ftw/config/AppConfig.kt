@@ -158,6 +158,8 @@ data class ChatGptConfig(
     val personaPreset: String = "ponshi",
     val customPersona: String = "",
     val userName: String = "",
+    /** Tool groups chat runs without asking, like "logs" (C40). */
+    val alwaysAllow: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -173,6 +175,7 @@ data class ChatGptConfig(
         .put("personaPreset", personaPreset)
         .put("customPersona", customPersona)
         .put("userName", userName)
+        .put("alwaysAllow", JSONArray(alwaysAllow))
 
     companion object {
         fun fromJson(json: JSONObject?): ChatGptConfig {
@@ -212,6 +215,11 @@ data class ChatGptConfig(
                     ?: "ponshi",
                 customPersona = json.optString("customPersona").trim().take(500),
                 userName = json.optString("userName").trim().take(60),
+                alwaysAllow = json.optJSONArray("alwaysAllow")?.let { keys ->
+                    List(keys.length()) { keys.optString(it) }
+                        .filter { key -> com.vkpdeveloper.ftw.ai.AiTrust.entries.any { it.key == key } }
+                        .distinct()
+                }.orEmpty(),
             )
         }
     }

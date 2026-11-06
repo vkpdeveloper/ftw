@@ -91,6 +91,7 @@ object AppConfigStore {
         "CHAT_GPT_PERSONA_PRESET",
         "CHAT_GPT_CUSTOM_PERSONA",
         "CHAT_GPT_USER_NAME",
+        "CHAT_GPT_ALWAYS_ALLOW",
         // glance bar
         "GLANCE_SHOW_BATTERY",
         "GLANCE_SHOW_SPEND",
@@ -510,6 +511,7 @@ object AppConfigStore {
             personaPreset = prefs.chatGptPersonaPreset,
             customPersona = prefs.chatGptCustomPersona,
             userName = prefs.chatGptUserName,
+            alwaysAllow = prefs.chatGptAlwaysAllow.sorted(),
         ),
         life = prefs.lifeConfig,
         ai = com.vkpdeveloper.ftw.ai.AiSettings(context).snapshot(),
@@ -645,6 +647,7 @@ object AppConfigStore {
         prefs.chatGptPersonaPreset = config.chatGpt.personaPreset
         prefs.chatGptCustomPersona = config.chatGpt.customPersona
         prefs.chatGptUserName = config.chatGpt.userName
+        prefs.chatGptAlwaysAllow = config.chatGpt.alwaysAllow.toSet()
         config.ai?.let {
             com.vkpdeveloper.ftw.ai.AiSettings(context).apply(it)
             // Cloud chat and the assistant exist only with AI fully on.

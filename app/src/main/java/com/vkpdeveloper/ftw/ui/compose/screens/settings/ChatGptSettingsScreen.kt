@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ai.AiLog
 import com.vkpdeveloper.ftw.ai.AiMode
+import com.vkpdeveloper.ftw.ai.AiTrust
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
@@ -160,6 +161,16 @@ fun AiPage(
         }
 
         if (enabled) {
+            // On means chat shows an approval card first; "Always allow" on that card turns it off (C40).
+            SettingsCard(label = "Ask before") {
+                AiTrust.entries.forEach { trust ->
+                    var asks by remember(trust) { mutableStateOf(trust !in AiTrust.trusted(context)) }
+                    SwitchRow(trust.label, checked = asks) { on ->
+                        AiTrust.set(context, trust, allowed = !on)
+                        asks = on
+                    }
+                }
+            }
             val preset = state.persona.preset
             val presets = ChatGptPersonaPreset.settingsChoices
             SettingsCard(label = "Your bot") {

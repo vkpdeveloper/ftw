@@ -32,10 +32,13 @@ data class ChatGptToolSpec(
      * Whether this specific call needs the user to confirm. Arguments that fail
      * to parse are treated as needing approval: the executor will reject them
      * anyway, and guessing "safe" on unreadable input is the wrong default.
+     * Tools in [trusted] (see [com.vkpdeveloper.ftw.ai.AiTrust]) run without asking.
      */
-    fun requiresApprovalFor(arguments: JSONObject?): Boolean =
+    fun requiresApprovalFor(arguments: JSONObject?, trusted: Set<String> = emptySet()): Boolean =
         // The risk table decides for every tool it knows; the policy here covers the rest.
-        if (com.vkpdeveloper.ftw.ai.AiTools.info(name) != null) {
+        if (name in trusted) {
+            false
+        } else if (com.vkpdeveloper.ftw.ai.AiTools.info(name) != null) {
             com.vkpdeveloper.ftw.ai.AiTools.needsConfirm(name, arguments)
         } else {
             policyRequiresApproval(arguments)

@@ -72,6 +72,7 @@ object DemoChatStream {
         val screenTime = "screen time" in lower || "instagram" in lower
         val sister = "sister" in lower
         val files = "did i write" in lower || "my files" in lower
+        val logWater = "log" in lower && "water" in lower
         val actions = if (last is CodexInputItem.Message) ActionsDemo.callsFor(userText) else emptyList()
         val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
@@ -103,6 +104,9 @@ object DemoChatStream {
             }
             last is CodexInputItem.ToolResult && timer ->
                 write(if ("\"ok\":true" in last.output) "Sent a 25 minute timer to Clock." else "Okay, no timer.")
+            last is CodexInputItem.ToolResult && logWater ->
+                write(if ("\"ok\":true" in last.output) "Logged 2 glasses of water." else "Okay, not logged.")
+            logWater -> emit(CodexStreamEvent.ToolCall("demo-log", "append_log", """{"kind":"water","value":2,"note":null,"exercise":null}"""))
             last is CodexInputItem.ToolResult && sister -> write("Pune is lovely in winter. Try the misal at Bedekar.")
             last is CodexInputItem.ToolResult && screenTime ->
                 write(

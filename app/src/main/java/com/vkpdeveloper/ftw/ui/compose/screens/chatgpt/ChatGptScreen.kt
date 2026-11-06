@@ -167,7 +167,7 @@ fun ChatGptScreen(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onCancel: () -> Unit,
-    onApproveTool: () -> Unit,
+    onApproveTool: (always: Boolean) -> Unit,
     onDenyTool: () -> Unit,
     onNewChat: () -> Unit,
     onKeepBotName: () -> Unit,
@@ -430,7 +430,7 @@ private fun ColumnScope.Conversation(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onCancel: () -> Unit,
-    onApproveTool: () -> Unit,
+    onApproveTool: (always: Boolean) -> Unit,
     onDenyTool: () -> Unit,
     onKeepBotName: () -> Unit,
     onSelectPersona: (ChatGptPersonaPreset) -> Unit,
@@ -579,6 +579,7 @@ private fun ColumnScope.Conversation(
     state.pendingApproval?.let { approval ->
         ToolApproval(
             text = approval.text,
+            alwaysLabel = approval.trust?.let { "Always allow ${it.label.lowercase()}" },
             onApprove = onApproveTool,
             onDeny = onDenyTool,
         )
@@ -1241,7 +1242,7 @@ private fun MessageComposer(
 }
 
 @Composable
-private fun ToolApproval(text: ApprovalText, onApprove: () -> Unit, onDeny: () -> Unit) {
+private fun ToolApproval(text: ApprovalText, alwaysLabel: String?, onApprove: (always: Boolean) -> Unit, onDeny: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1254,7 +1255,21 @@ private fun ToolApproval(text: ApprovalText, onApprove: () -> Unit, onDeny: () -
         text.detail?.let { detail ->
             FtwText(text = detail, style = rowStyle(), color = dimColor(), modifier = Modifier.padding(top = 2.dp))
         }
-        PopupButtons(ghost = "Don't allow", solid = "Allow", onGhost = onDeny, onSolid = onApprove)
+        PopupButtons(ghost = "Don't allow", solid = "Allow", onGhost = onDeny, onSolid = { onApprove(false) })
+        alwaysLabel?.let { label ->
+            FtwText(
+                text = label,
+                style = FtwTheme.typography.textSmall,
+                color = dimColor(),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button) { onApprove(true) }
+                    .padding(vertical = 12.dp),
+            )
+        }
     }
 }
 

@@ -68,7 +68,7 @@ class ChatGptToolExecutor(
             AiSettingsChanges.refusal(AppConfigStore.live(appContext), arguments)
                 ?.let { return@withContext failure(name, "not_allowed", it) }
         }
-        if (spec.requiresApprovalFor(arguments) && !userApproved) {
+        if (spec.requiresApprovalFor(arguments, com.vkpdeveloper.ftw.ai.AiTrust.trustedTools(appContext)) && !userApproved) {
             return@withContext failure(
                 name,
                 "approval_required",
@@ -547,13 +547,16 @@ class ChatGptToolExecutor(
             preview = buildLogPreview(kind, value, note, exercise),
             exercise = exercise,
         )
-        val set = repo.append(entry).getOrElse {
+        val now = System.currentTimeMillis()
+        val set = repo.append(entry, now).getOrElse {
             throw ToolInputException("log_write_failed", "The log entry could not be written.")
         }
         return JSONObject()
             .put("written", true)
             .put("kind", kind)
             .putNullable("set", set)
+            .put("preview", entry.preview)
+            .put("undo", JSONObject().put("kind", kind).put("at_ms", now))
     }
 
     private fun validateLogShape(kind: String, value: Double?, note: String?, exercise: String?) {

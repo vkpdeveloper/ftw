@@ -105,7 +105,10 @@ enum class ChatGptResponsePhase { WAITING, THINKING }
 data class PendingToolApprovalUi(
     val toolName: String,
     val text: ApprovalText,
-)
+) {
+    /** The group "Always allow" on the card would trust, or null when this tool must always ask. */
+    val trust: com.vkpdeveloper.ftw.ai.AiTrust? get() = com.vkpdeveloper.ftw.ai.AiTrust.forTool(toolName)
+}
 
 enum class ChatGptAccountState { DISABLED, SIGNED_OUT, CONNECTING, READY, ERROR }
 
@@ -1318,7 +1321,11 @@ class ChatGptViewModel internal constructor(
     private fun isLiveChatSession(): Boolean =
         mutableUiState.value.accountState == ChatGptAccountState.READY && prefs.chatGptEnabled
 
-    fun approvePendingTool() = resolvePendingTool(approved = true)
+    /** [always] also trusts the tool's group from now on (C40), so the next one runs with a receipt. */
+    fun approvePendingTool(always: Boolean = false) {
+        if (always) mutableUiState.value.pendingApproval?.trust?.let { com.vkpdeveloper.ftw.ai.AiTrust.set(getApplication(), it, true) }
+        resolvePendingTool(approved = true)
+    }
 
     fun denyPendingTool() = resolvePendingTool(approved = false)
 
@@ -2162,7 +2169,7 @@ class ChatGptViewModel internal constructor(
                 com.vkpdeveloper.ftw.config.AppConfigStore.live(getApplication()),
                 callArguments,
             ) != null
-        if (spec?.requiresApprovalFor(callArguments) == true && !refused) {
+        if (spec?.requiresApprovalFor(callArguments, com.vkpdeveloper.ftw.ai.AiTrust.trustedTools(getApplication())) == true && !refused) {
             val text = approvalText.describe(call.name, call.arguments)
             pendingRound = PendingRound(call, calls.drop(1), nextRound, shownAt = System.currentTimeMillis())
             mutableUiState.update {

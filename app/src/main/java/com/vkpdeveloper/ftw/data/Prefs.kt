@@ -143,6 +143,7 @@ class Prefs(context: Context) {
     private val CHAT_GPT_PERSONA_PRESET = "CHAT_GPT_PERSONA_PRESET"
     private val CHAT_GPT_CUSTOM_PERSONA = "CHAT_GPT_CUSTOM_PERSONA"
     private val CHAT_GPT_USER_NAME = "CHAT_GPT_USER_NAME"
+    private val CHAT_GPT_ALWAYS_ALLOW = "CHAT_GPT_ALWAYS_ALLOW"
     private val CHAT_GPT_USER_BIRTH_YEAR = "CHAT_GPT_USER_BIRTH_YEAR"
     private val CHAT_GPT_PERSONA_ONBOARDING_DONE = "CHAT_GPT_PERSONA_ONBOARDING_DONE"
     private val CHAT_TOOL_OUTPUTS_STRIPPED = "CHAT_TOOL_OUTPUTS_STRIPPED"
@@ -959,6 +960,11 @@ class Prefs(context: Context) {
     var chatGptUserName: String
         get() = prefs.getString(CHAT_GPT_USER_NAME, "").orEmpty().trim().take(60)
         set(value) = prefs.edit { putString(CHAT_GPT_USER_NAME, value.trim().take(60)).apply() }
+
+    /** [com.vkpdeveloper.ftw.ai.AiTrust] keys chat may run without an approval card. */
+    var chatGptAlwaysAllow: Set<String>
+        get() = prefs.getStringSet(CHAT_GPT_ALWAYS_ALLOW, emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet(CHAT_GPT_ALWAYS_ALLOW, value.toSortedSet()) }
 
     /** Four-digit birth year the user gave during Meet Your Bot; 0 means unknown or skipped. */
     var chatGptUserBirthYear: Int

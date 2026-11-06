@@ -157,6 +157,9 @@ object AiReceipts {
             val previous = data.optJSONObject("previous")
             "Forgot ${data.optString("key").replace('_', ' ')}." to previous?.let { AiUndo("remember_memory", it) }
         }
+        "append_log" -> data.optJSONObject("undo").let { undo ->
+            "Logged ${data.optString("preview").ifBlank { data.optString("kind") }}." to undo?.let { AiUndo("log_entry", it) }
+        }
         "propose_config_change" -> {
             val lines = data.optJSONArray("changed")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
             "${AiSettingsChanges.title(lines).replace("Change", "Changed")}: ${lines.joinToString("; ")}" to data.optJSONArray("undo")?.let { AiUndo("restore_settings", JSONObject().put("changes", it)) }
@@ -196,6 +199,9 @@ object AiReceipts {
         registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_REMINDER, com.vkpdeveloper.ftw.actions.ReminderTools::undo)
         registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_SCHEDULED, com.vkpdeveloper.ftw.actions.ScheduledAsks::undo)
         registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_ERRAND, com.vkpdeveloper.ftw.actions.Errands::undo)
+        registerUndo("log_entry") { context, args ->
+            com.vkpdeveloper.ftw.logs.QuickLogRepository(context).remove(args.optString("kind"), args.optLong("at_ms")).getOrDefault(false)
+        }
         registerUndo("forget_memory") { context, args -> MemoryRepository(context).forget(args.optString("key")) }
         registerUndo("remember_memory") { context, args ->
             MemoryRepository(context).remember(args.optString("key"), args.optString("question"), args.optString("answer"))
