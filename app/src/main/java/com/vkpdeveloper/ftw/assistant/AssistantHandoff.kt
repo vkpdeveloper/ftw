@@ -18,7 +18,10 @@ enum class AssistantHandoff {
     DEEP_MODE_END,
 
     /** A new chat seeded with today's assistant turns. */
-    CHAT;
+    CHAT,
+
+    /** Home on the Notifications view, from a batch's notification (N36). */
+    NOTIFICATIONS;
 
     companion object {
         private const val EXTRA = "com.vkpdeveloper.ftw.assistant.HANDOFF"

@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.MainViewModel
@@ -206,4 +209,66 @@ private val LET_THROUGH_REASONS = mapOf(
     PermissionStatus.Capability.NOTIFICATION_LISTENER to "To see what arrives during Do Not Disturb, ftw needs notification access.",
     PermissionStatus.Capability.DND_ACCESS to "To ring for important ones during Do Not Disturb, ftw needs Do Not Disturb access.",
     PermissionStatus.Capability.POST_NOTIFICATIONS to "To ring for important ones, ftw needs to post notifications.",
+)
+
+/**
+ * Deliver in batches (N36): notifications that can wait arrive together at
+ * these times. Calls, codes and starred people still come right away.
+ */
+@Composable
+fun BatchesPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { ActionsSettings(context) }
+    var config by remember { mutableStateOf(settings.config) }
+    var adding by remember { mutableStateOf<String?>(null) }
+    val is24 = remember { android.text.format.DateFormat.is24HourFormat(context) }
+    fun save(next: ActionsConfig) {
+        settings.config = next
+        config = next
+        com.vkpdeveloper.ftw.notifications.NotificationBatches.arm(context)
+    }
+    fun missing() = BATCH_NEEDS.firstOrNull { !PermissionStatus.isGranted(context, prefs, it) }
+
+    SettingsPage(title = "Deliver in batches", onBack = onBack) {
+        SettingsCard(label = "Times") {
+            config.batchTimes.forEach { time ->
+                ActionRow(clockLabel(time, is24), action = "Remove") { save(config.copy(batchTimes = config.batchTimes - time)) }
+            }
+            if (config.batchTimes.size < 6) {
+                AddRow("Add time") {
+                    when (val need = missing()) {
+                        null -> adding = if (config.batchTimes.isEmpty()) "12:30" else "18:00"
+                        PermissionStatus.Capability.NOTIFICATION_LISTENER ->
+                            onEnable(need, "To hold notifications until your times, ftw needs to see them arrive.")
+                        else -> onEnable(need, "To bring them back together, ftw needs to post one notification.")
+                    }
+                }
+            }
+        }
+        SettingsCard {
+            ValueRow("Right away", "Calls, codes, starred")
+        }
+    }
+
+    adding?.let { start ->
+        var time by remember { mutableStateOf(start) }
+        com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet(onDismiss = { adding = null }, title = "Add time") {
+            TimeInput(time) { time = it }
+            SolidButton("Save", modifier = androidx.compose.ui.Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
+                adding = null
+                save(config.copy(batchTimes = (config.batchTimes + time).distinct().sorted()))
+            }
+        }
+    }
+}
+
+private fun clockLabel(time: String, is24: Boolean): String {
+    if (is24) return time
+    val (hour, minute) = time.split(':').map(String::toInt)
+    return "${(hour + 11) % 12 + 1}:${minute.toString().padStart(2, '0')} ${if (hour < 12) "am" else "pm"}"
+}
+
+private val BATCH_NEEDS = listOf(
+    PermissionStatus.Capability.NOTIFICATION_LISTENER,
+    PermissionStatus.Capability.POST_NOTIFICATIONS,
 )

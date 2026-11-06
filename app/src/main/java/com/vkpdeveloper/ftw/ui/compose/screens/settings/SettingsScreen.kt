@@ -73,6 +73,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     PAUSED_APPS(SYSTEM),
     APP_LOCK(SYSTEM),
     LET_THROUGH(SYSTEM),
+    BATCHES(SYSTEM),
     OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
@@ -270,8 +271,10 @@ fun SettingsScreen(
                         },
                         onOpenAppLock = ::openAppLock,
                         onOpenLetThrough = { pane = SettingsPane.LET_THROUGH },
+                        onOpenBatches = { pane = SettingsPane.BATCHES },
                     )
                     SettingsPane.LET_THROUGH -> LetThroughPage(prefs, onEnable = enable, onBack = up)
+                    SettingsPane.BATCHES -> BatchesPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(
                         viewModel = viewModel,

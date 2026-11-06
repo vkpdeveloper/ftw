@@ -40,6 +40,7 @@ fun SystemPage(
     onOpenPausedApps: () -> Unit,
     onOpenAppLock: () -> Unit,
     onOpenLetThrough: () -> Unit,
+    onOpenBatches: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -73,6 +74,11 @@ fun SystemPage(
                 "Let important things through",
                 value = if (remember { ActionsSettings(context).config.letImportantThrough }) "On" else "Off",
                 onClick = onOpenLetThrough,
+            )
+            NavRow(
+                "Deliver in batches",
+                value = remember { ActionsSettings(context).config.batchTimes }.joinToString(", ").ifEmpty { "Off" },
+                onClick = onOpenBatches,
             )
         }
         SettingsCard(label = "Files") {

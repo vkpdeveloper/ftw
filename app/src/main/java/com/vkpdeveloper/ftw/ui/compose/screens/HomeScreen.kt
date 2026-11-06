@@ -719,6 +719,10 @@ fun HomeScreen(
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
     LaunchedEffect(assistantHandoff) {
         if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) homeView = HomeView.SETTINGS
+        if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.NOTIFICATIONS) {
+            homeView = HomeView.NOTIFICATIONS
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.NOTIFICATIONS)
+        }
     }
     // Rules wait while a task is being typed.
     LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }

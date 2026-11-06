@@ -644,7 +644,10 @@ object AppConfigStore {
                 prefs.assistantEnabled = false
             }
         }
-        config.actions?.let { com.vkpdeveloper.ftw.actions.ActionsSettings(context).config = it }
+        config.actions?.let {
+            com.vkpdeveloper.ftw.actions.ActionsSettings(context).config = it
+            com.vkpdeveloper.ftw.notifications.NotificationBatches.arm(context)
+        }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
