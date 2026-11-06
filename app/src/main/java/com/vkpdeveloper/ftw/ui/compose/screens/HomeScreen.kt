@@ -41,6 +41,7 @@ import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.uninstall
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppNameList
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
@@ -1363,19 +1364,20 @@ fun HomeScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 val waitingSpends = waitingSpendCount()
                 when {
-                    !notificationAccess -> HomeEmptyState(
-                        icon = R.drawable.ic_hi_notifications_off,
-                        title = "Notification access is off",
-                        action = "Turn on",
-                        onAction = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    !notificationAccess -> CapabilityEnabler(prefs) { enable ->
+                        HomeEmptyState(
+                            icon = R.drawable.ic_hi_notifications_off,
+                            title = "Notification access is off",
+                            action = "Turn on",
+                            onAction = {
+                                enable(
+                                    PermissionStatus.Capability.NOTIFICATION_LISTENER,
+                                    "To show your notifications here, ftw needs to see them arrive.",
                                 )
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                            },
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
                     notifiedApps.isEmpty() -> if (waitingSpends == 0) HomeEmptyState(
                         icon = R.drawable.ic_hi_notifications_off,
                         title = "No notifications waiting",

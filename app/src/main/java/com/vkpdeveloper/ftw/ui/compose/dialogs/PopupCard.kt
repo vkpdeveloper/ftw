@@ -33,11 +33,7 @@ import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
-
-/** Surface of pop-ups and sheets: a step up from the black background. */
-@Composable
-internal fun popupColor(): Color =
-    if (FtwTheme.colors.primaryInverse == Color.Black) Color(0xFF141414) else Color(0xFFF2F2F2)
+import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
 
 /**
  * The app's pop-up: a dimmed backdrop with one rounded card in the middle.
@@ -59,7 +55,7 @@ fun PopupCard(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(28.dp))
-                .background(popupColor())
+                .background(sheetSurface())
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 18.dp),

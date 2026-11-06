@@ -13,7 +13,10 @@ import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.applock.AppLockChanges
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+
+private const val LOCK_WHY = "App lock needs it to see a locked app open from recents, notifications or other apps."
 
 /**
  * Settings > System > App lock. Only reachable through a successful prompt.
@@ -28,7 +31,7 @@ fun AppLockPage(
     viewModel: MainViewModel,
     prefs: Prefs,
     changes: AppLockChanges,
-    onEnable: (PermissionStatus.Capability) -> Unit,
+    onEnable: EnableCapability,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -48,14 +51,14 @@ fun AppLockPage(
                 changes.ask(if (on) "Turn on App lock" else "Turn off App lock") {
                     prefs.appLockEnabled = on
                     enabled = on
-                    if (on && !serviceOn) onEnable(access)
+                    if (on && !serviceOn) onEnable(access, LOCK_WHY)
                 }
             }
             // Without the service the drawer still locks, but other ways in
             // don't until it's on.
             if (enabled && !serviceOn) {
                 ActionRow("Lock other ways in", "Turn on", subtitle = "Recents, notifications and other apps") {
-                    onEnable(access)
+                    onEnable(access, LOCK_WHY)
                 }
             }
         }

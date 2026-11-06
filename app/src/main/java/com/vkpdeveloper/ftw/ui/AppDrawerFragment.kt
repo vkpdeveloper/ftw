@@ -11,7 +11,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -57,6 +56,9 @@ import com.vkpdeveloper.ftw.helper.openSearch
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.uninstall
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ranker.DrawerItem
 import com.vkpdeveloper.ftw.ranker.FeatureExtractor
 import com.vkpdeveloper.ftw.ranker.NeuralRanker
@@ -83,7 +85,6 @@ class AppDrawerFragment : Fragment() {
 
     private var flag = Constants.FLAG_LAUNCH_APP
     private var canRename = false
-    private var pendingPhoneNumber: String? = null
 
     // ── Neural ranker ──
     private var rankerDb: RankerDatabase? = null
@@ -116,24 +117,8 @@ class AppDrawerFragment : Fragment() {
     private var chatOpen by mutableStateOf(false)
     private var suppressAutoLaunch = false
 
-    private val contactsPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            ContactsHelper.clearCache()
-            loadContacts()
-        }
-    }
-
-    private val callPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        pendingPhoneNumber?.let { phoneNumber ->
-            if (isGranted) makeCallInternal(phoneNumber)
-            else requireContext().showToast("Call permission denied")
-            pendingPhoneNumber = null
-        }
-    }
+    /** Set while the drawer is on screen: explains a missing grant before a command sends the user to Android. */
+    private var enableCapability: EnableCapability? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -173,58 +158,61 @@ class AppDrawerFragment : Fragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 FtwTheme(darkTheme = true) {
-                    AppDrawerScreen(
-                        state = drawerState,
-                        flag = flag,
-                        // Always centred, matching home. The old alignment
-                        // pref is ignored so search never jumps to a side.
-                        appLabelGravity = Gravity.CENTER,
-                        canRename = canRename,
-                        showTip = showTip,
-                        autoShowKeyboard = prefs.autoShowKeyboard,
-                        query = query,
-                        onQueryChange = ::onQueryChange,
-                        onQuerySubmit = ::onQuerySubmit,
-                        onRenameClick = ::onRenameClick,
-                        onAppClick = ::onAppClick,
-                        essentialSlotOf = { app ->
-                            Essentials.list(prefs).firstOrNull { it.pkg == app.appPackage && it.user == app.user.toString() }?.slot
-                        },
-                        onAppToggleEssential = ::onToggleEssential,
-                        onAppLongClickInfo = ::onAppInfo,
-                        onAppLongClickDelete = ::onAppDelete,
-                        onAppLongClickRename = ::onAppRename,
-                        onAppLongClickSetAlias = ::onAppSetAlias,
-                        onContactClick = ::onContactClick,
-                        onCalculatorClick = { copyToClipboard(it.result) },
-                        onCurrencyClick = { copyToClipboard(it.result) },
-                        onTimezoneClick = { copyToClipboard("${it.inputTime} ${it.fromTz} → ${it.result} ${it.toTz}") },
-                        onSettingsClick = ::onSettingsClick,
-                        onDateMathClick = { copyToClipboard(it.result) },
-                        onSystemCommandClick = ::onSystemCommandClick,
-                        onAppActionClick = ::onAppActionClick,
-                        onClipboardHistoryClick = { enterClipboardMode() },
-                        onClipboardBackClick = { exitClipboardMode() },
-                        onClipboardItemClick = ::onClipboardItemClick,
-                        onClipboardItemDelete = ::onClipboardItemDelete,
-                        onChatGptNewChatClick = ::openNewChatGpt,
-                        onChatGptHistoryClick = ::openChatGptHistory,
-                        onSubscriptionsClick = { enterSubscriptionsMode() },
-                        onSubscriptionsBackClick = { exitSubscriptionsMode() },
-                        onPhoneCallClick = { closeDrawerThenLaunch { makeCall(it.e164) } },
-                        onWhatsAppClick = { openWhatsApp(it.e164) },
-                        onQuickLogClick = ::onQuickLogClick,
-                        onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
-                        onLinkClick = ::onLinkClick,
-                        onShortcutClick = ::onShortcutClick,
-                        onHomeChanged = { viewModel.refreshHome(false) },
-                        onOverScrollExit = ::checkMessageAndExit,
-                        onKeyboardHidden = {},
-                        onAiSend = ::sendToAi,
-                        chat = if (chatOpen) {
-                            { SearchChat() }
-                        } else null,
-                    )
+                    CapabilityEnabler(prefs) { enable ->
+                        enableCapability = enable
+                        AppDrawerScreen(
+                            state = drawerState,
+                            flag = flag,
+                            // Always centred, matching home. The old alignment
+                            // pref is ignored so search never jumps to a side.
+                            appLabelGravity = Gravity.CENTER,
+                            canRename = canRename,
+                            showTip = showTip,
+                            autoShowKeyboard = prefs.autoShowKeyboard,
+                            query = query,
+                            onQueryChange = ::onQueryChange,
+                            onQuerySubmit = ::onQuerySubmit,
+                            onRenameClick = ::onRenameClick,
+                            onAppClick = ::onAppClick,
+                            essentialSlotOf = { app ->
+                                Essentials.list(prefs).firstOrNull { it.pkg == app.appPackage && it.user == app.user.toString() }?.slot
+                            },
+                            onAppToggleEssential = ::onToggleEssential,
+                            onAppLongClickInfo = ::onAppInfo,
+                            onAppLongClickDelete = ::onAppDelete,
+                            onAppLongClickRename = ::onAppRename,
+                            onAppLongClickSetAlias = ::onAppSetAlias,
+                            onContactClick = ::onContactClick,
+                            onCalculatorClick = { copyToClipboard(it.result) },
+                            onCurrencyClick = { copyToClipboard(it.result) },
+                            onTimezoneClick = { copyToClipboard("${it.inputTime} ${it.fromTz} → ${it.result} ${it.toTz}") },
+                            onSettingsClick = ::onSettingsClick,
+                            onDateMathClick = { copyToClipboard(it.result) },
+                            onSystemCommandClick = ::onSystemCommandClick,
+                            onAppActionClick = ::onAppActionClick,
+                            onClipboardHistoryClick = { enterClipboardMode() },
+                            onClipboardBackClick = { exitClipboardMode() },
+                            onClipboardItemClick = ::onClipboardItemClick,
+                            onClipboardItemDelete = ::onClipboardItemDelete,
+                            onChatGptNewChatClick = ::openNewChatGpt,
+                            onChatGptHistoryClick = ::openChatGptHistory,
+                            onSubscriptionsClick = { enterSubscriptionsMode() },
+                            onSubscriptionsBackClick = { exitSubscriptionsMode() },
+                            onPhoneCallClick = { closeDrawerThenLaunch { makeCall(it.e164) } },
+                            onWhatsAppClick = { openWhatsApp(it.e164) },
+                            onQuickLogClick = ::onQuickLogClick,
+                            onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
+                            onLinkClick = ::onLinkClick,
+                            onShortcutClick = ::onShortcutClick,
+                            onHomeChanged = { viewModel.refreshHome(false) },
+                            onOverScrollExit = ::checkMessageAndExit,
+                            onKeyboardHidden = {},
+                            onAiSend = ::sendToAi,
+                            chat = if (chatOpen) {
+                                { SearchChat() }
+                            } else null,
+                        )
+                    }
                 }
             }
         }
@@ -372,6 +360,17 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onSystemCommandClick(command: SearchResult.SystemCommand) {
+        val missing = SystemCommandHelper.missingCapability(requireContext(), command.id)
+        val enable = enableCapability
+        if (missing != null && enable != null) {
+            val why = if (missing == Capability.DND_ACCESS) {
+                "Search needs it to turn Do Not Disturb on and off."
+            } else {
+                "Search needs it to lock the phone, take screenshots and open recents or the notification shade."
+            }
+            enable(missing, why)
+            return
+        }
         val launched = SystemCommandHelper.perform(requireContext(), command.id)
         if (launched) {
             if (command.id == SystemCommandHelper.ID_DEEP_MODE_OFF) {
@@ -532,15 +531,18 @@ class AppDrawerFragment : Fragment() {
 
     // ── Helpers ──
 
+    /**
+     * Calls straight away when Calls is on in Setup, otherwise opens the
+     * dialer with the number filled in. Never asks from here.
+     */
     private fun makeCall(phoneNumber: String) {
-        when {
-            ContextCompat.checkSelfPermission(
-                requireContext(), Manifest.permission.CALL_PHONE
-            ) == PackageManager.PERMISSION_GRANTED -> makeCallInternal(phoneNumber)
-            else -> {
-                pendingPhoneNumber = phoneNumber
-                callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
-            }
+        val direct = ContextCompat.checkSelfPermission(
+            requireContext(), Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+        try {
+            startActivity(Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:$phoneNumber")))
+        } catch (e: Exception) {
+            requireContext().showToast("Cannot make call")
         }
     }
 
@@ -565,17 +567,6 @@ class AppDrawerFragment : Fragment() {
         }
     }
 
-    private fun makeCallInternal(phoneNumber: String) {
-        try {
-            val intent = Intent(Intent.ACTION_CALL)
-            intent.data = Uri.parse("tel:$phoneNumber")
-            startActivity(intent)
-        } catch (e: SecurityException) {
-            requireContext().showToast("Call permission denied")
-        } catch (e: Exception) {
-            requireContext().showToast("Cannot make call")
-        }
-    }
 
     private fun copyToClipboard(text: String) {
         val clipboard = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -664,17 +655,14 @@ class AppDrawerFragment : Fragment() {
         }
     }
 
+    // Contacts are turned on from Setup or Settings > Search, never asked
+    // for while typing.
     private fun ensureContactsLoaded() {
         if (contactsLoaded) return
-        when {
-            ContextCompat.checkSelfPermission(
+        if (ContextCompat.checkSelfPermission(
                 requireContext(), Manifest.permission.READ_CONTACTS
-            ) == PackageManager.PERMISSION_GRANTED -> loadContacts()
-            !prefs.contactsPermissionAsked -> {
-                prefs.contactsPermissionAsked = true
-                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-            }
-        }
+            ) == PackageManager.PERMISSION_GRANTED
+        ) loadContacts()
     }
 
     private fun loadContacts() {
@@ -838,6 +826,7 @@ class AppDrawerFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        enableCapability = null
         queryFilterJob?.cancel()
         clipboardCollectJob?.cancel()
         super.onDestroyView()

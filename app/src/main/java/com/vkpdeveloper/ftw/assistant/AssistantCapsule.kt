@@ -59,11 +59,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.R
-import com.vkpdeveloper.ftw.ui.compose.dialogs.popupColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwChip
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
 import kotlinx.coroutines.launch
 
 /** Height of the microphone circle and the one-line text pill beside it. */
@@ -71,7 +71,7 @@ private val CAPSULE_HEIGHT = 48.dp
 
 /**
  * The assistant over other apps, drawn like the home dock: a round button
- * beside a pill, both on the pop-up surface so they read over any app.
+ * beside a pill, both on the sheet surface so they read over any app.
  * Choices and controls sit below as the app's chips.
  */
 @Composable
@@ -201,9 +201,9 @@ internal fun AssistantCapsule(
     }
 }
 
-/** The pop-up surface with a faint ink outline, so it separates from any app behind it. */
+/** The sheet surface with a faint ink outline, so it separates from any app behind it. */
 @Composable
-private fun Modifier.surface(shape: Shape, color: Color = popupColor()): Modifier =
+private fun Modifier.surface(shape: Shape, color: Color = sheetSurface()): Modifier =
     clip(shape)
         .background(color)
         .border(0.7.dp, FtwTheme.colors.primary.copy(alpha = 0.12f), shape)
@@ -222,7 +222,7 @@ private fun CapsuleMicrophone(
     val filled = listening || action == "Send"
     Box(
         Modifier.size(CAPSULE_HEIGHT)
-            .surface(CircleShape, if (filled) FtwTheme.colors.primary else popupColor())
+            .surface(CircleShape, if (filled) FtwTheme.colors.primary else sheetSurface())
             .combinedClickable(
                 onClick = {
                     view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -273,7 +273,7 @@ private fun CapsuleChips(content: @Composable () -> Unit) {
     }
 }
 
-/** The app's chip, on the pop-up surface because the chip's own fill is see-through. */
+/** The app's chip, on the sheet surface because the chip's own fill is see-through. */
 @Composable
 private fun CapsuleChip(label: String, selected: Boolean = false, onClick: () -> Unit) {
     val view = LocalView.current

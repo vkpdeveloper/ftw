@@ -2,13 +2,10 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.TimePickerDialog
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -17,8 +14,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,6 +34,8 @@ import com.google.android.gms.location.Priority
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.profiles.Dnd
 import com.vkpdeveloper.ftw.profiles.Profile
 import com.vkpdeveloper.ftw.profiles.ProfileAuto
@@ -44,7 +45,11 @@ import com.vkpdeveloper.ftw.profiles.ProfileRule
 import com.vkpdeveloper.ftw.profiles.ProfileRules
 import com.vkpdeveloper.ftw.profiles.ProfileStarter
 import com.vkpdeveloper.ftw.profiles.ProfileStore
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.util.Calendar
@@ -82,11 +87,9 @@ fun ProfilesPage(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 onOpen(ProfileStore.create(context, starter, name.ifBlank { starter.label }).id)
             },
             extra = {
-                Spacer(Modifier.height(4.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProfileStarter.entries.forEach { FtwChip(it.label, it == starter) { starter = it } }
                 }
-                Spacer(Modifier.height(12.dp))
             },
         )
     }
@@ -98,7 +101,7 @@ private enum class ProfileSheet { NAME, ADD_RULE, TIME, WIFI, BLUETOOTH, PLACE, 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ProfilePage(profileId: String, viewModel: MainViewModel, onBack: () -> Unit) {
+fun ProfilePage(profileId: String, viewModel: MainViewModel, onEnable: EnableCapability, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snap by ProfileStore.state.collectAsStateWithLifecycle()
@@ -112,8 +115,18 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onBack: () -> Unit)
     // The rule a sheet edits, or null for a new one.
     var editingRule by remember { mutableStateOf<ProfileRule?>(null) }
     var policyAccess by remember { mutableStateOf(ProfileEffects.hasPolicyAccess(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { policyAccess = ProfileEffects.hasPolicyAccess(context) }
-    val needsPolicy = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    // The change that asked for Do Not Disturb access, made once the user is back with it.
+    var afterAccess by remember { mutableStateOf<(() -> Unit)?>(null) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        policyAccess = ProfileEffects.hasPolicyAccess(context)
+        if (policyAccess) afterAccess?.invoke()
+        afterAccess = null
+    }
+    fun withPolicyAccess(why: String, change: () -> Unit) {
+        if (policyAccess) return change()
+        afterAccess = change
+        onEnable(Capability.DND_ACCESS, why)
+    }
 
     fun replaceRule(old: ProfileRule?, new: ProfileRule?) {
         val rules = profile.switchWhen.toMutableList()
@@ -201,7 +214,11 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onBack: () -> Unit)
 
         SettingsCard(label = "Phone") {
             SwitchRow("Do Not Disturb", profile.dnd != null) { on ->
-                if (on && !policyAccess) needsPolicy() else save(profile.copy(dnd = if (on) Dnd() else null))
+                if (on) {
+                    withPolicyAccess("So this profile can turn on Do Not Disturb.") { save(profile.copy(dnd = Dnd())) }
+                } else {
+                    save(profile.copy(dnd = null))
+                }
             }
             val dnd = profile.dnd
             if (dnd != null && Build.VERSION.SDK_INT >= ProfileEffects.ZEN_RULE_SDK) {
@@ -218,13 +235,21 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onBack: () -> Unit)
                 options = listOf("Leave as is", "Ring", "Vibrate", "Silent"),
                 selected = Profile.RINGERS.indexOf(profile.ringer) + 1,
                 onSelect = {
-                    if (it > 0 && !policyAccess) needsPolicy()
-                    else save(profile.copy(ringer = Profile.RINGERS.getOrNull(it - 1)))
+                    val ringer = Profile.RINGERS.getOrNull(it - 1)
+                    if (ringer != null) {
+                        withPolicyAccess("So this profile can set the ringer.") { save(profile.copy(ringer = ringer)) }
+                    } else {
+                        save(profile.copy(ringer = null))
+                    }
                 },
             )
             if (Build.VERSION.SDK_INT >= ProfileEffects.GRAYSCALE_SDK) {
                 SwitchRow("Grayscale", profile.grayscale) { on ->
-                    if (on && !policyAccess) needsPolicy() else save(profile.copy(grayscale = on))
+                    if (on) {
+                        withPolicyAccess("So this profile can turn the screen gray.") { save(profile.copy(grayscale = true)) }
+                    } else {
+                        save(profile.copy(grayscale = false))
+                    }
                 }
             }
             if (ProfileEffects.hasWorkProfile(context)) {
@@ -259,7 +284,7 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onBack: () -> Unit)
                 sheet = null
             },
         )
-        ProfileSheet.ADD_RULE -> FtwBottomSheet(onDismiss = { sheet = null }, title = "Switch when") {
+        ProfileSheet.ADD_RULE -> FtwSheet(onDismiss = { sheet = null }, title = "Switch when") {
             SheetAction("Time and days", onClick = { editingRule = null; sheet = ProfileSheet.TIME })
             SheetAction("Wi-Fi", onClick = { editingRule = null; sheet = ProfileSheet.WIFI })
             SheetAction("Bluetooth device", onClick = { editingRule = null; sheet = ProfileSheet.BLUETOOTH })
@@ -305,10 +330,9 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onBack: () -> Unit)
                 sheet = null
             },
         )
-        ProfileSheet.DELETE -> FtwBottomSheet(onDismiss = { sheet = null }, title = "Delete ${profile.name}?") {
-            SettingsNote("Its tasks move to Personal.")
-            Spacer(Modifier.height(10.dp))
-            SolidButton("Delete") {
+        ProfileSheet.DELETE -> FtwSheet(onDismiss = { sheet = null }, title = "Delete ${profile.name}?") {
+            SheetText("Its tasks move to Personal.")
+            PopupButtons(ghost = "Cancel", solid = "Delete", danger = true, onGhost = { sheet = null }) {
                 sheet = null
                 onBack()
                 scope.launch { ProfileStore.delete(context, profile.id) }
@@ -323,12 +347,15 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onBack: () -> Unit)
 /** Remove for an existing rule, beside Save. */
 @Composable
 private fun RuleButtons(canSave: Boolean, existing: Boolean, onRemove: () -> Unit, onSave: () -> Unit) {
-    Spacer(Modifier.height(16.dp))
-    SolidButton("Save", enabled = canSave, onClick = onSave)
-    if (existing) {
-        Spacer(Modifier.height(8.dp))
-        GhostButton("Remove rule", onClick = onRemove)
-    }
+    SolidButton("Save", modifier = Modifier.padding(top = 12.dp), enabled = canSave, onClick = onSave)
+    if (existing) GhostButton("Remove rule", onClick = onRemove)
+}
+
+/** Shown in a rule sheet until Android grants what the rule needs. */
+@Composable
+private fun AccessAsk(text: String, action: String, onAllow: () -> Unit) {
+    SheetText(text)
+    SolidButton(action, modifier = Modifier.padding(top = 12.dp), onClick = onAllow)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -338,28 +365,29 @@ private fun TimeRuleSheet(initial: ProfileRule.Time?, onDismiss: () -> Unit, onS
     var days by remember { mutableStateOf(initial?.days ?: (1..5).toSet()) }
     var from by remember { mutableStateOf(initial?.from ?: "09:00") }
     var to by remember { mutableStateOf(initial?.to ?: "18:00") }
-    fun pick(current: String, set: (String) -> Unit) {
-        val (h, m) = current.split(":").map { it.toInt() }
-        TimePickerDialog(
-            context,
-            { _, hour, minute -> set("%02d:%02d".format(Locale.US, hour, minute)) },
-            h, m,
-            android.text.format.DateFormat.is24HourFormat(context),
-        ).show()
-    }
-    FtwBottomSheet(onDismiss = onDismiss, title = "Time and days") {
+    // Which end is being typed, if any.
+    var editingFrom by remember { mutableStateOf<Boolean?>(null) }
+    FtwSheet(onDismiss = onDismiss, title = "Time and days") {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DAY_LETTERS.forEachIndexed { i, letter ->
                 val day = i + 1
                 FtwChip(letter, day in days, Modifier.weight(1f)) { days = if (day in days) days - day else days + day }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FtwChip("From ${clock(context, from)}", selected = true) { pick(from) { from = it } }
-            FtwChip("To ${clock(context, to)}", selected = true) { pick(to) { to = it } }
+        FlowRow(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FtwChip("From ${clock(context, from)}", selected = editingFrom == true) {
+                editingFrom = if (editingFrom == true) null else true
+            }
+            FtwChip("To ${clock(context, to)}", selected = editingFrom == false) {
+                editingFrom = if (editingFrom == false) null else false
+            }
         }
-        if (ProfileRules.minutes(to) < ProfileRules.minutes(from)) SettingsNote("Ends the next morning.")
+        editingFrom?.let { isFrom ->
+            key(isFrom) {
+                TimeInput(if (isFrom) from else to) { if (isFrom) from = it else to = it }
+            }
+        }
+        if (ProfileRules.minutes(to) < ProfileRules.minutes(from)) SheetText("Ends the next morning.")
         RuleButtons(
             canSave = days.isNotEmpty(),
             existing = initial != null,
@@ -376,16 +404,16 @@ private fun WifiRuleSheet(initial: ProfileRule.Wifi?, onDismiss: () -> Unit, onS
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     var ssid by remember { mutableStateOf(initial?.ssid ?: "") }
     val current = remember(granted) { if (granted) ProfileAuto.currentSsid(context) else null }
-    FtwBottomSheet(onDismiss = onDismiss, title = "Wi-Fi") {
+    FtwSheet(onDismiss = onDismiss, title = "Wi-Fi") {
         if (!granted) {
-            SettingsNote("Android only tells apps the Wi-Fi name when they have location access. FTW uses it to see which network you're on, nothing else.")
-            Spacer(Modifier.height(12.dp))
-            SolidButton("Allow location") { ask.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
-            return@FtwBottomSheet
+            AccessAsk(
+                "Android only tells apps the Wi-Fi name when they have location access. FTW uses it to see which network you're on, nothing else.",
+                "Allow location",
+            ) { ask.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
+            return@FtwSheet
         }
         if (current != null && current != ssid) {
             FtwChip("Use $current", selected = false) { ssid = current }
-            Spacer(Modifier.height(8.dp))
         }
         SheetField(value = ssid, onValueChange = { ssid = it }, hint = "Network name")
         RuleButtons(
@@ -406,12 +434,12 @@ private fun BluetoothRuleSheet(initial: ProfileRule.Bluetooth?, onDismiss: () ->
         mutableStateOf(!needsPermission || granted(context, Manifest.permission.BLUETOOTH_CONNECT))
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    FtwBottomSheet(onDismiss = onDismiss, title = "Bluetooth device") {
+    FtwSheet(onDismiss = onDismiss, title = "Bluetooth device") {
         if (!granted) {
-            SettingsNote("FTW needs to see your paired devices to know when one connects.")
-            Spacer(Modifier.height(12.dp))
-            SolidButton("Allow nearby devices") { ask.launch(Manifest.permission.BLUETOOTH_CONNECT) }
-            return@FtwBottomSheet
+            AccessAsk("FTW needs to see your paired devices to know when one connects.", "Allow nearby devices") {
+                ask.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            return@FtwSheet
         }
         val devices = remember {
             runCatching {
@@ -420,14 +448,11 @@ private fun BluetoothRuleSheet(initial: ProfileRule.Bluetooth?, onDismiss: () ->
                     ?.sortedBy { it.first.lowercase() }
             }.getOrNull().orEmpty()
         }
-        if (devices.isEmpty()) SettingsNote("No paired devices. Pair one in Android's Bluetooth settings first.")
+        if (devices.isEmpty()) SheetText("No paired devices. Pair one in Android's Bluetooth settings first.")
         devices.forEach { (name, address) ->
             OptionLine(name, selected = initial?.address == address) { onSave(ProfileRule.Bluetooth(address, name)) }
         }
-        if (initial != null) {
-            Spacer(Modifier.height(12.dp))
-            GhostButton("Remove rule") { onSave(null) }
-        }
+        if (initial != null) GhostButton("Remove rule", modifier = Modifier.padding(top = 12.dp)) { onSave(null) }
     }
 }
 
@@ -452,20 +477,21 @@ private fun PlaceRuleSheet(initial: ProfileRule.Place?, onDismiss: () -> Unit, o
     var locating by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
 
-    FtwBottomSheet(onDismiss = onDismiss, title = "Place") {
+    FtwSheet(onDismiss = onDismiss, title = "Place") {
         when {
             !fine -> {
-                SettingsNote("To switch when you arrive somewhere, FTW needs your location. It stays on this phone.")
-                Spacer(Modifier.height(12.dp))
-                SolidButton("Allow location") { askFine.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
-                return@FtwBottomSheet
+                AccessAsk("To switch when you arrive somewhere, FTW needs your location. It stays on this phone.", "Allow location") {
+                    askFine.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                }
+                return@FtwSheet
             }
             !background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                SettingsNote("FTW also needs location while it's closed, so it can switch when you arrive. Choose \"Allow all the time\".")
-                Spacer(Modifier.height(12.dp))
                 // Android 11+ answers this by opening the app's location page.
-                SolidButton("Allow all the time") { askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
-                return@FtwBottomSheet
+                AccessAsk(
+                    "FTW also needs location while it's closed, so it can switch when you arrive. Choose \"Allow all the time\".",
+                    "Allow all the time",
+                ) { askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                return@FtwSheet
             }
         }
         val placeLat = lat
@@ -487,17 +513,12 @@ private fun PlaceRuleSheet(initial: ProfileRule.Place?, onDismiss: () -> Unit, o
                     }
                 }
             }
-            if (failed) SettingsNote("Couldn't find you. Check that location is on and try again.")
-            if (initial != null) {
-                Spacer(Modifier.height(8.dp))
-                GhostButton("Remove rule") { onSave(null) }
-            }
-            return@FtwBottomSheet
+            if (failed) SheetText("Couldn't find you. Check that location is on and try again.")
+            if (initial != null) GhostButton("Remove rule") { onSave(null) }
+            return@FtwSheet
         }
-        SettingsNote("%.5f, %.5f".format(Locale.US, placeLat, placeLng))
-        Spacer(Modifier.height(10.dp))
+        SheetText("%.5f, %.5f".format(Locale.US, placeLat, placeLng))
         SheetField(value = label, onValueChange = { label = it.take(24) }, hint = "Name, like Home")
-        Spacer(Modifier.height(10.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ProfileRules.RADII.forEach { r -> FtwChip("$r m", r == radius) { radius = r } }
         }
@@ -520,7 +541,7 @@ private fun HabitsOnHomeSheet(initial: List<String>?, onDismiss: () -> Unit, onS
     val habits = remember { HabitsRegistry.snapshot() }
     var same by remember { mutableStateOf(initial == null) }
     var chosen by remember { mutableStateOf(initial.orEmpty().toSet()) }
-    FtwBottomSheet(onDismiss = onDismiss, title = "Habits on home") {
+    FtwSheet(onDismiss = onDismiss, title = "Habits on home") {
         OptionLine("Same as Personal", selected = same) { same = true }
         habits.forEach { habit ->
             OptionLine(habit.name, selected = !same && habit.id in chosen) {
@@ -528,8 +549,9 @@ private fun HabitsOnHomeSheet(initial: List<String>?, onDismiss: () -> Unit, onS
                 chosen = if (habit.id in chosen) chosen - habit.id else chosen + habit.id
             }
         }
-        Spacer(Modifier.height(14.dp))
-        SolidButton("Save") { onSave(if (same) null else habits.map { it.id }.filter { it in chosen }) }
+        SolidButton("Save", modifier = Modifier.padding(top = 12.dp)) {
+            onSave(if (same) null else habits.map { it.id }.filter { it in chosen })
+        }
     }
 }
 
@@ -543,16 +565,14 @@ private fun PausedAppsSheet(viewModel: MainViewModel, initial: Set<String>, onDi
         onDispose { viewModel.appList.removeObserver(observer) }
     }
     var chosen by remember { mutableStateOf(initial) }
-    FtwBottomSheet(onDismiss = onDismiss, title = "Paused apps") {
-        SettingsNote("Opening one of these starts the wait set in Paused apps.")
-        Spacer(Modifier.height(8.dp))
+    FtwSheet(onDismiss = onDismiss, title = "Paused apps") {
+        SheetText("Opening one of these starts the wait set in Paused apps.")
         apps.orEmpty().distinctBy { it.appPackage }.forEach { app ->
             OptionLine(app.appLabel, selected = app.appPackage in chosen) {
                 chosen = if (app.appPackage in chosen) chosen - app.appPackage else chosen + app.appPackage
             }
         }
-        Spacer(Modifier.height(14.dp))
-        SolidButton("Save") { onSave(chosen) }
+        SolidButton("Save", modifier = Modifier.padding(top = 12.dp)) { onSave(chosen) }
     }
 }
 

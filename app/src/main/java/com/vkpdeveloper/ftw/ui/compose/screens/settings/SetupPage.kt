@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
@@ -71,7 +72,7 @@ private fun rememberGrantCheck(prefs: Prefs): (Capability) -> Boolean {
  * ftw wants it, so nobody grants something blind.
  */
 @Composable
-private fun SetupRow(item: SetupItem, granted: Boolean, onEnable: (Capability) -> Unit) {
+private fun SetupRow(item: SetupItem, granted: Boolean, onEnable: EnableCapability) {
     var open by rememberSaveable(item.capability) { mutableStateOf(false) }
     SettingsItem(
         title = item.title,
@@ -82,7 +83,7 @@ private fun SetupRow(item: SetupItem, granted: Boolean, onEnable: (Capability) -
         if (granted) {
             FtwSwitch(checked = true, onCheckedChange = null)
         } else {
-            PillButton("Turn on") { onEnable(item.capability) }
+            PillButton("Turn on") { onEnable(item.capability, item.why) }
         }
     }
 }
@@ -90,7 +91,7 @@ private fun SetupRow(item: SetupItem, granted: Boolean, onEnable: (Capability) -
 @Composable
 fun SetupPage(
     prefs: Prefs,
-    onEnable: (Capability) -> Unit,
+    onEnable: EnableCapability,
     onBack: () -> Unit,
     onShowTour: () -> Unit,
 ) {
@@ -115,7 +116,7 @@ fun SetupPage(
 
 /** Just the spending tracker grants, opened from Finance and onboarding. */
 @Composable
-fun SpendTrackerSetupPage(prefs: Prefs, onEnable: (Capability) -> Unit, onDone: () -> Unit) {
+fun SpendTrackerSetupPage(prefs: Prefs, onEnable: EnableCapability, onDone: () -> Unit) {
     val granted = rememberGrantCheck(prefs)
     SettingsPage(title = "Spending tracker", onBack = onDone) {
         SettingsNote("ftw reads payment SMS and bank notifications on your phone to log what you spend. Nothing leaves your phone.")

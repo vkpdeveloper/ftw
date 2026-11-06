@@ -200,8 +200,6 @@
     <string name="budget_reminder_message">It\'s investment day. Lock in your future first.</string>
     <string name="budget_reminder_channel_name">Investment reminder</string>
     <string name="budget_reminder_channel_description">Reminders to invest on your chosen day</string>
-    <string name="budget_reminder_enabled">Investment reminder on</string>
-    <string name="budget_reminder_disabled">Investment reminder off</string>
 
     <string name="backup_progress_title">Backing up to Drive</string>
     <string name="backup_progress_preparing">Gathering your data…</string>

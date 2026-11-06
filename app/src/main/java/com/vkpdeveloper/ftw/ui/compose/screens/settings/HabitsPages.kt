@@ -1,11 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import android.Manifest
-import android.app.TimePickerDialog
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,7 +64,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
-import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.habits.HabitCheckInEntity
 import com.vkpdeveloper.ftw.habits.HabitDay
 import com.vkpdeveloper.ftw.habits.HabitDayStatus
@@ -82,8 +75,13 @@ import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.habits.statusOn
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -111,19 +109,8 @@ private fun habitsVersion(): Int {
     return version
 }
 
-/** Asks for the notification permission when a reminder is set and it's missing. */
-@Composable
-private fun rememberNotificationAsk(): () -> Unit {
-    val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    return {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-}
+// Notifications are asked for once a habit gets a reminder.
+private const val REMINDERS_WHY = "So ftw can remind you when a habit isn't done by its time."
 
 private fun daysCount(n: Int) = if (n == 1) "1 day" else "$n days"
 
@@ -208,10 +195,9 @@ private val SUGGESTIONS = listOf("weekdays", "by 9pm", "from tomorrow", "ask")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NewHabitPage(onBack: () -> Unit, onAdded: () -> Unit) {
+fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val askNotifications = rememberNotificationAsk()
     val today = remember { HabitDay.today() }
     var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val parsed = remember(value.text) { HabitLine.parse(value.text, today) }
@@ -248,7 +234,7 @@ fun NewHabitPage(onBack: () -> Unit, onAdded: () -> Unit) {
                 context.showToast(SAVE_FAILED)
                 return@launch
             }
-            if (habit.doneBy != null) askNotifications()
+            if (habit.doneBy != null) onEnable(Capability.POST_NOTIFICATIONS, REMINDERS_WHY)
             onAdded()
         }
     }
@@ -436,7 +422,7 @@ private val HELP_ROWS = listOf(
 
 @Composable
 private fun HelpSheet(onDismiss: () -> Unit) {
-    FtwBottomSheet(onDismiss = onDismiss, title = "What you can type") {
+    FtwSheet(onDismiss = onDismiss, title = "What you can type") {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cardColor())) {
             HELP_ROWS.forEach { (typed, meaning) ->
                 Row(
@@ -452,7 +438,7 @@ private fun HelpSheet(onDismiss: () -> Unit) {
                 }
             }
         }
-        SettingsNote("Everything else is the name. Nothing leaves your phone.")
+        SheetText("Everything else is the name. Nothing leaves your phone.", Modifier.padding(top = 4.dp))
     }
 }
 
@@ -487,10 +473,9 @@ private fun rememberHabitData(habitId: String, onMissing: () -> Unit): HabitData
 private enum class HabitSheet { NAME, DAYS, REMINDER, DELETE }
 
 @Composable
-fun HabitPage(habitId: String, onBack: () -> Unit, onOpenHistory: () -> Unit) {
+fun HabitPage(habitId: String, onEnable: EnableCapability, onBack: () -> Unit, onOpenHistory: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val askNotifications = rememberNotificationAsk()
     val data = rememberHabitData(habitId, onMissing = onBack)
     var sheet by remember { mutableStateOf<HabitSheet?>(null) }
     val habit = data?.habit
@@ -579,25 +564,21 @@ fun HabitPage(habitId: String, onBack: () -> Unit, onOpenHistory: () -> Unit) {
             onSave = {
                 sheet = null
                 update(habit.copy(doneBy = it))
-                if (it != null) askNotifications()
+                if (it != null) onEnable(Capability.POST_NOTIFICATIONS, REMINDERS_WHY)
             },
         )
-        HabitSheet.DELETE -> FtwBottomSheet(onDismiss = { sheet = null }, title = "Delete ${habit.name}?") {
+        HabitSheet.DELETE -> FtwSheet(onDismiss = { sheet = null }, title = "Delete ${habit.name}?") {
             val days = data.tapped.size
             if (days > 0) {
-                SettingsNote(if (data.notes.isEmpty()) "Its ${daysCount(days)} go too." else "Its ${daysCount(days)} and notes go too.")
+                SheetText(if (data.notes.isEmpty()) "Its ${daysCount(days)} go too." else "Its ${daysCount(days)} and notes go too.")
             }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GhostButton("Cancel", modifier = Modifier.weight(1f)) { sheet = null }
-                SolidButton("Delete", modifier = Modifier.weight(1f)) {
-                    sheet = null
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) { HabitsRepository(context.applicationContext).delete(habit.id) }
-                        if (!ok) context.showToast(SAVE_FAILED)
-                        // On success the registry change reloads this page, finds
-                        // no habit and goes back to the list.
-                    }
+            PopupButtons(ghost = "Cancel", solid = "Delete", danger = true, onGhost = { sheet = null }) {
+                sheet = null
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { HabitsRepository(context.applicationContext).delete(habit.id) }
+                    if (!ok) context.showToast(SAVE_FAILED)
+                    // On success the registry change reloads this page, finds
+                    // no habit and goes back to the list.
                 }
             }
         }
@@ -780,12 +761,11 @@ private val DAY_PRESETS = listOf(
 @Composable
 private fun DaysSheet(initial: Set<Int>, onDismiss: () -> Unit, onSave: (Set<Int>) -> Unit) {
     var days by remember { mutableStateOf(initial) }
-    FtwBottomSheet(onDismiss = onDismiss, title = "Days") {
+    FtwSheet(onDismiss = onDismiss, title = "Days") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DAY_PRESETS.forEach { (label, set) -> FtwChip(label, days == set) { days = set } }
         }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DAY_LETTERS.forEachIndexed { i, letter ->
                 val day = i + 1
                 FtwChip(letter, day in days, Modifier.weight(1f)) {
@@ -793,8 +773,7 @@ private fun DaysSheet(initial: Set<Int>, onDismiss: () -> Unit, onSave: (Set<Int
                 }
             }
         }
-        Spacer(Modifier.height(18.dp))
-        SolidButton("Save", enabled = days.isNotEmpty()) { onSave(days) }
+        SolidButton("Save", modifier = Modifier.padding(top = 18.dp), enabled = days.isNotEmpty()) { onSave(days) }
     }
 }
 
@@ -803,21 +782,29 @@ private val REMINDER_PRESETS = listOf("8 am" to "08:00", "12 pm" to "12:00", "6 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReminderSheet(initial: String?, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
-    val context = LocalContext.current
     var time by remember { mutableStateOf(initial) }
-    val custom = time != null && REMINDER_PRESETS.none { it.second == time }
-    FtwBottomSheet(onDismiss = onDismiss, title = "Remind if not done by") {
+    // Typing a time opens under the chips; a preset or Off closes it again.
+    var picking by remember { mutableStateOf(initial != null && REMINDER_PRESETS.none { it.second == initial }) }
+    FtwSheet(onDismiss = onDismiss, title = "Remind if not done by") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FtwChip("Off", time == null) { time = null }
-            REMINDER_PRESETS.forEach { (label, value) -> FtwChip(label, time == value) { time = value } }
-            FtwChip(if (custom) HabitLine.timeLabel(time!!) else "Pick time", custom) {
-                val (h, m) = (time ?: "21:00").split(":").map { it.toInt() }
-                TimePickerDialog(context, { _, hour, minute -> time = "%02d:%02d".format(Locale.US, hour, minute) }, h, m, false).show()
+            FtwChip("Off", !picking && time == null) {
+                time = null
+                picking = false
+            }
+            REMINDER_PRESETS.forEach { (label, value) ->
+                FtwChip(label, !picking && time == value) {
+                    time = value
+                    picking = false
+                }
+            }
+            FtwChip("Pick time", picking) {
+                if (time == null) time = "21:00"
+                picking = true
             }
         }
-        SettingsNote("Only if it isn't marked by then.")
-        Spacer(Modifier.height(8.dp))
-        SolidButton("Save") { onSave(time) }
+        time?.takeIf { picking }?.let { TimeInput(it) { typed -> time = typed } }
+        SheetText("Only if it isn't marked by then.", Modifier.padding(top = 4.dp))
+        SolidButton("Save", modifier = Modifier.padding(top = 12.dp)) { onSave(time) }
     }
 }
 
@@ -828,7 +815,7 @@ fun HabitNoteSheet(habitName: String, onDismiss: () -> Unit, onSave: (String) ->
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val style = rowStyle().copy(color = FtwTheme.colors.primary)
-    FtwBottomSheet(onDismiss = onDismiss, title = "$habitName, done") {
+    FtwSheet(onDismiss = onDismiss, title = "$habitName, done") {
         BasicTextField(
             value = text,
             onValueChange = { text = it },
@@ -849,10 +836,6 @@ fun HabitNoteSheet(habitName: String, onDismiss: () -> Unit, onSave: (String) ->
                 }
             },
         )
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GhostButton("Skip", modifier = Modifier.weight(1f), onClick = onDismiss)
-            SolidButton("Save", modifier = Modifier.weight(1f), enabled = text.isNotBlank()) { onSave(text) }
-        }
+        PopupButtons(ghost = "Skip", solid = "Save", solidEnabled = text.isNotBlank(), onGhost = onDismiss) { onSave(text) }
     }
 }
