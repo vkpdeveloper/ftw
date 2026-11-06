@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.otp
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.os.PersistableBundle
 import androidx.core.content.edit
 import com.vkpdeveloper.ftw.data.Prefs
@@ -79,7 +80,10 @@ object OtpOnHome {
         // FTW's own clipboard history skips them too.
         clip.description.extras = PersistableBundle().apply { putBoolean(IS_SENSITIVE, true) }
         clipboard.setPrimaryClip(clip)
-        FtwToast.show(context, ToastMessage("Copied"))
+        // Android 13+ confirms copies itself, and a toast would cover the code line.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            FtwToast.show(context, ToastMessage("Copied"))
+        }
     }
 
     private fun load(context: Context) {
