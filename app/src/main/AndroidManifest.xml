@@ -246,6 +246,21 @@
              to an AI app). A custom SAF root already yields content:// Uris and
              does not go through here. -->
         <activity
+            android:name=".calls.CallerRoleActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- N93: a clue for unknown callers. Always allows the call. -->
+        <service
+            android:name=".calls.CallerHintService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
+        <activity
             android:name=".helper.HealthPermissionActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />

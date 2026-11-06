@@ -32,6 +32,8 @@ data class LifeConfig(
     val profileHints: Boolean = true,
     /** A sleep line in the morning brief when last night was unusual (Health Connect). */
     val briefSleep: Boolean = false,
+    /** A clue about unknown callers from texts, through the call screening role. */
+    val callerHints: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("whatForApps", JSONArray(whatForApps))
@@ -46,6 +48,7 @@ data class LifeConfig(
         .put("nextAppHint", nextAppHint)
         .put("profileHints", profileHints)
         .put("briefSleep", briefSleep)
+        .put("callerHints", callerHints)
 
     companion object {
         private const val DAY_MINUTES = 24 * 60
@@ -68,6 +71,7 @@ data class LifeConfig(
                 nextAppHint = json.optBoolean("nextAppHint", defaults.nextAppHint),
                 profileHints = json.optBoolean("profileHints", defaults.profileHints),
                 briefSleep = json.optBoolean("briefSleep", defaults.briefSleep),
+                callerHints = json.optBoolean("callerHints", defaults.callerHints),
             )
         }
 

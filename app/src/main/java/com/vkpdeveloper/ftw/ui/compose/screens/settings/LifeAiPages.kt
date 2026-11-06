@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.briefs.EveningWrapWorker
+import com.vkpdeveloper.ftw.calls.CallerRoleActivity
 import com.vkpdeveloper.ftw.config.LifeConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.HealthPermissionActivity
@@ -148,6 +149,15 @@ fun BriefsPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
                 save(life.copy(nextAppHint = it))
             }
             SwitchRow("Profile suggestions", life.profileHints) { save(life.copy(profileHints = it)) }
+            SwitchRow("Who is calling", life.callerHints, subtitle = "A clue for unknown numbers, from your texts") { checked ->
+                save(life.copy(callerHints = checked))
+                if (checked) {
+                    context.startActivity(Intent(context, CallerRoleActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    if (!PermissionStatus.isGranted(context, prefs, PermissionStatus.Capability.SMS)) {
+                        onEnable(PermissionStatus.Capability.SMS, "Reads recent texts for the caller's number, on your phone.")
+                    }
+                }
+            }
         }
     }
 }
