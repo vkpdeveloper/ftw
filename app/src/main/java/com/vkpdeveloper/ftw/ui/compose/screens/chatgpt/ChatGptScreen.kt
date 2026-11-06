@@ -115,6 +115,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vkpdeveloper.ftw.chatgpt.ApprovalText
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
@@ -454,7 +455,7 @@ private fun ColumnScope.Conversation(
     Spacer(Modifier.height(12.dp))
     state.pendingApproval?.let { approval ->
         ToolApproval(
-            title = approval.summary,
+            text = approval.text,
             onApprove = onApproveTool,
             onDeny = onDenyTool,
         )
@@ -910,7 +911,7 @@ private fun MessageComposer(
 }
 
 @Composable
-private fun ToolApproval(title: String, onApprove: () -> Unit, onDeny: () -> Unit) {
+private fun ToolApproval(text: ApprovalText, onApprove: () -> Unit, onDeny: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -919,7 +920,10 @@ private fun ToolApproval(title: String, onApprove: () -> Unit, onDeny: () -> Uni
             .padding(18.dp),
     ) {
         FtwText(text = "Allow this change?", style = FtwTheme.typography.textMedium)
-        FtwText(text = title, style = rowStyle(), color = dimColor(), modifier = Modifier.padding(top = 6.dp))
+        FtwText(text = text.action, style = rowStyle(), modifier = Modifier.padding(top = 10.dp))
+        text.detail?.let { detail ->
+            FtwText(text = detail, style = rowStyle(), color = dimColor(), modifier = Modifier.padding(top = 2.dp))
+        }
         PopupButtons(ghost = "Don't allow", solid = "Allow", onGhost = onDeny, onSolid = onApprove)
     }
 }

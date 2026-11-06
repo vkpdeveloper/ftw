@@ -144,7 +144,7 @@ private fun ChatRow.Work.toSteps(): List<Step> = steps.flatMapIndexed { index, m
 }
 
 private fun toolStep(message: ChatGptMessageUi): Step {
-    val (running, done) = toolLabels(message.toolName)
+    val (running, done) = message.toolLabel?.let { it to it } ?: toolLabels(message.toolName)
     return when (message.toolStatus) {
         ToolStatus.RUNNING, null -> Step(message.id, R.drawable.ic_hi_wrench, running, null, StepState.ACTIVE)
         ToolStatus.COMPLETE, ToolStatus.APPROVED -> Step(message.id, R.drawable.ic_hi_check_circle, done, null, StepState.DONE)
@@ -340,7 +340,7 @@ private fun toolLabels(name: String?): Pair<String, String> = when (name) {
     "get_app_usage_patterns" -> "Reading app usage" to "Read app usage"
     "list_installed_apps" -> "Reading installed apps" to "Read installed apps"
     "run_system_command" -> "Running a system command" to "Ran a system command"
-    "set_deep_mode" -> "Updating deep mode" to "Updated deep mode"
+    "set_deep_mode" -> "Changing deep mode" to "Changed deep mode"
     "get_deep_work_history" -> "Reading deep work sessions" to "Read deep work sessions"
     "get_device_glance" -> "Checking the phone" to "Checked the phone"
     "get_steps" -> "Reading steps" to "Read steps"

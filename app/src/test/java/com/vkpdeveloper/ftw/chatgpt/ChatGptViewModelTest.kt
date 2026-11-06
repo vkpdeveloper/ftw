@@ -154,6 +154,23 @@ class ChatGptViewModelTest {
         assertTrue(step.approvalWaitMs >= 30)
     }
 
+    @Test
+    fun `a denied step reads like the card it came from`() {
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
+            emit(completed())
+        }
+        send("25 minute timer")
+        assertEquals("Start a 25 min timer", viewModel.uiState.value.pendingApproval?.text?.action)
+
+        rounds += answer("Okay.")
+        viewModel.denyPendingTool()
+        settle()
+
+        val step = viewModel.uiState.value.messages.first { it.toolStatus == ChatGptMessageUi.ToolStatus.DENIED }
+        assertEquals("Start a 25 min timer", step.toolLabel)
+    }
+
     private fun send(text: String) {
         waitingOnHang = false
         viewModel.updateInput(text)

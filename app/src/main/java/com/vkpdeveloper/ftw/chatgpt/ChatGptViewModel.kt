@@ -32,7 +32,6 @@ import com.vkpdeveloper.ftw.chatgpt.network.isRetryableResponseFailure
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
@@ -72,6 +71,8 @@ data class ChatGptMessageUi(
     val createdAt: Long = System.currentTimeMillis(),
     /** How long an approval card waited on the user; left out of "Thought for 6s". */
     val approvalWaitMs: Long = 0,
+    /** A confirmed step reads as its card did ("Start a 25 min timer"); null uses the tool's own words. */
+    val toolLabel: String? = null,
 ) {
     /** THOUGHT holds the reasoning summary of one round; TOOL is one tool call. */
     enum class Role { USER, ASSISTANT, THOUGHT, TOOL }
@@ -82,7 +83,7 @@ enum class ChatGptResponsePhase { WAITING, THINKING }
 
 data class PendingToolApprovalUi(
     val toolName: String,
-    val summary: String,
+    val text: ApprovalText,
 )
 
 enum class ChatGptAccountState { DISABLED, SIGNED_OUT, CONNECTING, READY, ERROR }
@@ -259,6 +260,7 @@ class ChatGptViewModel internal constructor(
     private val ai = com.vkpdeveloper.ftw.ai.AiClient(application, com.vkpdeveloper.ftw.ai.AiSurface.CHAT)
     private val streamResponse: (CodexResponseRequest) -> Flow<CodexStreamEvent> = scriptedStream ?: { ai.stream(it) }
     private val tools = ChatGptToolExecutor(application)
+    private val approvalText = ToolApprovalText(application)
     private val history = ChatHistoryRepository(application)
     private val memories = MemoryRepository(application)
     private val transcript = mutableListOf<CodexInputItem>()
@@ -1038,7 +1040,11 @@ class ChatGptViewModel internal constructor(
                 isResponding = false,
                 responsePhase = null,
                 pendingApproval = null,
-                messages = if (pending != null) stopped + toolMessage(pending.call.name, ChatGptMessageUi.ToolStatus.STOPPED) else stopped,
+                messages = if (pending != null) {
+                    stopped + toolMessage(pending.call.name, ChatGptMessageUi.ToolStatus.STOPPED, label = it.pendingApproval?.text?.action)
+                } else {
+                    stopped
+                },
                 statusMessage = if (it.isResponding) "Response stopped" else it.statusMessage,
             )
         }
@@ -1057,6 +1063,7 @@ class ChatGptViewModel internal constructor(
         val pending = pendingRound ?: return
         pendingRound = null
         val waitedMs = System.currentTimeMillis() - pending.shownAt
+        val label = mutableUiState.value.pendingApproval?.text?.action
         mutableUiState.update {
             it.copy(
                 pendingApproval = null,
@@ -1071,6 +1078,7 @@ class ChatGptViewModel internal constructor(
                 ChatTranscript.toolErrorOutput(pending.call.name, ChatTranscript.USER_DENIED, ChatTranscript.USER_DENIED_MESSAGE)
             }
             transcript += CodexInputItem.ToolResult(pending.call.callId, output)
+            if (approved) showReceipt(output)
             val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
             addToolMessage(
                 name = pending.call.name,
@@ -1080,6 +1088,7 @@ class ChatGptViewModel internal constructor(
                     else -> ChatGptMessageUi.ToolStatus.FAILED
                 },
                 approvalWaitMs = waitedMs,
+                label = label,
             )
             processToolCalls(pending.remaining, pending.nextRound)
         }
@@ -1105,6 +1114,7 @@ class ChatGptViewModel internal constructor(
             name = pending.call.name,
             status = ChatGptMessageUi.ToolStatus.DENIED,
             approvalWaitMs = System.currentTimeMillis() - pending.shownAt,
+            label = mutableUiState.value.pendingApproval?.text?.action,
         )
         mutableUiState.update { it.copy(pendingApproval = null) }
     }
@@ -1247,7 +1257,7 @@ class ChatGptViewModel internal constructor(
         }
     }
 
-    private fun applyLoadedChat(record: ChatHistoryRecord, memoryContext: String, memoryRevision: Long) {
+    private suspend fun applyLoadedChat(record: ChatHistoryRecord, memoryContext: String, memoryRevision: Long) {
         promptMemoryRevision = memoryRevision
         responseJob = null
         pendingRound = null
@@ -1255,6 +1265,7 @@ class ChatGptViewModel internal constructor(
         transcript.clear()
         transcript.addAll(record.transcript)
         val restoredRound = restoredPendingRound()
+        val restoredApproval = restoredRound?.let { PendingToolApprovalUi(it.call.name, approvalText.describe(it.call.name, it.call.arguments)) }
         historyMessageOffset = 0
         currentChatId = record.id
         currentChatCreatedAt = record.createdAt
@@ -1283,9 +1294,7 @@ class ChatGptViewModel internal constructor(
                 messages = record.messages,
                 isResponding = false,
                 responsePhase = null,
-                pendingApproval = restoredRound?.let { round ->
-                    PendingToolApprovalUi(round.call.name, approvalSummary(round.call))
-                },
+                pendingApproval = restoredApproval,
                 statusMessage = null,
                 model = pinnedModel!!,
                 modelLabel = humanizeModelId(pinnedModel!!),
@@ -1735,12 +1744,13 @@ class ChatGptViewModel internal constructor(
         val spec = ChatGptToolCatalog.find(call.name)
         val callArguments = runCatching { JSONObject(call.arguments) }.getOrNull()
         if (spec?.requiresApprovalFor(callArguments) == true) {
+            val text = approvalText.describe(call.name, call.arguments)
             pendingRound = PendingRound(call, calls.drop(1), nextRound, shownAt = System.currentTimeMillis())
             mutableUiState.update {
                 it.copy(
                     isResponding = false,
                     responsePhase = null,
-                    pendingApproval = PendingToolApprovalUi(call.name, approvalSummary(call)),
+                    pendingApproval = PendingToolApprovalUi(call.name, text),
                     statusMessage = null,
                 )
             }
@@ -1751,6 +1761,7 @@ class ChatGptViewModel internal constructor(
         val toolMessageId = beginToolMessage(call.name)
         val output = tools.executeOutput(call.name, call.arguments)
         transcript += CodexInputItem.ToolResult(call.callId, output)
+        showReceipt(output)
         val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
         finishToolMessage(
             id = toolMessageId,
@@ -1847,11 +1858,30 @@ class ChatGptViewModel internal constructor(
         }
     }
 
-    private fun addToolMessage(name: String, status: ChatGptMessageUi.ToolStatus, approvalWaitMs: Long = 0) {
-        mutableUiState.update { it.copy(messages = it.messages + toolMessage(name, status, approvalWaitMs)) }
+    /** A change the AI made shows as a toast with Undo while undo is possible (N17). */
+    private fun showReceipt(output: String) {
+        val receipt = runCatching { JSONObject(output).optJSONObject("receipt") }.getOrNull() ?: return
+        com.vkpdeveloper.ftw.ai.AiReceipts.toast(
+            getApplication(),
+            com.vkpdeveloper.ftw.ai.AiReceipt(receipt.optLong("id"), receipt.optString("text"), receipt.optBoolean("undo")),
+        )
     }
 
-    private fun toolMessage(name: String, status: ChatGptMessageUi.ToolStatus, approvalWaitMs: Long = 0) =
+    private fun addToolMessage(
+        name: String,
+        status: ChatGptMessageUi.ToolStatus,
+        approvalWaitMs: Long = 0,
+        label: String? = null,
+    ) {
+        mutableUiState.update { it.copy(messages = it.messages + toolMessage(name, status, approvalWaitMs, label)) }
+    }
+
+    private fun toolMessage(
+        name: String,
+        status: ChatGptMessageUi.ToolStatus,
+        approvalWaitMs: Long = 0,
+        label: String? = null,
+    ) =
         ChatGptMessageUi(
             id = UUID.randomUUID().toString(),
             role = ChatGptMessageUi.Role.TOOL,
@@ -1859,6 +1889,7 @@ class ChatGptViewModel internal constructor(
             toolName = name,
             toolStatus = status,
             approvalWaitMs = approvalWaitMs.coerceAtLeast(0),
+            toolLabel = label,
         )
 
     /** Used up: say when it comes back, and offer no Retry, since retrying can't work (C02). */
@@ -1978,94 +2009,6 @@ class ChatGptViewModel internal constructor(
             ?.takeIf { it.isNotEmpty() }
             ?: listOf("low", "medium", "high")
 
-    private fun approvalSummary(call: PendingCall): String {
-        val args = runCatching { JSONObject(call.arguments) }.getOrNull()
-            ?: return "Run ${toolLabel(call.name)}"
-        return when (call.name) {
-            "append_log" -> buildString {
-                append("Add a ${args.optString("kind", "quick")} log")
-                args.optString("note").takeIf(String::isNotBlank)?.let { append(": ${it.take(120)}") }
-            }
-            "add_tasks" -> addTasksApprovalSummary(args)
-            "update_task" -> updateTaskApprovalSummary(args)
-            "mark_habit" -> when (args.optString("action")) {
-                "unmark" -> "Unmark today for a habit"
-                else -> "Mark today done for a habit"
-            }
-            "manage_subscription" -> manageSubscriptionApprovalSummary(args)
-            "set_deep_mode" -> if (args.optBoolean("active")) {
-                "Start deep mode: Do Not Disturb on, social apps blocked"
-            } else {
-                "End the running deep mode session"
-            }
-            "set_alarm" -> {
-                val period = when (args.optString("period")) {
-                    "am" -> "AM"
-                    "pm" -> "PM"
-                    "nearest" -> "(next AM or PM)"
-                    else -> "(24-hour)"
-                }
-                "Send ${args.optInt("hour")}:${args.optInt("minute").toString().padStart(2, '0')} $period alarm to Clock"
-            }
-            "start_timer" -> "Send ${args.optInt("seconds")}-second timer to Clock"
-            "open_app" -> {
-                val profile = args.optString("profile").takeIf { it == "personal" || it == "work" }
-                "Open ${args.optString("query")}${profile?.let { " ($it)" }.orEmpty()}"
-            }
-            "run_system_command" -> when (args.optString("command")) {
-                "lock" -> "Lock the screen"
-                "screenshot" -> "Take a screenshot"
-                else -> "Run ${toolLabel(call.name)}"
-            }
-            else -> "Run ${toolLabel(call.name)}"
-        }
-    }
-
-    private fun manageSubscriptionApprovalSummary(args: JSONObject): String {
-        val name = args.optString("name").takeIf(String::isNotBlank)?.take(60)
-        return when (args.optString("action")) {
-            "add" -> {
-                val amount = args.optDouble("amount", 0.0)
-                if (name != null && amount > 0.0) "Add subscription: $name, ${formatAmount(amount)}"
-                else "Add a subscription"
-            }
-            "delete" -> "Delete a subscription"
-            "record_debit" -> "Record a subscription debit"
-            else -> "Update a subscription"
-        }
-    }
-
-    private fun formatAmount(amount: Double): String =
-        CurrencyController.format(prefs, amount, decimals = 2)
-
-    private fun addTasksApprovalSummary(args: JSONObject): String {
-        val tasks = args.optJSONArray("tasks")
-        val texts = (0 until (tasks?.length() ?: 0))
-            .mapNotNull { tasks?.optString(it)?.trim()?.takeIf(String::isNotBlank) }
-        if (texts.isEmpty()) return "Add tasks"
-        val shown = texts.take(APPROVAL_TASK_PREVIEW_COUNT).joinToString(", ") { it.take(60) }
-        val overflow = texts.size - APPROVAL_TASK_PREVIEW_COUNT
-        return buildString {
-            append(if (texts.size == 1) "Add 1 task: " else "Add ${texts.size} tasks: ")
-            append(shown)
-            if (overflow > 0) append(" +$overflow more")
-        }
-    }
-
-    private fun updateTaskApprovalSummary(args: JSONObject): String {
-        val action = args.optString("action").takeIf(String::isNotBlank) ?: "update"
-        val text = args.optString("text").takeIf(String::isNotBlank)?.take(60)
-        return when (action) {
-            "complete" -> "Mark a task complete"
-            "reopen" -> "Reopen a task"
-            "delete" -> "Delete a task"
-            "rename" -> if (text != null) "Rename a task to: $text" else "Rename a task"
-            else -> "Update a task"
-        }
-    }
-
-    private fun toolLabel(name: String): String = name.replace('_', ' ')
-
     private fun usageWindowLabel(seconds: Long): String = when {
         seconds >= 7 * 24 * 60 * 60 -> "Weekly limit"
         seconds >= 24 * 60 * 60 -> "${seconds / (24 * 60 * 60)} day limit"
@@ -2123,7 +2066,6 @@ class ChatGptViewModel internal constructor(
         const val TITLE_REFRESH_SAMPLE_MESSAGES = 8
         const val TITLE_REFRESH_MESSAGE_CHARS = 400
         const val HISTORY_PAGE_SIZE = 30
-        const val APPROVAL_TASK_PREVIEW_COUNT = 3
         const val SEARCH_DEBOUNCE_MS = 250L
     }
 }
