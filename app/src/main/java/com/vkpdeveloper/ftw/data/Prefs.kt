@@ -740,6 +740,15 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putBoolean(TIPS_ENABLED, value).apply() }
 
     /**
+     * Snooze notifications Do Not Disturb would silence until it ends, for
+     * phones that still show them in the shade. Mirrored to `config.json`;
+     * [com.vkpdeveloper.ftw.notifications.DndHider] acts on changes.
+     */
+    var hideNotificationsDuringDnd: Boolean
+        get() = prefs.getBoolean(HIDE_NOTIFICATIONS_DURING_DND, false)
+        set(value) = prefs.edit { putBoolean(HIDE_NOTIFICATIONS_DURING_DND, value).apply() }
+
+    /**
      * Aesthetic "dock mode": when enabled, the home screen hides its content
      * and shows a large centered clock while the phone is charging AND held
      * in physical landscape (detected via the accelerometer, not the app's
@@ -973,5 +982,6 @@ class Prefs(context: Context) {
         const val BACKUP_STATUS_RUNNING = "running"
         const val BACKUP_STATUS_OK = "ok"
         const val BACKUP_STATUS_ERROR = "error"
+        const val HIDE_NOTIFICATIONS_DURING_DND = "HIDE_NOTIFICATIONS_DURING_DND"
     }
 }
