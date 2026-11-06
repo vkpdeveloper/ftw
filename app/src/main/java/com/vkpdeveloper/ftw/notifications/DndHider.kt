@@ -10,13 +10,16 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.ContactsContract
+import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.annotation.RequiresApi
 import androidx.core.content.edit
 import androidx.core.os.BundleCompat
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.otp.OtpOnHome
 
 /**
  * "Hide notifications during Do Not Disturb", for phones whose DND silences
@@ -33,6 +36,12 @@ import com.vkpdeveloper.ftw.data.Prefs
  * snooze sounds like a new one, so notification sounds are muted for
  * [QUIET_FOR_MS] while they return. Android drops that mute itself if the
  * listener goes away.
+ *
+ * The SMS app's notifications with a code always stay. Android keeps an app's
+ * updates to a snoozed notification to itself, so a code that lands in a
+ * hidden conversation would never reach FTW. While the screen is on, the
+ * hidden ones are looked at every [CODE_CHECK_MS] and any that now show a
+ * code come back.
  */
 class DndHider(private val service: NotificationListenerService) {
 
@@ -45,6 +54,10 @@ class DndHider(private val service: NotificationListenerService) {
     private val unmute = Runnable { runCatching { service.requestListenerHints(0) } }
     private val recheck = Runnable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && shouldHide()) hide()
+    }
+
+    private val checkCodes = Runnable {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) bringBackCodes()
     }
 
     private val settingListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -61,6 +74,7 @@ class DndHider(private val service: NotificationListenerService) {
         prefs.unregisterOnSharedPreferenceChangeListener(settingListener)
         handler.removeCallbacks(unmute)
         handler.removeCallbacks(recheck)
+        handler.removeCallbacks(checkCodes)
     }
 
     fun onInterruptionFilterChanged() {
@@ -91,7 +105,13 @@ class DndHider(private val service: NotificationListenerService) {
 
     @RequiresApi(Build.VERSION_CODES.R)
     private fun refresh() {
-        if (shouldHide()) hide() else restore()
+        if (!shouldHide()) {
+            restore()
+            return
+        }
+        hide()
+        // Some may be hidden from before a restart.
+        watchForCodes()
     }
 
     private fun shouldHide(): Boolean =
@@ -104,10 +124,12 @@ class DndHider(private val service: NotificationListenerService) {
         val rankings = service.currentRanking ?: return emptySet()
         val active = runCatching { service.activeNotifications }.getOrNull() ?: return emptySet()
         val now = System.currentTimeMillis()
+        val smsApp = Telephony.Sms.getDefaultSmsPackage(service)
+        val shown = active.map { it.toShown(rankings, smsApp) }
         val decision = DndHiding.decide(
             service.currentInterruptionFilter,
             senderRules(),
-            active.map { it.toShown(rankings) },
+            shown,
             service.packageName,
             now,
             ::senderOf,
@@ -126,8 +148,34 @@ class DndHider(private val service: NotificationListenerService) {
                     if (runCatching { service.snoozeNotification(key, hideFor) }.isSuccess) putLong(key, now)
                 }
             }
+            if (shown.any { it.packageName == smsApp && it.key in keys }) watchForCodes()
         }
         return active.map { it.key }.toSet() - keys.toSet()
+    }
+
+    private fun watchForCodes() {
+        if (!handler.hasCallbacks(checkCodes)) handler.postDelayed(checkCodes, CODE_CHECK_MS)
+    }
+
+    /**
+     * Brings back the SMS app's hidden notifications that now show a code. They
+     * then stay, since codes are never hidden. Stops once none are hidden, and
+     * skips a look while the screen is off: the code would wait for the screen
+     * anyway, and the wake-ups stop with the phone asleep.
+     */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun bringBackCodes() {
+        if (!shouldHide()) return
+        if (service.getSystemService(PowerManager::class.java).isInteractive) {
+            val smsApp = Telephony.Sms.getDefaultSmsPackage(service) ?: return
+            val snoozed = runCatching { service.snoozedNotifications }.getOrNull() ?: return
+            val hiddenSms = snoozed.filter { it.packageName == smsApp && hidden.contains(it.key) }
+            if (hiddenSms.isEmpty()) return
+            for (sbn in hiddenSms) {
+                if (OtpOnHome.codeIn(sbn.notification) != null) runCatching { service.snoozeNotification(sbn.key, RETURN_IN_MS) }
+            }
+        }
+        handler.postDelayed(checkCodes, CODE_CHECK_MS)
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -151,7 +199,7 @@ class DndHider(private val service: NotificationListenerService) {
         }
     }
 
-    private fun StatusBarNotification.toShown(rankings: NotificationListenerService.RankingMap): DndHiding.Shown {
+    private fun StatusBarNotification.toShown(rankings: NotificationListenerService.RankingMap, smsApp: String?): DndHiding.Shown {
         val ranking = NotificationListenerService.Ranking()
         val ranked = rankings.getRanking(key, ranking)
         val flags = notification.flags
@@ -167,6 +215,7 @@ class DndHider(private val service: NotificationListenerService) {
             // Without a ranking there is no telling what DND thinks of it: leave it be.
             allowedByDnd = !ranked || ranking.matchesInterruptionFilter(),
             hiddenByAndroid = ranked && ranking.suppressedVisualEffects and HIDDEN_BY_ANDROID == HIDDEN_BY_ANDROID,
+            showsCode = packageName == smsApp && OtpOnHome.codeIn(notification) != null,
             people = notification.people(),
             postedAt = postTime,
             wasHidden = hidden.contains(key),
@@ -235,6 +284,7 @@ class DndHider(private val service: NotificationListenerService) {
         const val QUIET_FOR_MS = 3_000L
         const val ASKED_RECENTLY_MS = 2_000L
         const val RECHECK_SLACK_MS = 100L
+        const val CODE_CHECK_MS = 5_000L
 
         /** Android looks at no more than this many people per notification. */
         const val MAX_PEOPLE = 10

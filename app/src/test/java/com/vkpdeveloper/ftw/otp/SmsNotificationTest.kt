@@ -20,42 +20,52 @@ class SmsNotificationTest {
 
     private fun builder() = NotificationCompat.Builder(context, "sms").setSmallIcon(android.R.drawable.sym_action_chat)
 
-    @Test
-    fun `reads the newest message of an SMS app's conversation`() {
+    private fun conversation(vararg messages: Pair<String, Long>): Notification {
         val sender = Person.Builder().setName("56161702").build()
-        val notification = builder()
-            .setStyle(
-                NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
-                    .addMessage("Earlier message", 1_000L, sender)
-                    .addMessage(venn, 2_000L, sender),
-            )
-            .build()
+        val style = NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
+        for ((text, at) in messages) style.addMessage(text, at, sender)
+        return builder().setStyle(style).build()
+    }
 
-        val sms = OtpOnHome.smsIn(notification)
+    @Test
+    fun `reads every message of an SMS app's conversation`() {
+        val notification = conversation("Earlier message" to 1_000L, venn to 2_000L)
 
-        assertEquals(SmsInNotification("56161702", venn, 2_000L), sms)
-        assertEquals(Otp("712061", "Venn"), OtpParser.parse(sms!!.sender, sms.body))
+        assertEquals(
+            listOf(SmsInNotification("56161702", "Earlier message", 1_000L), SmsInNotification("56161702", venn, 2_000L)),
+            OtpOnHome.messagesIn(notification),
+        )
+        val sms = OtpOnHome.codeIn(notification)!!
+        assertEquals(Otp("712061", "Venn"), OtpParser.parse(sms.sender, sms.body))
+    }
+
+    @Test
+    fun `finds the newest code, even under a later message`() {
+        val older = "<#>Your Venn Login verification code is: 104422\nPB4eZdEbMPO"
+        val notification = conversation(older to 1_000L, venn to 2_000L, "Welcome back to Venn" to 3_000L)
+
+        assertEquals(SmsInNotification("56161702", venn, 2_000L), OtpOnHome.codeIn(notification))
+        assertNull(OtpOnHome.codeIn(conversation("Welcome back to Venn" to 3_000L)))
     }
 
     @Test
     fun `falls back to the title and text`() {
         val notification = builder().setContentTitle("AD-HDFCBK-S").setContentText("Your OTP is 551902.").setWhen(5_000L).build()
 
-        assertEquals(SmsInNotification("AD-HDFCBK-S", "Your OTP is 551902.", 5_000L), OtpOnHome.smsIn(notification))
+        assertEquals(SmsInNotification("AD-HDFCBK-S", "Your OTP is 551902.", 5_000L), OtpOnHome.codeIn(notification))
     }
 
     @Test
     fun `skips a group summary`() {
-        val notification = builder().setContentText("2 new messages").setGroup("sms").setGroupSummary(true).build()
+        val notification = builder().setContentText("Your OTP is 551902.").setGroup("sms").setGroupSummary(true).build()
 
-        assertNull(OtpOnHome.smsIn(notification))
+        assertEquals(emptyList<SmsInNotification>(), OtpOnHome.messagesIn(notification))
     }
 
     @Test
     fun `finds no code in a notification Android has hidden`() {
-        val notification: Notification = builder().setContentTitle("56161702").setContentText("Sensitive notification content hidden").build()
+        val notification = builder().setContentTitle("56161702").setContentText("Sensitive notification content hidden").build()
 
-        val sms = OtpOnHome.smsIn(notification)!!
-        assertNull(OtpParser.parse(sms.sender, sms.body))
+        assertNull(OtpOnHome.codeIn(notification))
     }
 }

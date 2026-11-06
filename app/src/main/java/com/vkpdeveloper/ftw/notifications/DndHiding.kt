@@ -48,6 +48,11 @@ object DndHiding {
         val allowedByDnd: Boolean,
         /** DND already keeps it out of the shade and status bar ("No visuals" in Android's DND settings). */
         val hiddenByAndroid: Boolean,
+        /**
+         * The SMS app's notification with a code in it. The user wants that code, and
+         * the app's later messages in that conversation only reach FTW while it shows.
+         */
+        val showsCode: Boolean,
         /** The people Android checks against contacts: `tel:`, `mailto:`, contact or `name:` URIs. */
         val people: List<String>,
         val postedAt: Long,
@@ -76,8 +81,8 @@ object DndHiding {
 
     /**
      * What to hide: what DND would silence, minus anything ongoing, FTW's own,
-     * what Android already hides, and summaries that still have a child
-     * showing. Android takes a group's children along when its summary is
+     * what Android already hides, SMS codes, and summaries that still have a
+     * child showing. Android takes a group's children along when its summary is
      * snoozed, and drops its own automatic summaries once their children are
      * gone, so neither is hidden here.
      *
@@ -95,7 +100,7 @@ object DndHiding {
     ): Decision {
         if (!dndOn(interruptionFilter)) return Decision(emptyList(), null)
         fun silenced(n: Shown) =
-            !n.allowedByDnd && !n.hiddenByAndroid && !n.sticky && !n.isAutoSummary && n.packageName != ownPackage
+            !n.allowedByDnd && !n.hiddenByAndroid && !n.showsCode && !n.sticky && !n.isAutoSummary && n.packageName != ownPackage
         val settling = shown.filter { n ->
             silenced(n) && !n.wasHidden && nowMs - n.postedAt in 0 until SETTLE_MS &&
                 mayPassOnSender(interruptionFilter, rules, n.people, lookUp)

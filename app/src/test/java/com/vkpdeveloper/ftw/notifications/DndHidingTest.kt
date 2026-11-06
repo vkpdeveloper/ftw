@@ -37,10 +37,11 @@ class DndHidingTest {
         sticky: Boolean = false,
         allowedByDnd: Boolean = false,
         hiddenByAndroid: Boolean = false,
+        showsCode: Boolean = false,
         people: List<String> = emptyList(),
         postedAt: Long = longAgo,
         wasHidden: Boolean = false,
-    ) = Shown(key, pkg, groupKey, isSummary, isAutoSummary, sticky, allowedByDnd, hiddenByAndroid, people, postedAt, wasHidden)
+    ) = Shown(key, pkg, groupKey, isSummary, isAutoSummary, sticky, allowedByDnd, hiddenByAndroid, showsCode, people, postedAt, wasHidden)
 
     private fun decide(
         vararg shown: Shown,
@@ -75,6 +76,17 @@ class DndHidingTest {
             shown("already hidden by Android", hiddenByAndroid = true),
         )
         assertEquals(listOf("silenced"), keys)
+    }
+
+    @Test
+    fun `an SMS with a code stays, and so does its summary`() {
+        val keys = hide(
+            shown("sms summary", pkg = "com.sms", groupKey = "sms", isSummary = true),
+            shown("code", pkg = "com.sms", groupKey = "sms", showsCode = true),
+            shown("code, back from a hide", pkg = "com.sms", groupKey = "sms", showsCode = true, wasHidden = true),
+            shown("bank alert", pkg = "com.sms", groupKey = "sms"),
+        )
+        assertEquals(listOf("bank alert"), keys)
     }
 
     @Test

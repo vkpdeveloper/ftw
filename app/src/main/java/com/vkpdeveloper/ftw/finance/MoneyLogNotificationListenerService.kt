@@ -46,10 +46,13 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         NotifiedApps.onPosted(notification, packageName)
-        // One hidden during Do Not Disturb, coming back: it was read when it first arrived.
-        if (dndHider.onPosted(notification)) return
-        OfferFilter.onPosted(this, notification)
+        val returning = dndHider.onPosted(notification)
+        // Read codes even on the way back from a Do Not Disturb hide: the SMS app
+        // may have added one while it was hidden. A code read before is ignored.
         OtpOnHome.onNotification(this, notification)
+        // The rest read it when it first arrived.
+        if (returning) return
+        OfferFilter.onPosted(this, notification)
         if (notification.packageName != GMAIL_PACKAGE) return
         if (notification.isOngoing) return
 

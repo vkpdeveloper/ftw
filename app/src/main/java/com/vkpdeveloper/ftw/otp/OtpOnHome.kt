@@ -70,20 +70,28 @@ object OtpOnHome {
     fun onNotification(context: Context, sbn: StatusBarNotification) {
         if (!Prefs(context).glanceShowCodes) return
         if (sbn.packageName != Telephony.Sms.getDefaultSmsPackage(context)) return
-        val sms = smsIn(sbn.notification) ?: return
+        val sms = codeIn(sbn.notification) ?: return
         onMessage(context, sms.sender, sms.body, minOf(sms.sentAt, System.currentTimeMillis()))
     }
 
-    /** The newest message in an SMS app's notification, or null for a summary or one without text. */
-    fun smsIn(notification: Notification): SmsInNotification? {
-        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+    /** The newest message with a code in an SMS app's notification, or null when none has one. */
+    fun codeIn(notification: Notification): SmsInNotification? =
+        messagesIn(notification).lastOrNull { OtpParser.parse(it.sender, it.body) != null }
+
+    /** The messages an SMS app's notification shows, oldest first. None for a summary or one without text. */
+    fun messagesIn(notification: Notification): List<SmsInNotification> {
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return emptyList()
         val extras = notification.extras
-        val message = NotificationCompat.MessagingStyle
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val messages = NotificationCompat.MessagingStyle
             .extractMessagingStyleFromNotification(notification)
-            ?.messages?.lastOrNull()
-        val body = message?.text ?: extras.getCharSequence(Notification.EXTRA_TEXT) ?: return null
-        val sender = message?.person?.name ?: extras.getCharSequence(Notification.EXTRA_TITLE) ?: ""
-        return SmsInNotification(sender.toString(), body.toString(), message?.timestamp ?: notification.`when`)
+            ?.messages.orEmpty()
+            .mapNotNull { message ->
+                message.text?.let { SmsInNotification(message.person?.name?.toString() ?: title, it.toString(), message.timestamp) }
+            }
+        if (messages.isNotEmpty()) return messages
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT) ?: return emptyList()
+        return listOf(SmsInNotification(title, text.toString(), notification.`when`))
     }
 
     /**
