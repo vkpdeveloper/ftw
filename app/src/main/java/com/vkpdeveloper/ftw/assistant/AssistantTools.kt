@@ -35,7 +35,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class AssistantTools(private val context: Context, private val available: () -> Boolean) {
-    private val executor = ChatGptToolExecutor(context, available)
+    private val executor = ChatGptToolExecutor(context, available, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT)
 
     private data class Pending(val id: String, val label: String, val run: suspend () -> JSONObject)
 

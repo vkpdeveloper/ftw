@@ -75,7 +75,7 @@ class ChatGptViewModelTest {
     @Test
     fun `stopping a call shows it as stopped`() {
         rounds += {
-            emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["milk"],"date":null}"""))
+            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
             emit(completed())
         }
         send("add milk")
@@ -113,7 +113,7 @@ class ChatGptViewModelTest {
     @Test
     fun `retry after a failed tool round continues from that round`() {
         rounds += {
-            emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["rent"],"date":null}"""))
+            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
             emit(completed())
         }
         rounds += {
@@ -141,7 +141,7 @@ class ChatGptViewModelTest {
     @Test
     fun `approval wait is recorded on the step`() {
         rounds += {
-            emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["milk"],"date":null}"""))
+            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
             emit(completed())
         }
         send("add milk")

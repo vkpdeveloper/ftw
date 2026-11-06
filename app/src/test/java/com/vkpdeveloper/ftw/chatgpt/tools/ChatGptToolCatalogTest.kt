@@ -41,10 +41,9 @@ class ChatGptToolCatalogTest {
     }
 
     @Test
-    fun `writes and device-changing actions require approval`() {
+    fun `outward and destructive actions ask first, reversible ones run with a receipt`() {
         val approvalRequired = setOf(
-            "add_tasks", "update_task", "append_log",
-            "manage_subscription", "mark_habit", "set_deep_mode",
+            "append_log", "manage_subscription", "set_deep_mode",
             "set_alarm", "start_timer", "open_app",
         )
         approvalRequired.forEach { name ->
@@ -52,8 +51,10 @@ class ChatGptToolCatalogTest {
             assertNotNull(name, spec)
             assertTrue(name, spec!!.requiresApprovalFor(JSONObject()))
         }
-        // Memory writes are authorized by the user's explicit request instead.
-        listOf("get_screen_time", "list_installed_apps", "get_device_glance", "parse_quick_log").forEach { name ->
+        assertTrue(ChatGptToolCatalog.find("update_task")!!.requiresApprovalFor(JSONObject().put("action", "delete")))
+        // Undoable from the receipt, so they run straight away.
+        assertFalse(ChatGptToolCatalog.find("update_task")!!.requiresApprovalFor(JSONObject().put("action", "complete")))
+        listOf("add_tasks", "mark_habit", "get_screen_time", "list_installed_apps", "get_device_glance", "parse_quick_log").forEach { name ->
             assertFalse(name, ChatGptToolCatalog.find(name)!!.requiresApprovalFor(JSONObject()))
         }
     }

@@ -22,7 +22,6 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsWorker
 import com.vkpdeveloper.ftw.chatgpt.network.codexMetadataHttpClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
-import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.chatgpt.network.CodexTranscriptWindow
 import com.vkpdeveloper.ftw.chatgpt.network.CodexUsageLimitException
@@ -60,7 +59,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 data class ChatGptMessageUi(
@@ -253,22 +251,13 @@ class ChatGptViewModel internal constructor(
     constructor(application: Application) : this(application, codexMetadataHttpClient())
 
     private val prefs = Prefs(application)
-    private val httpClient = OkHttpClient.Builder()
-        // SSE has no overall deadline, but a connection silent this long has
-        // stalled (often a wifi to mobile switch); failing it lets the normal
-        // retry take over (C13). The backend sends summary events during long
-        // thinking, so a healthy stream is never this quiet.
-        .readTimeout(STREAM_IDLE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .build()
     private val auth = CodexAuthRepository(CodexCredentialStore(application), metadataClient)
-    private val authenticatedClient = CodexAuthenticatedClient(httpClient, auth)
     private val metadataAuthenticatedClient = CodexAuthenticatedClient(metadataClient, auth)
     private val models = CodexModelsRepository(application, metadataAuthenticatedClient, CodexModelsRepository.CLIENT_VERSION)
     private val usage = CodexUsageRepository(metadataAuthenticatedClient)
-    private val responses = CodexResponsesRepository(authenticatedClient)
     private val demoChat = scriptedStream != null || DemoChatStream.isOn(application)
-    private val streamResponse: (CodexResponseRequest) -> Flow<CodexStreamEvent> =
-        scriptedStream ?: if (demoChat) DemoChatStream::stream else responses::stream
+    private val ai = com.vkpdeveloper.ftw.ai.AiClient(application, com.vkpdeveloper.ftw.ai.AiSurface.CHAT)
+    private val streamResponse: (CodexResponseRequest) -> Flow<CodexStreamEvent> = scriptedStream ?: { ai.stream(it) }
     private val tools = ChatGptToolExecutor(application)
     private val history = ChatHistoryRepository(application)
     private val memories = MemoryRepository(application)
@@ -2126,7 +2115,6 @@ class ChatGptViewModel internal constructor(
         const val MAX_INPUT_LENGTH = 12_000
         const val MAX_TOOL_ROUNDS = 8
         const val MAX_RESPONSE_RETRIES = 3
-        const val STREAM_IDLE_TIMEOUT_SECONDS = 120L
         val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
         const val CHAT_TITLE_PROMPT_CACHE_KEY = "ftw-chat-title"
