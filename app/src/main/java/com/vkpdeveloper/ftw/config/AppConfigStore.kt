@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
-import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.applock.AppLockGate
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.habits.HabitsConfig
@@ -596,13 +595,9 @@ object AppConfigStore {
         // Offers
         prefs.offersFilterEnabled = config.offers.enabled
         prefs.offerCorrectionsJson = com.vkpdeveloper.ftw.offers.OfferCorrections.serialize(config.offers.corrections)
-        // App lock: a file from before it leaves the live setting alone, and
-        // a file that would unlock apps is held back (see heldBackLock).
-        config.appLock?.let { incoming ->
-            val applied = AppLockGate.afterLoad(currentLock(prefs), incoming, AppLock.canAuthenticate(context))
-            prefs.appLockEnabled = applied.enabled
-            prefs.appLockPackages = applied.packages.toSet()
-        }
+        // App lock is never applied from a file: every change to it needs the
+        // owner's fingerprint. A user-started load gets it from heldBackLock
+        // and asks; a background one leaves it.
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.assistantEnabled = config.chatGpt.assistantEnabled
@@ -660,12 +655,12 @@ object AppConfigStore {
     private fun currentLock(prefs: Prefs) = AppLockConfig(prefs.appLockEnabled, prefs.appLockPackages.sorted())
 
     /**
-     * The App lock part of [loaded] that a load kept from applying because it
-     * would unlock apps, or null when it all applied. A user-started load asks
-     * the owner and applies it on confirm; a background one leaves it.
+     * The App lock part of [loaded] that differs from what is live, or null
+     * when there is none. Loads never apply it. A user-started load asks the
+     * owner and applies it on success; a background one leaves it.
      */
     fun heldBackLock(prefs: Prefs, loaded: AppConfig): AppLockConfig? =
-        loaded.appLock?.takeIf { it.enabled != prefs.appLockEnabled || it.packages.toSet() != prefs.appLockPackages }
+        AppLockGate.changedBy(currentLock(prefs), loaded.appLock)
 
     private suspend fun refreshFromFile(
         context: Context,
@@ -691,8 +686,8 @@ object AppConfigStore {
         try {
             applyToPrefs(context, prefs, config)
             updateRefreshMarker(prefs, rootUri, file)
-            // Put the kept App lock settings back in the file, so it agrees
-            // with what is live and the next load doesn't try again.
+            // Put the live App lock settings back in the file, so it shows
+            // what is in force until the owner confirms the change.
             if (heldBackLock(prefs, config) != null) {
                 runCatching { writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri) }
                     .onFailure { Log.w(TAG, "Could not write the kept App lock settings back", it) }
