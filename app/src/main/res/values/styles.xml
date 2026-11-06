@@ -70,6 +70,12 @@
 
     <style name="AppLockTheme" parent="Base.AppLockTheme" />
 
+    <!-- "Add to home screen" sheet: the asking app stays in view behind its
+         scrim, and the sheet animates itself, so the window doesn't. -->
+    <style name="PinShortcutTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <style name="WindowAnimationTransition">
         <item name="android:windowEnterAnimation">@android:anim/fade_in</item>
         <item name="android:windowExitAnimation">@android:anim/fade_out</item>

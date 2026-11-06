@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.applock
 
+import com.vkpdeveloper.ftw.config.AppLockConfig
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -102,5 +104,34 @@ class AppLockGateTest {
         for (pkg in listOf("com.android.settings", "com.android.systemui", "com.google.android.dialer", ftw)) {
             assertFalse(pkg, AppLockGate.needsUnlock(pkg, enabled = true, listed, alwaysOpen, isOpen = sessions.isOpen(pkg, 0L, grace)))
         }
+    }
+
+    private val on = AppLockConfig(enabled = true, packages = listOf(gallery))
+
+    private fun afterLoad(incoming: AppLockConfig, current: AppLockConfig = on, hasScreenLock: Boolean = true) =
+        AppLockGate.afterLoad(current, incoming, hasScreenLock)
+
+    @Test
+    fun `a load can't turn App lock off or unlock an app`() {
+        assertEquals(on, afterLoad(on.copy(enabled = false)))
+        assertEquals(on, afterLoad(on.copy(packages = emptyList())))
+        // Swapping one locked app for another still unlocks the first.
+        assertEquals(on, afterLoad(on.copy(packages = listOf("com.whatsapp"))))
+    }
+
+    @Test
+    fun `a load that only locks more applies`() {
+        val more = on.copy(packages = listOf(gallery, "com.whatsapp"))
+        assertEquals(more, afterLoad(more))
+        val turnedOn = AppLockConfig(enabled = true, packages = listOf("com.whatsapp"))
+        assertEquals(turnedOn, afterLoad(turnedOn, current = AppLockConfig(enabled = false, packages = listOf(gallery))))
+    }
+
+    @Test
+    fun `with App lock off or no screen lock every load applies`() {
+        val off = AppLockConfig(enabled = false, packages = listOf(gallery))
+        val dropped = AppLockConfig(enabled = false, packages = emptyList())
+        assertEquals(dropped, afterLoad(dropped, current = off))
+        assertEquals(dropped, afterLoad(dropped, hasScreenLock = false))
     }
 }

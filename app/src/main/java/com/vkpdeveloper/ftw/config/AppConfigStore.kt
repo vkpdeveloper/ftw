@@ -4,10 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import com.vkpdeveloper.ftw.applock.AppLock
+import com.vkpdeveloper.ftw.applock.AppLockGate
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.shortcuts.ShortcutKeys
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -147,7 +150,7 @@ object AppConfigStore {
         val rootDir = FtwRoot.dir(context) ?: return@withContext false
         val existing = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
         if (existing != null && hasExternalChanges(prefs, rootUri, existing)) {
-            return@withContext refreshFromFile(context, prefs, rootUri, existing, cancelScheduledMirror = false) != null
+            return@withContext refreshFromFile(context, prefs, rootUri, rootDir, existing, cancelScheduledMirror = false) != null
         }
         writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
         true
@@ -162,7 +165,7 @@ object AppConfigStore {
         if (!hasExternalChanges(prefs, rootUri, file)) {
             return@withContext null
         }
-        refreshFromFile(context, prefs, rootUri, file)
+        refreshFromFile(context, prefs, rootUri, rootDir, file)
     }
 
     /**
@@ -179,7 +182,7 @@ object AppConfigStore {
         val rootDir = FtwRoot.dir(context) ?: return@withContext null
         migrateLegacyLocation(context, rootDir)
         val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
-        refreshFromFile(context, prefs, rootUri, file)
+        refreshFromFile(context, prefs, rootUri, rootDir, file)
     }
 
     /**
@@ -493,7 +496,9 @@ object AppConfigStore {
         for (app in apps) {
             if (app.slot !in 1..8) continue
             val isLink = LinkController.idFromEssentialKey(app.pkg) != null
-            if (!isLink && installed.isNotEmpty() && app.pkg !in installed) continue
+            // A pinned shortcut slot holds its key; it stays while its app is installed.
+            val owner = ShortcutKeys.decode(app.pkg)?.first ?: app.pkg
+            if (!isLink && installed.isNotEmpty() && owner !in installed) continue
             setHomeSlot(prefs, app.slot, app.label, app.pkg, app.className, app.user)
         }
     }
@@ -591,10 +596,12 @@ object AppConfigStore {
         // Offers
         prefs.offersFilterEnabled = config.offers.enabled
         prefs.offerCorrectionsJson = com.vkpdeveloper.ftw.offers.OfferCorrections.serialize(config.offers.corrections)
-        // App lock: a file from before it leaves the live setting alone.
-        config.appLock?.let {
-            prefs.appLockEnabled = it.enabled
-            prefs.appLockPackages = it.packages.toSet()
+        // App lock: a file from before it leaves the live setting alone, and
+        // a file that would unlock apps is held back (see heldBackLock).
+        config.appLock?.let { incoming ->
+            val applied = AppLockGate.afterLoad(currentLock(prefs), incoming, AppLock.canAuthenticate(context))
+            prefs.appLockEnabled = applied.enabled
+            prefs.appLockPackages = applied.packages.toSet()
         }
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
@@ -650,10 +657,21 @@ object AppConfigStore {
         return prefs.configFileRootUri != rootUri || prefs.configFileLastModified != lastModified
     }
 
+    private fun currentLock(prefs: Prefs) = AppLockConfig(prefs.appLockEnabled, prefs.appLockPackages.sorted())
+
+    /**
+     * The App lock part of [loaded] that a load kept from applying because it
+     * would unlock apps, or null when it all applied. A user-started load asks
+     * the owner and applies it on confirm; a background one leaves it.
+     */
+    fun heldBackLock(prefs: Prefs, loaded: AppConfig): AppLockConfig? =
+        loaded.appLock?.takeIf { it.enabled != prefs.appLockEnabled || it.packages.toSet() != prefs.appLockPackages }
+
     private suspend fun refreshFromFile(
         context: Context,
         prefs: Prefs,
         rootUri: String,
+        rootDir: DocumentFile,
         file: DocumentFile,
         cancelScheduledMirror: Boolean = true,
     ): AppConfig? {
@@ -673,6 +691,12 @@ object AppConfigStore {
         try {
             applyToPrefs(context, prefs, config)
             updateRefreshMarker(prefs, rootUri, file)
+            // Put the kept App lock settings back in the file, so it agrees
+            // with what is live and the next load doesn't try again.
+            if (heldBackLock(prefs, config) != null) {
+                runCatching { writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri) }
+                    .onFailure { Log.w(TAG, "Could not write the kept App lock settings back", it) }
+            }
         } finally {
             mirroringPaused = false
         }

@@ -30,6 +30,7 @@ import com.vkpdeveloper.ftw.ranker.DrawerItem
 import com.vkpdeveloper.ftw.ranker.FeatureExtractor
 import com.vkpdeveloper.ftw.ranker.NeuralRanker
 import com.vkpdeveloper.ftw.ranker.SmartType
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +49,9 @@ class AppDrawerState(
 
     /** Saved links, listed and searched alongside apps in the launch drawer. */
     var links: List<SavedLink> = emptyList()
+
+    /** Shortcuts pinned to FTW, listed the same way. */
+    var shortcuts: List<PinnedShortcut> = emptyList()
 
     var neuralRanker: NeuralRanker? = null
     var selectionCount: Int = 0
@@ -180,6 +184,9 @@ class AppDrawerState(
         val linkResults = if (flag == Constants.FLAG_LAUNCH_APP) {
             links.filter { query.isBlank() || linkMatchScore(it, query) > 0 }.map { SearchResult.Link(it) }
         } else emptyList()
+        val shortcutResults = if (flag == Constants.FLAG_LAUNCH_APP) {
+            shortcuts.filter { query.isBlank() || SearchMatcher.matchScore(query, it.label) > 0 }.map { SearchResult.Shortcut(it) }
+        } else emptyList()
 
         if (query.isNotBlank()) {
             if (hasContactsPermission()) {
@@ -235,6 +242,7 @@ class AppDrawerState(
         allRankable.addAll(systemCommandResults)
         allRankable.addAll(appResults)
         allRankable.addAll(linkResults)
+        allRankable.addAll(shortcutResults)
         allRankable.addAll(contactResults)
         allRankable.addAll(settingsResults)
 
@@ -242,6 +250,7 @@ class AppDrawerState(
             when (sr) {
                 is SearchResult.App -> appMatchScore(sr.appLabel, query)
                 is SearchResult.Link -> linkMatchScore(sr.link, query)
+                is SearchResult.Shortcut -> SearchMatcher.matchScore(query, sr.shortcut.label)
                 is SearchResult.Contact -> contactMatchScore(sr, query)
                 is SearchResult.Settings -> SearchMatcher.matchScore(query, sr.settingsLabel)
                 is SearchResult.SystemCommand -> SearchMatcher.matchScore(query, sr.title)
@@ -330,6 +339,7 @@ class AppDrawerState(
             val frecency = when (sr) {
                 is SearchResult.App -> prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
                 is SearchResult.Link -> prefs.getAppOpenCount(LinkController.essentialKey(sr.link.id)).toFloat() / maxCount.coerceAtLeast(1)
+                is SearchResult.Shortcut -> prefs.getAppOpenCount(sr.shortcut.key).toFloat() / maxCount.coerceAtLeast(1)
                 else -> 0f
             }
             val di = toDrawerItem(sr)
@@ -353,8 +363,10 @@ class AppDrawerState(
                 prefs.getTimeBucketAffinity(sr.appPackage, bucket)
             } else 0f
 
-            // Work-profile apps sit just below personal apps and links on ties.
-            val personal = (sr is SearchResult.App && sr.user == myUserHandle) || sr is SearchResult.Link
+            // Work-profile apps and shortcuts sit just below personal ones and links on ties.
+            val personal = (sr is SearchResult.App && sr.user == myUserHandle) ||
+                (sr is SearchResult.Shortcut && sr.shortcut.user == myUserHandle) ||
+                sr is SearchResult.Link
             val finalScore = lexicalScore * 100f + behavioralScore * 10f + contextBoost * 2f +
                 if (personal) 0.1f else 0f
             Pair(sr, finalScore)

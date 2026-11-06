@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
 
 import android.view.Gravity
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -38,6 +39,7 @@ import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.links.LinkPlatforms
 import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import com.vkpdeveloper.ftw.ui.compose.screens.home.APP_ROW_PADDING
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -157,10 +159,8 @@ fun AppRow(
 
 /**
  * A saved link among the apps: same text and height as [AppRow], with the
- * platform's icon (or a plain link glyph) just before the name. A matching
- * gap after a centred name keeps the name itself centred.
+ * platform's icon (or a plain link glyph) just before the name.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LinkRow(
     link: SavedLink,
@@ -170,6 +170,35 @@ fun LinkRow(
     modifier: Modifier = Modifier,
 ) {
     val icon = remember(link.url) { LinkPlatforms.forUrl(link.url)?.icon ?: R.drawable.ic_link }
+    GlyphNameRow(icon, link.name, appLabelGravity, onClick, onLongClick, modifier)
+}
+
+/** A pinned shortcut among the apps, marked with the same glyph app shortcuts use in search. */
+@Composable
+fun ShortcutRow(
+    shortcut: PinnedShortcut,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    GlyphNameRow(R.drawable.ic_arrow_up_right, shortcut.label, appLabelGravity, onClick, onLongClick, modifier)
+}
+
+/**
+ * Same text and height as [AppRow], with a small glyph just before the name.
+ * A matching gap after a centred name keeps the name itself centred.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GlyphNameRow(
+    @DrawableRes icon: Int,
+    name: String,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier,
+) {
     val align = gravityToTextAlign(appLabelGravity)
     Row(
         modifier = modifier
@@ -191,7 +220,7 @@ fun LinkRow(
         )
         Spacer(Modifier.width(LINK_ICON_GAP))
         FtwText(
-            text = link.name,
+            text = name,
             glow = true,
             style = FtwTheme.typography.appName,
             maxLines = 1,

@@ -132,6 +132,23 @@
             </intent-filter>
         </activity>
 
+        <!-- Confirms another app's "Add to home screen" (Chrome sites, chats,
+             places). Android only reports shortcut pinning as supported when
+             the default launcher has this. Own task, so it opens over the
+             asking app instead of bringing home forward: Android starts it
+             with NEW_TASK | CLEAR_TASK. -->
+        <activity
+            android:name=".shortcuts.PinShortcutActivity"
+            android:autoRemoveFromRecents="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity="${applicationId}.pinshortcut"
+            android:theme="@style/PinShortcutTheme">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
+
         <!-- Wait screen for paused apps. Own task so it can be raised over any
              app by the accessibility service and dismissed without disturbing
              the launcher's back stack. -->

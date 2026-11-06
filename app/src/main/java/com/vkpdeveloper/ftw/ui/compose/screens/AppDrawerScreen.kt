@@ -111,9 +111,12 @@ import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
 import com.vkpdeveloper.ftw.ui.compose.screens.home.LinkSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.ShortcutSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.SaveLinkSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.LinkRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ShortcutRow
 import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CalculatorRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ContactRow
@@ -171,8 +174,9 @@ fun AppDrawerScreen(
     onQuickLogClick: (SearchResult.QuickLog) -> Unit,
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
     onLinkClick: (SavedLink) -> Unit,
-    /** A link was saved, edited, deleted or moved on or off home. */
-    onLinksChanged: () -> Unit,
+    onShortcutClick: (PinnedShortcut) -> Unit,
+    /** A link or shortcut was saved, edited, removed or moved on or off home. */
+    onHomeChanged: () -> Unit,
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
     onAiSend: (String) -> Unit,
@@ -197,10 +201,12 @@ fun AppDrawerScreen(
 
     var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
     var linkSheet by remember { mutableStateOf<SavedLink?>(null) }
+    var shortcutSheet by remember { mutableStateOf<PinnedShortcut?>(null) }
     var saveLinkUrl by remember { mutableStateOf<String?>(null) }
-    BackHandler(enabled = sheetTarget != null || linkSheet != null || saveLinkUrl != null) {
+    BackHandler(enabled = sheetTarget != null || linkSheet != null || shortcutSheet != null || saveLinkUrl != null) {
         sheetTarget = null
         linkSheet = null
+        shortcutSheet = null
         saveLinkUrl = null
     }
 
@@ -457,6 +463,11 @@ fun AppDrawerScreen(
                                         keyboardController?.hide()
                                         linkSheet = it
                                     },
+                                    onShortcutClick = onShortcutClick,
+                                    onShortcutLongClick = {
+                                        keyboardController?.hide()
+                                        shortcutSheet = it
+                                    },
                                     onSaveLinkClick = { saveLinkUrl = it.url },
                                 )
                             }
@@ -547,7 +558,18 @@ fun AppDrawerScreen(
             label = "linkSheet",
         ) { target ->
             target?.let { link ->
-                LinkSheet(link = link, onDismiss = { linkSheet = null }, onHomeChanged = onLinksChanged)
+                LinkSheet(link = link, onDismiss = { linkSheet = null }, onHomeChanged = onHomeChanged)
+            }
+        }
+
+        AnimatedContent(
+            targetState = shortcutSheet,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
+            label = "shortcutSheet",
+        ) { target ->
+            target?.let { shortcut ->
+                ShortcutSheet(shortcut = shortcut, onDismiss = { shortcutSheet = null }, onHomeChanged = onHomeChanged)
             }
         }
 
@@ -563,7 +585,10 @@ fun AppDrawerScreen(
                     onDismiss = { saveLinkUrl = null },
                     onSaved = {
                         saveLinkUrl = null
-                        onLinksChanged()
+                        // The pasted URL has done its job: start the next search empty.
+                        textFieldValue = TextFieldValue("")
+                        onQueryChange("")
+                        onHomeChanged()
                     },
                 )
             }
@@ -695,9 +720,17 @@ private fun ResultRow(
     onWorkoutSuggestionClick: (SearchResult.WorkoutSuggestion) -> Unit,
     onLinkClick: (SavedLink) -> Unit,
     onLinkLongClick: (SavedLink) -> Unit,
+    onShortcutClick: (PinnedShortcut) -> Unit,
+    onShortcutLongClick: (PinnedShortcut) -> Unit,
     onSaveLinkClick: (SearchResult.SaveLink) -> Unit,
 ) {
     when (item) {
+        is SearchResult.Shortcut -> ShortcutRow(
+            shortcut = item.shortcut,
+            appLabelGravity = appLabelGravity,
+            onClick = { onShortcutClick(item.shortcut) },
+            onLongClick = { onShortcutLongClick(item.shortcut) },
+        )
         is SearchResult.Link -> LinkRow(
             link = item.link,
             appLabelGravity = appLabelGravity,
@@ -861,6 +894,7 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.App -> "app:${item.appPackage}|${item.user}"
     is SearchResult.Contact -> "contact:${item.phoneNumber}"
     is SearchResult.Link -> "link:${item.link.id}"
+    is SearchResult.Shortcut -> "${item.shortcut.key}|${item.shortcut.user}"
     is SearchResult.SaveLink -> "savelink"
     is SearchResult.Calculator -> "calc:${item.expression}"
     is SearchResult.Currency -> "curr:${item.fromCurrency}:${item.toCurrency}:${item.fromAmount}"

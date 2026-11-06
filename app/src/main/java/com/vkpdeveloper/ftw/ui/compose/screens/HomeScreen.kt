@@ -46,6 +46,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.AppNameList
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
 import com.vkpdeveloper.ftw.ui.compose.screens.home.LinkSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.ShortcutSheet
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcuts
 import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkOpener
 import com.vkpdeveloper.ftw.links.SavedLink
@@ -285,6 +288,7 @@ fun HomeScreen(
     var dockExpanded by remember { mutableStateOf(false) }
     var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
     var linkSheet by remember { mutableStateOf<SavedLink?>(null) }
+    var shortcutSheet by remember { mutableStateOf<PinnedShortcut?>(null) }
     // A long-press on empty home space offers "Edit home page"; tapping it
     // turns on editing, where names can be dragged into a new order.
     var editPrompt by remember { mutableStateOf(false) }
@@ -347,6 +351,7 @@ fun HomeScreen(
             dockExpanded = false
             sheetTarget = null
             linkSheet = null
+            shortcutSheet = null
             taskSheet = null
             editPrompt = false
             editingHome = false
@@ -354,7 +359,7 @@ fun HomeScreen(
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    BackHandler(enabled = taskTyping || sheetTarget != null || linkSheet != null || taskSheet != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
+    BackHandler(enabled = taskTyping || sheetTarget != null || linkSheet != null || shortcutSheet != null || taskSheet != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
         when {
             taskSheet != null -> taskSheet = null
             taskTyping -> focusManager.clearFocus()
@@ -362,6 +367,7 @@ fun HomeScreen(
             editPrompt -> editPrompt = false
             sheetTarget != null -> sheetTarget = null
             linkSheet != null -> linkSheet = null
+            shortcutSheet != null -> shortcutSheet = null
             dockExpanded -> dockExpanded = false
             else -> homeView = HomeView.ESSENTIALS
         }
@@ -396,18 +402,25 @@ fun HomeScreen(
     val savedEssentials = remember(refreshTrigger, appList) { Essentials.list(prefs) }
     LinkController.ensureLoaded(context)
     val savedLinks by LinkController.links.collectAsStateWithLifecycle()
-    // A link slot shows the link's current name, so renaming it anywhere shows on home.
-    val essentials = remember(savedEssentials, savedLinks) {
+    LaunchedEffect(Unit) { PinnedShortcuts.ensureLoaded(context) }
+    val pinnedShortcuts by PinnedShortcuts.shortcuts.collectAsStateWithLifecycle()
+    // A link or shortcut slot shows its current name, so a rename anywhere shows on home.
+    val essentials = remember(savedEssentials, savedLinks, pinnedShortcuts) {
         savedEssentials.mapNotNull { slot ->
             val linkId = slot.linkId
-            if (linkId == null) {
-                slot.takeIf { isPackageInstalled(context, it.pkg, it.user) }
-            } else {
-                savedLinks.firstOrNull { it.id == linkId }?.let { slot.copy(label = it.name) }
+            when {
+                linkId != null -> savedLinks.firstOrNull { it.id == linkId }?.let { slot.copy(label = it.name) }
+                slot.isShortcut -> {
+                    val pinned = pinnedShortcuts
+                    // Unknown until read (and unreadable while FTW isn't home): keep the slot as saved.
+                    if (pinned == null) slot
+                    else pinned.firstOrNull { it.key == slot.pkg && it.user.toString() == slot.user }?.let { slot.copy(label = it.label) }
+                }
+                else -> slot.takeIf { isPackageInstalled(context, it.pkg, it.user) }
             }
         }
     }
-    // An uninstalled app or deleted link leaves its slot behind; drop it so the rest close up.
+    // An uninstalled app, deleted link or removed shortcut leaves its slot behind; drop it so the rest close up.
     LaunchedEffect(savedEssentials, essentials) {
         val stale = savedEssentials.filter { saved -> essentials.none { it.slot == saved.slot } }
         if (stale.isNotEmpty()) {
@@ -755,7 +768,7 @@ fun HomeScreen(
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
-    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, editPrompt, editingHome, profileState) {
+    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, shortcutSheet, editPrompt, editingHome, profileState) {
         if (taskComposing || editingHome) {
             FtwGestures()
         } else if (taskTyping) {
@@ -783,7 +796,7 @@ fun HomeScreen(
                     }
                 },
                 // With the app sheet up, a swipe down belongs to the sheet.
-                onSwipeDown = if (sheetTarget != null || linkSheet != null) null else {
+                onSwipeDown = if (sheetTarget != null || linkSheet != null || shortcutSheet != null) null else {
                     { expandNotificationDrawer(context) }
                 },
                 // Sideways moves between profiles, when there is more than one.
@@ -1093,13 +1106,23 @@ fun HomeScreen(
                                 FtwGestures(
                                     onClick = {
                                         val link = app.linkId?.let { id -> savedLinks.firstOrNull { it.id == id } }
-                                        if (link != null) LinkOpener.open(context, link)
-                                        else homeAppClicked(context, viewModel, prefs, app.slot)
+                                        when {
+                                            link != null -> LinkOpener.open(context, link)
+                                            app.isShortcut -> PinnedShortcuts.find(app.pkg, app.user)
+                                                ?.let { PinnedShortcuts.open(context, it) }
+                                                ?: context.showToast("Couldn't open ${app.label}")
+                                            else -> homeAppClicked(context, viewModel, prefs, app.slot)
+                                        }
                                     },
                                     onLongClick = {
                                         val link = app.linkId?.let { id -> savedLinks.firstOrNull { it.id == id } }
+                                        val shortcut = if (app.isShortcut) PinnedShortcuts.find(app.pkg, app.user) else null
                                         if (link != null) {
                                             linkSheet = link
+                                        } else if (shortcut != null) {
+                                            shortcutSheet = shortcut
+                                        } else if (app.isShortcut) {
+                                            context.showToast("Make FTW your home app first")
                                         } else {
                                             sheetTarget = AppSheetTarget(
                                                 app = AppModel(
@@ -1764,6 +1787,17 @@ fun HomeScreen(
         ) { target ->
             target?.let { link ->
                 LinkSheet(link = link, onDismiss = { linkSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
+            }
+        }
+
+        AnimatedContent(
+            targetState = shortcutSheet,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
+            label = "shortcutSheet",
+        ) { target ->
+            target?.let { shortcut ->
+                ShortcutSheet(shortcut = shortcut, onDismiss = { shortcutSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
             }
         }
 
