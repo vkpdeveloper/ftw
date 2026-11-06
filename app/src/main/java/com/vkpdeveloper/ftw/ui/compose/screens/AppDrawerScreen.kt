@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw.ui.compose.screens
 import android.content.res.Configuration
 import android.os.Process
 import android.view.Gravity
-import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.ExitTransition
@@ -12,6 +11,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.ui.platform.LocalContext
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ComposerAction
@@ -19,7 +20,6 @@ import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ComposerButton
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -29,9 +29,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -67,6 +68,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -81,6 +83,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -118,13 +121,16 @@ import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CurrencyRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.SettingsRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.TwoLineRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.formatRelative
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.rememberKeyboardMotion
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppDrawerScreen(
     state: AppDrawerState,
@@ -218,11 +224,75 @@ fun AppDrawerScreen(
         }
     }
 
-    // Auto-show keyboard on first composition
+    // Opening and closing are one motion with the keyboard: the search bar
+    // rides on it frame by frame, and the results fade in (or out) and rise
+    // (or sink) by how far it has travelled. Without a keyboard the same
+    // reveal runs on a timer.
+    val density = LocalDensity.current
+    val keyboard = rememberKeyboardMotion()
+    val keyboardUpAtStart = remember { keyboard.lift(density) > 0 }
+    val hardwareKeyboard = configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    // The timed share of the reveal. Pinned to 1 once the keyboard has
+    // carried the results in, so hiding it later leaves them in place.
+    val reveal = remember { Animatable(0f) }
+    // The keyboard's lift when closing began; null while search is open.
+    var closingFrom by remember { mutableStateOf<Int?>(null) }
+    // 0..1, how much of the results show. Read only in draw lambdas.
+    val shown: () -> Float = {
+        val from = closingFrom
+        when {
+            from == null -> {
+                val target = keyboard.targetLift(density)
+                val carried = if (target > 0 && !keyboardUpAtStart) keyboard.lift(density).toFloat() / target else 0f
+                maxOf(reveal.value, carried)
+            }
+            // Nothing to ride down: the page crossfades back to home.
+            from == 0 -> 1f
+            else -> keyboard.lift(density).toFloat() / from
+        }.coerceIn(0f, 1f)
+    }
+
     LaunchedEffect(Unit) {
-        if (autoShowKeyboard) {
-            focusRequester.requestFocus()
+        if (autoShowKeyboard) focusRequester.requestFocus()
+        if (!autoShowKeyboard || keyboardUpAtStart || hardwareKeyboard) {
+            reveal.animateTo(1f, REVEAL_SPEC)
+            return@LaunchedEffect
         }
+        // Hand the reveal to the keyboard once it starts rising. If it never
+        // does (a floating keyboard has no height), or turns back halfway,
+        // the timer finishes it from wherever the keyboard left it.
+        val rising = withTimeoutOrNull(KEYBOARD_SHOW_WAIT_MS) {
+            snapshotFlow { keyboard.targetLift(density) > 0 }.first { it }
+        } != null
+        var carried = 0f
+        if (rising) {
+            snapshotFlow {
+                val target = keyboard.targetLift(density)
+                val lift = keyboard.lift(density)
+                if (target > 0) carried = lift.toFloat() / target
+                target == 0 || lift >= target
+            }.first { it }
+        }
+        reveal.snapTo(carried.coerceIn(0f, 1f))
+        reveal.animateTo(1f, REVEAL_SPEC)
+    }
+
+    // Closing mirrors opening: the keyboard goes down first, carrying the bar
+    // back to where the home pill sits while the results fade, and only then
+    // does the page leave, crossfading into home around the bar.
+    val currentOnExit by rememberUpdatedState(onOverScrollExit)
+    val close: () -> Unit = {
+        if (closingFrom == null) {
+            closingFrom = keyboard.lift(density)
+            if (keyboard.targetLift(density) > 0) keyboardController?.hide()
+        }
+    }
+    LaunchedEffect(closingFrom) {
+        if (closingFrom == null) return@LaunchedEffect
+        withTimeoutOrNull(KEYBOARD_HIDE_WAIT_MS) {
+            snapshotFlow { keyboard.lift(density) == 0 }.first { it }
+        }
+        currentOnExit()
     }
 
     // Best match sits at index 0, which the reversed list draws right above
@@ -249,7 +319,7 @@ fun AppDrawerScreen(
                     available.y > 10f &&
                     !listState.canScrollForward
                 ) {
-                    onOverScrollExit()
+                    close()
                 }
                 return Offset.Zero
             }
@@ -267,7 +337,7 @@ fun AppDrawerScreen(
             // scrolls never reach this; the nested-scroll connection above
             // covers pulls that start inside the list. Off in a chat, where
             // a pull at the top of a reply would throw it away mid-read.
-            .ftwGestures(FtwGestures(onSwipeDown = if (chat == null) onOverScrollExit else null))
+            .ftwGestures(FtwGestures(onSwipeDown = if (chat == null) close else null))
     ) {
         // The chat's composer sits exactly where the search bar was, so the
         // swap reads as the same bar staying put while the page changes.
@@ -291,6 +361,7 @@ fun AppDrawerScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .padding(start = 20.dp, top = statusTop + 20.dp, end = 4.dp)
+                        .graphicsLayer { alpha = shown() }
                         .basicMarquee(iterations = Int.MAX_VALUE),
                 )
             }
@@ -298,9 +369,12 @@ fun AppDrawerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    // Edge-to-edge window: lift the search bar above the keyboard,
-                    // or above the navigation bar when the keyboard is closed.
-                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+                    // Edge-to-edge window: the search bar sits above the
+                    // keyboard, or above the navigation bar without one. Laid
+                    // out once where the keyboard is heading, then drawn where
+                    // it is this frame, so riding along costs no layout pass.
+                    .windowInsetsPadding(WindowInsets.imeAnimationTarget.union(WindowInsets.navigationBars))
+                    .graphicsLayer { translationY = keyboard.lag(this).toFloat() },
             ) {
                 Box(
                     modifier = Modifier
@@ -308,7 +382,10 @@ fun AppDrawerScreen(
                         .fillMaxWidth()
                         .padding(top = statusTop + if (showTip) 56.dp else 16.dp)
                         .padding(horizontal = horizontalPadding)
-                        .fadingEdge()
+                        .fadingEdge {
+                            alpha = shown()
+                            translationY = (1f - alpha) * RESULTS_RISE.toPx()
+                        }
                 ) {
                     LazyColumn(
                         state = listState,
@@ -332,9 +409,7 @@ fun AppDrawerScreen(
                             items = uniqueResults,
                             key = { index, item -> itemKey(item, index) },
                         ) { index, item ->
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = true,
-                                enter = slideInVertically { it },
+                            Box(
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = null,
                                     fadeOutSpec = null,
@@ -404,13 +479,15 @@ fun AppDrawerScreen(
                     },
                     focusRequester = focusRequester,
                     onFocusRequest = {
-                        focusRequester.requestFocus()
-                        keyboardController?.show()
+                        if (closingFrom == null) {
+                            focusRequester.requestFocus()
+                            keyboardController?.show()
+                        }
                     },
                     onSubmit = { onQuerySubmit(textFieldValue.text) },
                     renameLabel = if (canRename && textFieldValue.text.isNotBlank()) stringResource(R.string.rename) else null,
                     onRename = { onRenameClick(textFieldValue.text) },
-                    onClose = onOverScrollExit,
+                    onClose = close,
                     sendMode = sentToAi || (aiPromptReady && textFieldValue.text.isNotBlank()),
                     onSend = {
                         val prompt = textFieldValue.text.trim()
@@ -818,15 +895,32 @@ private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
     is SearchResult.WorkoutSuggestion -> "workoutsug:${item.exercise}"
 }
 
+private const val CHAT_SWAP_MS = 180
+
+/** Without a keyboard to follow, results fade in and rise over this. */
+private val REVEAL_SPEC = tween<Float>(durationMillis = 220, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))
+
+/** How far results rise as they fade in, and sink as they fade out. */
+private val RESULTS_RISE = 24.dp
+
+/** Longest wait for the keyboard to start rising before results fade in on their own. */
+private const val KEYBOARD_SHOW_WAIT_MS = 600L
+
+/** Longest wait for the keyboard to finish going down before search closes anyway. */
+private const val KEYBOARD_HIDE_WAIT_MS = 1000L
+
 /**
  * Fades the list out at its top and bottom edges. The list sits over the
  * wallpaper, so painting a background-coloured gradient over it can't work;
  * instead the content's own alpha is masked (DstIn) inside an offscreen layer.
+ * [layer] can set more properties on that same layer, such as an alpha, which
+ * then costs no second offscreen pass.
  */
-private const val CHAT_SWAP_MS = 180
-
-internal fun Modifier.fadingEdge(): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+internal fun Modifier.fadingEdge(layer: GraphicsLayerScope.() -> Unit = {}): Modifier = this
+    .graphicsLayer {
+        layer()
+        compositingStrategy = CompositingStrategy.Offscreen
+    }
     .drawWithContent {
         drawContent()
         val fadeHeight = 32.dp.toPx()

@@ -592,7 +592,11 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun checkMessageAndExit() {
-        findNavController().popBackStack()
+        // Search may close itself a moment after asking (it lets the keyboard
+        // go down first); by then something else may already have left it.
+        val nav = findNavController()
+        if (nav.currentDestination?.id != R.id.appListFragment) return
+        nav.popBackStack()
         if (flag == Constants.FLAG_LAUNCH_APP)
             viewModel.checkForMessages.call()
     }
