@@ -198,7 +198,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                 state.working -> "Working..."
                                 status.isNotBlank() -> status
                                 state.reply != null -> state.reply!!.text
-                                typing -> "Type a command"
+                                typing -> TYPE_PROMPT
                                 else -> "Tap to speak"
                             },
                         action = action,

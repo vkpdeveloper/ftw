@@ -69,6 +69,8 @@ import kotlinx.coroutines.launch
 /** Height of the microphone circle and the one-line text pill beside it. */
 private val CAPSULE_HEIGHT = 48.dp
 
+internal const val TYPE_PROMPT = "Type a command"
+
 /**
  * The assistant over other apps, drawn like the home dock: a round button
  * beside a pill, both on the sheet surface so they read over any app.
@@ -177,7 +179,9 @@ internal fun AssistantCapsule(
                 cursorBrush = SolidColor(FtwTheme.colors.primary),
                 decorationBox = { field ->
                     Box {
-                        if (typed.isBlank()) FtwText("Type a command", style = style, alpha = 0.5f)
+                        // The pill above already asks when nothing else is showing.
+                        if (typed.isBlank() && text != TYPE_PROMPT)
+                            FtwText(TYPE_PROMPT, style = style, alpha = 0.5f)
                         field()
                     }
                 },
