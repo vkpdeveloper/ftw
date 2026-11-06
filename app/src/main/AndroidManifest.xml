@@ -145,6 +145,34 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity-alias>
+        <!-- FTW in the system share sheet for links, text and photos. The alias
+             starts disabled; ShareToFtwActivity.sync turns it on only while AI is on. -->
+        <activity
+            android:name=".chatgpt.share.ShareToFtwActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.share"
+            android:theme="@style/PinShortcutTheme"
+            android:windowSoftInputMode="adjustResize" />
+        <activity-alias
+            android:name=".chatgpt.share.ShareToFtw"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/share_to_ftw"
+            android:targetActivity=".chatgpt.share.ShareToFtwActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity-alias>
         <!-- FTW as the phone's assistant (hold power or home). Off until AI is
              on; FtwVoiceInteractionService.sync follows the AI switch. -->
         <activity

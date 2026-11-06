@@ -257,16 +257,40 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `multiple actions are rejected before either executes`() = runBlocking {
-        var actions = 0
+    fun `several actions wait on a plan and only ticked steps run`() = runBlocking {
+        val executed = mutableListOf<String>()
+        val open = alarm.copy(callId = "open-1", name = "open_app", arguments = "{\"query\":\"Maps\",\"profile\":null}")
+        val task = alarm.copy(callId = "task-1", name = "add_tasks", arguments = "{\"tasks\":[\"Prep deck\"],\"date\":null}")
         val session =
-            AssistantSession({ flowOf(alarm, alarm.copy(callId = "alarm-2"), completed) }) { _, _ ->
+            AssistantSession({ flowOf(open, alarm, task, completed) }) { name, _ ->
+                executed += name
+                success("did $name")
+            }
+        val shown = session.respond("Open maps, wake me at 5 and add prep deck", "model", "low", "now")
+        assertTrue(executed.isEmpty())
+        // The step that leaves for another app goes last.
+        assertEquals(listOf("set_alarm", "add_tasks", "open_app"), shown.plan.map { it.name })
+        val done = session.runPlan(setOf(0, 1))
+        assertEquals(listOf("set_alarm", "open_app"), executed)
+        assertEquals(listOf("did set_alarm", "did open_app"), done.done.map { it.text })
+        assertTrue(done.completedAction)
+        // The plan is spent: running it again does nothing.
+        session.runPlan(setOf(2))
+        assertEquals(2, executed.size)
+    }
+
+    @Test
+    fun `a plan that opens two apps is refused before anything runs`() = runBlocking {
+        var actions = 0
+        val maps = alarm.copy(callId = "open-1", name = "open_app", arguments = "{\"query\":\"Maps\",\"profile\":null}")
+        val session =
+            AssistantSession({ flowOf(maps, maps.copy(callId = "open-2"), completed) }) { _, _ ->
                 actions++
                 success("sent")
             }
         assertEquals(
-            "Please ask for one supported action at a time.",
-            session.respond("Two alarms", "model", "low", "now").text,
+            "I can open one app per request. Ask for the others after.",
+            session.respond("Open maps and open maps", "model", "low", "now").text,
         )
         assertEquals(0, actions)
     }

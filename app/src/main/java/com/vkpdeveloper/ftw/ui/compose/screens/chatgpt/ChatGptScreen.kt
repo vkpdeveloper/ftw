@@ -95,6 +95,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import com.vkpdeveloper.ftw.ai.AiPermissionAsk
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -149,6 +152,7 @@ import com.vkpdeveloper.ftw.helper.hapticConfirm
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.helper.openUrl
@@ -174,6 +178,8 @@ fun ChatGptScreen(
     onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
+    onTryAgain: () -> Unit = {},
+    onEditLast: () -> Unit = {},
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
     horizontalPadding: Dp = 18.dp,
@@ -270,6 +276,8 @@ fun ChatGptScreen(
                 onRecheckBlocked = onRecheckBlocked,
                 onContinue = onContinue,
                 onAnswerMemory = onAnswerMemory,
+                onTryAgain = onTryAgain,
+                onEditLast = onEditLast,
                 onConnect = onConnect,
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
@@ -427,6 +435,8 @@ private fun ColumnScope.Conversation(
     onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
+    onTryAgain: () -> Unit = {},
+    onEditLast: () -> Unit = {},
     onConnect: () -> Unit = {},
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
@@ -533,10 +543,22 @@ private fun ColumnScope.Conversation(
     }
 
     optionsFor?.let { message ->
+        // Only the last turn can be answered again or taken back (C16).
+        val idle = !state.isResponding && state.pendingApproval == null && state.meetYourBotStage == null
+        val lastAnswer = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.ASSISTANT }
+        val lastQuestion = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }
+        val turn = state.messages.takeLastWhile { it.role != ChatGptMessageUi.Role.USER }
         MessageOptions(
             message = message,
             onSelectText = { selecting = message },
             onReport = { reporting = message }.takeIf { message.role == ChatGptMessageUi.Role.ASSISTANT },
+            // An answer to an older question can't be tried again: the last question has none yet.
+            onTryAgain = onTryAgain.takeIf {
+                idle && message == lastAnswer && lastQuestion != null &&
+                    state.messages.indexOf(lastAnswer) > state.messages.indexOf(lastQuestion)
+            },
+            onEdit = onEditLast.takeIf { idle && message == lastQuestion },
+            madeChanges = turn.any { it.toolStatus == ChatGptMessageUi.ToolStatus.APPROVED },
             onDismiss = { optionsFor = null },
         )
     }
@@ -982,6 +1004,9 @@ private fun MessageOptions(
     onSelectText: () -> Unit,
     onReport: (() -> Unit)?,
     onDismiss: () -> Unit,
+    onTryAgain: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
+    madeChanges: Boolean = false,
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -999,6 +1024,20 @@ private fun MessageOptions(
             onDismiss()
             onSelectText()
         })
+        if (onTryAgain != null) {
+            SheetAction(label = "Try again", onClick = {
+                onDismiss()
+                onTryAgain()
+            })
+        }
+        if (onEdit != null) {
+            SheetAction(label = "Edit", onClick = {
+                onDismiss()
+                onEdit()
+            })
+        }
+        // Answering again never undoes a step that was allowed.
+        if (madeChanges && (onTryAgain != null || onEdit != null)) SheetText("Changes already made stay")
         if (onReport != null) {
             SheetAction(label = "Report answer", onClick = {
                 onDismiss()
@@ -1164,13 +1203,19 @@ private fun MessageComposer(
             }
         }
         val context = LocalContext.current
+        val latestOnValueChange by rememberUpdatedState(onValueChange)
+        val speech = remember { ComposerSpeech(context) { latestOnValueChange(it) } }
+        DisposableEffect(speech) { onDispose { speech.stop() } }
         val canSend = value.isNotBlank()
         val action = when {
+            speech.listening -> ComposerAction.LISTENING
             isResponding -> ComposerAction.STOP
             !canSend && onClose != null -> ComposerAction.CLOSE
+            // The chat page's empty composer speaks instead (C17).
+            !canSend -> ComposerAction.MIC
             else -> ComposerAction.SEND
         }
-        ComposerButton(action = action, enabled = isResponding || canSend || action == ComposerAction.CLOSE) {
+        ComposerButton(action = action, enabled = isResponding || canSend || action != ComposerAction.SEND) {
             when (action) {
                 ComposerAction.STOP -> {
                     context.hapticTick()
@@ -1178,6 +1223,13 @@ private fun MessageComposer(
                 }
                 ComposerAction.CLOSE -> onClose?.invoke()
                 ComposerAction.SEND -> onSend()
+                ComposerAction.LISTENING -> speech.stop()
+                ComposerAction.MIC ->
+                    if (PermissionStatus.isGranted(context, Prefs(context), PermissionStatus.Capability.MICROPHONE)) {
+                        speech.start(value)
+                    } else {
+                        AiPermissionAsk.ask(PermissionStatus.Capability.MICROPHONE, "To type what you say into the message.")
+                    }
             }
         }
     }
@@ -1240,6 +1292,8 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
     CLOSE(R.drawable.ic_hi_close, "Close"),
     SEND(R.drawable.ic_hi_arrow_up, "Send"),
     STOP(R.drawable.ic_hi_stop, "Stop"),
+    MIC(R.drawable.ic_assistant_mic, "Speak"),
+    LISTENING(R.drawable.ic_assistant_mic, "Stop listening"),
 }
 
 /**
@@ -1250,7 +1304,7 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
  */
 @Composable
 fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () -> Unit) {
-    val filled = enabled && action != ComposerAction.CLOSE
+    val filled = enabled && action != ComposerAction.CLOSE && action != ComposerAction.MIC
     val fill by animateColorAsState(
         if (filled) FtwTheme.colors.primary else dockSurface(),
         tween(MORPH_MS),

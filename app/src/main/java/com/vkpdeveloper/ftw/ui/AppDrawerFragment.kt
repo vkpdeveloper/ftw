@@ -518,6 +518,8 @@ class AppDrawerFragment : Fragment() {
             onRecheckBlocked = chatGptViewModel::recheckBlockedCapability,
             onContinue = chatGptViewModel::continueAnswer,
             onAnswerMemory = chatGptViewModel::answerMemorySuggestion,
+            onTryAgain = chatGptViewModel::tryAgain,
+            onEditLast = chatGptViewModel::editLastMessage,
             onRenameChat = chatGptViewModel::renameChat,
             onStarterSelected = chatGptViewModel::sendStarter,
             onOpenHistory = ::openChatGptHistory,

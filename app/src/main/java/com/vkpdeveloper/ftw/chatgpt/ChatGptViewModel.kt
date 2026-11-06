@@ -63,6 +63,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import java.util.Calendar
+import com.vkpdeveloper.ftw.finance.MoneyLogRepository
+import com.vkpdeveloper.ftw.tasks.TasksRepository
+import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.habits.HabitsRepository
+import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
+import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import org.json.JSONArray
@@ -164,15 +172,32 @@ internal fun chatStarters(
     hasMoneyLog: Boolean,
     hasBudget: Boolean,
     hasHabits: Boolean,
+    today: StarterDay = StarterDay(),
 ): List<String> = buildList {
-    if (hasMoneyLog) add("Where did my money go this month?")
+    // What is happening today comes first (C36).
+    if (today.waitingSpends > 0) add("Log today's spends")
+    if (today.openItems > 0) add("What's left today?")
+    if (today.hour >= PLAN_TOMORROW_HOUR) add("Plan tomorrow")
+    if (today.screenTimeMs >= HIGH_SCREEN_TIME_MS) add("How much am I on my phone?")
+    if (hasMoneyLog && size < STARTER_COUNT) add("Where did my money go this month?")
     if (hasBudget && size < STARTER_COUNT) add("How am I tracking against my budget?")
     if (hasHabits && size < STARTER_COUNT) add("How are my habits going?")
-    if (size < STARTER_COUNT) add("How much am I on my phone?")
+    if (size < STARTER_COUNT && "How much am I on my phone?" !in this) add("How much am I on my phone?")
     if (size < STARTER_COUNT) add("What should I focus on today?")
 }.take(STARTER_COUNT)
 
+/** Today's state behind the starters: read from the launcher's own data, never a model. */
+internal data class StarterDay(
+    val waitingSpends: Int = 0,
+    // Habits due and not done, plus tasks not done.
+    val openItems: Int = 0,
+    val hour: Int = 12,
+    val screenTimeMs: Long = 0,
+)
+
 private const val STARTER_COUNT = 3
+private const val PLAN_TOMORROW_HOUR = 20
+private const val HIGH_SCREEN_TIME_MS = 3 * 60 * 60_000L
 
 /**
  * Which of the launcher's own data the chat actually touched. A chat that read
@@ -668,7 +693,7 @@ class ChatGptViewModel internal constructor(
             round = point.round
             setupUpdateApplied = false
         } else {
-            val lastUser = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
+            val lastUser = transcript.indexOfLast { it.isUserMessage() }
             if (lastUser < 0) return
             val savedSetupAnswer = if (state.meetYourBotStage != null) {
                 MeetYourBotInterpreter.savedAnswerIndex(transcript)
@@ -686,6 +711,39 @@ class ChatGptViewModel internal constructor(
             )
         }
         responseJob = viewModelScope.launch { runConversationRound(round, setupUpdateApplied = setupUpdateApplied) }
+    }
+
+    /**
+     * Drops the last turn back to its question (C16). [keepQuestion] keeps the
+     * question to answer again; otherwise it goes too and returns its text.
+     */
+    private fun rewindLastTurn(keepQuestion: Boolean): String? {
+        val state = mutableUiState.value
+        if (state.isResponding || pendingRound != null || state.meetYourBotStage != null) return null
+        val lastUser = transcript.indexOfLast { it.isUserMessage() }
+        val lastUserMessage = state.messages.indexOfLast { it.role == ChatGptMessageUi.Role.USER }
+        if (lastUser < transcriptWindowStart || lastUserMessage < historyMessageOffset) return null
+        retryPoint = null
+        clearBlocked()
+        trimTranscript(if (keepQuestion) lastUser + 1 else lastUser)
+        trimMessages(if (keepQuestion) lastUserMessage + 1 else lastUserMessage)
+        mutableUiState.update { it.copy(canRetry = false, cutShort = false, statusMessage = null) }
+        return state.messages[lastUserMessage].text
+    }
+
+    /** Answers the last question again, from scratch (C16). */
+    fun tryAgain() {
+        if (mutableUiState.value.accountState != ChatGptAccountState.READY) return
+        rewindLastTurn(keepQuestion = true) ?: return
+        mutableUiState.update { it.copy(isResponding = true, responsePhase = ChatGptResponsePhase.WAITING) }
+        responseJob = viewModelScope.launch { runConversationRound(0) }
+    }
+
+    /** Takes the last question back into the composer, and its answer away (C16). */
+    fun editLastMessage() {
+        val text = rewindLastTurn(keepQuestion = false) ?: return
+        mutableUiState.update { it.copy(input = text) }
+        persistCurrentChat()
     }
 
     private fun trimTranscript(size: Int) {
@@ -1174,6 +1232,43 @@ class ChatGptViewModel internal constructor(
             )
         }
         applyModelMetadata(modelMetadata)
+        refreshStarters()
+    }
+
+    /** Swaps in starters for what is happening today, once read off the main thread (C36). */
+    private fun refreshStarters() {
+        viewModelScope.launch {
+            val today = withContext(Dispatchers.IO) { starterDay() }
+            mutableUiState.update { it.copy(starters = currentStarters(today)) }
+        }
+    }
+
+    private suspend fun starterDay(): StarterDay {
+        val app = getApplication<Application>()
+        val waiting = runCatching { MoneyLogRepository(app).allPending().size }.getOrDefault(0)
+        val openTasks = runCatching { TasksRepository(app).todayTasks().count { !it.done } }.getOrDefault(0)
+        val openHabits = runCatching {
+            HabitsRegistry.reload(app)
+            HabitsRepository(app).evaluateAll().count { (_, state) -> state.canTapToday && !state.isDoneToday }
+        }.getOrDefault(0)
+        val screenTime = runCatching {
+            if (!app.appUsagePermissionGranted()) return@runCatching 0L
+            val start = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val log = EventLogWrapper(app)
+            log.aggregateForegroundStats(log.getForegroundStatsByTimestamps(start, System.currentTimeMillis()))
+                .sumOf { it.timeUsed }
+        }.getOrDefault(0L)
+        return StarterDay(
+            waitingSpends = waiting,
+            openItems = openTasks + openHabits,
+            hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            screenTimeMs = screenTime,
+        )
     }
 
     /**
@@ -1829,7 +1924,10 @@ class ChatGptViewModel internal constructor(
             // on the next round rather than marking older context as current.
             val memoryRevision = memories.revision()
             val cached = promptSnapshot?.takeIf { it.isFreshAt(now) && promptMemoryRevision == memoryRevision }
-            val memoryContext = if (cached != null) "" else memories.promptContext()
+            val memoryContext = if (cached != null) "" else listOf(
+                memories.promptContext(),
+                com.vkpdeveloper.ftw.actions.ActionsSettings(getApplication()).config.writing.promptBlock(),
+            ).filter(String::isNotBlank).joinToString("\n\n")
             val snapshot = ChatGptSystemPrompt.snapshot(
                 getApplication(),
                 cached,
@@ -2439,10 +2537,11 @@ class ChatGptViewModel internal constructor(
         starters = currentStarters(),
     )
 
-    private fun currentStarters(): List<String> = chatStarters(
+    private fun currentStarters(today: StarterDay = StarterDay()): List<String> = chatStarters(
         hasMoneyLog = FtwRoot.dir(getApplication()) != null,
         hasBudget = prefs.budgetIncome > 0.0,
         hasHabits = prefs.habitFileRootUri.isNotBlank(),
+        today = today,
     )
 
     private data class PendingCall(val callId: String, val name: String, val arguments: String)

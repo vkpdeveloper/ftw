@@ -21,6 +21,11 @@ import com.vkpdeveloper.ftw.actions.ActionsConfig
 import com.vkpdeveloper.ftw.actions.ActionsSettings
 import com.vkpdeveloper.ftw.actions.ScheduledAsk
 import com.vkpdeveloper.ftw.actions.ScheduledAsks
+import com.vkpdeveloper.ftw.actions.Errand
+import com.vkpdeveloper.ftw.actions.Errands
+import com.vkpdeveloper.ftw.actions.WritingStyle
+import com.vkpdeveloper.ftw.assistant.AssistantHandoff
+import androidx.compose.runtime.DisposableEffect
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -281,6 +286,97 @@ private val BATCH_NEEDS = listOf(
     PermissionStatus.Capability.NOTIFICATION_LISTENER,
     PermissionStatus.Capability.POST_NOTIFICATIONS,
 )
+
+/** Settings > AI > How you write (N42): a style for messages FTW words for you. */
+@Composable
+fun WritingPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { ActionsSettings(context) }
+    var style by remember { mutableStateOf(settings.config.writing) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    fun save(next: WritingStyle) {
+        settings.update { it.copy(writing = next) }
+        style = settings.config.writing
+    }
+
+    SettingsPage(title = "How you write", onBack = onBack) {
+        SettingsCard {
+            NavRow("With friends", value = style.friends.ifBlank { null }) { editing = "friends" }
+            NavRow("At work", value = style.work.ifBlank { null }) { editing = "work" }
+            NavRow("Never say", value = style.neverSay.joinToString(", ").ifBlank { null }) { editing = "never" }
+        }
+        SettingsNote("Used for replies and messages FTW drafts. Leave any of them empty.")
+    }
+
+    when (editing) {
+        "friends" -> EditValueSheet(
+            title = "With friends",
+            initial = style.friends,
+            hint = "short, lowercase, lots of haha",
+            onDismiss = { editing = null },
+            onSave = { save(style.copy(friends = it.trim().take(200))); editing = null },
+        )
+        "work" -> EditValueSheet(
+            title = "At work",
+            initial = style.work,
+            hint = "brief and polite, no emoji",
+            onDismiss = { editing = null },
+            onSave = { save(style.copy(work = it.trim().take(200))); editing = null },
+        )
+        "never" -> EditValueSheet(
+            title = "Never say",
+            initial = style.neverSay.joinToString(", "),
+            hint = "Certainly, Kindly, Hope this helps",
+            note = "Separate with commas.",
+            onDismiss = { editing = null },
+            onSave = { text ->
+                save(style.copy(neverSay = text.split(',').map(String::trim).filter(String::isNotEmpty).map { it.take(60) }.distinct().take(20)))
+                editing = null
+            },
+        )
+    }
+}
+
+/** Settings > AI > Errands (N64): what the assistant is looking into, and what it found. */
+@Composable
+fun ErrandsPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var errands by remember { mutableStateOf(Errands.list(context)) }
+    var open by remember { mutableStateOf<Errand?>(null) }
+    DisposableEffect(Unit) {
+        val stop = Errands.register(context) { errands = Errands.list(context) }
+        onDispose { stop() }
+    }
+
+    SettingsPage(title = "Errands", onBack = onBack) {
+        if (errands.isEmpty()) {
+            SettingsNote("Ask the assistant to look into something and it shows here while it works.")
+        } else {
+            SettingsCard {
+                errands.forEach { errand ->
+                    val state = when (errand.state) {
+                        Errand.State.RUNNING -> "Working"
+                        Errand.State.DONE -> "Done"
+                        Errand.State.FAILED -> "Didn't finish"
+                    }
+                    NavRow(errand.prompt, value = state) {
+                        val chat = errand.chatId
+                        if (chat != null) context.startActivity(AssistantHandoff.chatIntent(context, chat)) else open = errand
+                    }
+                }
+            }
+        }
+    }
+
+    open?.let { errand ->
+        FtwSheet(onDismiss = { open = null }, title = errand.prompt) {
+            GhostButton(if (errand.state == Errand.State.RUNNING) "Stop" else "Remove", modifier = Modifier.padding(top = 12.dp)) {
+                Errands.remove(context, errand.id)
+                open = null
+            }
+        }
+    }
+}
 
 /** Settings > AI > Scheduled (N73): one row per ask; tap for Ask now, Pause, Delete. */
 @Composable

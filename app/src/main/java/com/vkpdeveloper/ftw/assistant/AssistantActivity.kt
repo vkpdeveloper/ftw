@@ -305,6 +305,13 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         announce = !(listening && partial.isNotBlank()),
                         tall = (idle || answering) && reply != null && status.isBlank(),
                         choices = if (idle || answering) reply?.choices.orEmpty() else emptyList(),
+                        plan = if (idle || answering) reply?.plan.orEmpty() else emptyList(),
+                        done = if (idle || answering) reply?.done.orEmpty() else emptyList(),
+                        onRunPlan = {
+                            status = ""
+                            model.runPlan(it)
+                        },
+                        onUndoStep = model::undoStep,
                         actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
                         onAction = {
                             when {
@@ -483,7 +490,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private fun closeDelay(reply: AssistantReply): Long {
         // An Undo or Remember chip stays long enough to reach for it.
         val base = readingTime(reply.text, reply.failed).let {
-            if (reply.receiptId != null || reply.memorySuggestion != null) maxOf(it, 5000) else it
+            if (reply.receiptId != null || reply.memorySuggestion != null || reply.done.any { step -> step.receiptId != null }) maxOf(it, 5000) else it
         }
         if (Build.VERSION.SDK_INT < 29) return base
         val accessibility = getSystemService(AccessibilityManager::class.java) ?: return base
@@ -996,9 +1003,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 }
 
-/** A question or a choice keeps the capsule open for the answer. */
+/** A question, a choice or a plan keeps the capsule open for the answer. */
 internal fun AssistantReply.awaitsAnswer() =
-    choices.isNotEmpty() || text.endsWith("?") || text.endsWith("؟")
+    choices.isNotEmpty() || plan.isNotEmpty() || text.endsWith("?") || text.endsWith("؟")
 
 /** A reply stays for 2 s plus time to read it, at most 15 s; a failure stays 6 s. */
 internal fun readingTime(text: String, failed: Boolean): Long =

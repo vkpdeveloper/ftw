@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.vkpdeveloper.ftw.ai.capture.CaptureSaver
 import com.vkpdeveloper.ftw.ai.screen.FtwVoiceInteractionService
 import com.vkpdeveloper.ftw.ai.text.SelectedTextActivity
+import com.vkpdeveloper.ftw.chatgpt.share.ShareToFtwActivity
 
 /**
  * Keeps FTW's entries in other apps' menus, and FTW as an assistant choice,
@@ -28,6 +29,7 @@ object AiSurfaces {
     fun sync(context: Context) {
         val on = AiGate.isOn(context)
         SelectedTextActivity.sync(context, on)
+        ShareToFtwActivity.sync(context, on)
         FtwVoiceInteractionService.sync(context, on)
         com.vkpdeveloper.ftw.ai.voice.AskShortcuts.sync(context, on)
     }

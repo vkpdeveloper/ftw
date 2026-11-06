@@ -99,6 +99,8 @@ class ChatGptFragment : Fragment() {
                             onRecheckBlocked = viewModel::recheckBlockedCapability,
                             onContinue = viewModel::continueAnswer,
                             onAnswerMemory = viewModel::answerMemorySuggestion,
+                            onTryAgain = viewModel::tryAgain,
+                            onEditLast = viewModel::editLastMessage,
                             onRenameChat = viewModel::renameChat,
                             onStarterSelected = viewModel::sendStarter,
                             onOpenHistory = viewModel::openHistory,

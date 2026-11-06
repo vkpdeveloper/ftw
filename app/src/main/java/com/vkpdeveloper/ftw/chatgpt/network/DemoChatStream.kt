@@ -72,7 +72,7 @@ object DemoChatStream {
         val screenTime = "screen time" in lower || "instagram" in lower
         val sister = "sister" in lower
         val files = "did i write" in lower || "my files" in lower
-        val action = if (last is CodexInputItem.Message) ActionsDemo.callFor(userText) else null
+        val actions = if (last is CodexInputItem.Message) ActionsDemo.callsFor(userText) else emptyList()
         val aiCall = if (last is CodexInputItem.Message) AiDemo.callFor(userText) else null
         when {
             last is CodexInputItem.Message && "sign me out" in lower -> throw CodexAuthException("Signed out")
@@ -98,7 +98,9 @@ object DemoChatStream {
             aiCall != null -> emit(CodexStreamEvent.ToolCall(AiDemo.CALL_PREFIX + aiCall.first, aiCall.first, aiCall.second.toString()))
             last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) ->
                 write(ActionsDemo.reply(last.output))
-            action != null -> emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + action.first, action.first, action.second.toString()))
+            actions.isNotEmpty() -> actions.forEachIndexed { i, (name, args) ->
+                emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + name + "-" + i, name, args.toString()))
+            }
             last is CodexInputItem.ToolResult && timer ->
                 write(if ("\"ok\":true" in last.output) "Sent a 25 minute timer to Clock." else "Okay, no timer.")
             last is CodexInputItem.ToolResult && sister -> write("Pune is lovely in winter. Try the misal at Bedekar.")
@@ -163,6 +165,7 @@ object DemoChatStream {
     /** The assistant over apps takes one tool per round and answers in a sentence or two. */
     private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String) {
         val spending = listOf("budget", "spend", "money").any { it in ask }
+        val several = if (last is CodexInputItem.Message) ActionsDemo.callsFor(ask) else emptyList()
         when {
             // "reply to priya saying on my way" (N59): the draft is shown, nothing sent yet.
             last is CodexInputItem.ToolResult && last.callId == "demo-reply" ->
@@ -172,6 +175,10 @@ object DemoChatStream {
                 delay(400)
                 emit(CodexStreamEvent.ToolCall("demo-reply", "reply_to_message", org.json.JSONObject().put("to", to).put("text", text).toString()))
             }
+            several.isNotEmpty() -> several.forEachIndexed { i, (name, args) ->
+                emit(CodexStreamEvent.ToolCall(ActionsDemo.CALL_PREFIX + name + "-" + i, name, args.toString()))
+            }
+            last is CodexInputItem.ToolResult && last.callId.startsWith(ActionsDemo.CALL_PREFIX) -> write(ActionsDemo.reply(last.output))
             last is CodexInputItem.ToolResult ->
                 write("You've spent ₹1,30,488 this month, about ₹9,500 under your target. November is at ₹2,154 so far.")
             spending -> {

@@ -15,6 +15,7 @@ enum class AiSurface(val label: String, val tier: AiTier) {
     SELECTED_TEXT("Selected text", AiTier.QUICK),
     SCREEN("This screen", AiTier.QUICK),
     CAPTURE("Capture", AiTier.QUICK),
+    SHARE("Shared to FTW", AiTier.QUICK),
     SETUP("Setup", AiTier.THINKING),
     BACKGROUND("Background", AiTier.QUICK),
 }
