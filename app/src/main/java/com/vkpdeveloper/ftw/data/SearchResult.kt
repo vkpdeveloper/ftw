@@ -21,6 +21,13 @@ sealed class SearchResult {
         override val label: String = link.name
     }
 
+    /** A shortcut pinned to FTW, listed like an app. */
+    data class Shortcut(
+        val shortcut: com.vkpdeveloper.ftw.shortcuts.PinnedShortcut,
+    ) : SearchResult() {
+        override val label: String = shortcut.label
+    }
+
     /** The query is a URL that isn't saved yet: offer to save it. */
     data class SaveLink(
         val url: String,

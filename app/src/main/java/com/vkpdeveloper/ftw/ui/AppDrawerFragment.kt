@@ -48,6 +48,8 @@ import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkOpener
 import com.vkpdeveloper.ftw.links.LinkUrls
 import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcuts
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openSearch
 import com.vkpdeveloper.ftw.helper.isSystemApp
@@ -212,7 +214,8 @@ class AppDrawerFragment : Fragment() {
                         onQuickLogClick = ::onQuickLogClick,
                         onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
                         onLinkClick = ::onLinkClick,
-                        onLinksChanged = { viewModel.refreshHome(false) },
+                        onShortcutClick = ::onShortcutClick,
+                        onHomeChanged = { viewModel.refreshHome(false) },
                         onOverScrollExit = ::checkMessageAndExit,
                         onKeyboardHidden = {},
                         onAiSend = ::sendToAi,
@@ -334,6 +337,10 @@ class AppDrawerFragment : Fragment() {
 
     private fun onLinkClick(link: SavedLink) {
         closeDrawerThenLaunch { LinkOpener.open(requireContext(), link) }
+    }
+
+    private fun onShortcutClick(shortcut: PinnedShortcut) {
+        closeDrawerThenLaunch { PinnedShortcuts.open(requireContext(), shortcut) }
     }
 
     private fun onContactClick(contact: SearchResult.Contact) {
@@ -622,6 +629,15 @@ class AppDrawerFragment : Fragment() {
                 drawerState.filter(query)
             }
         }
+        // Re-read on every open: becoming the default launcher doesn't notify FTW.
+        PinnedShortcuts.ensureLoaded(requireContext())
+        PinnedShortcuts.reload(requireContext())
+        viewLifecycleOwner.lifecycleScope.launch {
+            PinnedShortcuts.shortcuts.collect { shortcuts ->
+                drawerState.shortcuts = shortcuts.orEmpty()
+                drawerState.filter(query)
+            }
+        }
     }
 
     private fun maybePrimeOptionalData(query: String) {
@@ -885,6 +901,7 @@ class AppDrawerFragment : Fragment() {
                 is SearchResult.QuickLog,
                 is SearchResult.WorkoutSuggestion,
                 is SearchResult.Link,
+                is SearchResult.Shortcut,
                 is SearchResult.SaveLink,
                 is SearchResult.PhoneCall,
                 is SearchResult.WhatsApp -> null
@@ -930,6 +947,7 @@ class AppDrawerFragment : Fragment() {
         is SearchResult.App -> appItemId(appPackage, user)
         is SearchResult.Contact -> "contact:$phoneNumber"
         is SearchResult.Link -> "link:${link.id}"
+        is SearchResult.Shortcut -> shortcut.key
         is SearchResult.SaveLink -> "savelink"
         is SearchResult.Calculator -> "smart:${SmartType.CALCULATOR.name}"
         is SearchResult.Currency -> "smart:${SmartType.CURRENCY.name}"

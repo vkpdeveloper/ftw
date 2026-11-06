@@ -8,6 +8,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.shortcuts.ShortcutKeys
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -493,7 +494,9 @@ object AppConfigStore {
         for (app in apps) {
             if (app.slot !in 1..8) continue
             val isLink = LinkController.idFromEssentialKey(app.pkg) != null
-            if (!isLink && installed.isNotEmpty() && app.pkg !in installed) continue
+            // A pinned shortcut slot holds its key; it stays while its app is installed.
+            val owner = ShortcutKeys.decode(app.pkg)?.first ?: app.pkg
+            if (!isLink && installed.isNotEmpty() && owner !in installed) continue
             setHomeSlot(prefs, app.slot, app.label, app.pkg, app.className, app.user)
         }
     }
