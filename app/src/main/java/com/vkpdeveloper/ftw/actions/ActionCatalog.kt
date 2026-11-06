@@ -5,6 +5,7 @@ import com.vkpdeveloper.ftw.ai.AiRisk
 import com.vkpdeveloper.ftw.ai.AiScope
 import com.vkpdeveloper.ftw.ai.AiToolInfo
 import com.vkpdeveloper.ftw.ai.AiTools
+import com.vkpdeveloper.ftw.ai.AiUndo
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolSpec
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolApprovalPolicy
 import org.json.JSONObject
@@ -14,7 +15,7 @@ import org.json.JSONObject
  * carry one line for all of them.
  */
 object ActionCatalog {
-    val specs: List<ChatGptToolSpec> = ActionTools.specs + NotificationTools.specs
+    val specs: List<ChatGptToolSpec> = ActionTools.specs + NotificationTools.specs + ReminderTools.specs
 
     val names: Set<String> = specs.map { it.name }.toSet()
 
@@ -28,17 +29,31 @@ object ActionCatalog {
         // Opening an app with details filled in changes nothing by itself;
         // anything that sends, pays or shares is confirmed first.
         specs.forEach { spec ->
-            val risk = if (spec.approvalPolicy == ToolApprovalPolicy.AUTOMATIC) AiRisk.READ else AiRisk.CONFIRM
+            val risk = when {
+                spec.name == ReminderTools.SET_REMINDER -> AiRisk.REVERSIBLE
+                spec.approvalPolicy == ToolApprovalPolicy.AUTOMATIC -> AiRisk.READ
+                else -> AiRisk.CONFIRM
+            }
             AiTools.register(spec.name, AiToolInfo(risk, scopes[spec.name].orEmpty()))
         }
     }
 
+    /** Receipt and undo for this area's tools that change something. */
+    fun receiptFor(name: String, data: JSONObject): Pair<String, AiUndo?>? = when (name) {
+        ReminderTools.SET_REMINDER -> ReminderTools.receipt(data).let { (text, args) -> text to AiUndo(UNDO_REMINDER, args) }
+        else -> null
+    }
+
+    const val UNDO_REMINDER = "reminder"
+
     class Executor(context: Context, canRun: () -> Boolean) {
         private val actions = ActionTools(context, canRun)
         private val notifications = NotificationTools(context)
+        private val reminders = ReminderTools(context)
 
         suspend fun execute(name: String, args: JSONObject): JSONObject = when (name) {
             in NotificationTools.specs.map { it.name } -> notifications.execute(name, args)
+            ReminderTools.SET_REMINDER -> reminders.execute(name, args)
             else -> actions.execute(name, args)
         }
     }

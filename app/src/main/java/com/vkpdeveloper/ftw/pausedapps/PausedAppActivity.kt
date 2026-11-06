@@ -36,6 +36,12 @@ import com.vkpdeveloper.ftw.helper.openAppMain
 import com.vkpdeveloper.ftw.helper.userSerial
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTarget
+import com.vkpdeveloper.ftw.wellbeing.DoThisInstead
+import com.vkpdeveloper.ftw.wellbeing.Instead
 import kotlinx.coroutines.delay
 
 /**
@@ -69,7 +75,8 @@ class PausedAppActivity : AppCompatActivity() {
         // Only a deliberate open (drawer, search) starts the wait. When the
         // service raises this screen over an app whose open time ran out, the
         // user has to ask again from the launcher.
-        if (!intent.getBooleanExtra(EXTRA_FROM_SERVICE, false)) store.request(packageName)
+        val deepMode = intent.getBooleanExtra(EXTRA_DEEP_MODE, false)
+        if (!deepMode && !intent.getBooleanExtra(EXTRA_FROM_SERVICE, false)) store.request(packageName)
 
         setContent {
             FtwTheme {
@@ -78,6 +85,7 @@ class PausedAppActivity : AppCompatActivity() {
                     label = label,
                     store = store,
                     packageName = packageName,
+                    deepMode = deepMode,
                     onNeverMind = {
                         goHome()
                         finish()
@@ -96,6 +104,7 @@ class PausedAppActivity : AppCompatActivity() {
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_USER_SERIAL = "user_serial"
         private const val EXTRA_FROM_SERVICE = "from_service"
+        private const val EXTRA_DEEP_MODE = "deep_mode"
 
         fun intent(
             context: Context,
@@ -103,12 +112,14 @@ class PausedAppActivity : AppCompatActivity() {
             label: String?,
             user: UserHandle?,
             fromService: Boolean = false,
+            deepMode: Boolean = false,
         ): Intent =
             Intent(context, PausedAppActivity::class.java)
                 .putExtra(EXTRA_PACKAGE, packageName)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_USER_SERIAL, context.userSerial(user))
                 .putExtra(EXTRA_FROM_SERVICE, fromService)
+                .putExtra(EXTRA_DEEP_MODE, deepMode)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         fun componentName(context: Context): ComponentName =
@@ -121,9 +132,12 @@ private fun PausedAppScreen(
     label: String,
     store: PausedAppsStore,
     packageName: String,
+    deepMode: Boolean,
     onNeverMind: () -> Unit,
     onOpen: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val instead by produceState<Instead?>(null) { value = DoThisInstead.load(context.applicationContext) }
     var state by remember { mutableStateOf(store.state(packageName)) }
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -148,7 +162,7 @@ private fun PausedAppScreen(
         ) {
             FtwText(text = label, style = FtwTheme.typography.textLarge)
             Spacer(Modifier.height(12.dp))
-            val status = when (current) {
+            val status = if (deepMode) "Paused in deep mode" else when (current) {
                 is PausedAppGate.State.Waiting -> "Opens in ${formatRemaining(current.remainingMillis)}"
                 is PausedAppGate.State.Unlocked -> "Open for ${formatRemaining(current.untilMillis - System.currentTimeMillis())}"
                 PausedAppGate.State.Locked -> "Time is up. Open it again from the launcher to start a new wait."
@@ -158,9 +172,38 @@ private fun PausedAppScreen(
                 style = FtwTheme.typography.textMedium,
                 color = FtwTheme.colors.primaryTrans50,
             )
-            Spacer(Modifier.height(56.dp))
+            instead?.let { suggestion ->
+                Spacer(Modifier.height(28.dp))
+                FtwText(
+                    text = suggestion.line,
+                    style = FtwTheme.typography.textSmall,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val action = when {
+                    suggestion.appPackage != null -> "Open ${suggestion.appLabel}"
+                    suggestion.isTask -> "Open tasks"
+                    else -> null
+                }
+                if (action != null) {
+                    FtwText(
+                        text = action,
+                        style = FtwTheme.typography.textMedium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val pkg = suggestion.appPackage
+                                if (pkg != null) context.openAppMain(pkg, -1L) else HomeRequests.open(context, HomeTarget.Tasks)
+                                (context as? android.app.Activity)?.finish()
+                            }
+                            .padding(vertical = 12.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(if (instead == null) 56.dp else 28.dp))
             FtwText(
-                text = "Never mind",
+                text = if (deepMode) "Go back" else "Never mind",
                 style = FtwTheme.typography.textLarge,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -168,7 +211,7 @@ private fun PausedAppScreen(
                     .padding(vertical = 16.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-            if (current is PausedAppGate.State.Unlocked) {
+            if (current is PausedAppGate.State.Unlocked && !deepMode) {
                 Spacer(Modifier.height(8.dp))
                 FtwText(
                     text = "Open",
@@ -180,7 +223,7 @@ private fun PausedAppScreen(
                         .padding(vertical = 12.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-            } else if (current is PausedAppGate.State.Waiting) {
+            } else if (current is PausedAppGate.State.Waiting && !deepMode) {
                 Spacer(Modifier.height(8.dp))
                 FtwText(
                     text = "You can leave. Come back when it is ready.",

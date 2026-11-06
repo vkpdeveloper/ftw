@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vkpdeveloper.ftw.reminders.Reminders
+import com.vkpdeveloper.ftw.reminders.placeLabel
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -439,8 +442,12 @@ fun HomeTasksList(
     /** Other profiles' open tasks for today, by profile name. */
     others: List<Pair<String, List<TaskItem>>> = emptyList(),
     onOtherToggle: (TaskItem) -> Unit = {},
+    /** "Plan" at the end of the Tasks label (N54); null hides it. */
+    onPlan: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    // Place reminders show their when ("When you leave Office") where a time would.
+    val reminders by remember { Reminders.list(context); Reminders.all }.collectAsStateWithLifecycle()
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     val scroll = rememberScrollState()
     // Opening Later grows the list under the fold; follow it down while it
@@ -551,13 +558,21 @@ fun HomeTasksList(
                     enter = fadeIn(tween(200)),
                     exit = fadeOut(tween(150)),
                 ) {
-                    FtwText(
-                        text = "Tasks",
-                        style = labelStyle,
-                        alpha = 0.4f,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = ROW_INSET, bottom = 4.dp),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = ROW_INSET, end = ROW_INSET, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        FtwText(text = "Tasks", style = labelStyle, alpha = 0.4f, maxLines = 1)
+                        if (onPlan != null) {
+                            FtwText(
+                                text = "Plan",
+                                style = labelStyle,
+                                alpha = 0.6f,
+                                maxLines = 1,
+                                modifier = Modifier.clickable(onClick = onPlan),
+                            )
+                        }
+                    }
                 }
 
                 tasks.forEachIndexed { index, task ->
@@ -597,7 +612,7 @@ fun HomeTasksList(
                                 task = task,
                                 now = task.id == nowId,
                                 editing = task.id == editingId,
-                                time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                 onToggle = {
                                     context.hapticTick()
                                     if (!task.done) {
@@ -673,7 +688,7 @@ fun HomeTasksList(
                                         task = task,
                                         now = false,
                                         editing = task.id == editingId,
-                                        time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                        time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                         onToggle = {
                                             context.hapticTick()
                                             onToggle(task)
@@ -723,7 +738,7 @@ fun HomeTasksList(
                                             task = task,
                                             now = false,
                                             editing = task.id == editingId,
-                                            time = task.time?.let { TaskWhen.time(it, is24Hour) },
+                                            time = task.time?.let { TaskWhen.time(it, is24Hour) } ?: reminders.placeLabel(task.id),
                                             onToggle = {
                                                 context.hapticTick()
                                                 onLaterToggle(task, date)

@@ -97,6 +97,8 @@ internal fun chatRows(state: ChatGptUiState): List<ChatRow> {
     }
 
     for (message in state.messages) {
+        // An offer to remember shows as its own line under the answer, not as a step.
+        if (message.role == Role.TOOL && message.toolName == "suggest_memory") continue
         if (message.role == Role.THOUGHT || message.role == Role.TOOL) {
             pending += message
             continue

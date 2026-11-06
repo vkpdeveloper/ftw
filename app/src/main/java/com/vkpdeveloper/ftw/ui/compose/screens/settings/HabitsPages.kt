@@ -203,6 +203,8 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
     val parsed = remember(value.text) { HabitLine.parse(value.text, today) }
     var help by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var wishing by remember { mutableStateOf(false) }
+    val aiOn = remember { com.vkpdeveloper.ftw.ai.AiGate.isOn(context) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
@@ -291,6 +293,20 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
             }
             Spacer(Modifier.height(12.dp))
             SolidButton("Add habit", enabled = valid, onClick = ::add)
+            // N91: a sentence, not a line. With AI on, the model writes the line and the parser checks it.
+            if (!valid && aiOn && com.vkpdeveloper.ftw.habits.HabitWish.looksLikeWish(value.text)) {
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (wishing) "Writing it..." else "Turn into a habit") {
+                    if (wishing) return@GhostButton
+                    wishing = true
+                    scope.launch {
+                        val line = com.vkpdeveloper.ftw.habits.HabitWish.line(context, value.text, today)
+                        wishing = false
+                        if (line == null) context.showToast("Couldn't make that a habit. Try fewer words.")
+                        else value = TextFieldValue("$line ", TextRange(line.length + 1))
+                    }
+                }
+            }
         }
         val suggestions = SUGGESTIONS.filter {
             when (it) {
@@ -470,6 +486,23 @@ private fun rememberHabitData(habitId: String, onMissing: () -> Unit): HabitData
     return data
 }
 
+/** N90: why this habit slips, with AI on. Never on home. */
+@Composable
+private fun HabitPatterns(data: HabitData) {
+    val context = LocalContext.current
+    if (!com.vkpdeveloper.ftw.ai.AiGate.isOn(context)) return
+    val lines by androidx.compose.runtime.produceState(emptyList<String>(), data) {
+        value = withContext(Dispatchers.IO) {
+            val coach = com.vkpdeveloper.ftw.habits.HabitCoach
+            val owed = coach.owed(data::status, data.today)
+            coach.patterns(owed, runCatching { coach.lateNights(context, data.today) }.getOrDefault(emptySet())) +
+                listOfNotNull(runCatching { coach.notesLine(context, data.notes.map { it.note.orEmpty() }) }.getOrNull())
+        }
+    }
+    if (lines.isEmpty()) return
+    SettingsCard(label = "Patterns") { lines.forEach { SettingsItem(title = it) } }
+}
+
 private enum class HabitSheet { NAME, DAYS, REMINDER, DELETE }
 
 @Composable
@@ -507,6 +540,7 @@ fun HabitPage(habitId: String, onEnable: EnableCapability, onBack: () -> Unit, o
                 data.notes.take(5).forEach { NoteRow(noteLabel(it.date, data.today), it.note.orEmpty()) }
             }
         }
+        HabitPatterns(data)
         data.firstDone?.let { first ->
             SettingsCard {
                 NavRow("Full history", value = "Since ${monthLabel(first, data.today, short = true)}", onClick = onOpenHistory)

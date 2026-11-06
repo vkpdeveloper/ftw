@@ -56,14 +56,17 @@ object NotificationHistory {
     fun isRecording(context: Context): Boolean =
         ActionsSettings(context).config.historyDays > 0 && AiGate.allows(context, AiScope.NOTIFICATIONS)
 
+    /**
+     * What the shade shows is tracked in memory whatever the setting, so the
+     * home digest has it the moment the user turns history on. Only
+     * [isRecording] writes anything to disk.
+     */
     fun onConnected(context: Context, active: Array<StatusBarNotification>?) {
-        if (!isRecording(context)) return
         active.orEmpty().forEach { onPosted(context, it) }
     }
 
     fun onPosted(context: Context, sbn: StatusBarNotification) {
         if (sbn.packageName == context.packageName) return
-        if (!isRecording(context)) return
         val settings = ActionsSettings(context).config
         if (sbn.packageName in settings.historyExcluded) return
         val prefs = Prefs(context)
@@ -86,6 +89,7 @@ object NotificationHistory {
                 shortcutId = last.shortcutId,
             ))
         }
+        if (!isRecording(context)) return
         val appContext = context.applicationContext
         scope.launch {
             val dao = HistoryDatabase.get(appContext).dao()
@@ -138,8 +142,9 @@ object NotificationHistory {
             style.messages.mapNotNull { message ->
                 val text = message.text?.toString()?.trim().orEmpty()
                 if (text.isEmpty()) return@mapNotNull null
-                val sender = message.person?.name?.toString()?.trim()
-                    ?: if (group) "" else conversation
+                // No person, or the style's own user, is the user writing.
+                val name = message.person?.name?.toString()?.trim()
+                val sender = if (name == null || name == style.user.name?.toString()?.trim()) ME else name
                 Line(conversation, sender, text, message.timestamp, true, group)
             }
         } else {
@@ -189,6 +194,9 @@ object NotificationHistory {
 
     private fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** Sender of the user's own messages. */
+    const val ME = "You"
 
     private const val MAX_TEXT = 2000
     private const val DAY_MS = 24 * 60 * 60 * 1000L

@@ -117,6 +117,9 @@ dependencies {
     // Task.await(). Arrives transitively via play-services-auth, but this code
     // imports it directly, so declare it rather than depend on that staying true.
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.0'
+    // Receipt photos read on the phone (N87). The bundled model, not the Play
+    // services one: that one downloads on first use and failed until it had.
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
 
     // App lock: fingerprint or device PIN before a locked app opens.
     // 1.1.0 is the current stable; 1.4.0 is still in beta.

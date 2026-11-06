@@ -158,6 +158,8 @@ fun AiPage(
             }
         }
 
+        LifeAiRows(prefs)
+
         if (ready) {
             SettingsCard {
                 SettingsItem("Sign out", titleColor = DangerColor, onClick = { confirmSignOut = true })

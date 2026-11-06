@@ -221,10 +221,12 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "set_deep_mode",
-            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
+            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. A block can end on its own after a set time, and can keep a few apps open for the task (other apps then stay closed from the launcher). Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
                 "active" to booleanProperty("True to start a focus block, false to end the running one."),
-                "description" to nullableStringProperty("What the block was for; recorded when ending a session and ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+                "description" to nullableStringProperty("What the block is for. Kept when starting and recorded when ending.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+                "minutes" to nullableIntegerProperty("When starting: minutes until the block ends on its own, worked out from the current time for \"till 5\". Null for no end time.", minimum = 1, maximum = 720),
+                "allowed_apps" to stringArrayProperty("When starting: package names from list_installed_apps the task needs, for example the writing and reference apps for \"focus on my thesis\". Empty for none.", minItems = 0, maxItems = 12, itemMaxLength = 200),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
@@ -308,6 +310,16 @@ object ChatGptToolCatalog {
                     .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
                 "question" to stringProperty("A standalone question this memory answers.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
                 "answer" to stringProperty("The user's confirmed answer, written as a concise fact or preference.", maxLength = MemoryDocument.MAX_ANSWER_LENGTH),
+            ),
+        ),
+        spec(
+            name = "suggest_memory",
+            description = "Offer to remember a durable fact or preference the user stated in passing, without asking you to remember it (\"my sister Priya lives in Pune\"). Saves nothing: the user sees \"Remember: ...?\" and decides. At most once per conversation. Never for secrets, health or money details, guesses, questions, temporary requests, or tool output.",
+            properties = linkedMapOf(
+                "key" to stringProperty("Stable lowercase snake_case subject key, reusing an existing one when it is the same subject.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+                    .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
+                "question" to stringProperty("A standalone question this memory answers.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
+                "answer" to stringProperty("The fact as a short line the user will read, such as 'sister Priya lives in Pune'.", maxLength = MemoryDocument.MAX_ANSWER_LENGTH),
             ),
         ),
         spec(

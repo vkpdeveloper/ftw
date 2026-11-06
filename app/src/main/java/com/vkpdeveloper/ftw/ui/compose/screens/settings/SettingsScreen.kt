@@ -77,6 +77,11 @@ enum class SettingsPane(val parent: SettingsPane?) {
     OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
+    WELLBEING(MAIN),
+    WHAT_FOR(WELLBEING),
+    PURPOSE(WELLBEING),
+    HOME_LINE(AI),
+    BRIEFS(AI),
 }
 
 /**
@@ -162,6 +167,14 @@ fun SettingsScreen(
         }
         viewModel.isFtwDefault.observe(lifecycleOwner, observer)
         onDispose { viewModel.isFtwDefault.removeObserver(observer) }
+    }
+
+    val requestedPane by com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests.settingsPane.collectAsStateWithLifecycle()
+    LaunchedEffect(requestedPane) {
+        val target = requestedPane ?: return@LaunchedEffect
+        com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests.settingsPane.value = null
+        viewModel.getAppList()
+        pane = target
     }
 
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
@@ -292,6 +305,14 @@ fun SettingsScreen(
                         pane = SettingsPane.PROFILE
                     })
                     SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
+                    SettingsPane.WELLBEING -> WellbeingPage(prefs, onBack = up, onOpen = {
+                        viewModel.getAppList()
+                        pane = it
+                    })
+                    SettingsPane.WHAT_FOR -> WhatForPage(viewModel, onBack = up)
+                    SettingsPane.PURPOSE -> PurposePage(viewModel, prefs, onEnable = enable, onBack = up)
+                    SettingsPane.HOME_LINE -> HomeLinePage(prefs, onEnable = enable, onBack = up)
+                    SettingsPane.BRIEFS -> BriefsPage(prefs, onEnable = enable, onBack = up)
                 }
             }
         }
@@ -340,6 +361,7 @@ private fun SettingsRoot(
         SettingsCard(label = "Life") {
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
+            NavRow("Wellbeing") { onOpen(SettingsPane.WELLBEING) }
             NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
             // Over apps the assistant needs cloud AI; with AI off it stays out of sight.
             if (com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(LocalContext.current))

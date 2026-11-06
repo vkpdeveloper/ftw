@@ -65,6 +65,7 @@ object PermissionStatus {
                 isPermissionGranted(context, Manifest.permission.POST_NOTIFICATIONS)
             else true
         Capability.DND_ACCESS -> isDndAccessGranted(context)
+        Capability.CALENDAR -> isPermissionGranted(context, Manifest.permission.READ_CALENDAR)
     }
 
     fun isDndAccessGranted(context: Context): Boolean =
@@ -135,6 +136,7 @@ object PermissionStatus {
         Capability.CONTACTS -> arrayOf(Manifest.permission.READ_CONTACTS)
         Capability.CALENDAR -> arrayOf(Manifest.permission.READ_CALENDAR)
         Capability.CALL_PHONE -> arrayOf(Manifest.permission.CALL_PHONE)
+        Capability.CALENDAR -> arrayOf(Manifest.permission.READ_CALENDAR)
         Capability.POST_NOTIFICATIONS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS)

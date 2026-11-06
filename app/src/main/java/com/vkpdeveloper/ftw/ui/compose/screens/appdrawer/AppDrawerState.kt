@@ -271,7 +271,7 @@ class AppDrawerState(
         val chatGptHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
             query.isNotBlank() &&
-            matchesChatGptTrigger(query)
+            matchesChatGptTrigger(query, prefs.chatGptBotName)
 
         val chatGptHistoryHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
@@ -308,6 +308,21 @@ class AppDrawerState(
         // Typed requests like "navigate to office" or "text ana running late" (N61, N44).
         if (flag == Constants.FLAG_LAUNCH_APP && AiGate.isOn(context) && query.isNotBlank() && smartResults.isEmpty()) {
             results += DrawerActions.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
+        }
+        // "split 2400 rahul ana" (N86).
+        if (flag == Constants.FLAG_LAUNCH_APP && AiGate.isOn(context) && query.isNotBlank()) {
+            results += com.vkpdeveloper.ftw.actions.SplitBill.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
+            // "receipt" (N87): a photo of a receipt becomes a cash spend.
+            val typed = query.trim().lowercase()
+            if ((typed.length >= 4 && "add a receipt".startsWith(typed)) || typed.startsWith("receipt")) {
+                results += SearchResult.AppAction(
+                    "Add a receipt",
+                    "Pick a photo, its total becomes a spend",
+                    context.packageName,
+                    com.vkpdeveloper.ftw.finance.Receipts.intent(context),
+                    SearchResult.AppAction.Source.DEEPLINK,
+                )
+            }
         }
         if (chatGptHit) {
             results += SearchResult.ChatGptNewChat
@@ -394,14 +409,6 @@ class AppDrawerState(
         return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
 
-    private fun matchesChatGptTrigger(query: String): Boolean {
-        val q = query.trim().lowercase()
-        if (q.length < 2) return false
-        // Prefix-match "new chat" only, so "ne", "new", "new c" surface New
-        // Chat while "chat"/"chatgpt"/"gpt" stay reserved for app search.
-        val phrases = listOf("new chat", "newchat")
-        return phrases.any { it == q || it.startsWith(q) }
-    }
 
     private fun matchesChatGptHistoryTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
@@ -512,4 +519,17 @@ class AppDrawerState(
 
     private fun sigmoid(value: Float): Float =
         (1f / (1f + exp(-value.toDouble()))).toFloat()
+}
+
+/**
+ * Prefix-matches "new chat", so "ne", "new", "new c" surface the chat row.
+ * "ai", "chat" and the bot's name match whole (C37): the row also stops a
+ * single app (Gmail for "ai") from opening on its own. "chatgpt" and "gpt"
+ * stay app search.
+ */
+internal fun matchesChatGptTrigger(query: String, botName: String): Boolean {
+    val q = query.trim().lowercase()
+    if (q.length < 2) return false
+    if (q == "ai" || q == "chat" || q == botName.trim().lowercase()) return true
+    return listOf("new chat", "newchat").any { it.startsWith(q) }
 }
