@@ -270,6 +270,9 @@ object AppActionHelper {
      * shortcut analytics.
      */
     fun launch(context: Context, action: SearchResult.AppAction): Boolean {
+        if (action.intent.action == com.vkpdeveloper.ftw.actions.ReminderTools.ACTION_DRAWER) {
+            return com.vkpdeveloper.ftw.actions.ReminderTools.fromDrawer(context, action.intent)
+        }
         return try {
             if (action.source == SearchResult.AppAction.Source.SHORTCUT &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1

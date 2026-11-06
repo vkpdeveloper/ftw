@@ -12,11 +12,18 @@ object DrawerActionGrammar {
         data class Ride(val place: String) : Request
         data class Message(val name: String, val text: String, val channel: AppIntents.MessageChannel?) : Request
         data class Play(val query: String, val app: String?) : Request
+        /** [text] still holds any time words; [place] is set for "when I leave work". */
+        data class Remind(val text: String, val place: String?, val leaving: Boolean) : Request
     }
 
     fun parse(query: String): Request? {
         val q = query.trim().replace(Regex("\\s+"), " ")
         if (q.length < 4) return null
+        REMIND_PLACE.matchEntire(q)?.let { m ->
+            val leaving = m.groupValues[2].lowercase() == "leave"
+            return Request.Remind(m.groupValues[1].trim(), m.groupValues[3].trim(), leaving)
+        }
+        REMIND.matchEntire(q)?.let { return Request.Remind(it.groupValues[1].trim(), null, false) }
         NAVIGATE.matchEntire(q)?.let { return Request.Navigate(it.groupValues[2].trim()) }
         RIDE.matchEntire(q)?.let { return Request.Ride(it.groupValues[2].trim()) }
         MESSAGE.matchEntire(q)?.let { m ->
@@ -40,6 +47,11 @@ object DrawerActionGrammar {
         return null
     }
 
+    private val REMIND_PLACE = Regex(
+        "^remind me (?:to |about )?(.{2,200}?) when i (leave|get to|get|reach|arrive at|am at)\\s+(?:the |my )?([\\p{L} ]{2,30})$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val REMIND = Regex("^remind me (?:to |about )?(.{2,200})$", RegexOption.IGNORE_CASE)
     private val NAVIGATE = Regex("^(navigate to|directions to|take me to|drive to)\\s+(.{2,120})$", RegexOption.IGNORE_CASE)
     private val RIDE = Regex("^(ride to|cab to|taxi to|uber to|ola to|book a cab to|book a ride to)\\s+(.{2,120})$", RegexOption.IGNORE_CASE)
 

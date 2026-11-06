@@ -39,6 +39,17 @@ class AssistantCommandRouterTest {
     }
 
     @Test
+    fun `a timed focus sentence starts deep mode with its end and task`() {
+        val command = AssistantCommandRouter.parse("focus on my thesis for 2 hours")!!
+        assertEquals("set_deep_mode", command.name)
+        assertTrue(command.arguments.getBoolean("active"))
+        assertEquals(120, command.arguments.getInt("minutes"))
+        assertEquals("my thesis", command.arguments.getString("description"))
+        // Without a time the AI picks the apps the task needs.
+        assertNull(AssistantCommandRouter.parse("focus on my thesis"))
+    }
+
+    @Test
     fun `all personal queries and complex actions go to AI`() {
         listOf(
                 "today's spending",
@@ -58,7 +69,6 @@ class AssistantCommandRouterTest {
                 "open WhatsApp to send a message",
                 "call Mommy in 5 minutes",
                 "set an alarm",
-                "set alarm at 7 tomorrow",
                 "set alarm at 7 every Monday",
                 "set alarm at 7 in the morning pm",
                 "set alarm at quarter past seven",
@@ -129,5 +139,42 @@ class AssistantCommandRouterTest {
                 .getJSONArray("tasks")
                 .getString(0),
         )
+    }
+
+    @Test
+    fun `spending and finished tasks route locally`() {
+        val spend = AssistantCommandRouter.parse("I spent 1,250 on groceries")!!
+        assertEquals("log_spend", spend.name)
+        assertEquals(1250.0, spend.arguments.getDouble("amount"), 0.0)
+        assertEquals("groceries", spend.arguments.getString("note"))
+        assertTrue(AssistantCommandRouter.parse("spent 40")!!.arguments.isNull("note"))
+        val task = AssistantCommandRouter.parse("done with buy milk")!!
+        assertEquals("finish_task", task.name)
+        assertEquals("buy milk", task.arguments.getString("query"))
+        // Other days and several items are the model's job.
+        assertNull(AssistantCommandRouter.parse("spent 200 yesterday on fuel"))
+        assertNull(AssistantCommandRouter.parse("spent 50 on tea and 30 on snacks"))
+        assertNull(AssistantCommandRouter.parse("done with milk and eggs"))
+    }
+
+    @Test
+    fun `alarms for tomorrow, weekdays and in a while stay local`() {
+        val evening = java.util.Calendar.getInstance().apply {
+            clear()
+            set(2026, java.util.Calendar.NOVEMBER, 7, 21, 0, 0)
+        }
+        val tomorrow = AssistantCommandRouter.parse("alarm 6 tomorrow", evening)!!
+        assertEquals("set_alarm", tomorrow.name)
+        assertEquals("am", tomorrow.arguments.getString("period"))
+        // 10 PM is still ahead today, so an alarm would ring tonight: ask the model instead.
+        assertNull(AssistantCommandRouter.parse("set alarm at 10 pm tomorrow", evening))
+        val weekdays = AssistantCommandRouter.parse("set an alarm for 7 every weekday", evening)!!
+        assertEquals("[2,3,4,5,6]", weekdays.arguments.getJSONArray("days").toString())
+        assertEquals(7, AssistantCommandRouter.parse("alarm 7 am daily", evening)!!.arguments.getJSONArray("days").length())
+        val soon = AssistantCommandRouter.parse("alarm in 90 minutes", evening)!!
+        assertEquals(22, soon.arguments.getInt("hour"))
+        assertEquals(30, soon.arguments.getInt("minute"))
+        assertEquals("24_hour", soon.arguments.getString("period"))
+        assertNull(AssistantCommandRouter.parse("set alarm at 7 every Monday", evening))
     }
 }

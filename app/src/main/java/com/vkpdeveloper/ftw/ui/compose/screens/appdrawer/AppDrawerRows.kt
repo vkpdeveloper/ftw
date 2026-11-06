@@ -315,16 +315,20 @@ fun ContactRow(
     iconRes: Int = 0,
     modifier: Modifier = Modifier,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var notes by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Column(
         horizontalAlignment = gravityToAlignment(appLabelGravity),
         modifier = modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = {})
+            // People notes are an AI feature (they live in memory); with AI off long-press does nothing, as before.
+            .combinedClickable(onClick = onClick, onLongClick = { notes = com.vkpdeveloper.ftw.ai.AiGate.isOn(context) })
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
         IconTitle(title = contact.name, iconRes = iconRes, appLabelGravity = appLabelGravity)
         Subtitle(text = contact.phoneNumber, appLabelGravity = appLabelGravity)
     }
+    if (notes) com.vkpdeveloper.ftw.people.PeopleNotesSheet(contact) { notes = false }
 }
 
 @Composable

@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ai.AiReceipt
 import com.vkpdeveloper.ftw.ai.AiReceipts
 import com.vkpdeveloper.ftw.ai.QuickAi
@@ -17,6 +19,7 @@ import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRecord
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
+import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
@@ -114,6 +117,7 @@ fun humanizeModelId(modelId: String): String = modelId
     }
     .ifBlank { modelId }
 
+/** Quick answers' model. Chat titles pick theirs from the account's list (see [titleModel]). */
 internal const val CHAT_TITLE_MODEL = "gpt-5.6-luna"
 internal const val CHAT_TITLE_REASONING_EFFORT = "low"
 internal const val CHAT_TITLE_MAX_WORDS = 15
@@ -195,6 +199,34 @@ private val MONEY_TOOL_WORDS =
     setOf("spend", "budget", "transactions", "subscription", "subscriptions", "monthly")
 private val FOCUS_TOOL_WORDS = setOf("screen", "usage", "deep")
 
+/**
+ * The chat's title until the generated one arrives, and for good if that
+ * fails (C25): the first line, cut at a word near 40 characters.
+ */
+internal fun firstLineTitle(text: String): String? {
+    val line = text.lineSequence().map { it.trim().replace(Regex("\\s+"), " ") }.firstOrNull { it.isNotEmpty() } ?: return null
+    if (line.length <= FIRST_LINE_TITLE_LENGTH) return line
+    val cut = line.take(FIRST_LINE_TITLE_LENGTH).substringBeforeLast(' ').ifBlank { line.take(FIRST_LINE_TITLE_LENGTH) }
+    return cut.trimEnd(',', '.', ':', ';', ' ') + "…"
+}
+
+private const val FIRST_LINE_TITLE_LENGTH = 40
+
+/**
+ * Titles go to a small model when the account has one, else to the chat's own
+ * model at its lowest thinking (C25). Ids carry no size, so small ones are
+ * known by name.
+ */
+internal fun titleModel(available: List<ChatGptModelOption>, chatModel: String): Pair<String, String> {
+    val small = SMALL_MODEL_HINTS.firstNotNullOfOrNull { hint -> available.firstOrNull { hint in it.id } }
+    val model = small ?: available.firstOrNull { it.id == chatModel }
+    val effort = LOW_EFFORTS.firstOrNull { it in model?.reasoningEfforts.orEmpty() } ?: CHAT_TITLE_REASONING_EFFORT
+    return (model?.id ?: chatModel) to effort
+}
+
+private val SMALL_MODEL_HINTS = listOf("nano", "mini", "luna")
+private val LOW_EFFORTS = listOf("none", "minimal", "low")
+
 internal fun normalizeGeneratedChatTitle(raw: String): String? {
     val firstLine = raw.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty) ?: return null
     val withoutPrefix = firstLine.replace(Regex("(?i)^title\\s*:\\s*"), "").trim()
@@ -249,6 +281,8 @@ data class ChatGptUiState(
     val cutShort: Boolean = false,
     /** A step failed for want of an access the user can turn on from the chat (C04). */
     val blockedCapability: BlockedCapabilityUi? = null,
+    /** "Remember: ...?" under the last answer; gone on the next message (N67, C22). */
+    val memorySuggestion: MemorySuggestion? = null,
     /** Set when the last round failed in a way the user can simply try again. */
     val canRetry: Boolean = false,
     /** Conversation starters for the empty state, drawn from real launcher data. */
@@ -311,6 +345,8 @@ class ChatGptViewModel internal constructor(
 
     /** Tool names used this chat: a stronger title signal than the opening line. */
     private val toolsUsedThisChat = linkedSetOf<String>()
+    /** One memory offer per chat, so the line never nags. */
+    private var memoryOffered = false
 
     /**
      * Identity of the active chat. Minted before the first request (not at the
@@ -365,6 +401,12 @@ class ChatGptViewModel internal constructor(
             }
         }
         if (prefs.chatGptEnabled) restoreSession()
+        if (!prefs.chatToolOutputsStripped) {
+            viewModelScope.launch {
+                history.stripSavedToolOutputs()
+                prefs.chatToolOutputsStripped = true
+            }
+        }
     }
 
     fun refreshLocalSettings() {
@@ -406,6 +448,10 @@ class ChatGptViewModel internal constructor(
             return
         }
         if (mutableUiState.value.accountState == ChatGptAccountState.CONNECTING) return
+        if (demoChat) {
+            mutableUiState.update { it.copy(accountState = ChatGptAccountState.READY, accountLabel = "Demo", statusMessage = null) }
+            return
+        }
         restoreJob?.cancel()
         restoreJob = null
         responseJob?.cancel()
@@ -751,6 +797,8 @@ class ChatGptViewModel internal constructor(
         transcript += CodexInputItem.Message("user", text)
         mutableUiState.update {
             it.copy(
+                // Shown at once; the generated title replaces it when ready (C25).
+                chatTitle = if (shouldGenerateTitle) firstLineTitle(text) else it.chatTitle,
                 input = "",
                 isResponding = true,
                 responsePhase = ChatGptResponsePhase.WAITING,
@@ -758,7 +806,7 @@ class ChatGptViewModel internal constructor(
                 messages = it.messages + ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, text),
             )
         }
-        if (shouldGenerateTitle) startTitleGeneration(firstUserMessage)
+        if (shouldGenerateTitle) startTitleGeneration(firstUserMessage, replaceExisting = true)
         persistCurrentChat()
         responseJob = viewModelScope.launch { runConversationRound(0) }
     }
@@ -1054,6 +1102,7 @@ class ChatGptViewModel internal constructor(
         titleIsUserChosen = false
         titleRefreshed = false
         toolsUsedThisChat.clear()
+        memoryOffered = false
         mutableUiState.update {
             it.copy(
                 chatTitle = null,
@@ -1251,13 +1300,38 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    /**
+     * Deletes at once, so a closed screen never leaves a half-deleted chat;
+     * Undo on the toast writes the same record back (C33).
+     */
     fun deleteHistoryChat(id: String) {
         viewModelScope.launch {
+            val record = history.load(id)
             if (!history.delete(id)) return@launch
+            val items = mutableHistoryState.value.items
+            val index = items.indexOfFirst { it.id == id }
+            val meta = items.getOrNull(index)
             historyTotal = (historyTotal - 1).coerceAtLeast(0)
             historyOffset = (historyOffset - 1).coerceAtLeast(0)
             mutableHistoryState.update { state -> state.copy(items = state.items.filterNot { it.id == id }) }
             if (id == currentChatId) newChat()
+            if (record == null || meta == null) return@launch
+            FtwToast.show(
+                getApplication(),
+                ToastMessage("Chat deleted", action = "Undo", onAction = { restoreHistoryChat(record, meta, index) }),
+            )
+        }
+    }
+
+    private fun restoreHistoryChat(record: ChatHistoryRecord, meta: ChatHistoryMeta, index: Int) {
+        viewModelScope.launch {
+            if (!history.save(record)) return@launch
+            historyTotal += 1
+            historyOffset += 1
+            mutableHistoryState.update { state ->
+                if (state.items.any { it.id == meta.id }) return@update state
+                state.copy(items = state.items.toMutableList().apply { add(index.coerceIn(0, size), meta) })
+            }
         }
     }
 
@@ -1374,6 +1448,7 @@ class ChatGptViewModel internal constructor(
         titleIsUserChosen = record.title.isNotBlank()
         titleRefreshed = record.title.isNotBlank()
         toolsUsedThisChat.clear()
+        memoryOffered = false
         mutableUiState.update {
             it.copy(
                 chatTitle = record.title.takeIf { title -> title.isNotBlank() },
@@ -1455,16 +1530,17 @@ class ChatGptViewModel internal constructor(
         val chatId = cacheKey()
         val persona = pinnedPersona
         val tools = toolsUsedThisChat.toList()
+        val (model, effort) = mutableUiState.value.let { titleModel(it.availableModels, it.model) }
         titleJob = viewModelScope.launch {
             try {
                 val output = StringBuilder()
                 withTimeout(CHAT_TITLE_TIMEOUT_MS) {
                     streamResponse(
                         CodexResponseRequest(
-                            model = CHAT_TITLE_MODEL,
+                            model = model,
                             instructions = chatTitleInstructions(persona, toolTitleHints(tools)),
                             input = listOf(CodexInputItem.Message("user", firstMessage)),
-                            reasoningEffort = CHAT_TITLE_REASONING_EFFORT,
+                            reasoningEffort = effort,
                             // Per voice: the instructions differ by persona, so one
                             // shared shard would never hit anyway.
                             promptCacheKey = "$CHAT_TITLE_PROMPT_CACHE_KEY-${persona.preset.id}",
@@ -1526,7 +1602,9 @@ class ChatGptViewModel internal constructor(
             }
             coroutineContext.ensureActive()
             if (account == null) {
-                if (mutableUiState.value.accountState != ChatGptAccountState.SIGNED_OUT) {
+                // Only a session that was live is torn down; a chat waiting on
+                // sign-in (signed out or a failed connect) keeps its turns (C29).
+                if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
                     cancelResponse()
                     launchPromptJob?.cancel()
                     launchPromptJob = null
@@ -1881,6 +1959,7 @@ class ChatGptViewModel internal constructor(
         transcript += CodexInputItem.ToolResult(call.callId, output)
         showReceipt(output)
         noteBlocked(call, output)
+        if (call.name == "suggest_memory") offerMemory(output)
         val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
         finishToolMessage(
             id = toolMessageId,
@@ -1993,10 +2072,27 @@ class ChatGptViewModel internal constructor(
         mutableUiState.update { it.copy(blockedCapability = blocked) }
     }
 
-    /** Drops the offers tied to the last turn: Turn on (C04) and Continue (C30). */
+    /** Drops the offers tied to the last turn: Turn on (C04), Continue (C30) and Remember (N67). */
     private fun clearBlocked() {
         blockedPoint = null
-        mutableUiState.update { it.copy(blockedCapability = null, cutShort = false) }
+        mutableUiState.update { it.copy(blockedCapability = null, cutShort = false, memorySuggestion = null) }
+    }
+
+    private fun offerMemory(output: String) {
+        if (memoryOffered) return
+        val suggestion = MemorySuggestion.from(output) ?: return
+        memoryOffered = true
+        mutableUiState.update { it.copy(memorySuggestion = suggestion) }
+    }
+
+    /** Yes saves through remember_memory, so it gets the same receipt and Undo as an explicit request. */
+    fun answerMemorySuggestion(remember: Boolean) {
+        val suggestion = mutableUiState.value.memorySuggestion ?: return
+        mutableUiState.update { it.copy(memorySuggestion = null) }
+        if (!remember) return
+        viewModelScope.launch {
+            showReceipt(tools.executeOutput("remember_memory", suggestion.rememberArguments(), userApproved = true))
+        }
     }
 
     /**
@@ -2114,8 +2210,12 @@ class ChatGptViewModel internal constructor(
             showUsageLimit(error.resetsAtEpochMs ?: exhaustedWindowReset())
             return
         }
-        if (!demoChat && runCatching { auth.currentAccount() }.getOrNull() == null) {
-            transcript.clear()
+        val signedOut = error is CodexAuthException ||
+            (!demoChat && runCatching { auth.currentAccount() }.getOrNull() == null)
+        if (signedOut) {
+            // The chat stays, transcript and all (C29): after sign-in the same
+            // conversation goes on. Only the prompt is rebuilt for the new session.
+            promptSnapshot = null
             mutableUiState.update {
                 it.copy(
                     accountState = ChatGptAccountState.SIGNED_OUT,
@@ -2129,9 +2229,10 @@ class ChatGptViewModel internal constructor(
                     usageWindowLabel = null,
                     secondaryUsageRemainingPercent = null,
                     secondaryUsageWindowLabel = null,
-                    statusMessage = "Your ChatGPT account connection expired. Connect again.",
+                    statusMessage = null,
                 )
             }
+            persistCurrentChat()
         } else {
             finishWithError(safeError(error, "AI could not complete the response"))
         }
@@ -2187,6 +2288,8 @@ class ChatGptViewModel internal constructor(
 
     private fun Throwable.isRetryableConversationFailure(): Boolean = when (this) {
         is CodexResponseException -> retryable
+        // Signed out: trying again can't help, Connect can (C29).
+        is CodexAuthException -> false
         is IOException -> true
         else -> false
     }

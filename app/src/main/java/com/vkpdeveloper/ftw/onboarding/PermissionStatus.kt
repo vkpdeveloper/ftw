@@ -45,6 +45,7 @@ object PermissionStatus {
         ACCESSIBILITY("accessibility"),
         POST_NOTIFICATIONS("post_notifications"),
         DND_ACCESS("dnd_access"),
+        CALENDAR("calendar"),
     }
 
     fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
@@ -55,6 +56,7 @@ object PermissionStatus {
         Capability.NOTIFICATION_LISTENER -> isNotificationListenerEnabled(context)
         Capability.BATTERY_OPTIMIZATION -> isBatteryOptimizationOff(context)
         Capability.CONTACTS -> isPermissionGranted(context, Manifest.permission.READ_CONTACTS)
+        Capability.CALENDAR -> isPermissionGranted(context, Manifest.permission.READ_CALENDAR)
         Capability.CALL_PHONE -> isPermissionGranted(context, Manifest.permission.CALL_PHONE)
         Capability.USAGE_STATS -> isUsageStatsGranted(context)
         Capability.ACCESSIBILITY -> isAccessServiceEnabled(context)
@@ -63,6 +65,7 @@ object PermissionStatus {
                 isPermissionGranted(context, Manifest.permission.POST_NOTIFICATIONS)
             else true
         Capability.DND_ACCESS -> isDndAccessGranted(context)
+        Capability.CALENDAR -> isPermissionGranted(context, Manifest.permission.READ_CALENDAR)
     }
 
     fun isDndAccessGranted(context: Context): Boolean =
@@ -119,7 +122,7 @@ object PermissionStatus {
         Capability.DND_ACCESS ->
             Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
         Capability.DEFAULT_LAUNCHER, Capability.FINANCE_FOLDER,
-        Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE,
+        Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE, Capability.CALENDAR,
         Capability.POST_NOTIFICATIONS -> null
     }
 
@@ -131,7 +134,9 @@ object PermissionStatus {
     fun runtimePermissions(capability: Capability): Array<String> = when (capability) {
         Capability.SMS -> arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
         Capability.CONTACTS -> arrayOf(Manifest.permission.READ_CONTACTS)
+        Capability.CALENDAR -> arrayOf(Manifest.permission.READ_CALENDAR)
         Capability.CALL_PHONE -> arrayOf(Manifest.permission.CALL_PHONE)
+        Capability.CALENDAR -> arrayOf(Manifest.permission.READ_CALENDAR)
         Capability.POST_NOTIFICATIONS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS)
