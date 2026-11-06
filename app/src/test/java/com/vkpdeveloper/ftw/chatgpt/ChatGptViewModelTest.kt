@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
+import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
@@ -14,6 +15,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatRow
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.chatRows
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
@@ -316,6 +318,41 @@ class ChatGptViewModelTest {
         val input = requests.last().input.filterIsInstance<CodexInputItem.Message>().map { it.text }
         assertTrue(input.any { "when is rent due" in it })
         assertEquals("The 12th.", viewModel.uiState.value.messages.last().text)
+    }
+
+    @Test
+    fun `a deleted chat comes back with undo`() {
+        rounds += answer("Monday is gym.")
+        send("plan my week")
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+        val chat = viewModel.historyState.value.items.single()
+
+        val host = FtwToast.Host(null)
+        FtwToast.hosts += host
+        try {
+            viewModel.deleteHistoryChat(chat.id)
+            settleOn { FtwToast.current.value?.action == "Undo" }
+            assertTrue(viewModel.historyState.value.items.isEmpty())
+
+            FtwToast.current.value!!.onAction()
+            settleOn { viewModel.historyState.value.items.isNotEmpty() }
+            assertEquals(chat.id, viewModel.historyState.value.items.single().id)
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            assertNotNull(runBlocking { ChatHistoryRepository(app).load(chat.id) })
+        } finally {
+            FtwToast.hosts -= host
+            FtwToast.dismiss()
+        }
+    }
+
+    private fun settleOn(done: () -> Boolean) {
+        repeat(300) {
+            idle()
+            if (done()) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("never settled")
     }
 
     private fun suggestion(key: String, answer: String) =

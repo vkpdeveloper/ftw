@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ai.AiReceipt
 import com.vkpdeveloper.ftw.ai.AiReceipts
 import com.vkpdeveloper.ftw.ai.QuickAi
@@ -1292,13 +1294,38 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    /**
+     * Deletes at once, so a closed screen never leaves a half-deleted chat;
+     * Undo on the toast writes the same record back (C33).
+     */
     fun deleteHistoryChat(id: String) {
         viewModelScope.launch {
+            val record = history.load(id)
             if (!history.delete(id)) return@launch
+            val items = mutableHistoryState.value.items
+            val index = items.indexOfFirst { it.id == id }
+            val meta = items.getOrNull(index)
             historyTotal = (historyTotal - 1).coerceAtLeast(0)
             historyOffset = (historyOffset - 1).coerceAtLeast(0)
             mutableHistoryState.update { state -> state.copy(items = state.items.filterNot { it.id == id }) }
             if (id == currentChatId) newChat()
+            if (record == null || meta == null) return@launch
+            FtwToast.show(
+                getApplication(),
+                ToastMessage("Chat deleted", action = "Undo", onAction = { restoreHistoryChat(record, meta, index) }),
+            )
+        }
+    }
+
+    private fun restoreHistoryChat(record: ChatHistoryRecord, meta: ChatHistoryMeta, index: Int) {
+        viewModelScope.launch {
+            if (!history.save(record)) return@launch
+            historyTotal += 1
+            historyOffset += 1
+            mutableHistoryState.update { state ->
+                if (state.items.any { it.id == meta.id }) return@update state
+                state.copy(items = state.items.toMutableList().apply { add(index.coerceIn(0, size), meta) })
+            }
         }
     }
 
