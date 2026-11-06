@@ -165,6 +165,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTour
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.config.AppConfigStore
@@ -695,6 +697,11 @@ fun HomeScreen(
     LaunchedEffect(appLockRequested) {
         if (appLockRequested) homeView = HomeView.SETTINGS
     }
+    // The assistant's Connect chip. Settings opens its AI page from here.
+    val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(assistantHandoff) {
+        if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) homeView = HomeView.SETTINGS
+    }
     // Rules wait while a task is being typed.
     LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }
 
@@ -985,6 +992,12 @@ fun HomeScreen(
         // Home apps (hidden during deep mode, replaced by the session timer)
         var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
         var showDescriptionDialog by remember { mutableStateOf(false) }
+        // The assistant's "End on home" chip opens the end card directly.
+        LaunchedEffect(assistantHandoff, deepModeActive) {
+            if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.DEEP_MODE_END) return@LaunchedEffect
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.DEEP_MODE_END)
+            if (deepModeActive) showDescriptionDialog = true
+        }
         val endDialogLifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(endDialogLifecycleOwner) {
             val observer = androidx.lifecycle.Observer<Unit?> {
@@ -1686,8 +1699,14 @@ fun HomeScreen(
                         TourStep.HOME -> if (isFtwDefault(context)) TourStep.SEARCH else TourStep.DEFAULT_HOME
                         TourStep.DEFAULT_HOME -> TourStep.SEARCH
                         TourStep.SEARCH -> TourStep.LONG_PRESS
-                        TourStep.LONG_PRESS -> null
+                        // Skipped when AI is already on.
+                        TourStep.LONG_PRESS -> if (AiGate.isOn(context)) null else TourStep.AI
+                        TourStep.AI -> null
                     })
+                },
+                onAi = { on ->
+                    AiGate.setMode(context, if (on) AiMode.ON else AiMode.OFF)
+                    endTour()
                 },
                 onSkip = endTour,
                 onSetDefault = {

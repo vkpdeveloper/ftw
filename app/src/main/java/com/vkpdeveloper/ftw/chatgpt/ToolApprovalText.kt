@@ -1,6 +1,9 @@
 package com.vkpdeveloper.ftw.chatgpt
 
 import android.content.Context
+import com.vkpdeveloper.ftw.actions.ActionTools
+import com.vkpdeveloper.ftw.ai.AiSettingsChanges
+import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.SubscriptionStore
@@ -9,6 +12,7 @@ import com.vkpdeveloper.ftw.tasks.TaskDay
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -60,7 +64,14 @@ internal class ToolApprovalText(context: Context) {
                 "screenshot" -> ApprovalText("Take a screenshot")
                 else -> ApprovalText(humanToolName(name), args.text("command")?.let(::humanToolName))
             }
-            else -> ApprovalText(
+            "propose_config_change" -> runCatching {
+                val lines = AiSettingsChanges.plan(
+                    AppConfigStore.live(appContext),
+                    args.optJSONArray("changes") ?: JSONArray(),
+                ).lines
+                ApprovalText(AiSettingsChanges.title(lines), lines.joinToString("\n"))
+            }.getOrElse { ApprovalText("Change settings", it.message) }
+            else -> ActionTools.approvalSummary(name, args)?.let(::ApprovalText) ?: ApprovalText(
                 humanToolName(name),
                 listOf("title", "name", "text", "query").firstNotNullOfOrNull { args.text(it) }?.take(120),
             )

@@ -2,6 +2,8 @@ package com.vkpdeveloper.ftw.assistant
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.os.Build
+import android.graphics.Rect
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -119,6 +121,13 @@ internal class AssistantMarkerView(context: Context) : View(context) {
                 }
                 start()
             }
+    }
+
+    // The tab sits flush with the edge, inside the back-swipe zone. Without this, a
+    // tap there starts the system back preview instead of reaching the tab.
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(Rect(0, 0, width, height))
     }
 
     override fun onDraw(canvas: Canvas) {

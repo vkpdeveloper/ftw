@@ -319,6 +319,35 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
+            name = "get_settings",
+            description = "Read the launcher settings AI may change (appearance, gestures, search, glance bar, tips, notifications, offers, renamed apps, app aliases), as config.json sections. Call before propose_config_change.",
+            properties = linkedMapOf(),
+        ),
+        spec(
+            name = "propose_config_change",
+            description = "Change launcher settings when the user asks. Paths are dot paths into get_settings, e.g. appearance.theme. The user sees each change and approves it; it can be undone. App lock, AI settings, accounts and profiles can't be changed here: tell the user to use Settings.",
+            properties = linkedMapOf(
+                "changes" to JSONObject()
+                    .put("type", "array")
+                    .put("description", "The settings to change.")
+                    .put("minItems", 1)
+                    .put("maxItems", 10)
+                    .put(
+                        "items",
+                        JSONObject()
+                            .put("type", "object")
+                            .put(
+                                "properties",
+                                JSONObject()
+                                    .put("path", stringProperty("Dot path, e.g. appearance.theme.", maxLength = 80))
+                                    .put("value", stringProperty("New value as JSON, e.g. \"light\", true, 4 or [\"a\"].", maxLength = 2000)),
+                            )
+                            .put("required", JSONArray().put("path").put("value"))
+                            .put("additionalProperties", false),
+                    ),
+            ),
+        ),
+        spec(
             name = "list_tasks",
             description = "List the user's tasks for one day. Tasks live on the launcher home screen and unfinished ones roll over automatically.",
             properties = linkedMapOf(
@@ -361,7 +390,7 @@ object ChatGptToolCatalog {
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
-    )
+    ) + com.vkpdeveloper.ftw.actions.ActionCatalog.specs
 
     fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
         specs.forEach { put(JSONObject(it.definition.toString())) }

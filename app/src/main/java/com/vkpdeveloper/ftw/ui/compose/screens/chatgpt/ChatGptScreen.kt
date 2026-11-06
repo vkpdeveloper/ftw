@@ -1,5 +1,9 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import androidx.compose.ui.text.style.TextDecoration
+import com.vkpdeveloper.ftw.ai.QuickAi
+import com.vkpdeveloper.ftw.ai.AiSurface
+import com.vkpdeveloper.ftw.ui.compose.widgets.ReportAnswerSheet
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
@@ -137,6 +141,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.helper.openUrl
 import kotlinx.coroutines.delay
 
 
@@ -392,6 +397,7 @@ private fun ColumnScope.Conversation(
     }
     ChatHaptics(state)
     var optionsFor by remember { mutableStateOf<ChatGptMessageUi?>(null) }
+    var reporting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     var selecting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     val latestUserMessageId = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.id
     val rows = chatRows(state)
@@ -475,10 +481,17 @@ private fun ColumnScope.Conversation(
         MessageOptions(
             message = message,
             onSelectText = { selecting = message },
+            onReport = { reporting = message }.takeIf { message.role == ChatGptMessageUi.Role.ASSISTANT },
             onDismiss = { optionsFor = null },
         )
     }
     selecting?.let { message -> SelectTextSheet(message.text, onDismiss = { selecting = null }) }
+    reporting?.let { answer ->
+        // The question this answer replied to goes with the report.
+        val question = state.messages.take(state.messages.indexOf(answer))
+            .lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.text.orEmpty()
+        ReportAnswerSheet(AiSurface.CHAT, question, answer.text, onDone = { reporting = null })
+    }
 
     Spacer(Modifier.height(12.dp))
     state.pendingApproval?.let { approval ->
@@ -762,13 +775,13 @@ private const val SCROLL_TO_END_OFFSET = 100_000
 private const val IME_SETTLE_FRAMES = 8
 private const val IME_SETTLE_STEP_MS = 40L
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGptMessageUi) -> Unit) {
     val isUser = message.role == ChatGptMessageUi.Role.USER
     val context = LocalContext.current
-    // Long-press opens Copy, Share and Select text (C08). Paragraphs are not
-    // selectable on their own, so one press never does two things.
+    // Long-press opens Copy, Share, Select text and, on answers, Report (C08).
+    // Paragraphs are not selectable on their own, so one press never does two things.
     val copyOnLongPress = Modifier.combinedClickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
@@ -795,14 +808,32 @@ private fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGpt
             )
         }
     } else {
-        MarkdownText(
-            markdown = message.text,
-            color = FtwTheme.colors.primary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(copyOnLongPress)
-                .padding(horizontal = 4.dp),
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            MarkdownText(
+                markdown = message.text,
+                color = FtwTheme.colors.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(copyOnLongPress)
+                    .padding(horizontal = 4.dp),
+            )
+            if (message.sources.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                ) {
+                    message.sources.forEach { url ->
+                        FtwText(
+                            text = QuickAi.domain(url),
+                            style = FtwTheme.typography.textSmall.copy(textDecoration = TextDecoration.Underline),
+                            alpha = 0.6f,
+                            maxLines = 1,
+                            modifier = Modifier.clickable { context.openUrl(url) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -836,7 +867,12 @@ private fun BlockedCapabilityRow(blocked: BlockedCapabilityUi, onRecheck: () -> 
 
 /** Copy and Share give plain text, never the markdown source. */
 @Composable
-private fun MessageOptions(message: ChatGptMessageUi, onSelectText: () -> Unit, onDismiss: () -> Unit) {
+private fun MessageOptions(
+    message: ChatGptMessageUi,
+    onSelectText: () -> Unit,
+    onReport: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val plain = remember(message.text) { markdownPlainText(message.text) }
@@ -857,6 +893,12 @@ private fun MessageOptions(message: ChatGptMessageUi, onSelectText: () -> Unit, 
             onDismiss()
             onSelectText()
         })
+        if (onReport != null) {
+            SheetAction(label = "Report answer", onClick = {
+                onDismiss()
+                onReport()
+            })
+        }
     }
 }
 
