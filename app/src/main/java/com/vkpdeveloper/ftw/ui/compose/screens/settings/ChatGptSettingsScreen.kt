@@ -97,6 +97,7 @@ fun AiPage(
                 NavRow("Usage", value = usageLine(asksToday, state)) { onOpen(SettingsPane.AI_USAGE) }
                 NavRow("What AI can use") { onOpen(SettingsPane.AI_SCOPES) }
                 NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }
+                NavRow("Scheduled") { onOpen(SettingsPane.AI_SCHEDULED) }
             }
             SettingsCard {
                 // Android lets only the person pick the assistant, in its own settings.

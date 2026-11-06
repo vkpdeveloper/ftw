@@ -194,6 +194,7 @@ object AiReceipts {
             ).optBoolean("written")
         }
         registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_REMINDER, com.vkpdeveloper.ftw.actions.ReminderTools::undo)
+        registerUndo(com.vkpdeveloper.ftw.actions.ActionCatalog.UNDO_SCHEDULED, com.vkpdeveloper.ftw.actions.ScheduledAsks::undo)
         registerUndo("forget_memory") { context, args -> MemoryRepository(context).forget(args.optString("key")) }
         registerUndo("remember_memory") { context, args ->
             MemoryRepository(context).remember(args.optString("key"), args.optString("question"), args.optString("answer"))
