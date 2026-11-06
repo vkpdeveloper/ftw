@@ -44,6 +44,9 @@ object ActionsDemo {
                 .put("query", JSONObject.NULL).put("app", JSONObject.NULL).put("limit", 10)
             "shortcut " in text -> ActionTools.OPEN_SHORTCUT to JSONObject()
                 .put("query", after("shortcut ")).put("app", JSONObject.NULL)
+            text.startsWith("every ") -> ScheduledAsks.SCHEDULE_ASK to JSONObject()
+                .put("prompt", "How did my spending go this week?").put("days", org.json.JSONArray().put(7))
+                .put("time", "20:00").put("month_day", JSONObject.NULL)
             "pay " in text && "@" in text -> ActionTools.PAY_UPI to JSONObject()
                 .put("upi_id", text.split(' ').first { "@" in it })
                 .put("payee", JSONObject.NULL).put("amount", 250).put("note", "dinner")
@@ -66,6 +69,10 @@ object ActionsDemo {
             NotificationActions.CACHE_KEY ->
                 if ("Catch the user up" in request.instructions) "Sunday lunch is at 1 pm at Meena aunty's.\nAmma asked everyone to bring a dessert.\nNothing for you to do."
                 else "Send the deck to Arun | thursday"
+            ScheduledAsks.CACHE_KEY ->
+                "You spent ₹14,300 this week, about ₹1,900 more than usual.\nMost of the extra was food delivery: ₹3,200 across 5 orders.\nGroceries and travel were normal."
+            com.vkpdeveloper.ftw.profiles.PlainRules.CACHE_KEY ->
+                "{\"profile\":\"Drive\",\"when\":{\"type\":\"headphones\"},\"dnd\":true,\"ringer\":null,\"skipped\":[\"text Riya\"]}"
             else -> null
         }
     }

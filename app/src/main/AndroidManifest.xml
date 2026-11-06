@@ -380,6 +380,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notifications.BatchReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".reminders.ReminderReceiver"
             android:exported="false" />
 

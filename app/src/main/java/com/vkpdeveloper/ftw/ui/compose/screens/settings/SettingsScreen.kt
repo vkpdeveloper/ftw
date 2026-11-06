@@ -66,6 +66,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     AI_SETUP(AI),
     AI_SCOPES(AI),
     AI_ACTIVITY(AI),
+    AI_SCHEDULED(AI),
     AI_LANGUAGES(AI),
     NOTIFICATION_HISTORY(AI_SCOPES),
     SETUP(MAIN),
@@ -75,6 +76,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     SYSTEM(MAIN),
     PAUSED_APPS(SYSTEM),
     APP_LOCK(SYSTEM),
+    LET_THROUGH(SYSTEM),
+    BATCHES(SYSTEM),
     OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
@@ -262,6 +265,7 @@ fun SettingsScreen(
                     SettingsPane.AI_SETUP -> AiSetupPage(viewModel, onBack = up)
                     SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up, onOpen = { pane = it })
                     SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
+                    SettingsPane.AI_SCHEDULED -> ScheduledPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.AI_LANGUAGES -> AiLanguagesPage(onBack = up)
                     SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)
                     SettingsPane.SETUP -> SetupPage(
@@ -292,7 +296,11 @@ fun SettingsScreen(
                             pane = SettingsPane.PAUSED_APPS
                         },
                         onOpenAppLock = ::openAppLock,
+                        onOpenLetThrough = { pane = SettingsPane.LET_THROUGH },
+                        onOpenBatches = { pane = SettingsPane.BATCHES },
                     )
+                    SettingsPane.LET_THROUGH -> LetThroughPage(prefs, onEnable = enable, onBack = up)
+                    SettingsPane.BATCHES -> BatchesPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(
                         viewModel = viewModel,

@@ -5,6 +5,7 @@ import com.vkpdeveloper.ftw.ai.AiSurface
 import com.vkpdeveloper.ftw.ai.QuickAi
 import com.vkpdeveloper.ftw.ai.QuickEvent
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.notifications.ScamCheck
 import com.vkpdeveloper.ftw.notifications.history.NotificationHistory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +112,7 @@ object NotificationDigest {
         val text = "${item.conversation} ${item.lastText}".lowercase()
         if (PROMO.containsMatchIn(text)) return 0
         if (item.isGroup || item.lastSender == NotificationHistory.ME) return 0
+        if (ScamCheck.reason(item.lastSender.ifBlank { item.conversation }, item.lastText) != null) return 0
         val person = fromPerson(item)
         var score = 0
         if (person) score += 3

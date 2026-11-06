@@ -28,6 +28,7 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
+import com.vkpdeveloper.ftw.actions.ActionsSettings
 import kotlinx.coroutines.launch
 
 @Composable
@@ -38,6 +39,8 @@ fun SystemPage(
     onBack: () -> Unit,
     onOpenPausedApps: () -> Unit,
     onOpenAppLock: () -> Unit,
+    onOpenLetThrough: () -> Unit,
+    onOpenBatches: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -67,6 +70,16 @@ fun SystemPage(
                 tips = it
             }
             if (Build.VERSION.SDK_INT >= DndHiding.MIN_SDK) HideDuringDndRow(prefs, onEnable)
+            NavRow(
+                "Let important things through",
+                value = if (remember { ActionsSettings(context).config.letImportantThrough }) "On" else "Off",
+                onClick = onOpenLetThrough,
+            )
+            NavRow(
+                "Deliver in batches",
+                value = remember { ActionsSettings(context).config.batchTimes }.joinToString(", ").ifEmpty { "Off" },
+                onClick = onOpenBatches,
+            )
         }
         SettingsCard(label = "Files") {
             NavRow(

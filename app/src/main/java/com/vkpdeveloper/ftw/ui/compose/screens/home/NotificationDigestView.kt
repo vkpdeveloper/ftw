@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.notifications.ScamCheck
 import com.vkpdeveloper.ftw.notifications.digest.NotificationActions
 import com.vkpdeveloper.ftw.notifications.digest.NotificationDigest
 import com.vkpdeveloper.ftw.notifications.digest.NotificationReply
@@ -217,6 +218,9 @@ fun NotificationDigestView(
                         FtwText(item.conversation.ifBlank { app.appLabel }, style = FtwTheme.typography.textSmallBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val sender = if (item.isGroup && item.lastSender.isNotBlank()) "${item.lastSender}: " else ""
                         FtwText("$sender${item.lastText}", style = FtwTheme.typography.textSmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        ScamCheck.line(item.lastSender.ifBlank { item.conversation }, item.lastText)?.let {
+                            FtwText(it, style = FtwTheme.typography.textSmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }

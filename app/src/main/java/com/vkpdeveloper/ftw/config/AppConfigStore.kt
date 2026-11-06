@@ -652,7 +652,11 @@ object AppConfigStore {
                 prefs.assistantEnabled = false
             }
         }
-        config.actions?.let { com.vkpdeveloper.ftw.actions.ActionsSettings(context).config = it }
+        config.actions?.let {
+            com.vkpdeveloper.ftw.actions.ActionsSettings(context).config = it
+            com.vkpdeveloper.ftw.notifications.NotificationBatches.arm(context)
+            com.vkpdeveloper.ftw.actions.ScheduledAsks.sync(context)
+        }
         config.voice?.let { com.vkpdeveloper.ftw.ai.voice.VoiceSettings(context).config = it }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
