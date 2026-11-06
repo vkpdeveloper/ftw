@@ -28,8 +28,20 @@ object DemoChatStream {
         }
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
-        val deepMode = "deep mode" in userText.lowercase()
+        val lower = userText.lowercase()
+        val deepMode = "deep mode" in lower
+        val timer = "timer" in lower
+        val screenTime = "screen time" in lower || "instagram" in lower
         when {
+            "limit" in lower ->
+                throw CodexUsageLimitException("The usage limit has been reached", System.currentTimeMillis() + 2 * 60 * 60_000L)
+            last is CodexInputItem.ToolResult && timer ->
+                write(if ("\"ok\":true" in last.output) "Sent a 25 minute timer to Clock." else "Okay, no timer.")
+            last is CodexInputItem.ToolResult && screenTime ->
+                write(
+                    if ("usage_access_missing" in last.output) "I need usage access to read screen time."
+                    else "About **1 h 12 min** on Instagram today, 50 min of it after 10 PM.",
+                )
             last is CodexInputItem.ToolResult && deepMode ->
                 write(
                     if ("\"active\":true" in last.output) "Deep mode is on. Hold the timer on home when you're done."
@@ -42,6 +54,16 @@ object DemoChatStream {
                         "That leaves little room for goals: ₹20,000 invested against a ₹38,000 target.\n\n" +
                         "November is at ₹2,154 so far, from two shopping payments.",
                 )
+            }
+            timer -> emit(CodexStreamEvent.ToolCall("demo-timer", "start_timer", """{"seconds":1500,"label":"Tea"}"""))
+            screenTime -> {
+                val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                think("Reading screen time", "Checking today's app use.")
+                emit(CodexStreamEvent.ToolCall("demo-screen", "get_screen_time", """{"start_date":"$today","end_date":"$today","limit":5}"""))
+            }
+            "slow" in lower -> {
+                think("Taking my time", "A long answer, so Stop can be tried halfway.")
+                repeat(40) { write("This answer keeps going so you can stop it. ") }
             }
             deepMode -> emit(CodexStreamEvent.ToolCall("demo-deep", "set_deep_mode", """{"active":true,"description":null}"""))
             listOf("budget", "spend", "money").any { it in userText.lowercase() } -> {
