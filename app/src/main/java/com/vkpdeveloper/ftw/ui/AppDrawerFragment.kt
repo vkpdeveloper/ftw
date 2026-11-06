@@ -498,6 +498,8 @@ class AppDrawerFragment : Fragment() {
             onSelectPersona = chatGptViewModel::selectMeetYourBotPersona,
             onSkipMeetYourBotStep = chatGptViewModel::skipMeetYourBotStep,
             onRetry = chatGptViewModel::retryLastMessage,
+            onRecheckBlocked = chatGptViewModel::recheckBlockedCapability,
+            onContinue = chatGptViewModel::continueAnswer,
             onRenameChat = chatGptViewModel::renameChat,
             onStarterSelected = chatGptViewModel::sendStarter,
             // Lines the composer up with the search bar it replaces.

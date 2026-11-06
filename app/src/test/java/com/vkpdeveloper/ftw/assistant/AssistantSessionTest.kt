@@ -176,7 +176,7 @@ class AssistantSessionTest {
                 actions++
                 success("Sent 05:00 alarm to Clock.")
             }
-        val reply = session.respond("Alarm at 5 AM", "model", "low", "now")
+        val reply = session.respond("Wake me at 5 AM", "model", "low", "now")
         assertEquals("Sent 05:00 alarm to Clock.", reply.text)
         assertTrue(reply.completedAction)
         assertEquals(1, requests)

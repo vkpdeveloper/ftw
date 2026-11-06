@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import java.util.Calendar
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -7,7 +8,7 @@ internal data class AssistantCommand(val name: String, val arguments: JSONObject
 
 /** Only complete, unambiguous action grammars qualify. Everything else goes to AI. */
 internal object AssistantCommandRouter {
-    fun parse(text: String): AssistantCommand? {
+    fun parse(text: String, now: Calendar = Calendar.getInstance()): AssistantCommand? {
         val original =
             text
                 .trim()
@@ -45,6 +46,19 @@ internal object AssistantCommandRouter {
                 "tasks" to JSONArray().put(tail),
                 "date" to null,
             )
+        }
+        alarm(s, now)?.let { return it }
+        Regex("(?:i )?(?:spent|paid) (?:rs\\.? ?|₹)?(\\d+(?:\\.\\d{1,2})?)(?: (?:rupees|rs|bucks|dollars))?(?: (?:on|for) (.+))?")
+            .matchEntire(s.replace(Regex("(?<=\\d),(?=\\d{3})"), ""))
+            ?.let {
+                val note = it.groupValues[2]
+                if (Regex("\\b(and|yesterday|last|ago)\\b").containsMatchIn(note) || note.length > 80) return null
+                return command("log_spend", "amount" to it.groupValues[1].toDouble(), "note" to note.ifBlank { null })
+            }
+        Regex("(?:i'?m |i am )?(?:done with|finished|i finished) (?:the )?(?:task )?(.+)").matchEntire(s)?.let {
+            val query = it.groupValues[1]
+            if (Regex("\\b(habit|and|then|yesterday|tomorrow)\\b").containsMatchIn(query) || query.length > 80) return null
+            return command("finish_task", "query" to query)
         }
         if (
             Regex(
@@ -149,42 +163,6 @@ internal object AssistantCommandRouter {
             if (Regex("\\b(on|for|today|next|last)\\b").containsMatchIn(query)) return null
             return command("set_habit_done", "query" to query, "done" to true)
         }
-        val alarm = Regex("(?:set|add|create) (?:an? )?alarm (?:at|for) (.+)").matchEntire(s)
-        if (alarm != null) {
-            val time = numbers(alarm.groupValues[1])
-            if (time == "noon" || time == "midnight")
-                return command(
-                    "set_alarm",
-                    "hour" to 12,
-                    "minute" to 0,
-                    "period" to if (time == "noon") "pm" else "am",
-                    "label" to null,
-                )
-            val m =
-                Regex(
-                        "(\\d{1,2})(?::(\\d{2}))? ?(am|pm|a\\.m\\.|p\\.m\\.|(?:in the |this |at )?(?:morning|afternoon|evening|night))?"
-                    )
-                    .matchEntire(time) ?: return null
-            val hour = m.groupValues[1].toInt()
-            val minute = m.groupValues[2].ifBlank { "0" }.toInt()
-            if (hour !in 0..23 || minute !in 0..59) return null
-            val clue = m.groupValues[3]
-            val period =
-                when {
-                    clue.isBlank() -> if (hour == 0 || hour > 12) "24_hour" else "nearest"
-                    hour !in 1..12 -> return null
-                    clue in listOf("am", "a.m.") || clue.endsWith("morning") -> "am"
-                    clue.endsWith("night") -> if (hour in 1..5 || hour == 12) "am" else "pm"
-                    else -> "pm"
-                }
-            return command(
-                "set_alarm",
-                "hour" to hour,
-                "minute" to minute,
-                "period" to period,
-                "label" to null,
-            )
-        }
         val timer =
             Regex("(?:set|start) (?:an? )?timer (?:for )?(.+)").matchEntire(s)
                 ?: Regex("(?:set|start) (?:an? )?(.+) timer").matchEntire(s)
@@ -212,6 +190,93 @@ internal object AssistantCommandRouter {
                 return command("start_timer", "seconds" to total.toInt(), "label" to null)
         }
         return null
+    }
+
+    /**
+     * "alarm at 7", "alarm 6 am tomorrow", "alarm 7 every weekday", "alarm in 20 minutes".
+     * Clock alarms are a time of day, so "tomorrow" only checks that the time has passed today.
+     */
+    private fun alarm(s: String, now: Calendar): AssistantCommand? {
+        val spoken =
+            Regex("(?:(?:set|add|create) (?:an? )?|an? )?alarm (?:at |for )?(.+)").matchEntire(s) ?: return null
+        var time = numbers(spoken.groupValues[1])
+        Regex("in (\\d{1,3}) (minutes?|mins?|hours?|hrs?)").matchEntire(time)?.let {
+            val amount = it.groupValues[1].toInt()
+            if (amount == 0) return null
+            val at = (now.clone() as Calendar).apply {
+                add(if (it.groupValues[2].startsWith("h")) Calendar.HOUR_OF_DAY else Calendar.MINUTE, amount)
+            }
+            if (at.timeInMillis - now.timeInMillis > 24 * 3600_000L) return null
+            return command(
+                "set_alarm",
+                "hour" to at.get(Calendar.HOUR_OF_DAY),
+                "minute" to at.get(Calendar.MINUTE),
+                "period" to "24_hour",
+                "label" to null,
+            )
+        }
+        var days: List<Int>? = null
+        var tomorrow = false
+        Regex(" (?:every weekday|on weekdays|weekdays)$").find(time)?.let {
+            days = (Calendar.MONDAY..Calendar.FRIDAY).toList()
+            time = time.removeRange(it.range)
+        }
+        Regex(" (?:every day|daily)$").find(time)?.let {
+            days = (Calendar.SUNDAY..Calendar.SATURDAY).toList()
+            time = time.removeRange(it.range)
+        }
+        Regex(" tomorrow(?: morning)?$").find(time)?.let {
+            tomorrow = true
+            time = time.removeRange(it.range)
+        }
+        Regex("^tomorrow (?:at )?").find(time)?.let {
+            tomorrow = true
+            time = time.removeRange(it.range)
+        }
+        val (hour, minute, period) = alarmTime(time) ?: return null
+        // A bare hour tomorrow is a morning: "alarm 6 tomorrow" is 6 AM.
+        val finalPeriod = if (tomorrow && period == "nearest") "am" else period
+        if (tomorrow) {
+            val resolved =
+                when (finalPeriod) {
+                    "am" -> hour % 12
+                    "pm" -> hour % 12 + 12
+                    else -> hour
+                }
+            val later = resolved * 60 + minute > now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+            // That time is still ahead today, so a Clock alarm would ring today, not tomorrow.
+            if (later) return null
+        }
+        return command(
+            "set_alarm",
+            "hour" to hour,
+            "minute" to minute,
+            "period" to finalPeriod,
+            "label" to null,
+            *days?.let { arrayOf("days" to JSONArray(it)) }.orEmpty(),
+        )
+    }
+
+    private fun alarmTime(time: String): Triple<Int, Int, String>? {
+        if (time == "noon" || time == "midnight") return Triple(12, 0, if (time == "noon") "pm" else "am")
+        val m =
+            Regex(
+                    "(\\d{1,2})(?::(\\d{2}))? ?(am|pm|a\\.m\\.|p\\.m\\.|(?:in the |this |at )?(?:morning|afternoon|evening|night))?"
+                )
+                .matchEntire(time) ?: return null
+        val hour = m.groupValues[1].toInt()
+        val minute = m.groupValues[2].ifBlank { "0" }.toInt()
+        if (hour !in 0..23 || minute !in 0..59) return null
+        val clue = m.groupValues[3]
+        val period =
+            when {
+                clue.isBlank() -> if (hour == 0 || hour > 12) "24_hour" else "nearest"
+                hour !in 1..12 -> return null
+                clue in listOf("am", "a.m.") || clue.endsWith("morning") -> "am"
+                clue.endsWith("night") -> if (hour in 1..5 || hour == 12) "am" else "pm"
+                else -> "pm"
+            }
+        return Triple(hour, minute, period)
     }
 
     private fun toggle(target: String, enabled: Boolean) =
