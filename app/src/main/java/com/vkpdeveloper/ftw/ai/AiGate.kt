@@ -13,6 +13,7 @@ enum class AiSurface(val label: String, val tier: AiTier) {
     TASKS("Tasks", AiTier.QUICK),
     NOTIFICATIONS("Notifications", AiTier.QUICK),
     SELECTED_TEXT("Selected text", AiTier.QUICK),
+    SCREEN("This screen", AiTier.QUICK),
     SETUP("Setup", AiTier.THINKING),
     BACKGROUND("Background", AiTier.QUICK),
 }

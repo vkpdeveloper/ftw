@@ -3,7 +3,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 import androidx.compose.ui.text.style.TextDecoration
 import com.vkpdeveloper.ftw.ai.QuickAi
 import com.vkpdeveloper.ftw.ai.AiSurface
-import com.vkpdeveloper.ftw.ui.compose.widgets.AiAnswerMenu
+import com.vkpdeveloper.ftw.ui.compose.widgets.ReportAnswerSheet
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
@@ -28,6 +28,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
+import android.content.Intent
 import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.slideInVertically
@@ -55,6 +56,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -119,6 +121,12 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vkpdeveloper.ftw.chatgpt.ApprovalText
+import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilityUi
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
@@ -129,6 +137,8 @@ import com.vkpdeveloper.ftw.chatgpt.lowUsageLabel
 import com.vkpdeveloper.ftw.helper.hapticAlert
 import com.vkpdeveloper.ftw.helper.hapticConfirm
 import com.vkpdeveloper.ftw.helper.hapticTick
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.helper.openUrl
@@ -150,6 +160,9 @@ fun ChatGptScreen(
     onSelectPersona: (ChatGptPersonaPreset) -> Unit,
     onSkipMeetYourBotStep: () -> Unit,
     onRetry: () -> Unit,
+    // Back from a system settings page, the chat checks if a blocked step can run now (C04).
+    onRecheckBlocked: () -> Unit = {},
+    onContinue: () -> Unit = {},
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
     horizontalPadding: Dp = 18.dp,
@@ -219,6 +232,8 @@ fun ChatGptScreen(
                 onSelectPersona = onSelectPersona,
                 onSkipMeetYourBotStep = onSkipMeetYourBotStep,
                 onRetry = onRetry,
+                onRecheckBlocked = onRecheckBlocked,
+                onContinue = onContinue,
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
                 onClose = onClose,
@@ -355,6 +370,9 @@ private fun ColumnScope.Conversation(
     onSelectPersona: (ChatGptPersonaPreset) -> Unit,
     onSkipMeetYourBotStep: () -> Unit,
     onRetry: () -> Unit,
+    // Back from a system settings page, the chat checks if a blocked step can run now (C04).
+    onRecheckBlocked: () -> Unit = {},
+    onContinue: () -> Unit = {},
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
@@ -378,6 +396,9 @@ private fun ColumnScope.Conversation(
         onSend()
     }
     ChatHaptics(state)
+    var optionsFor by remember { mutableStateOf<ChatGptMessageUi?>(null) }
+    var reporting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
+    var selecting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     val latestUserMessageId = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.id
     val rows = chatRows(state)
     val visibleItemCount = rows.size
@@ -437,11 +458,7 @@ private fun ColumnScope.Conversation(
                     val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
                     Box(modifier = if (sent) Modifier.flyUpFrom { composerTop } else Modifier.riseIn(isNew)) {
                         when (row) {
-                            is ChatRow.Message -> ConversationMessage(row.message) {
-                                // The question this answer replied to, for Report answer.
-                                state.messages.take(state.messages.indexOf(row.message))
-                                    .lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.text.orEmpty()
-                            }
+                            is ChatRow.Message -> ConversationMessage(row.message, onLongPress = { optionsFor = it })
                             is ChatRow.Work -> WorkBlock(row)
                         }
                     }
@@ -460,14 +477,53 @@ private fun ColumnScope.Conversation(
         }
     }
 
+    optionsFor?.let { message ->
+        MessageOptions(
+            message = message,
+            onSelectText = { selecting = message },
+            onReport = { reporting = message }.takeIf { message.role == ChatGptMessageUi.Role.ASSISTANT },
+            onDismiss = { optionsFor = null },
+        )
+    }
+    selecting?.let { message -> SelectTextSheet(message.text, onDismiss = { selecting = null }) }
+    reporting?.let { answer ->
+        // The question this answer replied to goes with the report.
+        val question = state.messages.take(state.messages.indexOf(answer))
+            .lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.text.orEmpty()
+        ReportAnswerSheet(AiSurface.CHAT, question, answer.text, onDone = { reporting = null })
+    }
+
     Spacer(Modifier.height(12.dp))
     state.pendingApproval?.let { approval ->
         ToolApproval(
-            title = approval.summary,
+            text = approval.text,
             onApprove = onApproveTool,
             onDeny = onDenyTool,
         )
         Spacer(Modifier.height(10.dp))
+    }
+    if (state.cutShort && !state.isResponding && state.statusMessage == null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(
+                text = "Answer cut short",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.weight(1f),
+            )
+            FtwChip("Continue") {
+                context.hapticTick()
+                onContinue()
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    state.blockedCapability?.let { blocked ->
+        BlockedCapabilityRow(blocked, onRecheck = onRecheckBlocked)
+        Spacer(Modifier.height(8.dp))
     }
     state.statusMessage?.let { message ->
         Row(
@@ -721,43 +777,22 @@ private const val IME_SETTLE_STEP_MS = 40L
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ConversationMessage(message: ChatGptMessageUi, question: () -> String) {
+private fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGptMessageUi) -> Unit) {
     val isUser = message.role == ChatGptMessageUi.Role.USER
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    var menu by remember { mutableStateOf(false) }
-    fun copy() {
-        clipboard.setText(AnnotatedString(message.text))
-        context.hapticConfirm()
-        // Android 13+ shows its own copy confirmation.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            context.showToast("Copied")
-        }
-    }
-    // Text selection inside a message handles a partial copy. Long-press
-    // copies your own message whole; on an answer it also offers Report.
+    // Long-press opens Copy, Share, Select text and, on answers, Report (C08).
+    // Paragraphs are not selectable on their own, so one press never does two things.
     val copyOnLongPress = Modifier.combinedClickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
         onClick = { },
         onLongClick = {
             if (message.text.isNotBlank()) {
-                if (isUser) copy() else {
-                    context.hapticConfirm()
-                    menu = true
-                }
+                context.hapticTick()
+                onLongPress(message)
             }
         },
     )
-    if (menu) {
-        AiAnswerMenu(
-            surface = AiSurface.CHAT,
-            question = question(),
-            answer = message.text,
-            onCopy = ::copy,
-            onDismiss = { menu = false },
-        )
-    }
     if (isUser) {
         // Only as wide as the text, up to most of the row.
         BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -803,6 +838,84 @@ private fun ConversationMessage(message: ChatGptMessageUi, question: () -> Strin
 }
 
 private const val USER_BUBBLE_MAX_WIDTH = 0.8f
+
+/** "Needs Usage access  Turn on": the grant the failed step was missing, one tap away. */
+@Composable
+private fun BlockedCapabilityRow(blocked: BlockedCapabilityUi, onRecheck: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onRecheck() }
+    CapabilityEnabler(prefs) { enable ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(
+                text = "Needs ${blocked.label}",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.weight(1f),
+            )
+            FtwChip("Turn on") {
+                context.hapticTick()
+                enable(blocked.capability, blocked.why)
+            }
+        }
+    }
+}
+
+/** Copy and Share give plain text, never the markdown source. */
+@Composable
+private fun MessageOptions(
+    message: ChatGptMessageUi,
+    onSelectText: () -> Unit,
+    onReport: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val plain = remember(message.text) { markdownPlainText(message.text) }
+    FtwSheet(onDismiss = onDismiss, title = plain.lineSequence().first().take(80)) {
+        SheetAction(label = "Copy", onClick = {
+            clipboard.setText(AnnotatedString(plain))
+            context.hapticConfirm()
+            // Android 13+ shows its own copy confirmation.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) context.showToast("Copied")
+            onDismiss()
+        })
+        SheetAction(label = "Share", onClick = {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, plain)
+            context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            onDismiss()
+        })
+        SheetAction(label = "Select text", onClick = {
+            onDismiss()
+            onSelectText()
+        })
+        if (onReport != null) {
+            SheetAction(label = "Report answer", onClick = {
+                onDismiss()
+                onReport()
+            })
+        }
+    }
+}
+
+/** The whole message, selectable across paragraphs. */
+@Composable
+private fun SelectTextSheet(markdown: String, onDismiss: () -> Unit) {
+    FtwSheet(onDismiss = onDismiss, title = "Select text") {
+        SelectionContainer {
+            // Lines up with the sheet title above it.
+            MarkdownText(
+                markdown = markdown,
+                color = FtwTheme.colors.primary,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -953,7 +1066,7 @@ private fun MessageComposer(
 }
 
 @Composable
-private fun ToolApproval(title: String, onApprove: () -> Unit, onDeny: () -> Unit) {
+private fun ToolApproval(text: ApprovalText, onApprove: () -> Unit, onDeny: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -962,7 +1075,10 @@ private fun ToolApproval(title: String, onApprove: () -> Unit, onDeny: () -> Uni
             .padding(18.dp),
     ) {
         FtwText(text = "Allow this change?", style = FtwTheme.typography.textMedium)
-        FtwText(text = title, style = rowStyle(), color = dimColor(), modifier = Modifier.padding(top = 6.dp))
+        FtwText(text = text.action, style = rowStyle(), modifier = Modifier.padding(top = 10.dp))
+        text.detail?.let { detail ->
+            FtwText(text = detail, style = rowStyle(), color = dimColor(), modifier = Modifier.padding(top = 2.dp))
+        }
         PopupButtons(ghost = "Don't allow", solid = "Allow", onGhost = onDeny, onSolid = onApprove)
     }
 }

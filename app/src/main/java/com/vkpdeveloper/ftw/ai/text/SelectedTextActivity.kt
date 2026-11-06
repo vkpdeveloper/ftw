@@ -116,8 +116,8 @@ class SelectedTextActivity : ComponentActivity() {
         private const val ASK_ALIAS = "AskFtwText"
         private const val REWRITE_ALIAS = "RewriteWithFtw"
 
-        /** The menu entries only exist while chat is on, so FTW with AI off adds nothing to other apps. */
-        fun sync(context: Context, enabled: Boolean = Prefs(context).chatGptEnabled) {
+        /** The menu entries only exist while AI is on, so FTW with AI off adds nothing to other apps. */
+        fun sync(context: Context, enabled: Boolean) {
             val state = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             listOf(ASK_ALIAS, REWRITE_ALIAS).forEach { alias ->
                 val component = ComponentName(context.packageName, "com.vkpdeveloper.ftw.ai.text.$alias")
@@ -165,8 +165,8 @@ private fun AnimatedVisibilityScope.SelectedTextSheet(
         job?.cancel()
         job = scope.launch {
             try {
-                if (!ai.available()) {
-                    failure = "Connect your AI account in FTW to use this."
+                ai.unavailable()?.let {
+                    failure = it
                     return@launch
                 }
                 ai.ask(
