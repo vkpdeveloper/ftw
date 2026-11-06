@@ -60,13 +60,15 @@
 
     <!-- App lock: black from the first frame and no window animation, so a
          locked app is covered as soon as Android allows. -->
-    <style name="AppLockTheme" parent="Theme.AppCompat.NoActionBar">
+    <style name="Base.AppLockTheme" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowAnimationStyle">@null</item>
         <item name="android:statusBarColor">@android:color/black</item>
         <item name="android:navigationBarColor">@android:color/black</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
+
+    <style name="AppLockTheme" parent="Base.AppLockTheme" />
 
     <style name="WindowAnimationTransition">
         <item name="android:windowEnterAnimation">@android:anim/fade_in</item>

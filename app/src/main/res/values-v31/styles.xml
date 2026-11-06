@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- The lock opens in its own task, which gets a splash screen on
+         Android 12+. Keep it plain black so the FTW icon doesn't flash
+         before the lock draws. -->
+    <style name="AppLockTheme" parent="Base.AppLockTheme">
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+
+</resources>
