@@ -60,6 +60,8 @@ data class ChatHistoryRecord(
      */
     val promptStampedAtMs: Long = 0,
     val transcriptWindowStart: Int = 0,
+    /** The pinned "Earlier in this chat" lines for that window, part of the same prefix (C41). */
+    val earlierSummary: String? = null,
 )
 
 /**
@@ -333,6 +335,7 @@ class ChatHistoryRepository(private val context: Context) {
             promptStampedAtMs = json.optLong("promptStampedAtMs", 0),
             transcriptWindowStart = json.optInt("transcriptWindowStart", 0)
                 .coerceIn(0, transcript.size),
+            earlierSummary = json.optString("earlierSummary").takeIf(String::isNotBlank),
         )
     }
 
@@ -373,6 +376,7 @@ class ChatHistoryRepository(private val context: Context) {
             .put("persona", persona.toJson())
             .put("promptStampedAtMs", promptStampedAtMs)
             .put("transcriptWindowStart", transcriptWindowStart)
+            .apply { earlierSummary?.let { put("earlierSummary", it) } }
             .put("transcript", transcriptArr)
             .put("messages", messagesArr)
     }

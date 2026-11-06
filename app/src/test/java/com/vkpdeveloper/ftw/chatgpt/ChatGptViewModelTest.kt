@@ -13,6 +13,7 @@ import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.isUserMessage
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.data.Prefs
@@ -44,6 +45,7 @@ import org.robolectric.annotation.Config
 class ChatGptViewModelTest {
 
     private val requests = mutableListOf<CodexResponseRequest>()
+    private val summaryRequests = mutableListOf<CodexResponseRequest>()
     private val rounds = ArrayDeque<suspend FlowCollector<CodexStreamEvent>.() -> Unit>()
     private lateinit var viewModel: ChatGptViewModel
 
@@ -58,6 +60,10 @@ class ChatGptViewModelTest {
             // Titles are a side request of their own; they never take a scripted round.
             if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
                 return@ChatGptViewModel flow { emit(CodexStreamEvent.TextDelta("Title")); emit(completed()) }
+            }
+            if (request.promptCacheKey == "ftw-chat-earlier") {
+                summaryRequests += request
+                return@ChatGptViewModel flow { emit(CodexStreamEvent.TextDelta("Sister lives in Pune.\n")); emit(completed()) }
             }
             requests += request
             val round = rounds.removeFirst()
@@ -402,6 +408,36 @@ class ChatGptViewModelTest {
         val asked = requests.single().input.filterIsInstance<CodexInputItem.Message>().map { it.text }
         assertTrue(asked.toString(), asked.any { "will it rain today?" in it })
         assertEquals("Carry an umbrella.", viewModel.uiState.value.messages.last().text)
+    }
+
+    @Test
+    fun `a long chat keeps a pinned summary of what the window cut`() {
+        // A real answer adds its output item, so each turn is two items.
+        fun reply(text: String): suspend FlowCollector<CodexStreamEvent>.() -> Unit = {
+            emit(CodexStreamEvent.TextDelta(text))
+            emit(
+                CodexStreamEvent.OutputItem(
+                    """{"type":"message","role":"assistant","content":[{"type":"output_text","text":"$text"}]}""",
+                ),
+            )
+            emit(completed())
+        }
+        send("my sister lives in Pune".also { rounds += reply("Nice.") })
+        repeat(50) { send("next $it".also { rounds += reply("ok $it") }) }
+
+        val cut = requests.last().input
+        assertEquals("input ${cut.size}", 1, summaryRequests.size)
+        val asked = (summaryRequests.single().input.single() as CodexInputItem.Message).text
+        assertTrue(asked, "User: my sister lives in Pune" in asked)
+        val pinned = cut.first() as CodexInputItem.Message
+        assertEquals("developer", pinned.role)
+        assertTrue(pinned.text, "- Sister lives in Pune." in pinned.text)
+        assertTrue("window starts at a user turn after the pin", cut[1].isUserMessage())
+
+        // Sticky: the next turn sends the same head, so the cache still hits.
+        send("one more".also { rounds += reply("sure") })
+        assertEquals(cut.take(5), requests.last().input.take(5))
+        assertEquals(1, summaryRequests.size)
     }
 
     @Test

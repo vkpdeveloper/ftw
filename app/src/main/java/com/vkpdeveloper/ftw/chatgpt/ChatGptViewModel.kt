@@ -428,6 +428,9 @@ class ChatGptViewModel internal constructor(
      */
     private var transcriptWindowStart = 0
 
+    /** Pinned at the head of the window once old turns are cut; see [EarlierSummary]. */
+    private var earlierSummary: String? = null
+
     /**
      * When a chat is resumed from history its model/reasoning are pinned to the
      * stored values for that session, independent of the current Prefs defaults.
@@ -648,6 +651,7 @@ class ChatGptViewModel internal constructor(
         currentChatCreatedAt = null
         promptSnapshot = null
         transcriptWindowStart = 0
+        earlierSummary = null
         historyMessageOffset = 0
         pinnedModel = null
         pinnedReasoning = null
@@ -1210,6 +1214,7 @@ class ChatGptViewModel internal constructor(
         // A new chat starts on its own cache shard with a freshly stamped prompt.
         promptSnapshot = null
         transcriptWindowStart = 0
+        earlierSummary = null
         historyMessageOffset = 0
         pinnedModel = null
         pinnedReasoning = null
@@ -1422,6 +1427,7 @@ class ChatGptViewModel internal constructor(
             messages = messages.map { it.copy(isStreaming = false) },
             promptStampedAtMs = promptSnapshot?.renderedAtMs ?: 0,
             transcriptWindowStart = transcriptWindowStart,
+            earlierSummary = earlierSummary,
         )
         viewModelScope.launch { saveLock.withLock { history.save(record) } }
     }
@@ -1617,6 +1623,7 @@ class ChatGptViewModel internal constructor(
             pinnedPersona,
         )
         transcriptWindowStart = record.transcriptWindowStart.coerceIn(0, transcript.size)
+        earlierSummary = record.earlierSummary
         pinnedModel = record.model.takeIf { it.isNotBlank() } ?: prefs.chatGptModel
         pinnedReasoning = record.reasoningEffort.takeIf { it.isNotBlank() } ?: "medium"
         // A stored title is treated as settled: a resumed chat should not have
@@ -1699,6 +1706,39 @@ class ChatGptViewModel internal constructor(
             }
         if (conversation.isBlank()) return
         startTitleGeneration(conversation, replaceExisting = true)
+    }
+
+    /** A few lines about turns that just left the send window, from the small model (C41). */
+    private suspend fun summariseEarlier(dropped: List<CodexInputItem>): String? {
+        val (model, effort) = mutableUiState.value.let { titleModel(it.availableModels, it.model) }
+        val output = StringBuilder()
+        return try {
+            withTimeout(EARLIER_SUMMARY_TIMEOUT_MS) {
+                streamResponse(
+                    CodexResponseRequest(
+                        model = model,
+                        instructions = EarlierSummary.INSTRUCTIONS,
+                        input = listOf(CodexInputItem.Message("user", EarlierSummary.input(dropped, earlierSummary))),
+                        reasoningEffort = effort,
+                        promptCacheKey = EARLIER_SUMMARY_PROMPT_CACHE_KEY,
+                    ),
+                ).collect { event ->
+                    when (event) {
+                        is CodexStreamEvent.TextDelta -> output.append(event.text)
+                        is CodexStreamEvent.Failed -> throw IOException(event.message)
+                        else -> Unit
+                    }
+                }
+            }
+            EarlierSummary.normalize(output.toString())
+        } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+            null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Earlier summary failed", e)
+            null
+        }
     }
 
     private fun startTitleGeneration(firstMessage: String, replaceExisting: Boolean = false) {
@@ -1953,12 +1993,23 @@ class ChatGptViewModel internal constructor(
                     promptSnapshot = it
                     promptMemoryRevision = memoryRevision
                 }
-            transcriptWindowStart = CodexTranscriptWindow.nextStart(transcript, transcriptWindowStart)
+            val previousStart = transcriptWindowStart
+            val contextWindow = modelMetadata.firstOrNull { it.id == mutableUiState.value.model }?.contextWindow
+            transcriptWindowStart = CodexTranscriptWindow.nextStart(
+                transcript,
+                transcriptWindowStart,
+                CodexTranscriptWindow.budget(contextWindow),
+            )
+            if (transcriptWindowStart > previousStart) {
+                // A failed summary keeps the older one: still true, just shorter.
+                earlierSummary = summariseEarlier(transcript.subList(previousStart, transcriptWindowStart).toList()) ?: earlierSummary
+            }
             streamResponse(
                 CodexResponseRequest(
                     model = mutableUiState.value.model,
                     instructions = snapshot.text,
-                    input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
+                    input = listOfNotNull(earlierSummary?.let(EarlierSummary::message)) +
+                        CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
                     toolDefinitions = if (meetStage == null) {
                         ChatGptToolCatalog.responsesApiDefinitions(
                             except = if (private) ChatGptToolCatalog.MEMORY_TOOLS else emptySet(),
@@ -2092,6 +2143,7 @@ class ChatGptViewModel internal constructor(
                 currentChatCreatedAt = null
                 promptSnapshot = null
                 transcriptWindowStart = 0
+                earlierSummary = null
                 historyMessageOffset = mutableUiState.value.messages.size
                 mutableUiState.update { it.copy(chatTitle = null, meetYourBotStage = null) }
                 pendingPromptAfterOnboarding?.takeIf(String::isNotBlank)?.let { pending ->
@@ -2579,6 +2631,8 @@ class ChatGptViewModel internal constructor(
         const val MAX_RESPONSE_RETRIES = 3
         val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
+        const val EARLIER_SUMMARY_TIMEOUT_MS = 20_000L
+        const val EARLIER_SUMMARY_PROMPT_CACHE_KEY = "ftw-chat-earlier"
         const val USAGE_MAX_AGE_MS = 5 * 60_000L
         const val FOLLOW_UP_WINDOW_MS = 30 * 60_000L
         /** Stands in for saved memories in a private chat's prompt (N16, C21). */
