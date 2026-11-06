@@ -22,7 +22,6 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsWorker
 import com.vkpdeveloper.ftw.chatgpt.network.codexMetadataHttpClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
-import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.chatgpt.network.CodexTranscriptWindow
 import com.vkpdeveloper.ftw.chatgpt.network.CodexUsageRepository
@@ -250,10 +249,9 @@ class ChatGptViewModel internal constructor(
     private val metadataAuthenticatedClient = CodexAuthenticatedClient(metadataClient, auth)
     private val models = CodexModelsRepository(application, metadataAuthenticatedClient, CodexModelsRepository.CLIENT_VERSION)
     private val usage = CodexUsageRepository(metadataAuthenticatedClient)
-    private val responses = CodexResponsesRepository(authenticatedClient)
     private val demoChat = DemoChatStream.isOn(application)
-    private val streamResponse: (CodexResponseRequest) -> Flow<CodexStreamEvent> =
-        if (demoChat) DemoChatStream::stream else responses::stream
+    private val ai = com.vkpdeveloper.ftw.ai.AiClient(application, com.vkpdeveloper.ftw.ai.AiSurface.CHAT)
+    private val streamResponse: (CodexResponseRequest) -> Flow<CodexStreamEvent> = { ai.stream(it) }
     private val tools = ChatGptToolExecutor(application)
     private val history = ChatHistoryRepository(application)
     private val memories = MemoryRepository(application)
