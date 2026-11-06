@@ -330,6 +330,7 @@ fun HomeScreen(
     }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var firstNameBounds by remember { mutableStateOf<Rect?>(null) }
+    var lastNameBounds by remember { mutableStateOf<Rect?>(null) }
     val endTour = { goToTourStep(null) }
     BackHandler(enabled = tourStep != null) { endTour() }
     val showTour = {
@@ -1107,6 +1108,10 @@ fun HomeScreen(
                                 if (index == 0) Modifier.onGloballyPositioned { firstNameBounds = it.boundsInRoot() }
                                 else Modifier,
                             )
+                            .then(
+                                if (index == essentials.lastIndex) Modifier.onGloballyPositioned { lastNameBounds = it.boundsInRoot() }
+                                else Modifier,
+                            )
                             .then(if (editingHome) Modifier else Modifier.ftwGestures(
                                 FtwGestures(
                                     onClick = {
@@ -1461,6 +1466,23 @@ fun HomeScreen(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
         )
+        // N49: one muted name under the last Essential when the next app is clear.
+        val nextApp = com.vkpdeveloper.ftw.homeline.rememberNextApp(remember(essentials) { essentials.map { it.pkg }.toSet() })
+        val hintTop = lastNameBounds?.bottom
+        if (nextApp != null && hintTop != null && !bottomAlignment && homeContent == Constants.HomeContent.APPS &&
+            homeView == HomeView.ESSENTIALS && homeContentAlpha > 0f && !deepModeActive && !editingHome && !dockActive && !editPrompt
+        ) {
+            com.vkpdeveloper.ftw.homeline.NextAppHintRow(
+                packageName = nextApp.first,
+                label = nextApp.second,
+                textAlign = textAlign,
+                modifier = Modifier
+                    .offset { IntOffset(0, hintTop.roundToInt()) }
+                    .padding(horizontal = 20.dp)
+                    .padding(top = APP_ROW_PADDING - 6.dp)
+                    .alpha(appsAlpha * homeContentAlpha),
+            )
+        }
         if (homeView == HomeView.ESSENTIALS && !dockActive) com.vkpdeveloper.ftw.briefs.EveningWrapOnHome()
 
         // At the top, clear of the dock and Now playing, so Copy is hard to miss.
