@@ -113,6 +113,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextDecoration
+import com.vkpdeveloper.ftw.ai.WebSearch
+import com.vkpdeveloper.ftw.helper.openUrl
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -862,14 +865,35 @@ internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGp
             )
         }
     } else {
-        MarkdownText(
-            markdown = message.text,
-            color = FtwTheme.colors.primary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(copyOnLongPress)
-                .padding(horizontal = 4.dp),
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            MarkdownText(
+                markdown = message.text,
+                color = FtwTheme.colors.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(copyOnLongPress)
+                    .padding(horizontal = 4.dp),
+            )
+            if (message.sources.isNotEmpty()) SourceLinks(message.sources, Modifier.padding(start = 4.dp, top = 8.dp))
+        }
+    }
+}
+
+/** The pages a web answer cited, as underlined domains that open in the browser (C06). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SourceLinks(urls: List<String>, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = modifier) {
+        urls.forEach { url ->
+            FtwText(
+                text = WebSearch.domain(url),
+                style = FtwTheme.typography.textSmall.copy(textDecoration = TextDecoration.Underline),
+                alpha = 0.6f,
+                maxLines = 1,
+                modifier = Modifier.clickable { context.openUrl(url) },
+            )
+        }
     }
 }
 

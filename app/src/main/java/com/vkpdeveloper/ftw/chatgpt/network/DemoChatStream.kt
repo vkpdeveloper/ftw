@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Debug builds only: a scripted stand-in for the Responses API so the chat UI
@@ -38,6 +40,11 @@ object DemoChatStream {
             return@flow
         }
         val lower = userText.lowercase()
+        if (last is CodexInputItem.Message && "metro" in lower) {
+            webAnswer()
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         val deepMode = "deep mode" in lower
         val timer = "timer" in lower
         val screenTime = "screen time" in lower || "instagram" in lower
@@ -104,6 +111,7 @@ object DemoChatStream {
     private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String) {
         val spending = listOf("budget", "spend", "money").any { it in ask }
         when {
+            last is CodexInputItem.Message && "metro" in ask -> webAnswer()
             last is CodexInputItem.ToolResult ->
                 write("You've spent ₹1,30,488 this month, about ₹9,500 under your target. November is at ₹2,154 so far.")
             spending -> {
@@ -119,6 +127,23 @@ object DemoChatStream {
                 )
             }
         }
+    }
+
+    /** A web search, then an answer citing two pages, like the hosted web_search tool. */
+    private suspend fun FlowCollector<CodexStreamEvent>.webAnswer() {
+        delay(400)
+        emit(CodexStreamEvent.OutputItem(JSONObject().put("type", "web_search_call").put("status", "completed").toString()))
+        val text = "Yes. Purple and Green lines run 5 AM to 11 PM today. Yellow Line trains every 15 minutes."
+        write(text)
+        val annotations = JSONArray()
+            .put(JSONObject().put("type", "url_citation").put("url", "https://english.bmrc.co.in/timings"))
+            .put(JSONObject().put("type", "url_citation").put("url", "https://www.thehindu.com/news/cities/bangalore/metro"))
+        val content = JSONObject().put("type", "output_text").put("text", text).put("annotations", annotations)
+        emit(
+            CodexStreamEvent.OutputItem(
+                JSONObject().put("type", "message").put("role", "assistant").put("content", JSONArray().put(content)).toString()
+            )
+        )
     }
 
     private suspend fun FlowCollector<CodexStreamEvent>.think(title: String, body: String) {

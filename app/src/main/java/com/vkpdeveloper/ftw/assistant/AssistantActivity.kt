@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.assistant
 
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.WebSearch
+import com.vkpdeveloper.ftw.helper.openUrl
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -343,6 +345,12 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         reply?.memorySuggestion?.let { suggestion ->
             actions += CapsuleAction("Remember: ${suggestion.answer.take(40)}") { model.remember(suggestion) }
         }
+        reply?.sources?.forEach { url ->
+            actions += CapsuleAction(WebSearch.domain(url)) {
+                runCatching { openUrl(url) }
+                finish()
+            }
+        }
         if (reply?.failed == true && canRetry) actions += CapsuleAction("Try again") { model.retry() }
         return actions
     }
@@ -361,9 +369,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     /** Long enough to read the reply, longer for TalkBack users who asked for it. */
     private fun closeDelay(reply: AssistantReply): Long {
-        // A Remember chip stays long enough to reach for it.
+        // A Remember or source chip stays long enough to reach for it.
         val base = readingTime(reply.text, reply.failed).let {
-            if (reply.memorySuggestion != null) maxOf(it, 5000) else it
+            if (reply.memorySuggestion != null || reply.sources.isNotEmpty()) maxOf(it, 5000) else it
         }
         if (Build.VERSION.SDK_INT < 29) return base
         val accessibility = getSystemService(AccessibilityManager::class.java) ?: return base

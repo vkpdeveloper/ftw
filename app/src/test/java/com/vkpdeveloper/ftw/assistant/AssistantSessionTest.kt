@@ -1,11 +1,14 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.WebSearch
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -801,5 +804,34 @@ class AssistantSessionTest {
         assertEquals(2_300L, readingTime("Done.", failed = false))
         assertEquals(15_000L, readingTime("x".repeat(400), failed = false))
         assertEquals(6_000L, readingTime("AI could not finish. Please try again.", failed = true))
+    }
+
+    @Test
+    fun `a web answer brings its sources, and a backend without web search is asked again without it`() = runBlocking {
+        WebSearch.resetForTest()
+        val requests = mutableListOf<CodexResponseRequest>()
+        val cited = JSONObject().put("type", "message").put(
+            "content",
+            JSONArray().put(
+                JSONObject().put(
+                    "annotations",
+                    JSONArray().put(JSONObject().put("type", "url_citation").put("url", "https://english.bmrc.co.in/timings")),
+                ),
+            ),
+        )
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                if (requests.size == 1) flow { throw CodexResponseException("Unsupported tool type: web_search", retryable = false) }
+                else flowOf(CodexStreamEvent.TextDelta("Till 11 PM."), CodexStreamEvent.OutputItem(cited.toString()), completed)
+            }) { _, _ -> error("Nothing to run") }
+        val reply = session.respond("Is the metro running late tonight", "model", "low", "now")
+        assertEquals("Till 11 PM.", reply.text)
+        assertEquals(listOf("https://english.bmrc.co.in/timings"), reply.sources)
+        fun searches(request: CodexResponseRequest) =
+            (0 until request.toolDefinitions.length()).any { request.toolDefinitions.getJSONObject(it).optString("type") == "web_search" }
+        assertTrue(searches(requests[0]))
+        assertFalse(searches(requests[1]))
+        WebSearch.resetForTest()
     }
 }

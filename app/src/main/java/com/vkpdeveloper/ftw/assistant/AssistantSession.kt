@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.WebSearch
 import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
@@ -33,6 +34,8 @@ internal data class AssistantReply(
     val link: AssistantLink? = null,
     /** A fact the answer offered to remember; saved only on the user's tap (N67, C22). */
     val memorySuggestion: MemorySuggestion? = null,
+    /** Web pages a web answer cited, offered as chips that open them (N29, C06). */
+    val sources: List<String> = emptyList(),
 )
 
 /** One visible interaction, backed by the separate daily assistant conversation. */
@@ -184,6 +187,7 @@ internal class AssistantSession(
         var writeAllowed = true
         var memorySaved = false
         var memorySuggestion: MemorySuggestion? = null
+        val sources = linkedSetOf<String>()
         repeat(6) {
             if (conversation.snapshot().day != conversationDay) {
                 refreshConversation()
@@ -192,36 +196,48 @@ internal class AssistantSession(
             val answer = StringBuilder()
             val calls = mutableListOf<CodexStreamEvent.ToolCall>()
             var completed = false
-            stream(
-                    CodexResponseRequest(
-                        model = model,
-                        reasoningEffort = reasoning,
-                        instructions = instructions(savedMemories),
-                        input = transcript.toList(),
-                        toolDefinitions = definitions().filterTools(toolAllowed),
-                        promptCacheKey = "assistant-$conversationDay",
+            val transcriptBeforeRound = transcript.size
+            try {
+                stream(
+                        CodexResponseRequest(
+                            model = model,
+                            reasoningEffort = reasoning,
+                            instructions = instructions(savedMemories),
+                            input = transcript.toList(),
+                            toolDefinitions = definitions().filterTools(toolAllowed).apply {
+                                WebSearch.tool()?.let(::put)
+                            },
+                            promptCacheKey = "assistant-$conversationDay",
+                        )
                     )
-                )
-                .collect { event ->
-                    when (event) {
-                        is CodexStreamEvent.TextDelta ->
-                            if (answer.length < 2000) {
-                                answer.append(event.text)
-                                // A round that ends in a tool call replaces this with its label.
-                                if (calls.isEmpty()) progress(compact(answer.toString()))
+                    .collect { event ->
+                        when (event) {
+                            is CodexStreamEvent.TextDelta ->
+                                if (answer.length < 2000) {
+                                    answer.append(event.text)
+                                    // A round that ends in a tool call replaces this with its label.
+                                    if (calls.isEmpty()) progress(compact(answer.toString()))
+                                }
+                            is CodexStreamEvent.OutputItem -> {
+                                transcript += CodexInputItem.Raw(event.rawJson)
+                                sources += WebSearch.citedUrls(runCatching { JSONObject(event.rawJson) }.getOrNull())
                             }
-                        is CodexStreamEvent.OutputItem ->
-                            transcript += CodexInputItem.Raw(event.rawJson)
-                        is CodexStreamEvent.ToolCall -> {
-                            calls += event
-                            progress(progressLabel(event.name))
+                            is CodexStreamEvent.ToolCall -> {
+                                calls += event
+                                progress(progressLabel(event.name))
+                            }
+                            is CodexStreamEvent.Completed -> completed = true
+                            is CodexStreamEvent.Failed ->
+                                error("AI could not finish. Please try again.")
+                            is CodexStreamEvent.ReasoningDelta -> Unit
                         }
-                        is CodexStreamEvent.Completed -> completed = true
-                        is CodexStreamEvent.Failed ->
-                            error("AI could not finish. Please try again.")
-                        is CodexStreamEvent.ReasoningDelta -> Unit
                     }
-                }
+            } catch (error: Exception) {
+                if (!WebSearch.refusedBy(error)) throw error
+                // This account's backend has no web search: ask again without it.
+                while (transcript.size > transcriptBeforeRound) transcript.removeAt(transcript.lastIndex)
+                return@repeat
+            }
             check(completed) { "Connection interrupted. No new action was sent." }
             if (conversation.snapshot().day != conversationDay) {
                 refreshConversation()
@@ -234,6 +250,7 @@ internal class AssistantSession(
                     // A save is never silent (A37).
                     if (memorySaved && !reply.contains("memory", ignoreCase = true)) "$reply Saved to memory." else reply,
                     memorySuggestion = memorySuggestion,
+                    sources = sources.take(2),
                 )
             }
             // Validate the complete batch before executing anything, including unadvertised tools.
