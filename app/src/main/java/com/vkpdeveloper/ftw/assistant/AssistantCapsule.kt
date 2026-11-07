@@ -93,7 +93,6 @@ internal data class CapsuleAction(val label: String, val run: () -> Unit)
 internal fun AssistantCapsule(
     text: String,
     action: String,
-    onLeft: Boolean,
     listening: Boolean,
     typing: Boolean,
     typed: String,
@@ -113,7 +112,8 @@ internal fun AssistantCapsule(
     onHeight: (Int) -> Unit,
 ) {
     val inputFocus = remember { FocusRequester() }
-    val microphoneFirst = onLeft != (LocalLayoutDirection.current == LayoutDirection.Rtl)
+    // The capsule sits on the physical right edge, so the button stays nearest it.
+    val microphoneFirst = LocalLayoutDirection.current == LayoutDirection.Rtl
     LaunchedEffect(typing) { if (typing) inputFocus.requestFocus() }
     val bobble = remember { Animatable(.94f) }
     val reveal = remember { Animatable(0f) }
@@ -152,14 +152,11 @@ internal fun AssistantCapsule(
             .graphicsLayer {
                 scaleX = bobble.value
                 scaleY = bobble.value
-                transformOrigin = TransformOrigin(if (onLeft) 0f else 1f, .5f)
+                transformOrigin = TransformOrigin(1f, .5f)
             }
             .drawWithContent {
                 val shown = CAPSULE_HEIGHT.toPx() + (size.width - CAPSULE_HEIGHT.toPx()) * reveal.value
-                clipRect(
-                    left = if (onLeft) 0f else size.width - shown,
-                    right = if (onLeft) shown else size.width,
-                ) {
+                clipRect(left = size.width - shown) {
                     this@drawWithContent.drawContent()
                 }
             }

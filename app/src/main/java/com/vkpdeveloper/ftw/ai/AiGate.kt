@@ -1,7 +1,6 @@
 package com.vkpdeveloper.ftw.ai
 
 import android.content.Context
-import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
 import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
@@ -105,15 +104,10 @@ object AiGate {
         }
     }
 
-    /**
-     * Switches the AI level. Chat follows On; Off also turns the assistant
-     * over apps off, so nothing AI stays behind.
-     */
+    /** Switches the AI level. Chat follows On. */
     fun setMode(context: Context, mode: AiMode) {
         val prefs = Prefs(context)
         prefs.aiMode = mode
         prefs.chatGptEnabled = mode == AiMode.ON
-        if (mode == AiMode.OFF) prefs.assistantEnabled = false
-        AssistantOverlayService.sync(context)
     }
 }

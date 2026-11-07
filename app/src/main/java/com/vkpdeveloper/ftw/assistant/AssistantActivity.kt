@@ -13,24 +13,13 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.provider.ContactsContract
 import android.view.accessibility.AccessibilityManager
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.res.painterResource
-import com.vkpdeveloper.ftw.R
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -46,9 +35,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -62,10 +48,8 @@ import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
-import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
-import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SolidButton
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
@@ -81,7 +65,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var recognizer: SpeechRecognizer? = null
     private var listening by mutableStateOf(false)
     private var finishingSpeech by mutableStateOf(false)
-    private var setup by mutableStateOf(false)
     private var defaultLauncher by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var partial by mutableStateOf("")
@@ -104,7 +87,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var focusLoss: Job? = null
     /** What the user asked before connecting their account, offered again once connected. */
     private var askAgain by mutableStateOf("")
-    private var steps by mutableStateOf(emptyList<Pair<String, Boolean>>())
     private val homeChanged =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -124,18 +106,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             microphoneAsked = true
             status =
                 if (granted) "" else "Microphone access is needed to speak. You can type instead."
-            if (granted && !setup) startOnFocus = true
-        }
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-            permissionTrip = false
-            enableAssistant()
-        }
-    private val overlayPermission =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            permissionTrip = false
-            status =
-                if (Settings.canDrawOverlays(this)) "" else "Allow FTW to display over other apps."
+            if (granted) startOnFocus = true
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -145,21 +116,22 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             finish()
             return
         }
-        // The marker can open this before the rest of the app has run.
+        // This can open before the rest of the app has run.
         FtwFontController.init(prefs)
         FtwInkController.init(prefs)
         defaultLauncher = isDefaultLauncher()
+        // So the first listen finds the on-device speech check already done.
+        OnDeviceSpeech.warm(this)
         lifecycleScope.launch {
             runCatching { model.speechHints() }.onSuccess { speechHints = it }
         }
         ContextCompat.registerReceiver(
             this,
             homeChanged,
-            IntentFilter(AssistantOverlayService.HOME_CHANGED),
+            IntentFilter(HOME_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        setup = intent.getBooleanExtra(ENABLE, false) || !prefs.assistantEnabled
-        startOnFocus = !setup && savedInstanceState == null
+        startOnFocus = savedInstanceState == null
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -219,7 +191,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         )
                     finish()
                 }
-                if (!setup && defaultLauncher) {
+                if (defaultLauncher) {
                     val reply = state.reply
                     val action =
                         when {
@@ -245,7 +217,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                 else -> "Tap to speak"
                             },
                         action = action,
-                        onLeft = prefs.assistantOnLeft,
                         listening = listening,
                         typing = typing,
                         typed = typed,
@@ -283,26 +254,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         onHeight = ::updateCapsuleHeight,
                     )
                 } else
-                    FtwSheet(
-                        onDismiss = { finish() },
-                        title = if (setup) "Turn on assistant" else prefs.chatGptBotName,
-                    ) {
-                        if (!defaultLauncher) {
-                            SheetText("Set FTW as your home app to use the assistant.")
-                        } else {
-                            SETUP_NOTES.forEach { SheetText(it) }
-                            SetupSteps(steps)
-                            if (status.isNotBlank()) SheetText(status)
-                        }
-                        SolidButton(
-                            text = if (defaultLauncher) "Continue" else "Choose home app",
-                            modifier = Modifier.padding(top = 12.dp),
-                        ) {
-                            if (defaultLauncher) continueSetup()
-                            else {
-                                permissionTrip = true
-                                launcherSettings.launch(Intent(Settings.ACTION_HOME_SETTINGS))
-                            }
+                    FtwSheet(onDismiss = { finish() }, title = prefs.chatGptBotName) {
+                        SheetText("Set FTW as your home app to use the assistant.")
+                        SolidButton(text = "Choose home app", modifier = Modifier.padding(top = 12.dp)) {
+                            permissionTrip = true
+                            launcherSettings.launch(Intent(Settings.ACTION_HOME_SETTINGS))
                         }
                     }
             }
@@ -320,7 +276,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     model.submit(text)
                 }
             )
-        if (status.isNotBlank() && !typing && status !in SETUP_RESULTS)
+        if (status.isNotBlank() && !typing)
             return listOf(CapsuleAction("Type instead", ::startTyping))
         val actions = mutableListOf<CapsuleAction>()
         when (reply?.link) {
@@ -383,27 +339,16 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             .toLong()
     }
 
-    private fun setupSteps(): List<Pair<String, Boolean>> =
-        listOf(
-            "Show over other apps" to Settings.canDrawOverlays(this),
-            "Microphone" to granted(Manifest.permission.RECORD_AUDIO),
-            "Notifications" to
-                (Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)),
-        )
-
-    private fun granted(permission: String) =
-        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
     internal fun updateCapsuleHeight(height: Int) {
         capsuleHeight = height
         positionWindow()
     }
 
-    // Match the physical edge used by the draggable overlay, independent of text direction.
+    // The physical right edge, independent of text direction.
     @SuppressLint("RtlHardcoded")
     private fun positionWindow() {
         val attrs = window.attributes
-        val panel = setup || !defaultLauncher
+        val panel = !defaultLauncher
         // The screen area left by the status bar, cutout, navigation bar and keyboard, in
         // screen coordinates. The window's y counts from its own origin, found from where
         // it sits now, so the capsule stays inside that area whichever bars it fits.
@@ -412,10 +357,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         val location = IntArray(2)
         window.decorView.getLocationOnScreen(location)
         val origin = if (window.decorView.isAttachedToWindow) location[1] - attrs.y else 0
-        val markerSize = (48 * resources.displayMetrics.density).toInt()
-        val wanted =
-            (resources.displayMetrics.heightPixels - markerSize * 2).coerceAtLeast(0) *
-                prefs.assistantHeightPercent / 100
+        val wanted = resources.displayMetrics.heightPixels * 3 / 10
         val top =
             if (frame.height() <= 0) wanted
             else {
@@ -424,7 +366,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             }
         val gravity =
             if (panel) Gravity.BOTTOM
-            else Gravity.TOP or if (prefs.assistantOnLeft) Gravity.LEFT else Gravity.RIGHT
+            else Gravity.TOP or Gravity.RIGHT
         val width =
             if (panel) WindowManager.LayoutParams.MATCH_PARENT
             else WindowManager.LayoutParams.WRAP_CONTENT
@@ -444,69 +386,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         }
     }
 
-    private fun continueSetup() {
-        if (!isDefaultLauncher()) {
-            refreshDefaultLauncher()
-            return
-        }
-        if (FtwRoot.uriString(this).isBlank()) {
-            status = "Choose an FTW root folder in settings first."
-            return
-        }
-        when {
-            !Settings.canDrawOverlays(this) -> {
-                permissionTrip = true
-                overlayPermission.launch(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName"),
-                    )
-                )
-            }
-            !microphoneAsked &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
-                    PackageManager.PERMISSION_GRANTED -> {
-                permissionTrip = true
-                microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
-            }
-            Build.VERSION.SDK_INT >= 33 &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-                    PackageManager.PERMISSION_GRANTED -> {
-                permissionTrip = true
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            else -> enableAssistant()
-        }
-    }
-
-    private fun enableAssistant() {
-        lifecycleScope.launch {
-            if (!isDefaultLauncher()) {
-                refreshDefaultLauncher()
-                return@launch
-            }
-            prefs.assistantEnabled = true
-            val saved =
-                runCatching { AppConfigStore.snapshotNow(this@AssistantActivity) }
-                    .getOrDefault(false)
-            if (!saved || !prefs.assistantEnabled) {
-                prefs.assistantEnabled = false
-                status = "Couldn't save this setting. Check your FTW root folder."
-                return@launch
-            }
-            val started = AssistantOverlayService.sync(this@AssistantActivity)
-            setup = false
-            status = if (started) ASSISTANT_ON else MARKER_FAILED
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         model.visible = true
-        AssistantOverlayService.setSessionVisible(this, true)
         refreshDefaultLauncher()
-        steps = setupSteps()
-        if (!setup && !prefs.assistantEnabled) finish()
     }
 
     private fun refreshDefaultLauncher() {
@@ -514,7 +397,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         if (!defaultLauncher) {
             cancelSpeech()
             model.cancel()
-            AssistantOverlayService.sync(this)
         }
     }
 
@@ -544,7 +426,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     private fun startListening(forceDefault: Boolean = false) {
-        if (!hasWindowFocus() || !isDefaultLauncher() || setup || model.state.value.working) return
+        if (!hasWindowFocus() || !isDefaultLauncher() || model.state.value.working) return
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED
@@ -701,7 +583,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onPause() {
         focusLoss?.cancel()
-        AssistantOverlayService.setSessionVisible(this, false)
         model.visible = false
         cancelSpeech()
         super.onPause()
@@ -800,48 +681,14 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     companion object {
-        private const val ENABLE = "enable_assistant"
+        // Android broadcasts this when default apps change; its constant is not in the public SDK.
+        private const val HOME_CHANGED = "android.intent.action.ACTION_PREFERRED_ACTIVITY_CHANGED"
 
-        /** What turning it on means, shown before the first use. */
-        private const val ASSISTANT_ON = "Assistant on. Tap the mic or use the floating button."
-        private const val MARKER_FAILED = "Couldn't show the marker. Check Display over other apps access."
-        /** Setup outcomes, not speech problems: typing is no way around them. */
-        private val SETUP_RESULTS = setOf(ASSISTANT_ON, MARKER_FAILED)
-
-        private val SETUP_NOTES = listOf(
-            "Today's requests stay on this phone until 6 AM so follow-ups work.",
-            "Useful facts you say may be saved to memory. You can see and remove them in Chat.",
-        )
-
-        fun intent(context: Context, enable: Boolean = false): Intent =
-            Intent(context, AssistantActivity::class.java)
-                .putExtra(ENABLE, enable)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        fun intent(context: Context): Intent =
+            Intent(context, AssistantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }
 
 /** A reply stays for 2 s plus time to read it, at most 15 s; a failure stays 6 s. */
 internal fun readingTime(text: String, failed: Boolean): Long =
     if (failed) 6_000L else (2_000L + 60L * text.length).coerceAtMost(15_000L)
-
-/** The permissions the assistant needs, numbered, each ticked once granted. */
-@Composable
-private fun SetupSteps(steps: List<Pair<String, Boolean>>) {
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        steps.forEachIndexed { index, (label, done) ->
-            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(28.dp)) {
-                    if (done)
-                        Icon(
-                            painterResource(R.drawable.ic_hi_check_circle),
-                            contentDescription = "Done",
-                            tint = FtwTheme.colors.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    else FtwText("${index + 1}", color = dimColor())
-                }
-                FtwText(label, color = if (done) dimColor() else FtwTheme.colors.primary)
-            }
-        }
-    }
-}

@@ -78,9 +78,6 @@ object AppConfigStore {
         "DRAWER_SHORTCUT_ENABLED_PACKAGES",
         // AI
         "CHAT_GPT_ENABLED",
-        "ASSISTANT_ENABLED",
-        "ASSISTANT_ON_LEFT",
-        "ASSISTANT_HEIGHT_PERCENT",
         "ASSISTANT_MODEL",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
@@ -477,9 +474,6 @@ object AppConfigStore {
         ),
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
-            assistantEnabled = prefs.assistantEnabled,
-            assistantOnLeft = prefs.assistantOnLeft,
-            assistantHeightPercent = prefs.assistantHeightPercent,
             assistantModel = prefs.assistantModel,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
@@ -606,9 +600,6 @@ object AppConfigStore {
         // and asks; a background one leaves it.
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
-        prefs.assistantEnabled = config.chatGpt.assistantEnabled
-        prefs.assistantOnLeft = config.chatGpt.assistantOnLeft
-        prefs.assistantHeightPercent = config.chatGpt.assistantHeightPercent
         prefs.assistantModel = config.chatGpt.assistantModel
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
@@ -619,9 +610,8 @@ object AppConfigStore {
         config.ai?.let {
             prefs.aiMode = it.mode
             prefs.aiScopesOff = it.scopesOff
-            // Chat needs AI on, and the assistant needs it not off.
+            // Chat needs AI on.
             if (it.mode != com.vkpdeveloper.ftw.ai.AiMode.ON) prefs.chatGptEnabled = false
-            if (it.mode == com.vkpdeveloper.ftw.ai.AiMode.OFF) prefs.assistantEnabled = false
         }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {

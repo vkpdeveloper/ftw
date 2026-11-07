@@ -858,29 +858,20 @@ class Prefs(context: Context) {
         get() = prefs.getString("ASSISTANT_CONVERSATION", "").orEmpty()
         set(value) = prefs.edit { putString("ASSISTANT_CONVERSATION", value) }
 
-    var assistantEnabled: Boolean
-        get() = prefs.getBoolean("ASSISTANT_ENABLED", false)
-        set(value) = prefs.edit { putBoolean("ASSISTANT_ENABLED", value) }
-
-    var assistantOnLeft: Boolean
-        get() = prefs.getBoolean("ASSISTANT_ON_LEFT", false)
-        set(value) = prefs.edit { putBoolean("ASSISTANT_ON_LEFT", value) }
-
-    var assistantHeightPercent: Int
-        get() = prefs.getInt("ASSISTANT_HEIGHT_PERCENT", 30).coerceIn(0, 100)
-        set(value) = prefs.edit { putInt("ASSISTANT_HEIGHT_PERCENT", value.coerceIn(0, 100)) }
-
     /** "fast" or "chat"; see ChatGptConfig.assistantModel. */
     var assistantModel: String
         get() = prefs.getString("ASSISTANT_MODEL", "fast").takeIf { it == "chat" } ?: "fast"
         set(value) = prefs.edit { putString("ASSISTANT_MODEL", value) }
 
-    /** Off, this phone only or on; see [AiMode]. Before the switch existed, chat meant on. */
+    /**
+     * Off, this phone only or on; see [AiMode]. Before the switch existed, chat
+     * meant on and the old floating assistant switch meant this phone only.
+     */
     var aiMode: AiMode
         get() = AiMode.from(prefs.getString(AI_MODE, null))
             ?: when {
                 chatGptEnabled -> AiMode.ON
-                assistantEnabled -> AiMode.LOCAL
+                prefs.getBoolean(LEGACY_ASSISTANT_ENABLED, false) -> AiMode.LOCAL
                 else -> AiMode.OFF
             }
         set(value) = prefs.edit { putString(AI_MODE, value.id) }
@@ -1051,6 +1042,7 @@ class Prefs(context: Context) {
         const val APP_LOCK_ENABLED = "APP_LOCK_ENABLED"
         const val APP_LOCK_PACKAGES = "APP_LOCK_PACKAGES"
         const val AI_MODE = "AI_MODE"
+        const val LEGACY_ASSISTANT_ENABLED = "ASSISTANT_ENABLED"
         const val AI_SCOPES_OFF = "AI_SCOPES_OFF"
     }
 }

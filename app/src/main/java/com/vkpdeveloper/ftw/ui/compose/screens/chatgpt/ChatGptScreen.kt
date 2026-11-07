@@ -130,8 +130,6 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
@@ -178,11 +176,6 @@ fun ChatGptScreen(
 ) {
     var renaming by remember { mutableStateOf(false) }
     val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
-    val context = LocalContext.current
-    LifecycleResumeEffect(Unit) {
-        AssistantOverlayService.setChatOpen(context, true)
-        onPauseOrDispose { AssistantOverlayService.setChatOpen(context, false) }
-    }
     Column(
         modifier = Modifier
             .fillMaxSize()

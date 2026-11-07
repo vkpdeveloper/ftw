@@ -15,6 +15,7 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.DemoChatStream
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -66,7 +67,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private var session = newSession()
     @Volatile var visible = false
 
-    private fun available() = visible && AssistantOverlayService.enabled(getApplication())
+    private fun available() =
+        visible && AiGate.isOn(getApplication()) && getApplication<Application>().isDefaultLauncher()
 
     init {
         viewModelScope.launch {

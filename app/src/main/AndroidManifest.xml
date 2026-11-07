@@ -31,7 +31,6 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Keeps the Drive backup alive long enough to finish its upload, and is
          what puts the progress notification on screen. -->
@@ -152,14 +151,6 @@
             android:taskAffinity="${applicationId}.capture"
             android:theme="@style/PinShortcutTheme"
             android:windowSoftInputMode="adjustResize" />
-        <service
-            android:name=".assistant.AssistantOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled floating voice assistant marker over other apps. The marker itself never records; microphone use runs only in the visible assistant activity." />
-        </service>
 
         <activity
             android:name=".MainActivity"

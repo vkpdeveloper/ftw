@@ -9,9 +9,6 @@ class ChatGptConfigTest {
     fun `persona settings round trip through config json`() {
         val original = ChatGptConfig(
             enabled = true,
-            assistantEnabled = true,
-            assistantOnLeft = true,
-            assistantHeightPercent = 82,
             model = "gpt-5.6-sol",
             reasoningEffort = "high",
             botName = "Chotu",
@@ -36,12 +33,5 @@ class ChatGptConfigTest {
         val parsed = ChatGptConfig.fromJson(JSONObject().put("personaPreset", "future-mode"))
 
         assertEquals("ponshi", parsed.personaPreset)
-    }
-
-    @Test
-    fun `existing config leaves assistant off and clamps marker position`() {
-        assertEquals(false, ChatGptConfig.fromJson(JSONObject("{\"enabled\":true}")).assistantEnabled)
-        assertEquals(100, ChatGptConfig.fromJson(JSONObject().put("assistantHeightPercent", 900)).assistantHeightPercent)
-        assertEquals(0, ChatGptConfig.fromJson(JSONObject().put("assistantHeightPercent", -10)).assistantHeightPercent)
     }
 }

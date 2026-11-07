@@ -1,7 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -20,11 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,8 +30,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ai.AiMode
-import com.vkpdeveloper.ftw.assistant.AssistantActivity
-import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
@@ -43,13 +37,11 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.chatgpt.resetTimeLabel
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.ui.text.style.TextAlign
-import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
-import kotlinx.coroutines.launch
 
 @Composable
 fun AiPage(
@@ -65,25 +57,13 @@ fun AiPage(
     onOpenScopes: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var mode by remember(state.accountState) { mutableStateOf(prefs.aiMode) }
     var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
-    var assistantOn by remember { mutableStateOf(prefs.assistantEnabled) }
     var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = prefs.aiMode
         defaultLauncher = context.isDefaultLauncher()
-    }
-    // Setup finishes in the capsule over this page, so the switch follows the pref live (A36).
-    DisposableEffect(prefs) {
-        val shared = context.getSharedPreferences("com.vkpdeveloper.ftw", Context.MODE_PRIVATE)
-        val listener =
-            SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == "ASSISTANT_ENABLED") assistantOn = prefs.assistantEnabled
-            }
-        shared.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { shared.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     var assistantModel by remember { mutableStateOf(prefs.assistantModel) }
     var pickAssistantModel by remember { mutableStateOf(false) }
@@ -101,7 +81,6 @@ fun AiPage(
                     OptionLine(option.label, option == mode) {
                         AiGate.setMode(context, option)
                         mode = option
-                        assistantOn = prefs.assistantEnabled
                         onRefresh()
                     }
                 }
@@ -118,26 +97,9 @@ fun AiPage(
             }
         }
 
-        // Timers, calls and apps need no AI account, so this stays with AI on this phone only (A32).
-        if (mode != AiMode.OFF) SettingsCard(label = "Assistant") {
-            SwitchRow(
-                "Assistant over apps",
-                assistantOn && defaultLauncher,
-                subtitle = if (defaultLauncher) null else "Needs ftw as your home app",
-            ) {
-                if (it) {
-                    context.startActivity(AssistantActivity.intent(context, enable = true))
-                } else {
-                    prefs.assistantEnabled = false
-                    assistantOn = false
-                    AssistantOverlayService.sync(context)
-                    scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
-                }
-            }
-            if (enabled && assistantOn && defaultLauncher) {
-                NavRow("Assistant model", value = if (assistantModel == "chat") "Same as chat" else "Fast") {
-                    pickAssistantModel = true
-                }
+        if (enabled && defaultLauncher) SettingsCard(label = "Assistant") {
+            NavRow("Assistant model", value = if (assistantModel == "chat") "Same as chat" else "Fast") {
+                pickAssistantModel = true
             }
         }
 

@@ -77,13 +77,8 @@ class AssistantAndroidTest {
             "cmd package set-home-activity ${context.packageName}/com.vkpdeveloper.ftw.MainActivity"
         )
         await { context.isDefaultLauncher() }
-        shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
-        assertTrue("Overlay permission required", Settings.canDrawOverlays(context))
         shell("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
         prefs.chatGptEnabled = true
-        prefs.assistantEnabled = true
-        prefs.assistantOnLeft = false
-        prefs.assistantHeightPercent = 30
         instrumentation.uiAutomation.serviceInfo =
             instrumentation.uiAutomation.serviceInfo.apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -91,9 +86,6 @@ class AssistantAndroidTest {
         shell("am start -W -a android.intent.action.SHOW_ALARMS")
         await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
         activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
-        instrumentation.runOnMainSync {
-            assertTrue("Marker service must start", AssistantOverlayService.sync(activity!!))
-        }
     }
 
     @After
@@ -101,77 +93,9 @@ class AssistantAndroidTest {
         if (originalHome.isBlank()) return
         instrumentation.runOnMainSync {
             if (prefs.deepModeActive) DeepModeManager.disable(context)
-            prefs.assistantEnabled = false
-            AssistantOverlayService.sync(context)
             activity?.finish()
         }
         if (originalHome.isNotBlank()) shell("cmd package set-home-activity $originalHome")
-    }
-
-    @Test
-    fun markerSurvivesAnotherAppAndOpensCompactAssistant() {
-        context.startActivity(
-            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
-        await { marker() != null }
-        val bounds = Rect().also { marker()!!.getBoundsInScreen(it) }
-        tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-        await { assistantControl() != null }
-        assertNull("Hide the separate marker while the capsule is open", marker())
-        val control = Rect().also { assistantControl()!!.getBoundsInScreen(it) }
-        assertTrue(
-            "Capsule should stay near the tapped marker",
-            kotlin.math.abs(control.centerY() - bounds.centerY()) < bounds.height(),
-        )
-        shell("input keyevent KEYCODE_BACK")
-        await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
-        assertNotNull(marker())
-    }
-
-    @Test
-    fun disablingIntegrationRemovesMarker() {
-        instrumentation.runOnMainSync { activity!!.finish() }
-        await { marker() != null }
-        instrumentation.runOnMainSync { prefs.chatGptEnabled = false }
-        await { marker() == null }
-    }
-
-    @Test
-    fun disablingMarkerImmediatelyAfterRequestingStartDoesNotCrash() {
-        instrumentation.runOnMainSync {
-            repeat(5) {
-                prefs.assistantEnabled = true
-                AssistantOverlayService.sync(activity!!)
-                prefs.assistantEnabled = false
-                AssistantOverlayService.sync(activity!!)
-            }
-        }
-        await { marker() == null }
-        instrumentation.waitForIdleSync()
-        assertFalse(AssistantOverlayService.enabled(context))
-    }
-
-    @Test
-    fun changingDefaultLauncherRemovesMarkerAndBlocksRestart() {
-        instrumentation.runOnMainSync { activity!!.finish() }
-        await { marker() != null }
-        activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
-        shell(
-            "cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity"
-        )
-        await { !context.isDefaultLauncher() }
-        await { marker() == null }
-        assertTrue("Keep the opt-in preference for returning to FTW", prefs.assistantEnabled)
-        instrumentation.runOnMainSync {
-            assertFalse(AssistantOverlayService.sync(activity!!))
-        }
-        await {
-            nodes().any {
-                it.text?.toString() == "Set FTW as your default launcher to use the assistant."
-            }
-        }
-        assertNull(marker())
     }
 
     @Test
@@ -188,7 +112,6 @@ class AssistantAndroidTest {
         )
         await { !withoutResolver.isDefaultLauncher() }
         assertFalse(isFtwDefault(withoutResolver))
-        await { marker() == null }
     }
 
     @Test
@@ -258,7 +181,6 @@ class AssistantAndroidTest {
                         it.text?.toString() == context.getString(R.string.set_as_default_launcher_u)
                     }
                 )
-                await { marker() != null }
             }
         } finally {
             instrumentation.runOnMainSync { home?.finish() }
@@ -267,21 +189,6 @@ class AssistantAndroidTest {
             prefs.onboardingDone = onboardingDone
             prefs.hideSetDefaultLauncher = hideSetDefault
         }
-    }
-
-    @Test
-    fun markerReturnsAfterLeavingProtectedSettings() {
-        instrumentation.runOnMainSync { activity!!.finish() }
-        await { marker() != null }
-        context.startActivity(
-            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        await { nodes().any { it.packageName?.toString() == "com.android.settings" } }
-        await { marker() == null }
-        context.startActivity(
-            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        await { marker() != null }
     }
 
     @Test
@@ -810,58 +717,6 @@ class AssistantAndroidTest {
     }
 
     @Test
-    fun idleMarkerRetractsAndCapsuleFollowsBothEdges() {
-        instrumentation.runOnMainSync { activity!!.finish() }
-        await { marker() != null }
-        for (onLeft in listOf(false, true)) {
-            if (onLeft) {
-                val start = Rect().also { marker()!!.getBoundsInScreen(it) }
-                shell(
-                    "input swipe ${start.centerX()} ${start.centerY()} ${start.width() / 2} ${start.centerY()} 350"
-                )
-                await { prefs.assistantOnLeft }
-            }
-            await { marker()?.contentDescription?.contains("Edge tab") == true }
-            val bounds = Rect().also { marker()!!.getBoundsInScreen(it) }
-            val density = context.resources.displayMetrics.density
-            assertTrue(
-                "Collapsed marker retains its tap target",
-                bounds.width() >= 47 * density && bounds.height() >= 47 * density,
-            )
-            val screenWidth = context.resources.displayMetrics.widthPixels
-            assertTrue(if (onLeft) bounds.left < 10 else screenWidth - bounds.right < 10)
-            capture(if (onLeft) "edge-tab-left.png" else "edge-tab-right.png")
-            if (onLeft) {
-                shell(
-                    "input swipe ${bounds.centerX()} ${bounds.centerY()} ${bounds.centerX()} ${bounds.centerY()} ${ViewConfiguration.getLongPressTimeout() + 200}"
-                )
-            } else {
-                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-                SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 100)
-                assertNull("A single tap must not open the assistant", assistantControl())
-                await { marker()?.contentDescription?.contains("Edge tab") == true }
-                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-                SystemClock.sleep(160)
-                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-            }
-            await { assistantControl() != null }
-            await { marker() == null }
-            val control = Rect().also { assistantControl()!!.getBoundsInScreen(it) }
-            assertTrue(
-                "Microphone stays on the selected edge",
-                if (onLeft) control.centerX() < screenWidth / 2
-                else control.centerX() > screenWidth / 2,
-            )
-            assertTrue(
-                "Microphone stays at the saved height",
-                kotlin.math.abs(control.centerY() - bounds.centerY()) < bounds.height(),
-            )
-            shell("input keyevent KEYCODE_BACK")
-            await { marker() != null }
-        }
-    }
-
-    @Test
     fun capsuleKeepsTranscriptAndReceiptInOneSmallWindow() {
         val content = mutableStateOf("Call mummy")
         val choices = mutableStateOf(emptyList<AssistantChoice>())
@@ -881,7 +736,6 @@ class AssistantAndroidTest {
                         AssistantCapsule(
                             text = content.value,
                             action = if (typing.value) "Send" else "Speak",
-                            onLeft = prefs.assistantOnLeft,
                             listening = false,
                             working = false,
                             typing = typing.value,
@@ -1137,11 +991,6 @@ class AssistantAndroidTest {
             it.packageName?.toString() == context.packageName &&
                 it.contentDescription?.toString() in
                     listOf("Speak", "Done", "Cancel", "Send", "Close")
-        }
-
-    private fun marker() =
-        nodes().firstOrNull {
-            it.contentDescription?.toString()?.startsWith("FTW assistant.") == true
         }
 
     private fun nodes(): List<AccessibilityNodeInfo> {

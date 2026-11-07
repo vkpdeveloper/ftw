@@ -213,7 +213,6 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // On resume, not start: a see-through sheet on top (Capture) only pauses home.
         showPendingMoneyLogIfNeeded()
-        com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(this)
     }
 
     override fun onStop() {
@@ -314,9 +313,6 @@ class MainActivity : AppCompatActivity() {
                 false
             }
             AppConfigStore.startMirroring(this@MainActivity)
-            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-                com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(this@MainActivity)
-            }
             com.vkpdeveloper.ftw.config.BudgetStore.startMirroring(this@MainActivity)
             withContext(Dispatchers.IO) {
                 com.vkpdeveloper.ftw.habits.HabitsRegistry.reload(this@MainActivity)

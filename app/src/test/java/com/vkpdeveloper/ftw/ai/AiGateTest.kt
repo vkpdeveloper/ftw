@@ -22,26 +22,24 @@ class AiGateTest {
     private val prefs = Prefs(context)
 
     @Test
-    fun `before the switch existed the level follows chat and the assistant`() {
+    fun `before the switch existed the level follows chat and the old assistant switch`() {
         assertEquals(AiMode.OFF, prefs.aiMode)
-        prefs.assistantEnabled = true
+        context.getSharedPreferences("com.vkpdeveloper.ftw", 0).edit()
+            .putBoolean(Prefs.LEGACY_ASSISTANT_ENABLED, true).commit()
         assertEquals(AiMode.LOCAL, prefs.aiMode)
         prefs.chatGptEnabled = true
         assertEquals(AiMode.ON, prefs.aiMode)
     }
 
     @Test
-    fun `off turns chat and the assistant off, this phone only keeps the assistant`() {
+    fun `only on keeps chat, and only off turns AI off`() {
         prefs.chatGptEnabled = true
-        prefs.assistantEnabled = true
         AiGate.setMode(context, AiMode.LOCAL)
         assertFalse(prefs.chatGptEnabled)
-        assertTrue(prefs.assistantEnabled)
         assertFalse(AiGate.cloudAllowed(context))
         assertTrue(AiGate.isOn(context))
 
         AiGate.setMode(context, AiMode.OFF)
-        assertFalse(prefs.assistantEnabled)
         assertFalse(AiGate.isOn(context))
 
         AiGate.setMode(context, AiMode.ON)
