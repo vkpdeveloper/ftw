@@ -33,6 +33,8 @@ internal data class AssistantState(
     val checkingAccount: Boolean = true,
     val connected: Boolean = false,
     val working: Boolean = false,
+    /** What the pill shows while working: a tool's label, then the answer as it streams. */
+    val progress: String = "",
     val heard: String = "",
     val reply: AssistantReply? = null,
     /** The failed request can be sent again: nothing was done on the phone. */
@@ -80,6 +82,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             memoryContext = memories::promptContext,
             conversation = conversation,
             execute = tools::execute,
+            progress = { text -> mutableState.update { it.copy(progress = text) } },
         )
 
     suspend fun speechHints(): AssistantTools.SpeechHints = tools.speechHints()
@@ -130,7 +133,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     }
 
     private fun runRequest(request: suspend () -> AssistantReply) {
-        mutableState.update { it.copy(working = true, reply = null, canRetry = false) }
+        mutableState.update { it.copy(working = true, reply = null, progress = "", canRetry = false) }
         job = viewModelScope.launch {
             try {
                 val reply = withTimeout(20_000) { request() }
@@ -142,7 +145,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             } catch (_: Exception) {
                 failed(timedOut = false)
             } finally {
-                mutableState.update { it.copy(working = false) }
+                mutableState.update { it.copy(working = false, progress = "") }
             }
         }
     }
@@ -188,7 +191,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         job?.cancel()
         client.dispatcher.cancelAll()
         session = newSession()
-        mutableState.update { it.copy(working = false) }
+        mutableState.update { it.copy(working = false, progress = "") }
     }
 
     override fun onCleared() {

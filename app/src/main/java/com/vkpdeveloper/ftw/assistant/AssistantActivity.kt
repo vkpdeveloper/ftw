@@ -224,7 +224,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                     partial.ifBlank {
                                         if (finishingSpeech) "Finishing speech..." else "Listening..."
                                     }
-                                state.working -> "Working..."
+                                state.working -> state.progress.ifBlank { "Working..." }
                                 status.isNotBlank() -> status
                                 askAgain.isNotBlank() -> "Connected. Ask \"$askAgain\" again?"
                                 reply != null -> reply.text

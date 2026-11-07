@@ -777,4 +777,22 @@ class AssistantSessionTest {
         val asked = requests[1].input.filterIsInstance<CodexInputItem.Message>().last { it.role == "user" }
         assertEquals("And of Spain\n\nNow: Sat 7 Nov 2026 10:43 Asia/Kolkata", asked.text)
     }
+
+    @Test
+    fun `progress shows the tool, then the answer as it streams`() = runBlocking {
+        val shown = mutableListOf<String>()
+        var rounds = 0
+        val session =
+            AssistantSession(
+                {
+                    rounds++
+                    if (rounds == 1)
+                        flowOf(CodexStreamEvent.ToolCall("s", "get_spend_summary", "{}"), completed)
+                    else flowOf(CodexStreamEvent.TextDelta("You spent "), CodexStreamEvent.TextDelta("₹200."), completed)
+                },
+                progress = { shown += it },
+            ) { _, _ -> JSONObject().put("ok", true).put("data", JSONObject()) }
+        assertEquals("You spent ₹200.", session.respond("What did I spend", "model", "low", "now").text)
+        assertEquals(listOf("Checking your spending...", "You spent", "You spent ₹200."), shown)
+    }
 }

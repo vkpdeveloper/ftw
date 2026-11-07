@@ -42,6 +42,8 @@ internal class AssistantSession(
     private val clearPending: () -> Unit = {},
     private val memoryContext: suspend () -> String = { "" },
     private val conversation: AssistantConversation = AssistantConversation(),
+    /** What the capsule shows while it waits: a tool's plain label, then the answer as it types in. */
+    private val progress: (String) -> Unit = {},
     private val execute: suspend (String, JSONObject) -> JSONObject,
 ) {
     private val transcript = mutableListOf<CodexInputItem>()
@@ -198,10 +200,17 @@ internal class AssistantSession(
                 .collect { event ->
                     when (event) {
                         is CodexStreamEvent.TextDelta ->
-                            if (answer.length < 2000) answer.append(event.text)
+                            if (answer.length < 2000) {
+                                answer.append(event.text)
+                                // A round that ends in a tool call replaces this with its label.
+                                if (calls.isEmpty()) progress(compact(answer.toString()))
+                            }
                         is CodexStreamEvent.OutputItem ->
                             transcript += CodexInputItem.Raw(event.rawJson)
-                        is CodexStreamEvent.ToolCall -> calls += event
+                        is CodexStreamEvent.ToolCall -> {
+                            calls += event
+                            progress(progressLabel(event.name))
+                        }
                         is CodexStreamEvent.Completed -> completed = true
                         is CodexStreamEvent.Failed ->
                             error("AI could not finish. Please try again.")
@@ -448,6 +457,24 @@ internal class AssistantSession(
             "The assistant was closed and opened again. Questions above are closed: if the user only says yes, no or picks an option, ask what they mean."
         private val confirmWords = setOf("yes", "yes please", "confirm", "ok", "okay", "sure")
         private val cancelWords = setOf("no", "no thanks", "cancel", "nevermind", "never mind")
+
+        /** What the capsule says while a tool runs. */
+        internal fun progressLabel(tool: String): String =
+            when (tool) {
+                "get_spend_summary",
+                "get_spend_breakdown",
+                "get_budget_overview" -> "Checking your spending..."
+                "get_screen_time" -> "Checking screen time..."
+                "get_steps" -> "Checking your steps..."
+                "get_device_glance" -> "Checking your phone..."
+                "get_deep_work_history" -> "Checking deep mode history..."
+                "recall_memories" -> "Checking memory..."
+                "list_tasks" -> "Checking your tasks..."
+                "list_habits" -> "Checking your habits..."
+                "call_contact" -> "Looking up the contact..."
+                "open_app" -> "Finding the app..."
+                else -> "Working..."
+            }
 
         internal const val CONNECT_TEXT =
             "Connect your AI account to ask this. Timers, calls and apps work without it."
