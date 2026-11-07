@@ -1477,6 +1477,13 @@ fun HomeScreen(
                     homeView = view
                 },
                 onSearch = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                // Capture (N55): hold Search for one sentence, filed without a chat.
+                onSearchLongPress = if (!com.vkpdeveloper.ftw.ai.AiGate.isOn(context)) null else {
+                    {
+                        context.hapticTick()
+                        context.startActivity(com.vkpdeveloper.ftw.ai.capture.CaptureActivity.intent(context))
+                    }
+                },
                 views = dockViews,
                 onLongPress = if (!profileState.multiple) null else {
                     {

@@ -1,12 +1,13 @@
 package com.vkpdeveloper.ftw.ai
 
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.FlowCollector
 
 /**
- * Debug demo answers for the selected-text sheet (DemoChatStream hands every
+ * Debug demo answers for selected text and Capture (DemoChatStream hands every
  * "ftw-quick" request here), so it can be driven on a device with no account.
  */
 internal object DemoQuick {
@@ -14,7 +15,11 @@ internal object DemoQuick {
 
     suspend fun FlowCollector<CodexStreamEvent>.reply(request: CodexResponseRequest) {
         val rules = request.instructions
+        val user = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
         val text = when {
+            "You file one short sentence" in rules && "flat" in user.lowercase() ->
+                """{"kind":"remember","text":"Ana's flat is 4B","key":"ana_flat","question":"Which flat is Ana's?","answer":"Ana's flat is 4B"}"""
+            "You file one short sentence" in rules -> """{"kind":"task","text":"${user.replace("\"", "")}"}"""
             "warmer and kinder" in rules -> "So sorry, I can't make it today, something came up. Could we do tomorrow instead?"
             "Fix spelling" in rules -> "Can't make it today, something came up. Let's do tomorrow."
             "shorter" in rules -> "Can't today. Tomorrow?"
