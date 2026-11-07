@@ -23,7 +23,14 @@ import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
+import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
+import com.vkpdeveloper.ftw.finance.MoneyLogRepository
+import com.vkpdeveloper.ftw.finance.SmsTransactionParser
+import com.vkpdeveloper.ftw.tasks.TaskItem
+import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
@@ -96,6 +103,8 @@ internal class AssistantTools(private val context: Context, private val availabl
                 "set_flashlight" -> flashlight(args)
                 "open_settings" -> settings(args)
                 "set_habit_done" -> habit(args)
+                "finish_task" -> finishTask(args)
+                "log_spend" -> logSpend(args)
                 else -> error("Unsupported assistant tool")
             }
         }
@@ -449,6 +458,49 @@ internal class AssistantTools(private val context: Context, private val availabl
                     },
             )
         }
+
+    private suspend fun finishTask(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "query")
+        val query = args.requiredString("query", 80)
+        val repo = TasksRepository(context)
+        val open = repo.todayTasks().filterNot { it.done }
+        if (open.isEmpty()) throw ToolInputException("task_not_found", "No open tasks today.")
+        suspend fun finish(task: TaskItem): JSONObject {
+            requireAvailable()
+            if (!repo.setDone(task.id, true)) throw ToolInputException("task_not_found", "That task is gone.")
+            return message("Marked ${task.text} done.")
+        }
+        val shortlist = VoiceMatcher.shortlist(open.map { it to VoiceMatcher.score(query, it.text) })
+        VoiceMatcher.confident(shortlist)?.let { return finish(it) }
+        if (shortlist.isEmpty()) throw ToolInputException("task_not_found", "No task like \"$query\" today.")
+        // The same words twice: finishing either one is what was asked.
+        if (shortlist.map { VoiceMatcher.normalize(it.first.text) }.distinct().size == 1)
+            return finish(shortlist.first().first)
+        return requestChoice(
+            "finish_task",
+            "Which task?",
+            shortlist.map { (task, _) -> Pending(UUID.randomUUID().toString(), task.text) { finish(task) } },
+        )
+    }
+
+    /** Like the drawer's "spent 250 food": the spend card opens prefilled, the user saves it. */
+    private fun logSpend(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "amount", "note")
+        val amount = args.optDouble("amount").takeIf { it > 0 && it < 100_000_000 }
+            ?: throw ToolInputException("invalid_argument", "Say an amount above zero.")
+        val note = args.optionalString("note", maxLength = 80).orEmpty()
+        val repo = MoneyLogRepository(context)
+        if (repo.ensureFinanceDirectory().isFailure)
+            throw ToolInputException("spend_not_set_up", "Set up spending in Settings first.")
+        val transaction =
+            SmsTransactionParser.parseManualSpend("spent $amount $note".trim(), System.currentTimeMillis())
+                ?: throw ToolInputException("invalid_argument", "Say an amount above zero.")
+        requireAvailable()
+        repo.addPending(transaction)
+        context.startService(Intent(context, MoneyLogOverlayService::class.java))
+        val shown = CurrencyController.format(Prefs(context), amount, if (amount % 1.0 == 0.0) 0 else 2)
+        return message(if (note.isBlank()) "Spend card open for $shown." else "Spend card open for $shown, $note.")
+    }
 
     private suspend fun requestChoice(
         name: String,

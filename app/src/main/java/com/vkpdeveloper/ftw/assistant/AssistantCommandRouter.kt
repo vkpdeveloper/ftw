@@ -46,6 +46,18 @@ internal object AssistantCommandRouter {
                 "date" to null,
             )
         }
+        Regex("(?:i )?(?:spent|paid) (?:rs\\.? ?|₹)?(\\d+(?:\\.\\d{1,2})?)(?: (?:rupees|rs|bucks|dollars))?(?: (?:on|for) (.+))?")
+            .matchEntire(s.replace(Regex("(?<=\\d),(?=\\d)"), ""))
+            ?.let {
+                val note = it.groupValues[2]
+                if (Regex("\\b(and|yesterday|last|ago)\\b").containsMatchIn(note) || note.length > 80) return null
+                return command("log_spend", "amount" to it.groupValues[1].toDouble(), "note" to note.ifBlank { null })
+            }
+        Regex("(?:i'?m |i am )?(?:done with|finished|i finished) (?:the )?(?:task )?(.+)").matchEntire(s)?.let {
+            val query = it.groupValues[1]
+            if (Regex("\\b(habit|and|then|yesterday|tomorrow)\\b").containsMatchIn(query) || query.length > 80) return null
+            return command("finish_task", "query" to query)
+        }
         if (
             Regex(
                     "\\b(and|then|after|every|tomorrow|yesterday|not|never|without|instead|before|until)\\b|[,;]"

@@ -416,7 +416,7 @@ internal class AssistantSession(
                 "invalid_date_range",
             )
         val actionTools =
-            setOf("set_alarm", "start_timer", "set_deep_mode", "open_app", "add_tasks") +
+            setOf("set_alarm", "start_timer", "set_deep_mode", "open_app", "add_tasks", "append_log") +
                 AssistantToolDefinitions.definitions.keys
         private val memoryTools = setOf("recall_memories", "remember_memory", "forget_memory", "suggest_memory")
         val allowedTools =
@@ -430,6 +430,10 @@ internal class AssistantSession(
                     "get_screen_time",
                     "get_steps",
                     "get_deep_work_history",
+                    "list_tasks",
+                    "list_habits",
+                    "list_log_kinds",
+                    "parse_quick_log",
                 )
 
         fun definitions(): JSONArray =

@@ -112,6 +112,18 @@ object DemoChatStream {
         val spending = listOf("budget", "spend", "money").any { it in ask }
         when {
             last is CodexInputItem.Message && "metro" in ask -> webAnswer()
+            last is CodexInputItem.ToolResult && "task" in ask -> {
+                val tasks = JSONObject(last.output).optJSONObject("data")?.optJSONArray("tasks") ?: JSONArray()
+                val open = (0 until tasks.length()).map { tasks.getJSONObject(it) }.filterNot { it.optBoolean("done") }
+                write(
+                    if (open.isEmpty()) "Nothing open today."
+                    else "You have ${open.size} open: " + open.joinToString(", ") { it.optString("text") } + ".",
+                )
+            }
+            "task" in ask -> {
+                delay(400)
+                emit(CodexStreamEvent.ToolCall("demo-assistant", "list_tasks", "{\"date\":null}"))
+            }
             last is CodexInputItem.ToolResult ->
                 write("You've spent ₹1,30,488 this month, about ₹9,500 under your target. November is at ₹2,154 so far.")
             spending -> {

@@ -34,6 +34,17 @@ internal object AssistantToolDefinitions {
                     "query" to string(),
                     "done" to JSONObject().put("type", "boolean"),
                 ),
+                definition(
+                    "finish_task",
+                    "Mark one of today's open tasks done by its words. Asks which one when several are close.",
+                    "query" to string(),
+                ),
+                definition(
+                    "log_spend",
+                    "Log money the user just spent. Opens the spend card prefilled so the user picks a category and saves.",
+                    "amount" to JSONObject().put("type", "number").put("exclusiveMinimum", 0),
+                    "note" to JSONObject().put("type", JSONArray(listOf("string", "null"))).put("maxLength", 80),
+                ),
             )
             .associateBy { it.getString("name") }
 

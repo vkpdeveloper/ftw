@@ -130,4 +130,21 @@ class AssistantCommandRouterTest {
                 .getString(0),
         )
     }
+
+    @Test
+    fun `spending and finished tasks route locally`() {
+        val spend = AssistantCommandRouter.parse("I spent 1,250 on groceries")!!
+        assertEquals("log_spend", spend.name)
+        assertEquals(1250.0, spend.arguments.getDouble("amount"), 0.0)
+        assertEquals("groceries", spend.arguments.getString("note"))
+        assertEquals(130488.0, AssistantCommandRouter.parse("paid ₹1,30,488")!!.arguments.getDouble("amount"), 0.0)
+        assertTrue(AssistantCommandRouter.parse("spent 40")!!.arguments.isNull("note"))
+        val task = AssistantCommandRouter.parse("done with buy milk")!!
+        assertEquals("finish_task", task.name)
+        assertEquals("buy milk", task.arguments.getString("query"))
+        // Other days and several items are the model's job.
+        assertNull(AssistantCommandRouter.parse("spent 200 yesterday on fuel"))
+        assertNull(AssistantCommandRouter.parse("spent 50 on tea and 30 on snacks"))
+        assertNull(AssistantCommandRouter.parse("done with milk and eggs"))
+    }
 }

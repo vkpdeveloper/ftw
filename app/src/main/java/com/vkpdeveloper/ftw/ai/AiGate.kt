@@ -36,7 +36,7 @@ enum class AiScope(val id: String, val label: String, val tools: Set<String>) {
         "Money",
         setOf(
             "get_spend_summary", "list_transactions", "get_budget_overview", "list_subscriptions",
-            "get_spend_breakdown", "get_monthly_report", "manage_subscription",
+            "get_spend_breakdown", "get_monthly_report", "manage_subscription", "log_spend",
         ),
     ),
     TASKS(
@@ -44,7 +44,7 @@ enum class AiScope(val id: String, val label: String, val tools: Set<String>) {
         "Tasks, habits and logs",
         setOf(
             "list_tasks", "add_tasks", "update_task", "list_habits", "get_habit_history", "mark_habit",
-            "set_habit_done", "list_log_kinds", "read_logs", "parse_quick_log", "append_log",
+            "set_habit_done", "finish_task", "list_log_kinds", "read_logs", "parse_quick_log", "append_log",
         ),
     ),
     USAGE("usage", "Screen time", setOf("get_screen_time", "get_app_usage_patterns", "get_deep_work_history")),
