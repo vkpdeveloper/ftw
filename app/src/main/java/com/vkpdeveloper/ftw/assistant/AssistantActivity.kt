@@ -15,12 +15,14 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.provider.ContactsContract
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
@@ -165,6 +167,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             FtwTheme {
                 ToastHost()
                 val state by model.state.collectAsStateWithLifecycle()
+                var touches by remember { mutableIntStateOf(0) }
                 BackHandler { finish() }
                 SideEffect { positionWindow() }
                 LaunchedEffect(state.checkingAccount, state.connected) {
@@ -183,7 +186,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         )
                     }
                 }
-                LaunchedEffect(state.reply, listening, typing, state.working, askAgain) {
+                // A touch restarts the wait, so a reply being read never vanishes under a finger.
+                LaunchedEffect(state.reply, listening, typing, state.working, touches, askAgain) {
                     val reply = state.reply ?: return@LaunchedEffect
                     if (
                         listening ||
@@ -191,7 +195,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             state.working ||
                             askAgain.isNotBlank() ||
                             reply.choices.isNotEmpty() ||
-                            reply.failed ||
                             reply.link?.waits == true ||
                             reply.text.endsWith("?") ||
                             reply.text.endsWith("؟")
@@ -266,6 +269,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             status = ""
                             model.submit("no")
                         },
+                        onTouch = { touches++ },
                         onHeight = ::updateCapsuleHeight,
                     )
                 } else
@@ -350,10 +354,17 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         askAgain = ""
     }
 
+    /** Long enough to read the reply, longer for TalkBack users who asked for it. */
     private fun closeDelay(reply: AssistantReply): Long {
-        val base: Long = if (reply.completedAction) 2500 else 8000
         // A Remember chip stays long enough to reach for it.
-        return if (reply.memorySuggestion != null) maxOf(base, 5000) else base
+        val base = readingTime(reply.text, reply.failed).let {
+            if (reply.memorySuggestion != null) maxOf(it, 5000) else it
+        }
+        if (Build.VERSION.SDK_INT < 29) return base
+        val accessibility = getSystemService(AccessibilityManager::class.java) ?: return base
+        return accessibility
+            .getRecommendedTimeoutMillis(base.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT)
+            .toLong()
     }
 
     private fun setupSteps(): List<Pair<String, Boolean>> =
@@ -791,6 +802,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }
+
+/** A reply stays for 2 s plus time to read it, at most 15 s; a failure stays 6 s. */
+internal fun readingTime(text: String, failed: Boolean): Long =
+    if (failed) 6_000L else (2_000L + 60L * text.length).coerceAtMost(15_000L)
 
 /** The permissions the assistant needs, numbered, each ticked once granted. */
 @Composable

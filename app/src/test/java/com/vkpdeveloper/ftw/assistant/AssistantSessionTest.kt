@@ -795,4 +795,11 @@ class AssistantSessionTest {
         assertEquals("You spent ₹200.", session.respond("What did I spend", "model", "low", "now").text)
         assertEquals(listOf("Checking your spending...", "You spent", "You spent ₹200."), shown)
     }
+
+    @Test
+    fun `replies stay long enough to read, failures close too`() {
+        assertEquals(2_300L, readingTime("Done.", failed = false))
+        assertEquals(15_000L, readingTime("x".repeat(400), failed = false))
+        assertEquals(6_000L, readingTime("AI could not finish. Please try again.", failed = true))
+    }
 }

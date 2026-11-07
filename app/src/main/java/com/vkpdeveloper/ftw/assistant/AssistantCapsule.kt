@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -107,6 +109,7 @@ internal fun AssistantCapsule(
     onTyped: (String) -> Unit,
     onConfirm: (String) -> Unit,
     onReject: () -> Unit,
+    onTouch: () -> Unit,
     onHeight: (Int) -> Unit,
 ) {
     val inputFocus = remember { FocusRequester() }
@@ -138,6 +141,14 @@ internal fun AssistantCapsule(
         Modifier.widthIn(min = 100.dp, max = maxWidth)
             .then(if (expanded) Modifier.width(maxWidth) else Modifier.width(IntrinsicSize.Max))
             .onSizeChanged { onHeight(it.height) }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        onTouch()
+                    }
+                }
+            }
             .graphicsLayer {
                 scaleX = bobble.value
                 scaleY = bobble.value
