@@ -117,10 +117,7 @@ object OfferClassifier {
     fun eligible(category: String?, fromPerson: Boolean): Boolean =
         !fromPerson && category !in UNTOUCHED_CATEGORIES
 
-    fun shouldHold(notice: OfferNotice, corrections: List<OfferCorrection>): Boolean = decide(notice, corrections) ?: false
-
-    /** True to hold, false to show, null when no rule matched (step 5: shown, but unsure). */
-    fun decide(notice: OfferNotice, corrections: List<OfferCorrection>): Boolean? {
+    fun shouldHold(notice: OfferNotice, corrections: List<OfferCorrection>): Boolean {
         val mine = corrections.filter { it.pkg == notice.pkg }
         val pattern = titlePattern(notice)
         mine.firstOrNull { it.titlePattern != null && it.titlePattern == pattern }?.let { return it.hold }
@@ -133,41 +130,10 @@ object OfferClassifier {
             mine.firstOrNull { it.titlePattern == null && it.channelId == channel }?.let { return it.hold }
         }
 
-        val promo = notice.category in PROMO_CATEGORIES ||
+        return notice.category in PROMO_CATEGORIES ||
             (!channel.isNullOrBlank() && PROMO_CHANNEL.containsMatchIn(channel)) ||
             PROMO_TEXT.containsMatchIn(words)
-        return if (promo) true else null
     }
-
-    const val AI_INSTRUCTIONS =
-        "You sort phone notifications. An ad is a promotion, sale, offer, recommendation or nudge to buy or open the app. " +
-            "Orders, payments, deliveries, codes, messages and account alerts are not ads. Answer with one word: ad or not."
-
-    /**
-     * The question for the on-device model when the rules are unsure (N39).
-     * The person's corrections become examples, so it learns their taste.
-     */
-    fun aiPrompt(notice: OfferNotice, appLabel: String, corrections: List<OfferCorrection>): String = buildString {
-        val examples = corrections.filter { it.titlePattern != null }.takeLast(MAX_EXAMPLES)
-        if (examples.isNotEmpty()) {
-            append("Examples from this person:\n")
-            examples.forEach { append("- \"${it.titlePattern}\": ${if (it.hold) "ad" else "not"}\n") }
-            append('\n')
-        }
-        append("App: $appLabel\nTitle: ${notice.title.take(120)}\nText: ${notice.text.take(400)}")
-    }
-
-    /** "ad" -> true, "not" -> false, anything else -> null (leave it shown). */
-    fun aiVerdict(answer: String?): Boolean? {
-        val word = answer.orEmpty().trim().lowercase().trimStart('*', '"').substringBefore('\n')
-        return when {
-            word.startsWith("not") || word.startsWith("no") -> false
-            word.startsWith("ad") || word.startsWith("yes") -> true
-            else -> null
-        }
-    }
-
-    private const val MAX_EXAMPLES = 8
 
     /**
      * The correction to save when the user flips [notice] to [hold]. Holding

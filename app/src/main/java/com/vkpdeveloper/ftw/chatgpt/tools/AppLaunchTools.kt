@@ -52,7 +52,7 @@ internal object AppLaunchTools {
             // Recheck after indexing so dismissal or a mode change cannot race the launch.
             if (!canLaunch())
                 throw ToolInputException("assistant_closed", "Assistant closed. No app was opened.")
-            if (DeepModeManager.blocksFromLauncher(context, app.appPackage)) {
+            if (DeepModeManager.isActive(context) && DeepModeManager.isBlockedApp(app.appPackage)) {
                 throw ToolInputException(
                     "app_blocked",
                     "That app is blocked while deep mode is on.",

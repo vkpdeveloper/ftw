@@ -37,8 +37,6 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
-import com.vkpdeveloper.ftw.ai.AiGate
-import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
@@ -60,18 +58,6 @@ enum class SettingsPane(val parent: SettingsPane?) {
     SUBSCRIPTIONS(FINANCE),
     CURRENCY(FINANCE),
     AI(MAIN),
-    ASSISTANT(MAIN),
-    AI_USAGE(AI),
-    AI_MODEL(AI),
-    AI_SETUP(AI),
-    AI_SCOPES(AI),
-    AI_ACTIVITY(AI),
-    AI_MEMORY(AI),
-    AI_SCHEDULED(AI),
-    AI_ERRANDS(AI),
-    AI_WRITING(AI),
-    AI_LANGUAGES(AI),
-    NOTIFICATION_HISTORY(AI_SCOPES),
     SETUP(MAIN),
     // Opened from Setup and from Finance; back returns to Setup.
     SPEND_WIZARD(SETUP),
@@ -79,16 +65,9 @@ enum class SettingsPane(val parent: SettingsPane?) {
     SYSTEM(MAIN),
     PAUSED_APPS(SYSTEM),
     APP_LOCK(SYSTEM),
-    LET_THROUGH(SYSTEM),
-    BATCHES(SYSTEM),
     OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
-    WELLBEING(MAIN),
-    WHAT_FOR(WELLBEING),
-    PURPOSE(WELLBEING),
-    HOME_LINE(AI),
-    BRIEFS(AI),
 }
 
 /**
@@ -176,14 +155,6 @@ fun SettingsScreen(
         onDispose { viewModel.isFtwDefault.removeObserver(observer) }
     }
 
-    val requestedPane by com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests.settingsPane.collectAsStateWithLifecycle()
-    LaunchedEffect(requestedPane) {
-        val target = requestedPane ?: return@LaunchedEffect
-        com.vkpdeveloper.ftw.ui.compose.screens.home.HomeRequests.settingsPane.value = null
-        viewModel.getAppList()
-        pane = target
-    }
-
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
     LaunchedEffect(assistantHandoff) {
         if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) return@LaunchedEffect
@@ -214,7 +185,7 @@ fun SettingsScreen(
                     SettingsPane.MAIN -> SettingsRoot(
                         prefs = prefs,
                         enable = enable,
-                        aiName = AiGate.mode(context).let { if (it == AiMode.ON) chatGptState.persona.botName else it.label },
+                        aiName = if (prefs.chatGptEnabled) chatGptState.persona.botName else null,
                         onOpen = { pane = it },
                     )
                     SettingsPane.HABITS -> HabitsPage(
@@ -252,31 +223,10 @@ fun SettingsScreen(
                         onOpenChat = onOpenChat,
                         onMeetYourBot = onMeetYourBot,
                         onRefresh = chatGptViewModel::refreshLocalSettings,
-                        onRefreshUsage = chatGptViewModel::refreshUsage,
                         onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
                         onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                         onSignOut = chatGptViewModel::disconnect,
-                        onOpen = { pane = it },
-                        savedChatCount = chatGptViewModel::savedChatCount,
-                        onDeleteAllChats = chatGptViewModel::deleteAllChats,
                     )
-                    SettingsPane.ASSISTANT -> AssistantPage(prefs, onBack = up)
-                    SettingsPane.AI_USAGE -> AiUsagePage(state = chatGptState, onBack = up)
-                    SettingsPane.AI_MODEL -> AiModelPage(
-                        local = com.vkpdeveloper.ftw.ai.AiGate.mode(context) == com.vkpdeveloper.ftw.ai.AiMode.LOCAL,
-                        chatConnected = chatGptState.accountState == com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState.READY,
-                        onOpenChat = onOpenChat,
-                        onBack = up,
-                    )
-                    SettingsPane.AI_SETUP -> AiSetupPage(viewModel, onBack = up)
-                    SettingsPane.AI_SCOPES -> AiScopesPage(onEnable = enable, onBack = up, onOpen = { pane = it })
-                    SettingsPane.AI_ACTIVITY -> AiActivityPage(onBack = up)
-                    SettingsPane.AI_MEMORY -> MemoryPage(onBack = up)
-                    SettingsPane.AI_SCHEDULED -> ScheduledPage(prefs, onEnable = enable, onBack = up)
-                    SettingsPane.AI_ERRANDS -> ErrandsPage(onBack = up)
-                    SettingsPane.AI_WRITING -> WritingPage(onBack = up)
-                    SettingsPane.AI_LANGUAGES -> AiLanguagesPage(onBack = up)
-                    SettingsPane.NOTIFICATION_HISTORY -> NotificationHistoryPage(viewModel, prefs, onEnable = enable, onBack = up)
                     SettingsPane.SETUP -> SetupPage(
                         prefs = prefs,
                         onEnable = enable,
@@ -305,11 +255,7 @@ fun SettingsScreen(
                             pane = SettingsPane.PAUSED_APPS
                         },
                         onOpenAppLock = ::openAppLock,
-                        onOpenLetThrough = { pane = SettingsPane.LET_THROUGH },
-                        onOpenBatches = { pane = SettingsPane.BATCHES },
                     )
-                    SettingsPane.LET_THROUGH -> LetThroughPage(prefs, onEnable = enable, onBack = up)
-                    SettingsPane.BATCHES -> BatchesPage(prefs, onEnable = enable, onBack = up)
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(
                         viewModel = viewModel,
@@ -324,14 +270,6 @@ fun SettingsScreen(
                         pane = SettingsPane.PROFILE
                     })
                     SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
-                    SettingsPane.WELLBEING -> WellbeingPage(prefs, onBack = up, onOpen = {
-                        viewModel.getAppList()
-                        pane = it
-                    })
-                    SettingsPane.WHAT_FOR -> WhatForPage(viewModel, onBack = up)
-                    SettingsPane.PURPOSE -> PurposePage(viewModel, prefs, onEnable = enable, onBack = up)
-                    SettingsPane.HOME_LINE -> HomeLinePage(prefs, onEnable = enable, onBack = up)
-                    SettingsPane.BRIEFS -> BriefsPage(prefs, onEnable = enable, onBack = up)
                 }
             }
         }
@@ -342,7 +280,7 @@ fun SettingsScreen(
 private fun SettingsRoot(
     prefs: Prefs,
     enable: EnableCapability,
-    aiName: String,
+    aiName: String?,
     onOpen: (SettingsPane) -> Unit,
 ) {
     val context = LocalContext.current
@@ -380,11 +318,7 @@ private fun SettingsRoot(
         SettingsCard(label = "Life") {
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
-            NavRow("Wellbeing") { onOpen(SettingsPane.WELLBEING) }
-            NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
-            // Over apps the assistant needs cloud AI; with AI off it stays out of sight.
-            if (com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(LocalContext.current))
-                NavRow("Assistant", value = if (prefs.assistantEnabled) "On" else "Off") { onOpen(SettingsPane.ASSISTANT) }
+            NavRow("AI", value = aiName ?: "Off") { onOpen(SettingsPane.AI) }
         }
         SettingsCard(label = "Device") {
             NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }

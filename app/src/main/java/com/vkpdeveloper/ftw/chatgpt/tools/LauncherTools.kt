@@ -10,7 +10,6 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsRepository
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
-import com.vkpdeveloper.ftw.wellbeing.FocusSentence
 import com.vkpdeveloper.ftw.helper.HealthSteps
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
@@ -206,23 +205,10 @@ internal class LauncherTools(private val context: Context) {
 
     // ── Deep mode ─────────────────────────────────────────────────────────
 
-    fun setDeepMode(input: JSONObject): JSONObject {
-        // Older callers (the assistant fast path) send only active and description.
-        val args = JSONObject(input.toString()).apply {
-            if (!has("minutes")) put("minutes", JSONObject.NULL)
-            if (!has("allowed_apps")) put("allowed_apps", JSONArray())
-        }
-        ToolInput.requireOnlyKeys(args, "active", "description", "minutes", "allowed_apps")
+    fun setDeepMode(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "active", "description")
         val active = args.requiredBoolean("active")
         val description = args.optionalString("description", maxLength = MAX_DEEP_DESCRIPTION_LENGTH)
-        val plannedMinutes = args.optionalInt("minutes", 1, FocusSentence.MAX_MINUTES)
-        val launchable = context.getSystemService(android.content.pm.LauncherApps::class.java)
-            .getActivityList(null, android.os.Process.myUserHandle())
-            .map { it.applicationInfo.packageName }
-            .toSet()
-        val allowed = if (args.isNull("allowed_apps")) emptySet() else {
-            args.requiredStringArray("allowed_apps", 0, 12, 200).filter { it in launchable }.toSet()
-        }
         val wasActive = DeepModeManager.isActive(context)
 
         if (active) {
@@ -232,18 +218,13 @@ internal class LauncherTools(private val context: Context) {
                     .put("active", true)
                     .put("note", "A focus block was already running, so nothing changed.")
             }
-            val endsAt = plannedMinutes?.let { System.currentTimeMillis() + it * 60_000L }
-            if (!DeepModeManager.enable(context, endsAt, allowed, description)) {
+            if (!DeepModeManager.enable(context)) {
                 throw ToolInputException(
                     "deep_mode_unavailable",
                     "Deep mode needs notification policy access. FTW has opened that settings screen.",
                 )
             }
-            return JSONObject()
-                .put("written", true)
-                .put("active", true)
-                .putNullable("ends_at", endsAt?.let(FocusSentence::clock))
-                .put("allowed_apps", JSONArray(allowed.toList()))
+            return JSONObject().put("written", true).put("active", true)
         }
 
         if (!wasActive) {

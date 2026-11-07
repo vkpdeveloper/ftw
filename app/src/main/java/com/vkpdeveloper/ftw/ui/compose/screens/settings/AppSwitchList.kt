@@ -45,7 +45,6 @@ internal fun AppSwitchCard(
     exclude: Set<String> = emptySet(),
     checked: (String) -> Boolean = { it in selected },
     subtitle: (String) -> String? = { null },
-    label: String = "Apps",
 ) {
     val list = remember(apps) {
         apps?.filter { it.user == Process.myUserHandle() && it.appPackage !in exclude }
@@ -56,7 +55,7 @@ internal fun AppSwitchCard(
         SettingsNote("Loading apps")
         return
     }
-    SettingsCard(label = label) {
+    SettingsCard(label = "Apps") {
         list.forEach { app ->
             val isSelected = app.appPackage in selected
             SettingsItem(

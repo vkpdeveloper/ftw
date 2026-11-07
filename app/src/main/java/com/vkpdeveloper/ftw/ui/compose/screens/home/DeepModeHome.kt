@@ -23,7 +23,6 @@ import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
-import com.vkpdeveloper.ftw.wellbeing.FocusSentence
 import kotlinx.coroutines.delay
 
 /**
@@ -70,9 +69,6 @@ fun DeepModeTimer(
     onEnd: () -> Unit,
     onSwipeDown: () -> Unit,
     modifier: Modifier = Modifier,
-    /** A timed session counts down to this and calls [onTimeUp] there. */
-    endsAt: Long? = null,
-    onTimeUp: () -> Unit = {},
 ) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -81,17 +77,11 @@ fun DeepModeTimer(
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 now = System.currentTimeMillis()
-                if (endsAt != null && now >= endsAt) {
-                    onTimeUp()
-                    break
-                }
-                val toNext = if (endsAt != null) (endsAt - now) % 60_000L + 1 else DeepModeClock.millisToNextChange(now - startedAt)
-                delay(toNext)
+                delay(DeepModeClock.millisToNextChange(now - startedAt))
             }
         }
     }
-    // Counting down shows the minute it is in, so 2 h 14 reads until 2 h 13 min 0 s.
-    val elapsed = if (endsAt != null) (endsAt - now + 59_999L).coerceAtLeast(0L) else now - startedAt
+    val elapsed = now - startedAt
     val number = FtwTheme.typography.timeText
     val unit = FtwTheme.typography.dateText
 
@@ -105,11 +95,7 @@ fun DeepModeTimer(
             modifier = Modifier
                 .ftwGestures(FtwGestures(onLongClick = onEnd, onSwipeDown = onSwipeDown))
                 .clearAndSetSemantics {
-                    contentDescription = if (endsAt != null) {
-                        "Deep mode until ${FocusSentence.clock(endsAt)}, ${DeepModeClock.spoken(elapsed)} left"
-                    } else {
-                        "Deep mode, ${DeepModeClock.spoken(elapsed)}"
-                    }
+                    contentDescription = "Deep mode, ${DeepModeClock.spoken(elapsed)}"
                     onLongClick(label = "End deep mode") {
                         onEnd()
                         true
@@ -137,11 +123,8 @@ fun DeepModeTimer(
                     )
                 }
             }
-            if (endsAt != null) {
-                FtwText(text = "left", style = unit, alpha = 0.6f)
-            }
             FtwText(
-                text = if (endsAt != null) "Deep mode until ${FocusSentence.clock(endsAt)}" else "Deep mode",
+                text = "Deep mode",
                 style = FtwTheme.typography.textSmall,
                 alpha = 0.5f,
                 modifier = Modifier.padding(top = 4.dp),

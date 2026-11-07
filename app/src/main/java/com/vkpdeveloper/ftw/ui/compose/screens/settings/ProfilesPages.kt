@@ -37,7 +37,6 @@ import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.profiles.Dnd
-import com.vkpdeveloper.ftw.profiles.PlainRules
 import com.vkpdeveloper.ftw.profiles.Profile
 import com.vkpdeveloper.ftw.profiles.ProfileAuto
 import com.vkpdeveloper.ftw.profiles.ProfileEffects
@@ -64,11 +63,6 @@ fun ProfilesPage(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
     val snap by ProfileStore.state.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
-    val aiOn = remember { com.vkpdeveloper.ftw.ai.AiGate.isOn(context) }
-    val scope = rememberCoroutineScope()
-    var typing by remember { mutableStateOf(false) }
-    var plainRuleError by remember { mutableStateOf<String?>(null) }
-    var plainDraft by remember { mutableStateOf<PlainRules.Draft?>(null) }
 
     SettingsPage(title = "Profiles", onBack = onBack) {
         SettingsCard {
@@ -76,42 +70,8 @@ fun ProfilesPage(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 NavRow(profile.name, value = if (profile.id == snap.activeId) "On" else null) { onOpen(profile.id) }
             }
             AddRow("New profile") { creating = true }
-            if (aiOn) AddRow("Add a rule by typing") { typing = true }
         }
         if (snap.multiple) SettingsNote("Swipe sideways on home to switch. When two profiles' rules match, the higher one wins.")
-    }
-
-    if (typing) {
-        EditValueSheet(
-            title = "New rule",
-            initial = "",
-            hint = "when I connect to my car, switch to Drive",
-            saveLabel = "Make rule",
-            note = plainRuleError,
-            onDismiss = { typing = false; plainRuleError = null },
-            onSave = { sentence ->
-                if (sentence.isBlank()) return@EditValueSheet
-                typing = false
-                plainRuleError = null
-                scope.launch {
-                    when (val result = PlainRules.draft(context, sentence)) {
-                        is PlainRules.Result.Made -> plainDraft = result.draft
-                        is PlainRules.Result.Failed -> {
-                            plainRuleError = result.message
-                            typing = true
-                        }
-                    }
-                }
-            },
-        )
-    }
-    plainDraft?.let { draft ->
-        PlainRuleSheet(
-            draft = draft,
-            onDismiss = { plainDraft = null },
-            onSave = { plainDraft = null; PlainRules.save(context, draft) },
-            onEdit = { plainDraft = null; onOpen(PlainRules.save(context, draft)) },
-        )
     }
 
     if (creating) {
@@ -132,29 +92,6 @@ fun ProfilesPage(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 }
             },
         )
-    }
-}
-
-/** A typed rule shown back as a plain rule (N72), with what it left out. */
-@Composable
-private fun PlainRuleSheet(draft: PlainRules.Draft, onDismiss: () -> Unit, onSave: () -> Unit, onEdit: () -> Unit) {
-    val context = LocalContext.current
-    FtwSheet(onDismiss = onDismiss, title = "New rule") {
-        SettingsCard(label = "When") {
-            ValueRow(ruleValue(context, draft.rule), ruleTitle(draft.rule))
-        }
-        SettingsCard(label = "Then") {
-            ValueRow("Switch to ${draft.profileName}", if (draft.profileId == null) "New profile" else "Profile")
-            draft.dnd?.let { ValueRow(if (it) "Do Not Disturb on" else "Do Not Disturb off", "Phone") }
-            draft.ringer?.let { ValueRow("Ringer: $it", "Phone") }
-        }
-        if (draft.skipped.isNotEmpty()) {
-            SettingsNote("FTW can't ${draft.skipped.joinToString(" or ")} automatically, so that part was left out.")
-        }
-        Row(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GhostButton("Edit", modifier = Modifier.weight(1f), onClick = onEdit)
-            SolidButton("Save", modifier = Modifier.weight(1f), onClick = onSave)
-        }
     }
 }
 

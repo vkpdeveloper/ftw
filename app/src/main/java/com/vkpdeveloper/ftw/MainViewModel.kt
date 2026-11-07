@@ -172,8 +172,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun launchApp(packageName: String, activityClassName: String?, userHandle: UserHandle): Boolean {
         val label by lazy { appList.value?.firstOrNull { it.appPackage == packageName }?.appLabel }
-        if (DeepModeManager.blocksFromLauncher(appContext, packageName)) {
-            appContext.startActivity(PausedAppActivity.intent(appContext, packageName, label, userHandle, deepMode = true))
+        if (DeepModeManager.isActive(appContext) && DeepModeManager.isBlockedApp(packageName)) {
+            appContext.showToast(DeepModeManager.blockedMessage(label))
             return false
         }
         // Lock first; the lock screen hands over to the paused gate once unlocked.
@@ -186,12 +186,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val pausedApps = PausedAppsStore(appContext)
         if (!pausedApps.isAllowed(packageName)) {
             appContext.startActivity(PausedAppActivity.intent(appContext, packageName, label, userHandle))
-            return false
-        }
-        if (com.vkpdeveloper.ftw.wellbeing.WhatForStore(appContext).needsAsk(packageName)) {
-            appContext.startActivity(
-                com.vkpdeveloper.ftw.wellbeing.WhatForActivity.intent(appContext, packageName, userHandle, activityClassName),
-            )
             return false
         }
         val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps

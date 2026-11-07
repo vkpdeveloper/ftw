@@ -57,19 +57,7 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `a quick answer skips the model, and a hindi yes answers a choice`() = runBlocking {
-        val session =
-            AssistantSession(
-                { error("No AI") },
-                quickAnswer = { if (it == "2 plus 2") "2 + 2 = 4" else null },
-            ) { _, _ -> error("No tool") }
-        assertEquals("2 + 2 = 4", session.respond("2 plus 2", "model", "low", "now").text)
-        assertTrue(VoiceMatcher.normalize("हाँ") in HindiCommands.yes)
-        assertTrue(VoiceMatcher.normalize("नहीं") in HindiCommands.no)
-    }
-
-    @Test
-    fun `recall and quiet memory save continue to the actual answer`() = runBlocking {
+    fun `recall and memory save continue to the actual answer, and the save is said`() = runBlocking {
         var rounds = 0
         val executed = mutableListOf<String>()
         val session =
@@ -106,7 +94,7 @@ class AssistantSessionTest {
         val reply =
             session.respond("My cat's name is Nori. What do you think?", "model", "low", "now")
         assertEquals(listOf("recall_memories", "remember_memory"), executed)
-        assertEquals("Nori is a lovely name.", reply.text)
+        assertEquals("Nori is a lovely name. Saved to memory.", reply.text)
         assertFalse(reply.completedAction)
         assertEquals(3, rounds)
     }
@@ -192,11 +180,10 @@ class AssistantSessionTest {
         val reply = session.respond("My dog Bruno says hi.", "model", "low", "now")
         assertEquals("Hi Bruno.", reply.text)
         assertEquals("dog is Bruno", reply.memorySuggestion?.answer)
-        assertNull(reply.receiptId)
     }
 
     @Test
-    fun `an asked-for save says so and can be undone`() = runBlocking {
+    fun `an asked-for save says so`() = runBlocking {
         var rounds = 0
         val session =
             AssistantSession({
@@ -211,11 +198,9 @@ class AssistantSessionTest {
                 else flowOf(CodexStreamEvent.TextDelta("Got it, Nori."), completed)
             }) { _, _ ->
                 JSONObject().put("ok", true).put("data", JSONObject().put("written", true))
-                    .put("receipt", JSONObject().put("id", 7L).put("text", "Saved").put("undo", true))
             }
         val reply = session.respond("Remember my cat is Nori.", "model", "low", "now")
         assertEquals("Got it, Nori. Saved to memory.", reply.text)
-        assertEquals(7L, reply.receiptId)
     }
 
     private fun success(message: String) =
@@ -235,7 +220,7 @@ class AssistantSessionTest {
                 actions++
                 success("Sent 05:00 alarm to Clock.")
             }
-        val reply = session.respond("Wake me at 5 AM", "model", "low", "now")
+        val reply = session.respond("Alarm at 5 AM", "model", "low", "now")
         assertEquals("Sent 05:00 alarm to Clock.", reply.text)
         assertTrue(reply.completedAction)
         assertEquals(1, requests)
@@ -257,40 +242,16 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `several actions wait on a plan and only ticked steps run`() = runBlocking {
-        val executed = mutableListOf<String>()
-        val open = alarm.copy(callId = "open-1", name = "open_app", arguments = "{\"query\":\"Maps\",\"profile\":null}")
-        val task = alarm.copy(callId = "task-1", name = "add_tasks", arguments = "{\"tasks\":[\"Prep deck\"],\"date\":null}")
-        val session =
-            AssistantSession({ flowOf(open, alarm, task, completed) }) { name, _ ->
-                executed += name
-                success("did $name")
-            }
-        val shown = session.respond("Open maps, wake me at 5 and add prep deck", "model", "low", "now")
-        assertTrue(executed.isEmpty())
-        // The step that leaves for another app goes last.
-        assertEquals(listOf("set_alarm", "add_tasks", "open_app"), shown.plan.map { it.name })
-        val done = session.runPlan(setOf(0, 1))
-        assertEquals(listOf("set_alarm", "open_app"), executed)
-        assertEquals(listOf("did set_alarm", "did open_app"), done.done.map { it.text })
-        assertTrue(done.completedAction)
-        // The plan is spent: running it again does nothing.
-        session.runPlan(setOf(2))
-        assertEquals(2, executed.size)
-    }
-
-    @Test
-    fun `a plan that opens two apps is refused before anything runs`() = runBlocking {
+    fun `multiple actions are rejected before either executes`() = runBlocking {
         var actions = 0
-        val maps = alarm.copy(callId = "open-1", name = "open_app", arguments = "{\"query\":\"Maps\",\"profile\":null}")
         val session =
-            AssistantSession({ flowOf(maps, maps.copy(callId = "open-2"), completed) }) { _, _ ->
+            AssistantSession({ flowOf(alarm, alarm.copy(callId = "alarm-2"), completed) }) { _, _ ->
                 actions++
                 success("sent")
             }
         assertEquals(
-            "I can open one app per request. Ask for the others after.",
-            session.respond("Open maps and open maps", "model", "low", "now").text,
+            "Please ask for one supported action at a time.",
+            session.respond("Two alarms", "model", "low", "now").text,
         )
         assertEquals(0, actions)
     }
@@ -639,7 +600,7 @@ class AssistantSessionTest {
                 { request ->
                     val messages = request.input.map { it as CodexInputItem.Message }
                     assertEquals(
-                        listOf("turn on the flashlight", "Flashlight on.", "turn off\n\nNow: later"),
+                        listOf("turn on the flashlight", "Flashlight on.", "turn off"),
                         messages.filter { it.role != "developer" }.map { it.text },
                     )
                     // Reopening closes old questions, so a bare "yes" can't confirm them.
@@ -797,41 +758,5 @@ class AssistantSessionTest {
             AssistantSession.OFFLINE_TEXT,
             session.respond("What is the capital of France", "model", "low", "now", online = { false }).text,
         )
-    }
-
-    @Test
-    fun `time rides on the user message so the cached prefix stays the same`() = runBlocking {
-        val requests = mutableListOf<CodexResponseRequest>()
-        val session =
-            AssistantSession({ request ->
-                requests += request
-                flowOf(CodexStreamEvent.TextDelta("Paris."), completed)
-            }) { _, _ -> error("Nothing to run") }
-        session.respond("Capital of France", "model", "low", "Sat 7 Nov 2026 10:42 Asia/Kolkata")
-        session.respond("And of Spain", "model", "low", "Sat 7 Nov 2026 10:43 Asia/Kolkata")
-        assertEquals(requests[0].instructions, requests[1].instructions)
-        assertFalse(requests[0].instructions.contains("10:42"))
-        assertTrue(requests.all { it.promptCacheKey == requests[0].promptCacheKey })
-        assertTrue(requests[0].promptCacheKey!!.startsWith("assistant-"))
-        val asked = requests[1].input.filterIsInstance<CodexInputItem.Message>().last { it.role == "user" }
-        assertEquals("And of Spain\n\nNow: Sat 7 Nov 2026 10:43 Asia/Kolkata", asked.text)
-    }
-
-    @Test
-    fun `progress shows the tool, then the answer as it streams`() = runBlocking {
-        val shown = mutableListOf<String>()
-        var rounds = 0
-        val session =
-            AssistantSession(
-                {
-                    rounds++
-                    if (rounds == 1)
-                        flowOf(CodexStreamEvent.ToolCall("s", "get_spend_summary", "{}"), completed)
-                    else flowOf(CodexStreamEvent.TextDelta("You spent "), CodexStreamEvent.TextDelta("₹200."), completed)
-                },
-                progress = { shown += it },
-            ) { _, _ -> JSONObject().put("ok", true).put("data", JSONObject()) }
-        assertEquals("You spent ₹200.", session.respond("What did I spend", "model", "low", "now").text)
-        assertEquals(listOf("Checking your spending...", "You spent", "You spent ₹200."), shown)
     }
 }

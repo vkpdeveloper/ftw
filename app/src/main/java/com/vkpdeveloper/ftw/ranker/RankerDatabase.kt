@@ -56,13 +56,7 @@ interface SelectionEventDao {
 
     @Query("SELECT COUNT(*) FROM selection_events")
     suspend fun count(): Int
-
-    @Query("SELECT itemId, timestamp FROM selection_events WHERE itemType = 'app' AND timestamp > :since")
-    suspend fun appOpensSince(since: Long): List<AppOpen>
 }
-
-/** An app opened from the drawer, for the next-app hint. */
-data class AppOpen(val itemId: String, val timestamp: Long)
 
 @Dao
 interface TransitionDao {

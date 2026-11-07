@@ -10,12 +10,6 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import com.vkpdeveloper.ftw.assistant.AssistantConversation
-import com.vkpdeveloper.ftw.assistant.AssistantHandoff
-import kotlinx.coroutines.launch
 import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
@@ -64,29 +58,6 @@ class HomeFragment : Fragment() {
                         )
                     },
                 )
-            }
-        }
-    }
-
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                AssistantHandoff.pending.collect { handoff ->
-                    if (handoff == AssistantHandoff.SAVED_CHAT) {
-                        AssistantHandoff.consume(handoff)
-                        val id = AssistantHandoff.chatId ?: return@collect
-                        chatGptViewModel.loadChat(id)
-                        ChatGptFragment.open(findNavController())
-                        return@collect
-                    }
-                    if (handoff != AssistantHandoff.CHAT) return@collect
-                    AssistantHandoff.consume(handoff)
-                    val turns = AssistantConversation.today(requireContext()).messages
-                    if (turns.isEmpty()) return@collect
-                    chatGptViewModel.continueFromAssistant(turns)
-                    ChatGptFragment.open(findNavController())
-                }
             }
         }
     }

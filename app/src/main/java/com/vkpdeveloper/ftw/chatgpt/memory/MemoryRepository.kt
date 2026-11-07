@@ -2,8 +2,6 @@ package com.vkpdeveloper.ftw.chatgpt.memory
 
 import android.content.Context
 import androidx.documentfile.provider.DocumentFile
-import com.vkpdeveloper.ftw.ai.AiGate
-import com.vkpdeveloper.ftw.ai.AiScope
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -18,21 +16,9 @@ class MemoryStoreException(val code: String, message: String) : IllegalStateExce
 /** Owns bounded reads and full-document rewrites of `<FTW Root>/memory.md`. */
 class MemoryRepository(context: Context) {
     private val appContext = context.applicationContext
+    val revision: Long get() = updates.get()
 
-    /**
-     * Changes whenever memory.md does: from this app (the counter) or from
-     * outside, like a Drive restore or a file editor (the file's time and
-     * size, C45). Some providers report time 0; size and the counter still move.
-     */
-    suspend fun revision(): Long = withContext(Dispatchers.IO) {
-        val file = runCatching { FtwRoot.dir(appContext)?.findFile(FILE_NAME) }.getOrNull()
-        val stamp = file?.let { 31 * it.lastModified() + it.length() } ?: 0L
-        31 * stamp + updates.get()
-    }
-
-    /** Empty when Memory is off in What AI can use. */
     suspend fun promptContext(): String = withContext(Dispatchers.IO) {
-        if (!AiGate.allows(appContext, AiScope.MEMORY)) return@withContext ""
         try {
             memoryLock.withLock { MemoryDocument.promptContext(readEntries(requireRoot = false)) }
         } catch (cancelled: CancellationException) {
@@ -71,18 +57,6 @@ class MemoryRepository(context: Context) {
             val updated = MemoryDocument.forget(entries, key) ?: return@withLock false
             writeEntries(updated)
             true
-        }
-    }
-
-    /** Every memory, newest first; empty with no FTW root. For the Memory page (N66). */
-    suspend fun all(): List<MemoryEntry> = withContext(Dispatchers.IO) {
-        memoryLock.withLock { readEntries(requireRoot = false).sortedByDescending { it.updatedAt } }
-    }
-
-    /** Forget everything (Memory page, after a confirm). */
-    suspend fun forgetAll() = withContext(Dispatchers.IO) {
-        memoryLock.withLock {
-            if (readEntries(requireRoot = true).isNotEmpty()) writeEntries(emptyList())
         }
     }
 

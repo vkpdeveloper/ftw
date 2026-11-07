@@ -1,8 +1,5 @@
 package com.vkpdeveloper.ftw.chatgpt
 
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.launch
-
 import android.app.AppOpsManager
 import android.app.Application
 import android.os.Looper
@@ -11,9 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
-import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
-import com.vkpdeveloper.ftw.chatgpt.network.isUserMessage
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.data.Prefs
@@ -45,7 +40,6 @@ import org.robolectric.annotation.Config
 class ChatGptViewModelTest {
 
     private val requests = mutableListOf<CodexResponseRequest>()
-    private val summaryRequests = mutableListOf<CodexResponseRequest>()
     private val rounds = ArrayDeque<suspend FlowCollector<CodexStreamEvent>.() -> Unit>()
     private lateinit var viewModel: ChatGptViewModel
 
@@ -60,10 +54,6 @@ class ChatGptViewModelTest {
             // Titles are a side request of their own; they never take a scripted round.
             if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
                 return@ChatGptViewModel flow { emit(CodexStreamEvent.TextDelta("Title")); emit(completed()) }
-            }
-            if (request.promptCacheKey == "ftw-chat-earlier") {
-                summaryRequests += request
-                return@ChatGptViewModel flow { emit(CodexStreamEvent.TextDelta("Sister lives in Pune.\n")); emit(completed()) }
             }
             requests += request
             val round = rounds.removeFirst()
@@ -95,7 +85,7 @@ class ChatGptViewModelTest {
     @Test
     fun `stopping a call shows it as stopped`() {
         rounds += {
-            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
+            emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["milk"],"date":null}"""))
             emit(completed())
         }
         send("add milk")
@@ -133,7 +123,7 @@ class ChatGptViewModelTest {
     @Test
     fun `retry after a failed tool round continues from that round`() {
         rounds += {
-            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
+            emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["rent"],"date":null}"""))
             emit(completed())
         }
         rounds += {
@@ -161,7 +151,7 @@ class ChatGptViewModelTest {
     @Test
     fun `approval wait is recorded on the step`() {
         rounds += {
-            emit(CodexStreamEvent.ToolCall("call-1", "start_timer", """{"seconds":1500,"label":null}"""))
+            emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["milk"],"date":null}"""))
             emit(completed())
         }
         send("add milk")
@@ -189,41 +179,6 @@ class ChatGptViewModelTest {
 
         val step = viewModel.uiState.value.messages.first { it.toolStatus == ChatGptMessageUi.ToolStatus.DENIED }
         assertEquals("Start a 25 min timer", step.toolLabel)
-    }
-
-    @Test
-    fun `a step blocked on usage access reruns its round once access is on`() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        val appOps = shadowOf(app.getSystemService(AppOpsManager::class.java))
-        appOps.setMode("android:get_usage_stats", Process.myUid(), app.packageName, AppOpsManager.MODE_IGNORED)
-        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-        val screenTime = """{"start_date":"$today","end_date":"$today","limit":5}"""
-        rounds += {
-            emit(CodexStreamEvent.ToolCall("call-1", "get_screen_time", screenTime))
-            emit(completed())
-        }
-        rounds += answer("I need usage access for that.")
-        send("how long was I on Instagram today?")
-        assertEquals(PermissionStatus.Capability.USAGE_STATS, viewModel.uiState.value.blockedCapability?.capability)
-
-        // Still off: nothing happens.
-        viewModel.recheckBlockedCapability()
-        assertEquals(2, requests.size)
-
-        Thread.sleep(30) // The user is off in system settings.
-        appOps.setMode("android:get_usage_stats", Process.myUid(), app.packageName, AppOpsManager.MODE_ALLOWED)
-        rounds += answer("About an hour.")
-        viewModel.recheckBlockedCapability()
-        settle()
-
-        assertEquals(3, requests.size)
-        assertEquals(requests.first().input.size, requests.last().input.size)
-        val state = viewModel.uiState.value
-        assertNull(state.blockedCapability)
-        assertFalse(state.messages.any { it.text == "I need usage access for that." })
-        assertEquals("About an hour.", state.messages.last().text)
-        // Time in settings is not thinking time.
-        assertTrue(state.messages.single { it.toolLabel == "Usage access on" }.approvalWaitMs >= 30)
     }
 
     @Test
@@ -292,47 +247,6 @@ class ChatGptViewModelTest {
     }
 
     @Test
-    fun `lookups in one turn run together and answer in call order`() {
-        rounds += {
-            emit(CodexStreamEvent.ToolCall("call-1", "recall_memories", """{"query":"diet","limit":5}"""))
-            emit(CodexStreamEvent.ToolCall("call-2", "get_settings", "{}"))
-            emit(CodexStreamEvent.ToolCall("call-3", "recall_memories", """{"query":"gym","limit":5}"""))
-            emit(completed())
-        }
-        rounds += answer("Here you go.")
-        send("what do you know about me and my settings?")
-
-        assertTrue(requests.first().parallelToolCalls)
-        val outputs = requests.last().input.filterIsInstance<CodexInputItem.ToolResult>()
-        assertEquals(listOf("call-1", "call-2", "call-3"), outputs.map { it.callId })
-        assertTrue(outputs.all { JSONObject(it.output).getBoolean("ok") })
-        assertTrue(ChatTranscript.unansweredCalls(requests.last().input).isEmpty())
-    }
-
-    @Test
-    fun `streamed words reach the screen once per frame, not per token`() {
-        rounds += {
-            "You have three tasks left today".split(" ").forEach { emit(CodexStreamEvent.TextDelta("$it ")) }
-            waitingOnHang = true
-            awaitCancellation()
-        }
-        val seen = mutableListOf<String>()
-        val watch = viewModel.viewModelScope.launch {
-            viewModel.uiState.collect { state ->
-                state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.ASSISTANT }?.text?.let(seen::add)
-            }
-        }
-        send("what's left?")
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
-
-        assertEquals("You have three tasks left today", seen.last().trim())
-        assertTrue(seen.toString(), seen.distinct().size <= 2) // the empty start, then one frame
-        watch.cancel()
-        viewModel.cancelResponse()
-        idle()
-    }
-
-    @Test
     fun `the next message clears a memory offer left unanswered`() {
         rounds += {
             emit(CodexStreamEvent.ToolCall("call-1", "suggest_memory", suggestion("coffee", "likes oat milk flat whites")))
@@ -395,171 +309,6 @@ class ChatGptViewModelTest {
             FtwToast.hosts -= host
             FtwToast.dismiss()
         }
-    }
-
-    @Test
-    fun `a first question from search is answered before meet your bot`() {
-        Prefs(ApplicationProvider.getApplicationContext()).chatGptPersonaOnboardingDone = false
-        rounds += answer("Carry an umbrella.")
-        viewModel.startNewChat("will it rain today?")
-        settle()
-
-        assertNull(viewModel.uiState.value.meetYourBotStage)
-        val asked = requests.single().input.filterIsInstance<CodexInputItem.Message>().map { it.text }
-        assertTrue(asked.toString(), asked.any { "will it rain today?" in it })
-        assertEquals("Carry an umbrella.", viewModel.uiState.value.messages.last().text)
-    }
-
-    @Test
-    fun `a long chat keeps a pinned summary of what the window cut`() {
-        // A real answer adds its output item, so each turn is two items.
-        fun reply(text: String): suspend FlowCollector<CodexStreamEvent>.() -> Unit = {
-            emit(CodexStreamEvent.TextDelta(text))
-            emit(
-                CodexStreamEvent.OutputItem(
-                    """{"type":"message","role":"assistant","content":[{"type":"output_text","text":"$text"}]}""",
-                ),
-            )
-            emit(completed())
-        }
-        send("my sister lives in Pune".also { rounds += reply("Nice.") })
-        repeat(50) { send("next $it".also { rounds += reply("ok $it") }) }
-
-        val cut = requests.last().input
-        assertEquals("input ${cut.size}", 1, summaryRequests.size)
-        val asked = (summaryRequests.single().input.single() as CodexInputItem.Message).text
-        assertTrue(asked, "User: my sister lives in Pune" in asked)
-        val pinned = cut.first() as CodexInputItem.Message
-        assertEquals("developer", pinned.role)
-        assertTrue(pinned.text, "- Sister lives in Pune." in pinned.text)
-        assertTrue("window starts at a user turn after the pin", cut[1].isUserMessage())
-
-        // Sticky: the next turn sends the same head, so the cache still hits.
-        send("one more".also { rounds += reply("sure") })
-        assertEquals(cut.take(5), requests.last().input.take(5))
-        assertEquals(1, summaryRequests.size)
-    }
-
-    @Test
-    fun `a private chat is never saved and leaves memory alone`() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        runBlocking { MemoryRepository(app).remember("sister_city", "Where does my sister live?", "sister Priya lives in Pune") }
-        rounds += answer("Try a quiet walk.")
-        viewModel.startNewChat("how do I sleep better?", private = true)
-        settle()
-
-        assertTrue(viewModel.uiState.value.privateChat)
-        val asked = requests.single()
-        assertFalse("Pune" in asked.instructions)
-        assertTrue("private chat" in asked.instructions)
-        val tools = (0 until asked.toolDefinitions.length()).map { asked.toolDefinitions.getJSONObject(it).optString("name") }
-        assertTrue(tools.isNotEmpty() && tools.none { it in ChatGptToolCatalog.MEMORY_TOOLS })
-        viewModel.openHistory()
-        idle()
-        assertTrue(runBlocking { ChatHistoryRepository(app).loadPage(0, 10) }.items.isEmpty())
-
-        // The next chat is an ordinary one again, with memory.
-        rounds += answer("Pune it is.")
-        viewModel.startNewChat("where does my sister live?")
-        settle()
-        assertFalse(viewModel.uiState.value.privateChat)
-        assertTrue("Pune" in requests.last().instructions)
-    }
-
-    @Test
-    fun `a chat opened from the list goes back to the list`() {
-        rounds += answer("Monday is gym.")
-        send("plan my week")
-        viewModel.openHistory()
-        settleOn { viewModel.historyState.value.items.isNotEmpty() }
-
-        viewModel.loadChat(viewModel.historyState.value.items.single().id, fromList = true)
-        settleOn { !viewModel.historyState.value.visible }
-        assertTrue(viewModel.historyState.value.backToList)
-
-        // Back from the list itself leaves the chat page as before.
-        viewModel.openHistory()
-        viewModel.closeHistory()
-        assertFalse(viewModel.historyState.value.backToList)
-        viewModel.startNewChat("")
-        assertFalse(viewModel.historyState.value.backToList)
-    }
-
-    @Test
-    fun `a follow-up from search carries on the recent chat`() {
-        rounds += answer("Food was ₹9,200.")
-        send("what did I spend on food?")
-        viewModel.openHistory()
-        settleOn { viewModel.historyState.value.items.isNotEmpty() }
-        viewModel.newChat()
-
-        val recent = runBlocking { viewModel.recentChat() }!!
-        assertNull(runBlocking { viewModel.recentChat(nowMs = recent.updatedAt + 31 * 60_000L) })
-
-        rounds += answer("Last month was ₹8,100.")
-        viewModel.continueChat(recent.id, "and last month?")
-        settleOn { viewModel.uiState.value.messages.lastOrNull()?.text == "Last month was ₹8,100." }
-
-        // A resumed chat sends its saved turns as raw items.
-        val sent = requests.last().input.joinToString("\n") {
-            when (it) {
-                is CodexInputItem.Message -> it.text
-                is CodexInputItem.Raw -> it.json
-                else -> ""
-            }
-        }
-        assertTrue(sent, "what did I spend on food?" in sent)
-        assertTrue(sent, "and last month?" in sent)
-    }
-
-    @Test
-    fun `try again answers the last question afresh and edit takes it back`() {
-        rounds += answer("Monday is gym.")
-        send("plan my week")
-        rounds += answer("Tuesday is gym.")
-        viewModel.tryAgain()
-        settleOn { viewModel.uiState.value.messages.lastOrNull()?.text == "Tuesday is gym." }
-
-        val texts = viewModel.uiState.value.messages.map { it.text }
-        assertEquals(listOf("plan my week", "Tuesday is gym."), texts)
-        // The new round never sees the answer it replaces.
-        val sent = requests.last().input.joinToString { (it as? CodexInputItem.Message)?.text.orEmpty() }
-        assertFalse(sent, "Monday is gym." in sent)
-
-        viewModel.editLastMessage()
-        assertEquals("plan my week", viewModel.uiState.value.input)
-        assertTrue(viewModel.uiState.value.messages.isEmpty())
-    }
-
-    @Test
-    fun `edit works on a chat reopened from history`() {
-        rounds += answer("Monday is gym.")
-        send("plan my week")
-        viewModel.openHistory()
-        settleOn { viewModel.historyState.value.items.isNotEmpty() }
-        viewModel.newChat()
-        viewModel.loadChat(viewModel.historyState.value.items.single().id)
-        settleOn { viewModel.uiState.value.messages.isNotEmpty() }
-
-        // Saved turns come back as raw items, and still count as the question.
-        viewModel.editLastMessage()
-        assertEquals("plan my week", viewModel.uiState.value.input)
-        assertTrue(viewModel.uiState.value.messages.isEmpty())
-    }
-
-    @Test
-    fun `delete all chats clears history and the open chat`() {
-        rounds += answer("Monday is gym.")
-        send("plan my week")
-        viewModel.openHistory()
-        settleOn { viewModel.historyState.value.items.isNotEmpty() }
-        assertEquals(1, runBlocking { viewModel.savedChatCount() })
-
-        viewModel.deleteAllChats()
-        settleOn { viewModel.uiState.value.messages.isEmpty() }
-
-        assertEquals(0, runBlocking { viewModel.savedChatCount() })
-        assertTrue(viewModel.historyState.value.items.isEmpty())
     }
 
     private fun settleOn(done: () -> Boolean) {

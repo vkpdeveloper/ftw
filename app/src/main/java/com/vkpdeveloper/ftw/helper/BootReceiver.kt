@@ -25,8 +25,6 @@ class BootReceiver : BroadcastReceiver() {
                 HabitsRegistry.reload(appContext)
                 HabitReminderScheduler.scheduleAll(appContext)
                 com.vkpdeveloper.ftw.profiles.ProfileAuto.onBoot(appContext)
-                com.vkpdeveloper.ftw.reminders.Reminders.restore(appContext)
-                com.vkpdeveloper.ftw.notifications.NotificationBatches.arm(appContext)
             } finally {
                 pending.finish()
             }

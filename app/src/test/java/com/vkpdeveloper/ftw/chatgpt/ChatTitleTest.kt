@@ -78,21 +78,6 @@ class ChatTitleTest {
     }
 
     @Test
-    fun `starters lead with what is happening today`() {
-        val evening = StarterDay(waitingSpends = 2, openItems = 3, hour = 21, screenTimeMs = 4 * 60 * 60_000L)
-        assertEquals(
-            listOf("Log today's spends", "What's left today?", "Plan tomorrow"),
-            chatStarters(hasMoneyLog = true, hasBudget = true, hasHabits = true, today = evening),
-        )
-
-        val busyPhone = StarterDay(hour = 10, screenTimeMs = 4 * 60 * 60_000L)
-        assertEquals(
-            listOf("How much am I on my phone?", "Where did my money go this month?", "What should I focus on today?"),
-            chatStarters(hasMoneyLog = true, hasBudget = false, hasHabits = false, today = busyPhone),
-        )
-    }
-
-    @Test
     fun `starters always fill up even with nothing configured`() {
         val starters = chatStarters(hasMoneyLog = false, hasBudget = false, hasHabits = false)
 

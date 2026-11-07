@@ -65,7 +65,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -99,7 +98,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -187,33 +185,9 @@ fun AppDrawerScreen(
     onAiSend: (String) -> Unit,
     // Set once a message was sent to the AI: the chat takes over the page.
     chat: (@Composable () -> Unit)?,
-    // A chat used in the last half hour: a question can go there instead (C10).
-    followUpTitle: String? = null,
-    onAiFollowUp: (String) -> Unit = {},
-    // Long-press on send: a chat that is never saved and leaves memory alone (N16, C21).
-    onAiSendPrivately: ((String) -> Unit)? = null,
 ) {
-    var askPrivately by remember { mutableStateOf<String?>(null) }
     val results by state.searchResults.collectAsState()
     val aiPromptReady by state.aiPromptReady.collectAsState()
-    // The answer row: once typing pauses on a question, a short answer streams
-    // in above the matches. A new keystroke cancels it; answers are cached.
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val answers = remember { com.vkpdeveloper.ftw.ai.answer.DrawerAnswers(context) }
-    val answer by produceState<com.vkpdeveloper.ftw.ai.answer.DrawerAnswer?>(null, query, aiPromptReady) {
-        value = null
-        if (!aiPromptReady || query.isBlank()) return@produceState
-        kotlinx.coroutines.delay(ANSWER_DEBOUNCE_MS)
-        answers.answer(query).collect { value = it }
-    }
-    // A clip copied in the last two minutes, with one verb, on top of an empty search (N43).
-    var clipDone by remember { mutableStateOf<String?>(null) }
-    val clip by produceState<com.vkpdeveloper.ftw.ai.answer.ClipAction?>(null, query.isBlank()) {
-        value = null
-        if (query.isNotBlank() || flag != com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP) return@produceState
-        if (!com.vkpdeveloper.ftw.ai.AiGate.isOn(context)) return@produceState
-        com.vkpdeveloper.ftw.ai.answer.ClipActions.fresh(context).collect { value = it }
-    }
     // Set the moment a message goes to the AI. The field empties at once, so
     // the text reads as leaving the bar for its bubble, and the button holds
     // its send look while the chat fades in over it.
@@ -414,35 +388,6 @@ fun AppDrawerScreen(
                             .fillMaxSize()
                             .nestedScroll(nestedScrollConnection),
                     ) {
-                        // First in a reversed list: right above the send button.
-                        if (followUpTitle != null && aiPromptReady && !sentToAi && textFieldValue.text.isNotBlank()) {
-                            item(key = "ai-follow-up") {
-                                FtwText(
-                                    text = "Add to: $followUpTitle",
-                                    style = FtwTheme.typography.textSmall,
-                                    alpha = 0.5f,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(onClickLabel = "Add to $followUpTitle") {
-                                            val prompt = textFieldValue.text.trim()
-                                            sentToAi = true
-                                            textFieldValue = TextFieldValue("")
-                                            onAiFollowUp(prompt)
-                                        }
-                                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                                )
-                            }
-                        }
-                        // First in a reversed list: right above the search bar. It only
-                        // shows on an empty search, so it never moves a match.
-                        clip?.takeIf { query.isBlank() && it.text != clipDone && !sentToAi }?.let { current ->
-                            item(key = "clip-action") {
-                                com.vkpdeveloper.ftw.ai.answer.ClipRow(action = current, onDone = { clipDone = current.text })
-                            }
-                        }
                         // Final safety net: drop any item whose composite LazyColumn
                         // key has already been seen. The individual sources (apps,
                         // shortcuts, deeplinks, system commands, ...) build their
@@ -514,18 +459,6 @@ fun AppDrawerScreen(
                                 )
                             }
                         }
-                        answer?.takeIf { it.text.isNotBlank() && !sentToAi }?.let { current ->
-                            item(key = "ai-answer") {
-                                com.vkpdeveloper.ftw.ai.answer.AnswerRow(
-                                    answer = current,
-                                    onContinue = { prompt ->
-                                        sentToAi = true
-                                        textFieldValue = TextFieldValue("")
-                                        onAiSend(prompt)
-                                    },
-                                )
-                            }
-                        }
                     }
                 }
 
@@ -559,11 +492,6 @@ fun AppDrawerScreen(
                         sentToAi = true
                         textFieldValue = TextFieldValue("")
                         onAiSend(prompt)
-                    },
-                    onSendLongPress = if (onAiSendPrivately != null && !sentToAi) {
-                        { askPrivately = textFieldValue.text.trim().takeIf { it.isNotEmpty() } }
-                    } else {
-                        null
                     },
                     modifier = Modifier
                         .padding(horizontal = 20.dp + horizontalPadding)
@@ -655,19 +583,6 @@ fun AppDrawerScreen(
                 )
             }
         }
-
-        askPrivately?.let { prompt ->
-            val close = { askPrivately = null }
-            com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet(onDismiss = close, title = prompt) {
-                com.vkpdeveloper.ftw.ui.compose.widgets.SheetText("Not saved to your chats. Memory is off.")
-                com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction(label = "Ask privately", onClick = {
-                    close()
-                    sentToAi = true
-                    textFieldValue = TextFieldValue("")
-                    onAiSendPrivately?.invoke(prompt)
-                })
-            }
-        }
     }
 }
 
@@ -690,7 +605,6 @@ private fun SearchBar(
     onClose: () -> Unit,
     sendMode: Boolean,
     onSend: () -> Unit,
-    onSendLongPress: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val textStyle = searchLabelStyle()
@@ -755,16 +669,7 @@ private fun SearchBar(
         }
         Spacer(Modifier.width(10.dp))
         val context = LocalContext.current
-        ComposerButton(
-            action = if (sendMode) ComposerAction.SEND else ComposerAction.CLOSE,
-            longClickLabel = "Ask privately".takeIf { sendMode && onSendLongPress != null },
-            onLongClick = onSendLongPress?.takeIf { sendMode }?.let { longPress ->
-                {
-                    context.hapticTick()
-                    longPress()
-                }
-            },
-        ) {
+        ComposerButton(if (sendMode) ComposerAction.SEND else ComposerAction.CLOSE) {
             if (sendMode) {
                 context.hapticTick()
                 onSend()
@@ -1061,6 +966,3 @@ internal fun Modifier.fadingEdge(layer: GraphicsLayerScope.() -> Unit = {}): Mod
             blendMode = BlendMode.DstIn,
         )
     }
-
-/** Typing has to pause this long on a question before the answer row asks. */
-private const val ANSWER_DEBOUNCE_MS = 600L

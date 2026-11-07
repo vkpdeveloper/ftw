@@ -28,9 +28,6 @@ internal fun parseCodexModels(root: JSONObject): List<CodexModel> {
                 defaultReasoningEffort = json.optString("default_reasoning_level").takeIf(String::isNotBlank),
                 supportedReasoningEfforts = efforts.distinct(),
                 contextWindow = json.optLong("context_window", 0L).takeIf { it > 0 },
-                acceptsImages = json.optJSONArray("input_modalities")
-                    ?.let { modes -> (0 until modes.length()).any { modes.optString(it) == "image" } }
-                    ?: true,
             )
         }.distinctBy { it.id }
 }

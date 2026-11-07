@@ -107,24 +107,4 @@ class ClockRequestTest {
             )
         }
     }
-
-    @Test
-    fun `receipts read like a person wrote them`() {
-        assertEquals("5 minutes", ClockTools.duration(300))
-        assertEquals("1 hour 30 minutes", ClockTools.duration(5400))
-        assertEquals("1 minute 1 second", ClockTools.duration(61))
-        assertEquals("7:30 AM", ClockTools.clockTime(7, 30, twentyFour = false))
-        assertEquals("19:05", ClockTools.clockTime(19, 5, twentyFour = true))
-        assertEquals(" tomorrow", ClockTools.alarmDay(ClockRequest.Alarm(7, 0, null), at(21)))
-        assertEquals("", ClockTools.alarmDay(ClockRequest.Alarm(22, 0, null), at(21)))
-        assertEquals(" on weekdays", ClockTools.alarmDay(ClockRequest.Alarm(7, 0, null, listOf(2, 3, 4, 5, 6)), at(21)))
-    }
-
-    @Test
-    fun `repeating days pass through and bad days are refused`() {
-        val args = JSONObject().put("hour", 7).put("minute", 0).put("period", "am").put("label", JSONObject.NULL)
-        val weekly = ClockRequest.parse("set_alarm", JSONObject(args.toString()).put("days", org.json.JSONArray(listOf(6, 2))), at(6))
-        assertEquals(listOf(2, 6), (weekly as ClockRequest.Alarm).days)
-        assertTrue(runCatching { ClockRequest.parse("set_alarm", args.put("days", org.json.JSONArray(listOf(8))), at(6)) }.isFailure)
-    }
 }

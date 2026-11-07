@@ -144,27 +144,12 @@ class TasksRepository(context: Context) {
         text: String,
         date: String = TaskDay.today(),
         time: String? = null,
-        /** A rewritten task starts fresh: it no longer counts as moved. */
-        fresh: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
         val trimmed = text.trim().take(TaskItem.MAX_TEXT_LENGTH)
         if (trimmed.isEmpty()) return@withContext false
         val tasks = TasksStore.read(appContext, date)
         if (tasks.none { it.id == id }) return@withContext false
-        persist(date, tasks.map { task ->
-            if (task.id != id) return@map task
-            task.copy(text = trimmed, time = time ?: task.time, rolledFrom = if (fresh) null else task.rolledFrom)
-        })
-        true
-    }
-
-    /** Puts back [task]'s text, time and rollover history when a rewrite is undone. */
-    suspend fun restoreText(task: TaskItem, date: String = TaskDay.today()): Boolean = withContext(Dispatchers.IO) {
-        val tasks = TasksStore.read(appContext, date)
-        if (tasks.none { it.id == task.id }) return@withContext false
-        persist(date, tasks.map {
-            if (it.id == task.id) it.copy(text = task.text, time = task.time, rolledFrom = task.rolledFrom) else it
-        })
+        persist(date, tasks.map { if (it.id == id) it.copy(text = trimmed, time = time ?: it.time) else it })
         true
     }
 

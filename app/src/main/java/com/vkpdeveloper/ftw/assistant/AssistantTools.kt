@@ -1,13 +1,9 @@
 package com.vkpdeveloper.ftw.assistant
 
-import com.vkpdeveloper.ftw.ai.AiSurface
-import com.vkpdeveloper.ftw.ai.AiReceipts
-import com.vkpdeveloper.ftw.ai.AiUndo
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -26,19 +22,7 @@ import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
-import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.SystemCommandHelper
-import com.vkpdeveloper.ftw.onboarding.PermissionStatus
-import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
-import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
-import com.vkpdeveloper.ftw.finance.MoneyLogRepository
-import com.vkpdeveloper.ftw.finance.SmsTransactionParser
-import com.vkpdeveloper.ftw.tasks.TaskDay
-import com.vkpdeveloper.ftw.tasks.TaskItem
-import com.vkpdeveloper.ftw.tasks.TasksRepository
-import com.vkpdeveloper.ftw.actions.ActionTools
-import com.vkpdeveloper.ftw.actions.AppIntents
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
@@ -52,8 +36,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class AssistantTools(private val context: Context, private val available: () -> Boolean) {
-    private val executor = ChatGptToolExecutor(context, available, com.vkpdeveloper.ftw.ai.AiSurface.ASSISTANT)
-    private val actions = ActionTools(context, available)
+    private val executor = ChatGptToolExecutor(context, available)
 
     private data class Pending(
         val id: String,
@@ -92,34 +75,11 @@ internal class AssistantTools(private val context: Context, private val availabl
     }
 
     suspend fun execute(name: String, args: JSONObject): JSONObject {
-        // Before unlock only tools that show nothing personal run (N57).
-        if (com.vkpdeveloper.ftw.ai.voice.LockScreen.locked(context) && !com.vkpdeveloper.ftw.ai.voice.LockScreen.allowed(name))
-            return result(name) {
-                throw ToolInputException("locked", com.vkpdeveloper.ftw.ai.voice.LockScreen.UNLOCK_FIRST)
-            }
         // Ending a session asks what got done, which only home's end card does.
         if (name == "set_deep_mode" && !args.optBoolean("active") && DeepModeManager.isActive(context))
             return result(name) {
                 throw ToolInputException("end_on_home", "Hold the timer on home to end deep mode.")
             }
-        if (name in CHOICE_ACTIONS) return result(name) {
-            requireAvailable()
-            when (name) {
-                ActionTools.DRAFT_MESSAGE -> draftMessage(args)
-                ActionTools.BOOK_RIDE -> bookRide(args)
-                else -> actions.openShortcut(args) { options ->
-                    requestChoice(
-                        name,
-                        "Which app?",
-                        options.map { option ->
-                            Pending(UUID.randomUUID().toString(), "${option.appLabel}: ${option.label}") {
-                                actions.startShortcut(option)
-                            }
-                        },
-                    )
-                }
-            }
-        }
         if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
             withContext(Dispatchers.Main.immediate) { requireAvailable() }
             return executor.execute(name, args, userApproved = name in AssistantSession.actionTools)
@@ -133,11 +93,6 @@ internal class AssistantTools(private val context: Context, private val availabl
                 "set_flashlight" -> flashlight(args)
                 "open_settings" -> settings(args)
                 "set_habit_done" -> habit(args)
-                "finish_task" -> finishTask(args)
-                "log_spend" -> logSpend(args)
-                "quick_setting" -> quickSetting(args)
-                "name_contact" -> nameContact(args)
-                com.vkpdeveloper.ftw.ai.voice.MessageReplies.TOOL -> replyToMessage(args)
                 else -> error("Unsupported assistant tool")
             }
         }
@@ -223,27 +178,21 @@ internal class AssistantTools(private val context: Context, private val availabl
             ToolInput.requireOnlyKeys(args, "query")
             val query = args.requiredString("query", 80)
             if (!hasPermission(Manifest.permission.READ_CONTACTS))
-                throw ToolInputException("contacts_permission", CONTACTS_NEEDED)
+                throw ToolInputException(
+                    "contacts_permission",
+                    "Allow Contacts access for FTW in Android settings, then try again.",
+                )
             ContactsHelper.clearCache()
             val contacts = ContactsHelper.getAllContacts(context)
-            // "Mom" stands for the name it was taught or saved as; then only that name counts.
-            val queries = ContactNames.lookup(context, query).ifEmpty { queries("call_contact", query) }
+            val queries = queries("call_contact", query)
             val shortlist =
                 VoiceMatcher.shortlist(
                     contacts.map { contact ->
                         contact to queries.maxOf { VoiceMatcher.score(it, contact.name) }
                     }
                 )
-            if (shortlist.isEmpty()) {
-                if (ContactNames.isRelation(ContactNames.spoken(query))) {
-                    val word = query.trim().removePrefix("my ")
-                    throw ToolInputException(
-                        "contact_not_found",
-                        "Who is your $word? Say \"My $word is\" and their name.",
-                    )
-                }
+            if (shortlist.isEmpty())
                 throw ToolInputException("contact_not_found", "No contact named $query.")
-            }
             suspend fun call(contact: com.vkpdeveloper.ftw.data.SearchResult.Contact): JSONObject {
                 ContactsHelper.clearCache()
                 if (
@@ -428,8 +377,7 @@ internal class AssistantTools(private val context: Context, private val availabl
                     )
             requireAvailable()
             manager.setTorchMode(camera, enabled)
-            val text = if (enabled) "Flashlight on." else "Flashlight off."
-            message(text).withReceipt(text, AiUndo("flashlight", JSONObject().put("enabled", !enabled)))
+            message(if (enabled) "Flashlight on." else "Flashlight off.")
         }
 
     private suspend fun settings(args: JSONObject): JSONObject =
@@ -463,73 +411,6 @@ internal class AssistantTools(private val context: Context, private val availabl
             message("Opening $label.")
         }
 
-    // Lock screen and screenshot need FTW's accessibility service, which the assistant
-    // never drives; brightness needs the write-settings grant. Neither is offered here.
-    private suspend fun quickSetting(args: JSONObject): JSONObject =
-        withContext(Dispatchers.Main.immediate) {
-            ToolInput.requireOnlyKeys(args, "action")
-            val action = args.requiredString("action", 20)
-            val audio = context.getSystemService(AudioManager::class.java)
-            fun volume(direction: Int, text: String): JSONObject {
-                requireAvailable()
-                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
-                return message(text)
-            }
-            fun panel(id: String, text: String): JSONObject {
-                requireAvailable()
-                SystemCommandHelper.perform(context, id)
-                return message(text)
-            }
-            fun dnd(on: Boolean): JSONObject {
-                requireAvailable()
-                if (!PermissionStatus.isDndAccessGranted(context)) {
-                    // Opens the access page; the request is not repeated on its own.
-                    SystemCommandHelper.perform(context, SystemCommandHelper.ID_DND_ON)
-                    throw ToolInputException(
-                        "dnd_permission",
-                        "Allow Do Not Disturb access for FTW, then ask again.",
-                    )
-                }
-                SystemCommandHelper.perform(
-                    context,
-                    if (on) SystemCommandHelper.ID_DND_ON else SystemCommandHelper.ID_DND_OFF,
-                )
-                return message(if (on) "Do Not Disturb on." else "Do Not Disturb off.")
-            }
-            when (action) {
-                "volume_up" -> volume(AudioManager.ADJUST_RAISE, "Volume up.")
-                "volume_down" -> volume(AudioManager.ADJUST_LOWER, "Volume down.")
-                "mute" -> volume(AudioManager.ADJUST_MUTE, "Media muted.")
-                "unmute" -> volume(AudioManager.ADJUST_UNMUTE, "Media unmuted.")
-                "dnd_on" -> dnd(true)
-                "dnd_off" -> dnd(false)
-                "wifi" -> panel(SystemCommandHelper.ID_WIFI_PANEL, "Wi-Fi controls are open.")
-                "bluetooth" -> panel(SystemCommandHelper.ID_BT_PANEL, "Bluetooth settings are open.")
-                else -> throw ToolInputException("invalid_argument", "That setting isn't available.")
-            }
-        }
-
-    private suspend fun nameContact(args: JSONObject): JSONObject =
-        withContext(Dispatchers.IO) {
-            ToolInput.requireOnlyKeys(args, "relation", "name")
-            val relation = ContactNames.spoken(args.requiredString("relation", 30))
-            val name = args.requiredString("name", 80)
-            if (!hasPermission(Manifest.permission.READ_CONTACTS))
-                throw ToolInputException("contacts_permission", CONTACTS_NEEDED)
-            ContactsHelper.clearCache()
-            val contacts = ContactsHelper.getAllContacts(context).distinctBy { it.name }
-            val contact =
-                VoiceMatcher.confident(
-                    VoiceMatcher.shortlist(contacts.map { it to VoiceMatcher.score(name, it.name) })
-                )
-                    // An input error, so a sentence like "mom is sick" goes to the model instead.
-                    ?: throw ToolInputException("invalid_argument", "No contact named $name.")
-            requireAvailable()
-            val prefs = Prefs(context)
-            prefs.assistantContactNames = prefs.assistantContactNames + (relation to contact.name)
-            message("Got it. Your $relation is ${contact.name}.")
-        }
-
     private suspend fun habit(args: JSONObject): JSONObject =
         withContext(Dispatchers.IO) {
             ToolInput.requireOnlyKeys(args, "query", "done")
@@ -549,11 +430,7 @@ internal class AssistantTools(private val context: Context, private val availabl
                             .put("action", if (done) "mark" else "unmark")
                             .put("note", JSONObject.NULL)
                     )
-                val text = if (done) "$label marked done." else "$label unmarked."
-                return message(text).withReceipt(
-                    text,
-                    AiUndo("habit", JSONObject().put("habit_id", id).put("action", if (done) "unmark" else "mark")),
-                )
+                return message(if (done) "$label marked done." else "$label unmarked.")
             }
             if (exact.size == 1) return@withContext mark(exact.single().id, exact.single().name)
             if (habits.isEmpty())
@@ -569,94 +446,6 @@ internal class AssistantTools(private val context: Context, private val availabl
                     },
             )
         }
-
-    private suspend fun finishTask(args: JSONObject): JSONObject {
-        ToolInput.requireOnlyKeys(args, "query")
-        val query = args.requiredString("query", 80)
-        val repo = TasksRepository(context)
-        val open = repo.todayTasks().filterNot { it.done }
-        if (open.isEmpty()) throw ToolInputException("task_not_found", "No open tasks today.")
-        suspend fun finish(task: TaskItem): JSONObject {
-            requireAvailable()
-            if (!repo.setDone(task.id, true))
-                throw ToolInputException("task_not_found", "That task is gone.")
-            val text = "Marked ${task.text} done."
-            return message(text).withReceipt(
-                text,
-                AiUndo("task_done", JSONObject().put("id", task.id).put("date", TaskDay.today()).put("done", false)),
-            )
-        }
-        val shortlist = VoiceMatcher.shortlist(open.map { it to VoiceMatcher.score(query, it.text) })
-        VoiceMatcher.confident(shortlist)?.let { return finish(it) }
-        if (shortlist.isEmpty()) throw ToolInputException("task_not_found", "No task like \"$query\" today.")
-        // The same words twice: finishing either one is what was asked.
-        if (shortlist.map { VoiceMatcher.normalize(it.first.text) }.distinct().size == 1)
-            return finish(shortlist.first().first)
-        return requestChoice(
-            "finish_task",
-            "Which task?",
-            shortlist.map { (task, _) -> Pending(UUID.randomUUID().toString(), task.text) { finish(task) } },
-        )
-    }
-
-    /** The drawer's "spent 250 food": the spend card opens prefilled, the user saves it. */
-    private fun logSpend(args: JSONObject): JSONObject {
-        ToolInput.requireOnlyKeys(args, "amount", "note")
-        val amount = args.optDouble("amount").takeIf { it > 0 && it < 100_000_000 }
-            ?: throw ToolInputException("invalid_argument", "Say an amount above zero.")
-        val note = args.optionalString("note", maxLength = 80).orEmpty()
-        val repo = MoneyLogRepository(context)
-        if (repo.ensureFinanceDirectory().isFailure)
-            throw ToolInputException("spend_not_set_up", "Set up spending in Settings first.")
-        val transaction =
-            SmsTransactionParser.parseManualSpend("spent $amount $note".trim(), System.currentTimeMillis())
-                ?: throw ToolInputException("invalid_argument", "Say an amount above zero.")
-        requireAvailable()
-        repo.addPending(transaction)
-        context.startService(Intent(context, MoneyLogOverlayService::class.java))
-        val shown = CurrencyController.format(Prefs(context), amount, if (amount % 1.0 == 0.0) 0 else 2)
-        return message(if (note.isBlank()) "Spend card open for $shown." else "Spend card open for $shown, $note.")
-    }
-
-    /** Shows the draft and who it goes to; nothing opens until the user picks (A45). */
-    private suspend fun draftMessage(args: JSONObject): JSONObject {
-        val draft = actions.prepareMessage(args)
-        val choices = listOf(Pending(UUID.randomUUID().toString(), "Open to send") { actions.openMessage(draft) }) +
-            draft.alternatives.map { channel ->
-                Pending(UUID.randomUUID().toString(), "Use ${channel.label}") {
-                    actions.openMessage(draft.copy(channel = channel))
-                }
-            }
-        return requestChoice(ActionTools.DRAFT_MESSAGE, "${draft.target}: \"${draft.text}\"", choices)
-    }
-
-    /** The reply and who it goes to are shown (and spoken in a talk); "send" sends it (N59). */
-    private suspend fun replyToMessage(args: JSONObject): JSONObject {
-        ToolInput.requireOnlyKeys(args, "to", "text")
-        val to = args.requiredString("to", 80)
-        val text = args.requiredString("text", 500)
-        val chat = com.vkpdeveloper.ftw.ai.voice.MessageReplies.chat(context, to)
-        return requestChoice(
-            com.vkpdeveloper.ftw.ai.voice.MessageReplies.TOOL,
-            "To ${chat.conversation}: \"$text\". Send it?",
-            listOf(Pending(UUID.randomUUID().toString(), "Send") {
-                com.vkpdeveloper.ftw.ai.voice.MessageReplies.send(context, chat, text)
-                message("Sent to ${chat.conversation}.")
-            }),
-        )
-    }
-
-    /** Opens the ride, then offers the other installed ride app. */
-    private suspend fun bookRide(args: JSONObject): JSONObject {
-        val opened = actions.bookRide(args, null)
-        val other = opened.optString("other_app").takeIf(String::isNotBlank) ?: return opened
-        val otherPackage = if (other == "Ola") AppIntents.OLA else AppIntents.UBER
-        return requestChoice(
-            ActionTools.BOOK_RIDE,
-            opened.getString("message"),
-            listOf(Pending(UUID.randomUUID().toString(), "Use $other instead") { actions.bookRide(args, otherPackage) }),
-        )
-    }
 
     private suspend fun requestChoice(
         name: String,
@@ -693,18 +482,11 @@ internal class AssistantTools(private val context: Context, private val availabl
     private fun hasPermission(permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    private suspend fun JSONObject.withReceipt(text: String, undo: AiUndo): JSONObject {
-        val receipt = AiReceipts.add(context, AiSurface.ASSISTANT, text, undo)
-        return put("receipt", JSONObject().put("id", receipt.id).put("text", receipt.text).put("undo", receipt.canUndo))
-    }
-
     private fun message(text: String) = JSONObject().put("message", AssistantSession.compact(text))
 
     private suspend fun result(name: String, run: suspend () -> JSONObject): JSONObject =
         try {
-            val data = run()
-            // A receipt rides next to the data, where the chat executor puts it too.
-            JSONObject().put("ok", true).put("tool", name).put("data", data).putOpt("receipt", data.remove("receipt"))
+            JSONObject().put("ok", true).put("tool", name).put("data", run())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -722,10 +504,4 @@ internal class AssistantTools(private val context: Context, private val availabl
                         ),
                 )
         }
-
-    private companion object {
-        val CHOICE_ACTIONS = setOf(ActionTools.DRAFT_MESSAGE, ActionTools.BOOK_RIDE, ActionTools.OPEN_SHORTCUT)
-    }
 }
-
-private const val CONTACTS_NEEDED = "Allow Contacts so I can find who to call."

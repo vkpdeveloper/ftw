@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-sdk tools:overrideLibrary="androidx.health.connect.client,com.google.mlkit.genai.prompt,com.google.mlkit.genai.common" />
+    <uses-sdk tools:overrideLibrary="androidx.health.connect.client" />
 
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -24,9 +24,7 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
-    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
@@ -39,7 +37,6 @@
          what puts the progress notification on screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
@@ -56,7 +53,6 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Health Connect: today's step count for Glance Bar -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
-    <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -111,147 +107,6 @@
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.assistant"
             android:theme="@style/AssistantTheme" />
-        <!-- "Ask FTW" and "Rewrite with FTW" in other apps' text selection
-             menus. Both aliases start disabled; SelectedTextActivity.sync turns
-             them on only while chat is on. -->
-        <activity
-            android:name=".ai.text.SelectedTextActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:theme="@style/PinShortcutTheme"
-            android:windowSoftInputMode="adjustResize" />
-        <activity-alias
-            android:name=".ai.text.AskFtwText"
-            android:enabled="false"
-            android:exported="true"
-            android:label="@string/ask_ftw"
-            android:targetActivity=".ai.text.SelectedTextActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.PROCESS_TEXT" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity-alias>
-        <activity-alias
-            android:name=".ai.text.RewriteWithFtw"
-            android:enabled="false"
-            android:exported="true"
-            android:label="@string/rewrite_with_ftw"
-            android:targetActivity=".ai.text.SelectedTextActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.PROCESS_TEXT" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity-alias>
-        <!-- FTW in the system share sheet for links, text and photos. The alias
-             starts disabled; ShareToFtwActivity.sync turns it on only while AI is on. -->
-        <activity
-            android:name=".chatgpt.share.ShareToFtwActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity="${applicationId}.share"
-            android:theme="@style/PinShortcutTheme"
-            android:windowSoftInputMode="adjustResize" />
-        <activity-alias
-            android:name=".chatgpt.share.ShareToFtw"
-            android:enabled="false"
-            android:exported="true"
-            android:label="@string/share_to_ftw"
-            android:targetActivity=".chatgpt.share.ShareToFtwActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/*" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-            </intent-filter>
-        </activity-alias>
-        <!-- FTW as the phone's assistant (hold power or home). Off until AI is
-             on; FtwVoiceInteractionService.sync follows the AI switch. -->
-        <activity
-            android:name=".ai.screen.ScreenAskActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity="${applicationId}.screen"
-            android:theme="@style/PinShortcutTheme"
-            android:windowSoftInputMode="adjustResize" />
-        <!-- The headset button's long press (N57) and the Ask, Talk and Capture
-             shortcuts (N94). Off until AI is on, with the assistant components
-             above. -->
-        <activity
-            android:name=".ai.voice.AskEntryActivity"
-            android:enabled="false"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.NoDisplay">
-            <intent-filter>
-                <action android:name="android.intent.action.VOICE_COMMAND" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
-        <!-- Holding the tile opens Settings > AI through ProfileTrampolineActivity,
-             the app's one QS_TILE_PREFERENCES handler. -->
-        <service
-            android:name=".ai.voice.AskTileService"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@drawable/ic_assistant_mic"
-            android:label="@string/ask_tile"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-        <activity
-            android:name=".ai.capture.CaptureActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity="${applicationId}.capture"
-            android:theme="@style/PinShortcutTheme"
-            android:windowSoftInputMode="adjustResize" />
-        <service
-            android:name=".ai.screen.FtwVoiceInteractionService"
-            android:enabled="false"
-            android:exported="true"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_VOICE_INTERACTION">
-            <meta-data
-                android:name="android.voice_interaction"
-                android:resource="@xml/ftw_voice_interaction" />
-            <intent-filter>
-                <action android:name="android.service.voice.VoiceInteractionService" />
-            </intent-filter>
-        </service>
-        <service
-            android:name=".ai.screen.FtwVoiceSessionService"
-            android:enabled="false"
-            android:exported="true"
-            android:permission="android.permission.BIND_VOICE_INTERACTION" />
-        <service
-            android:name=".ai.screen.FtwRecognitionService"
-            android:enabled="false"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.speech.RecognitionService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.speech"
-                android:resource="@xml/ftw_recognition" />
-        </service>
-        <service
-            android:name=".ai.screen.ReadAloudService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
         <service
             android:name=".assistant.AssistantOverlayService"
             android:exported="false"
@@ -305,23 +160,6 @@
             android:taskAffinity=".pausedapp"
             android:theme="@style/AppTheme" />
 
-        <!-- "What for?" before apps picked in Settings > Wellbeing. Own task,
-             like the paused-app screen, so it never joins the launcher's stack. -->
-        <activity
-            android:name=".briefs.ReportActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity=".report"
-            android:theme="@style/AppTheme" />
-        <activity
-            android:name=".wellbeing.WhatForActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:taskAffinity=".whatfor"
-            android:theme="@style/AppTheme"
-            android:windowSoftInputMode="adjustResize|stateVisible" />
-
         <!-- Lock screen for locked apps. Own task, like the paused-app screen,
              so the accessibility service can raise it over any app. Handles
              rotation itself so the fingerprint prompt isn't restarted. -->
@@ -354,36 +192,6 @@
         <!-- Hands files from the internal FTW Root to other apps (ACTION_SEND
              to an AI app). A custom SAF root already yields content:// Uris and
              does not go through here. -->
-        <activity
-            android:name=".finance.ReceiptActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <activity
-            android:name=".index.ScreenshotPickActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <activity
-            android:name=".index.ScreenshotViewActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Black.NoTitleBar" />
-
-        <activity
-            android:name=".calls.CallerRoleActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <!-- N93: a clue for unknown callers. Always allows the call. -->
-        <service
-            android:name=".calls.CallerHintService"
-            android:exported="true"
-            android:permission="android.permission.BIND_SCREENING_SERVICE">
-            <intent-filter>
-                <action android:name="android.telecom.CallScreeningService" />
-            </intent-filter>
-        </service>
-
         <activity
             android:name=".helper.HealthPermissionActivity"
             android:exported="false"
@@ -448,14 +256,6 @@
 
         <receiver
             android:name=".profiles.ProfileGeofenceReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name=".notifications.BatchReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name=".reminders.ReminderReceiver"
             android:exported="false" />
 
         <receiver

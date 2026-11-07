@@ -74,14 +74,13 @@ class ChatGptFragment : Fragment() {
                             state = historyState,
                             onBack = viewModel::closeHistory,
                             onQueryChange = viewModel::searchHistory,
-                            onNewChat = { viewModel.newChatFromHistory(fromList = true) },
-                            onSelectChat = { viewModel.loadChat(it, fromList = true) },
+                            onNewChat = viewModel::newChatFromHistory,
+                            onSelectChat = viewModel::loadChat,
                             onLoadMore = viewModel::loadMoreHistory,
                             onRenameChat = viewModel::renameHistoryChat,
                             onDeleteChat = viewModel::deleteHistoryChat,
                         )
                     } else {
-                        BackHandler(enabled = historyState.backToList) { viewModel.openHistory() }
                         ChatGptScreen(
                             state = state,
                             onBack = { requireActivity().onBackPressedDispatcher.onBackPressed() },
@@ -91,21 +90,15 @@ class ChatGptFragment : Fragment() {
                             onCancel = viewModel::cancelResponse,
                             onApproveTool = viewModel::approvePendingTool,
                             onDenyTool = viewModel::denyPendingTool,
-                            onAttachPhotos = viewModel::attachPhotos,
-                            onRemovePhoto = viewModel::removePhoto,
                             onNewChat = viewModel::newChat,
                             onKeepBotName = viewModel::keepCurrentBotName,
                             onSelectPersona = viewModel::selectMeetYourBotPersona,
                             onSkipMeetYourBotStep = viewModel::skipMeetYourBotStep,
                             onRetry = viewModel::retryLastMessage,
-                            onRecheckBlocked = viewModel::recheckBlockedCapability,
                             onContinue = viewModel::continueAnswer,
                             onAnswerMemory = viewModel::answerMemorySuggestion,
-                            onTryAgain = viewModel::tryAgain,
-                            onEditLast = viewModel::editLastMessage,
                             onRenameChat = viewModel::renameChat,
                             onStarterSelected = viewModel::sendStarter,
-                            onOpenHistory = viewModel::openHistory,
                         )
                     }
                 }

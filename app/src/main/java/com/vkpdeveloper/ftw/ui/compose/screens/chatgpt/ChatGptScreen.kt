@@ -1,9 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
-import androidx.compose.ui.text.style.TextDecoration
-import com.vkpdeveloper.ftw.ai.QuickAi
-import com.vkpdeveloper.ftw.ai.AiSurface
-import com.vkpdeveloper.ftw.ui.compose.widgets.ReportAnswerSheet
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
@@ -38,15 +34,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.result.PickVisualMediaRequest
-import android.net.Uri
-import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.foundation.layout.width
-import com.vkpdeveloper.ftw.chatgpt.MAX_CHAT_PHOTOS
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -101,13 +88,6 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import com.vkpdeveloper.ftw.ai.AiPermissionAsk
-import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.onboarding.PermissionStatus
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.rememberUpdatedState
-import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -143,7 +123,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.chatgpt.ApprovalText
-import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilityUi
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -161,10 +141,8 @@ import com.vkpdeveloper.ftw.helper.hapticConfirm
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
-import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
-import com.vkpdeveloper.ftw.helper.openUrl
 import kotlinx.coroutines.delay
 
 
@@ -176,7 +154,7 @@ fun ChatGptScreen(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onCancel: () -> Unit,
-    onApproveTool: (always: Boolean) -> Unit,
+    onApproveTool: () -> Unit,
     onDenyTool: () -> Unit,
     onNewChat: () -> Unit,
     onKeepBotName: () -> Unit,
@@ -184,11 +162,8 @@ fun ChatGptScreen(
     onSkipMeetYourBotStep: () -> Unit,
     onRetry: () -> Unit,
     // Back from a system settings page, the chat checks if a blocked step can run now (C04).
-    onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
-    onTryAgain: () -> Unit = {},
-    onEditLast: () -> Unit = {},
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
     horizontalPadding: Dp = 18.dp,
@@ -197,23 +172,13 @@ fun ChatGptScreen(
     fromSearch: Boolean = false,
     // When set, an empty composer's button closes instead of sitting disabled.
     onClose: (() -> Unit)? = null,
-    onOpenHistory: (() -> Unit)? = null,
-    onAttachPhotos: (List<Uri>) -> Unit = {},
-    onRemovePhoto: (Int) -> Unit = {},
 ) {
     var renaming by remember { mutableStateOf(false) }
-    var titleOptions by remember { mutableStateOf(false) }
-    // A private chat is never saved, so there's nothing to rename (N16, C21).
-    val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty() && !state.privateChat
+    val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
     val context = LocalContext.current
     LifecycleResumeEffect(Unit) {
         AssistantOverlayService.setChatOpen(context, true)
         onPauseOrDispose { AssistantOverlayService.setChatOpen(context, false) }
-    }
-    // A tool that needs a permission (calendar, say) asks here, at first use.
-    CapabilityEnabler(remember { Prefs(context) }) { enable ->
-        val ask by AiPermissionAsk.asks.collectAsState()
-        LaunchedEffect(ask) { AiPermissionAsk.handTo(enable) }
     }
     Column(
         modifier = Modifier
@@ -238,31 +203,21 @@ fun ChatGptScreen(
                     onDismiss = { renaming = false },
                 )
             } else {
-                val title = if (state.privateChat) PRIVATE_CHAT_TITLE else chatHeaderTitle(
-                    title = state.chatTitle,
-                    meetYourBot = state.meetYourBotStage != null,
-                )
-                // An untitled chat's header is the way to the list (C09).
-                val listLink = title.isEmpty() && onOpenHistory != null
                 FtwText(
-                    text = if (listLink) "All chats" else title,
+                    text = chatHeaderTitle(
+                        title = state.chatTitle,
+                        meetYourBot = state.meetYourBotStage != null,
+                    ),
                     style = FtwTheme.typography.textSmallBold,
-                    alpha = if (listLink) 0.5f else 1f,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
-                            enabled = canRename || onOpenHistory != null,
-                            onClickLabel = if (listLink) "All chats" else "Chat options",
+                            enabled = canRename,
+                            onClickLabel = "Rename chat",
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) {
-                            when {
-                                listLink -> onOpenHistory?.invoke()
-                                onOpenHistory == null -> renaming = true
-                                else -> titleOptions = true
-                            }
-                        }
+                        ) { renaming = true }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -285,17 +240,12 @@ fun ChatGptScreen(
                 onSelectPersona = onSelectPersona,
                 onSkipMeetYourBotStep = onSkipMeetYourBotStep,
                 onRetry = onRetry,
-                onRecheckBlocked = onRecheckBlocked,
                 onContinue = onContinue,
                 onAnswerMemory = onAnswerMemory,
-                onTryAgain = onTryAgain,
-                onEditLast = onEditLast,
                 onConnect = onConnect,
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
                 onClose = onClose,
-                onAttachPhotos = onAttachPhotos,
-                onRemovePhoto = onRemovePhoto,
             )
 
             ChatGptAccountState.DISABLED -> CenteredState("Turn on chat in Settings > AI")
@@ -305,26 +255,7 @@ fun ChatGptScreen(
             -> SignedOutState(state.statusMessage, onConnect)
         }
     }
-    if (titleOptions && onOpenHistory != null) {
-        val close = { titleOptions = false }
-        val sheetTitle = if (state.privateChat) PRIVATE_CHAT_TITLE else chatHeaderTitle(state.chatTitle, state.meetYourBotStage != null)
-        FtwSheet(onDismiss = close, title = sheetTitle) {
-            if (state.privateChat) SheetText("Not saved to your chats. Memory is off.")
-            SheetAction(label = "All chats", onClick = {
-                close()
-                onOpenHistory()
-            })
-            if (canRename) {
-                SheetAction(label = "Rename", onClick = {
-                    close()
-                    renaming = true
-                })
-            }
-        }
-    }
 }
-
-private const val PRIVATE_CHAT_TITLE = "Private chat"
 
 /** Back on the left, a centred title, an optional round button on the right. */
 @Composable
@@ -443,24 +374,19 @@ private fun ColumnScope.Conversation(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onCancel: () -> Unit,
-    onApproveTool: (always: Boolean) -> Unit,
+    onApproveTool: () -> Unit,
     onDenyTool: () -> Unit,
     onKeepBotName: () -> Unit,
     onSelectPersona: (ChatGptPersonaPreset) -> Unit,
     onSkipMeetYourBotStep: () -> Unit,
     onRetry: () -> Unit,
     // Back from a system settings page, the chat checks if a blocked step can run now (C04).
-    onRecheckBlocked: () -> Unit = {},
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
-    onTryAgain: () -> Unit = {},
-    onEditLast: () -> Unit = {},
     onConnect: () -> Unit = {},
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
-    onAttachPhotos: (List<Uri>) -> Unit,
-    onRemovePhoto: (Int) -> Unit,
 ) {
     val listState = rememberLazyListState()
     // Where the composer sits on screen, so a sent message can start there.
@@ -482,7 +408,6 @@ private fun ColumnScope.Conversation(
     }
     ChatHaptics(state)
     var optionsFor by remember { mutableStateOf<ChatGptMessageUi?>(null) }
-    var reporting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     var selecting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     val latestUserMessageId = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.id
     val rows = chatRows(state)
@@ -563,38 +488,18 @@ private fun ColumnScope.Conversation(
     }
 
     optionsFor?.let { message ->
-        // Only the last turn can be answered again or taken back (C16).
-        val idle = !state.isResponding && state.pendingApproval == null && state.meetYourBotStage == null
-        val lastAnswer = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.ASSISTANT }
-        val lastQuestion = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }
-        val turn = state.messages.takeLastWhile { it.role != ChatGptMessageUi.Role.USER }
         MessageOptions(
             message = message,
             onSelectText = { selecting = message },
-            onReport = { reporting = message }.takeIf { message.role == ChatGptMessageUi.Role.ASSISTANT },
-            // An answer to an older question can't be tried again: the last question has none yet.
-            onTryAgain = onTryAgain.takeIf {
-                idle && message == lastAnswer && lastQuestion != null &&
-                    state.messages.indexOf(lastAnswer) > state.messages.indexOf(lastQuestion)
-            },
-            onEdit = onEditLast.takeIf { idle && message == lastQuestion },
-            madeChanges = turn.any { it.toolStatus == ChatGptMessageUi.ToolStatus.APPROVED },
             onDismiss = { optionsFor = null },
         )
     }
     selecting?.let { message -> SelectTextSheet(message.text, onDismiss = { selecting = null }) }
-    reporting?.let { answer ->
-        // The question this answer replied to goes with the report.
-        val question = state.messages.take(state.messages.indexOf(answer))
-            .lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.text.orEmpty()
-        ReportAnswerSheet(AiSurface.CHAT, question, answer.text, onDone = { reporting = null })
-    }
 
     Spacer(Modifier.height(12.dp))
     state.pendingApproval?.let { approval ->
         ToolApproval(
             text = approval.text,
-            alwaysLabel = approval.trust?.let { "Always allow ${it.label.lowercase()}" },
             onApprove = onApproveTool,
             onDeny = onDenyTool,
         )
@@ -617,10 +522,6 @@ private fun ColumnScope.Conversation(
                 onContinue()
             }
         }
-        Spacer(Modifier.height(8.dp))
-    }
-    state.blockedCapability?.let { blocked ->
-        BlockedCapabilityRow(blocked, onRecheck = onRecheckBlocked)
         Spacer(Modifier.height(8.dp))
     }
     state.memorySuggestion?.takeIf { !state.isResponding }?.let { suggestion ->
@@ -779,31 +680,18 @@ private fun ColumnScope.Conversation(
                 secondary = null,
             )
         }
-        null -> {
-            // The system photo picker needs no permission (C19).
-            val pickPhotos = rememberLauncherForActivityResult(
-                ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_PHOTOS),
-            ) { uris -> onAttachPhotos(uris) }
-            MessageComposer(
-                value = state.input,
-                placeholder = "Message ${state.persona.botName}",
-                isResponding = state.isResponding,
-                onValueChange = onInputChange,
-                onSend = sendWithHaptic,
-                onCancel = onCancel,
-                onFocused = { composerFocusTick++ },
-                autoFocus = fromSearch,
-                onClose = onClose,
-                onPlaced = { composerTop = it },
-                photos = state.photos.map { it.thumb },
-                onAddPhoto = if (state.acceptsPhotos && state.photos.size < MAX_CHAT_PHOTOS) {
-                    { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                } else {
-                    null
-                },
-                onRemovePhoto = onRemovePhoto,
-            )
-        }
+        null -> MessageComposer(
+            value = state.input,
+            placeholder = "Message ${state.persona.botName}",
+            isResponding = state.isResponding,
+            onValueChange = onInputChange,
+            onSend = sendWithHaptic,
+            onCancel = onCancel,
+            onFocused = { composerFocusTick++ },
+            autoFocus = fromSearch,
+            onClose = onClose,
+            onPlaced = { composerTop = it },
+        )
     }
 }
 
@@ -922,13 +810,13 @@ private const val SCROLL_TO_END_OFFSET = 100_000
 private const val IME_SETTLE_FRAMES = 8
 private const val IME_SETTLE_STEP_MS = 40L
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGptMessageUi) -> Unit) {
     val isUser = message.role == ChatGptMessageUi.Role.USER
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    // Long-press opens Copy, Share, Select text and, on answers, Report (C08).
+    // Long-press opens Copy, Share and Select text (C08).
     // Paragraphs are not selectable on their own, so one press never does two things.
     // A screen reader gets the message as one node, paragraphs in order, with
     // Copy and Share as actions (C24).
@@ -960,16 +848,8 @@ internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGp
             },
         )
     if (isUser) {
-        if (message.photos.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = if (message.text.isBlank()) 0.dp else 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-            ) {
-                message.photos.forEach { PhotoThumb(it, Modifier.size(96.dp)) }
-            }
-        }
         // Only as wide as the text, up to most of the row.
-        if (message.text.isNotBlank()) BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             MarkdownText(
                 markdown = message.text,
                 color = FtwTheme.colors.primary,
@@ -982,74 +862,22 @@ internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGp
             )
         }
     } else {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            MarkdownText(
-                markdown = message.text,
-                color = FtwTheme.colors.primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(copyOnLongPress)
-                    .padding(horizontal = 4.dp),
-            )
-            if (message.sources.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(start = 4.dp, top = 8.dp),
-                ) {
-                    message.sources.forEach { url ->
-                        FtwText(
-                            text = QuickAi.domain(url),
-                            style = FtwTheme.typography.textSmall.copy(textDecoration = TextDecoration.Underline),
-                            alpha = 0.6f,
-                            maxLines = 1,
-                            modifier = Modifier.clickable { context.openUrl(url) },
-                        )
-                    }
-                }
-            }
-        }
+        MarkdownText(
+            markdown = message.text,
+            color = FtwTheme.colors.primary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(copyOnLongPress)
+                .padding(horizontal = 4.dp),
+        )
     }
 }
 
 private const val USER_BUBBLE_MAX_WIDTH = 0.8f
 
-/** "Needs Usage access  Turn on": the grant the failed step was missing, one tap away. */
-@Composable
-private fun BlockedCapabilityRow(blocked: BlockedCapabilityUi, onRecheck: () -> Unit) {
-    val context = LocalContext.current
-    val prefs = remember { Prefs(context) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onRecheck() }
-    CapabilityEnabler(prefs) { enable ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FtwText(
-                text = "Needs ${blocked.label}",
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans80,
-                modifier = Modifier.weight(1f),
-            )
-            FtwChip("Turn on") {
-                context.hapticTick()
-                enable(blocked.capability, blocked.why)
-            }
-        }
-    }
-}
-
 /** Copy and Share give plain text, never the markdown source. */
 @Composable
-private fun MessageOptions(
-    message: ChatGptMessageUi,
-    onSelectText: () -> Unit,
-    onReport: (() -> Unit)?,
-    onDismiss: () -> Unit,
-    onTryAgain: (() -> Unit)? = null,
-    onEdit: (() -> Unit)? = null,
-    madeChanges: Boolean = false,
-) {
+private fun MessageOptions(message: ChatGptMessageUi, onSelectText: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val plain = remember(message.text) { markdownPlainText(message.text) }
@@ -1066,26 +894,6 @@ private fun MessageOptions(
             onDismiss()
             onSelectText()
         })
-        if (onTryAgain != null) {
-            SheetAction(label = "Try again", onClick = {
-                onDismiss()
-                onTryAgain()
-            })
-        }
-        if (onEdit != null) {
-            SheetAction(label = "Edit", onClick = {
-                onDismiss()
-                onEdit()
-            })
-        }
-        // Answering again never undoes a step that was allowed.
-        if (madeChanges && (onTryAgain != null || onEdit != null)) SheetText("Changes already made stay")
-        if (onReport != null) {
-            SheetAction(label = "Report answer", onClick = {
-                onDismiss()
-                onReport()
-            })
-        }
     }
 }
 
@@ -1106,12 +914,7 @@ private fun shareMessage(context: Context, plain: String) {
 private fun SelectTextSheet(markdown: String, onDismiss: () -> Unit) {
     FtwSheet(onDismiss = onDismiss, title = "Select text") {
         SelectionContainer {
-            // Lines up with the sheet title above it.
-            MarkdownText(
-                markdown = markdown,
-                color = FtwTheme.colors.primary,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            )
+            MarkdownText(markdown = markdown, color = FtwTheme.colors.primary, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -1161,9 +964,6 @@ private fun MessageComposer(
     autoFocus: Boolean,
     onClose: (() -> Unit)?,
     onPlaced: (Float) -> Unit,
-    photos: List<String> = emptyList(),
-    onAddPhoto: (() -> Unit)? = null,
-    onRemovePhoto: (Int) -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
     // Takes focus over from the search field in the same frame it goes away,
@@ -1181,37 +981,6 @@ private fun MessageComposer(
     )
     val textStyle = FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.95f)
 
-    // The photo button shows only in an empty composer (C19).
-    val showPhotoButton = onAddPhoto != null && value.isEmpty()
-    if (photos.isNotEmpty()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            photos.forEachIndexed { index, thumb ->
-                Box {
-                    PhotoThumb(thumb, Modifier.size(64.dp))
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(dockSurface())
-                            .clickable(role = Role.Button, onClickLabel = "Remove photo") { onRemovePhoto(index) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_hi_close),
-                            contentDescription = "Remove photo",
-                            tint = FtwTheme.colors.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1220,32 +989,15 @@ private fun MessageComposer(
         verticalAlignment = Alignment.Bottom,
     ) {
         CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
-            Row(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = DOCK_HEIGHT)
                     .clip(RoundedCornerShape(DOCK_HEIGHT / 2))
                     .background(dockSurface())
-                    .padding(start = if (showPhotoButton) 8.dp else 20.dp, end = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                if (showPhotoButton) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClickLabel = "Add a photo") { onAddPhoto?.invoke() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_hi_image),
-                            contentDescription = "Add a photo",
-                            tint = FtwTheme.colors.primary.copy(alpha = 0.55f),
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                }
                 BasicTextField(
                     value = fieldValue,
                     onValueChange = { updated ->
@@ -1253,8 +1005,7 @@ private fun MessageComposer(
                         if (updated.text != value) onValueChange(updated.text)
                     },
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 14.dp)
+                        .fillMaxWidth()
                         .heightIn(max = 144.dp)
                         .focusRequester(focusRequester)
                         .onFocusChanged { if (it.isFocused) onFocused() }
@@ -1263,7 +1014,7 @@ private fun MessageComposer(
                         .onPreviewKeyEvent { event ->
                             val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
                             if (event.type == KeyEventType.KeyDown && isEnter && !event.isShiftPressed) {
-                                if (!isResponding && (value.isNotBlank() || photos.isNotEmpty())) onSend()
+                                if (!isResponding && value.isNotBlank()) onSend()
                                 true
                             } else {
                                 false
@@ -1297,19 +1048,13 @@ private fun MessageComposer(
             }
         }
         val context = LocalContext.current
-        val latestOnValueChange by rememberUpdatedState(onValueChange)
-        val speech = remember { ComposerSpeech(context) { latestOnValueChange(it) } }
-        DisposableEffect(speech) { onDispose { speech.stop() } }
-        val canSend = value.isNotBlank() || photos.isNotEmpty()
+        val canSend = value.isNotBlank()
         val action = when {
-            speech.listening -> ComposerAction.LISTENING
             isResponding -> ComposerAction.STOP
             !canSend && onClose != null -> ComposerAction.CLOSE
-            // The chat page's empty composer speaks instead (C17).
-            !canSend -> ComposerAction.MIC
             else -> ComposerAction.SEND
         }
-        ComposerButton(action = action, enabled = isResponding || canSend || action != ComposerAction.SEND) {
+        ComposerButton(action = action, enabled = isResponding || canSend || action == ComposerAction.CLOSE) {
             when (action) {
                 ComposerAction.STOP -> {
                     context.hapticTick()
@@ -1317,20 +1062,13 @@ private fun MessageComposer(
                 }
                 ComposerAction.CLOSE -> onClose?.invoke()
                 ComposerAction.SEND -> onSend()
-                ComposerAction.LISTENING -> speech.stop()
-                ComposerAction.MIC ->
-                    if (PermissionStatus.isGranted(context, Prefs(context), PermissionStatus.Capability.MICROPHONE)) {
-                        speech.start(value)
-                    } else {
-                        AiPermissionAsk.ask(PermissionStatus.Capability.MICROPHONE, "To type what you say into the message.")
-                    }
             }
         }
     }
 }
 
 @Composable
-private fun ToolApproval(text: ApprovalText, alwaysLabel: String?, onApprove: (always: Boolean) -> Unit, onDeny: () -> Unit) {
+private fun ToolApproval(text: ApprovalText, onApprove: () -> Unit, onDeny: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1343,21 +1081,7 @@ private fun ToolApproval(text: ApprovalText, alwaysLabel: String?, onApprove: (a
         text.detail?.let { detail ->
             FtwText(text = detail, style = rowStyle(), color = dimColor(), modifier = Modifier.padding(top = 2.dp))
         }
-        PopupButtons(ghost = "Don't allow", solid = "Allow", onGhost = onDeny, onSolid = { onApprove(false) })
-        alwaysLabel?.let { label ->
-            FtwText(
-                text = label,
-                style = FtwTheme.typography.textSmall,
-                color = dimColor(),
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button) { onApprove(true) }
-                    .padding(vertical = 12.dp),
-            )
-        }
+        PopupButtons(ghost = "Don't allow", solid = "Allow", onGhost = onDeny, onSolid = onApprove)
     }
 }
 
@@ -1400,8 +1124,6 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
     CLOSE(R.drawable.ic_hi_close, "Close"),
     SEND(R.drawable.ic_hi_arrow_up, "Send"),
     STOP(R.drawable.ic_hi_stop, "Stop"),
-    MIC(R.drawable.ic_assistant_mic, "Speak"),
-    LISTENING(R.drawable.ic_assistant_mic, "Stop listening"),
 }
 
 /**
@@ -1410,16 +1132,9 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
  * icon turns away and the new one turns in, so a change of role never reads
  * as a different control.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ComposerButton(
-    action: ComposerAction,
-    enabled: Boolean = true,
-    longClickLabel: String? = null,
-    onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit,
-) {
-    val filled = enabled && action != ComposerAction.CLOSE && action != ComposerAction.MIC
+fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () -> Unit) {
+    val filled = enabled && action != ComposerAction.CLOSE
     val fill by animateColorAsState(
         if (filled) FtwTheme.colors.primary else dockSurface(),
         tween(MORPH_MS),
@@ -1439,14 +1154,7 @@ fun ComposerButton(
             .size(DOCK_HEIGHT)
             .clip(CircleShape)
             .background(fill)
-            .combinedClickable(
-                enabled = enabled,
-                onClickLabel = action.label,
-                role = Role.Button,
-                onLongClickLabel = longClickLabel,
-                onLongClick = onLongClick,
-                onClick = onClick,
-            ),
+            .clickable(enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
@@ -1504,20 +1212,4 @@ private fun Modifier.flyUpFrom(composerTop: () -> Float): Modifier = composed {
                 translationY = (1f - progress.value) * distance
             }
         }
-}
-
-/** A `data:` image thumbnail, decoded once. */
-@Composable
-private fun PhotoThumb(dataUrl: String, modifier: Modifier) {
-    val bitmap = remember(dataUrl) {
-        runCatching {
-            val bytes = android.util.Base64.decode(dataUrl.substringAfter(","), android.util.Base64.DEFAULT)
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
-    }
-    Box(modifier.clip(RoundedCornerShape(14.dp)).background(dockSurface())) {
-        bitmap?.let {
-            Image(bitmap = it, contentDescription = "Photo", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-        }
-    }
 }

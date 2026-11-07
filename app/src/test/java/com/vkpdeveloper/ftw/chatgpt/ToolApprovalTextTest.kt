@@ -46,16 +46,8 @@ class ToolApprovalTextTest {
     @Test
     fun `a tool from elsewhere gets its name and its main argument`() {
         assertEquals(
-            ApprovalText("Book table", "Dentist"),
-            describe("book_table", """{"title":"Dentist","start":"2026-11-08T10:00"}"""),
-        )
-    }
-
-    @Test
-    fun `a calendar event says the calendar app saves it`() {
-        assertEquals(
-            ApprovalText("Add to calendar: Dentist", "2026-11-08 10:00, Clinic\nYour calendar app opens to save it."),
-            describe("create_event", """{"title":"Dentist","start":"2026-11-08T10:00","location":"Clinic"}"""),
+            ApprovalText("Create event", "Dentist"),
+            describe("create_event", """{"title":"Dentist","start":"2026-11-08T10:00"}"""),
         )
     }
 }

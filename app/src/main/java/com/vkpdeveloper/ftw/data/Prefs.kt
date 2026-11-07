@@ -22,7 +22,6 @@ class Prefs(context: Context) {
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
     private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
     private val NOW_PLAYING = "NOW_PLAYING"
-    private val LIFE_CONFIG = "LIFE_CONFIG"
     private val DAILY_WALLPAPER = "DAILY_WALLPAPER"
     private val DAILY_WALLPAPER_URL = "DAILY_WALLPAPER_URL"
     private val HOME_ALIGNMENT = "HOME_ALIGNMENT"
@@ -143,7 +142,6 @@ class Prefs(context: Context) {
     private val CHAT_GPT_PERSONA_PRESET = "CHAT_GPT_PERSONA_PRESET"
     private val CHAT_GPT_CUSTOM_PERSONA = "CHAT_GPT_CUSTOM_PERSONA"
     private val CHAT_GPT_USER_NAME = "CHAT_GPT_USER_NAME"
-    private val CHAT_GPT_ALWAYS_ALLOW = "CHAT_GPT_ALWAYS_ALLOW"
     private val CHAT_GPT_USER_BIRTH_YEAR = "CHAT_GPT_USER_BIRTH_YEAR"
     private val CHAT_GPT_PERSONA_ONBOARDING_DONE = "CHAT_GPT_PERSONA_ONBOARDING_DONE"
     private val CHAT_TOOL_OUTPUTS_STRIPPED = "CHAT_TOOL_OUTPUTS_STRIPPED"
@@ -257,11 +255,6 @@ class Prefs(context: Context) {
     var nowPlayingEnabled: Boolean
         get() = prefs.getBoolean(NOW_PLAYING, false)
         set(value) = prefs.edit { putBoolean(NOW_PLAYING, value).apply() }
-
-    /** Wellbeing, home line and brief settings. Mirrored to config.json as `life`. */
-    var lifeConfig: com.vkpdeveloper.ftw.config.LifeConfig
-        get() = com.vkpdeveloper.ftw.config.LifeConfig.parse(prefs.getString(LIFE_CONFIG, "").orEmpty())
-        set(value) = prefs.edit { putString(LIFE_CONFIG, value.toJson().toString()) }
 
     var dailyWallpaper: Boolean
         get() = prefs.getBoolean(DAILY_WALLPAPER, false)
@@ -875,39 +868,10 @@ class Prefs(context: Context) {
         get() = prefs.getInt("ASSISTANT_HEIGHT_PERCENT", 30).coerceIn(0, 100)
         set(value) = prefs.edit { putInt("ASSISTANT_HEIGHT_PERCENT", value.coerceIn(0, 100)) }
 
-    /** "fast" or "chat"; see ChatGptConfig.assistantModel. */
-    var assistantModel: String
-        get() = prefs.getString("ASSISTANT_MODEL", "fast").takeIf { it == "chat" } ?: "fast"
-        set(value) = prefs.edit { putString("ASSISTANT_MODEL", value) }
-
-    /** "off", "headphones" or "always"; see ChatGptConfig.assistantReadAloud. */
-    var assistantReadAloud: String
-        get() = prefs.getString("ASSISTANT_READ_ALOUD", "headphones")
-            .takeIf { it in setOf("off", "headphones", "always") } ?: "headphones"
-        set(value) = prefs.edit { putString("ASSISTANT_READ_ALOUD", value) }
-
-    /** Names taught to the assistant ("mom" to a contact's name); see ChatGptConfig. */
-    var assistantContactNames: Map<String, String>
-        get() = runCatching {
-            val names = org.json.JSONObject(prefs.getString("ASSISTANT_CONTACT_NAMES", "{}").orEmpty())
-            names.keys().asSequence().associateWith { names.getString(it) }
-        }.getOrDefault(emptyMap())
-        set(value) = prefs.edit { putString("ASSISTANT_CONTACT_NAMES", org.json.JSONObject(value).toString()) }
-
     /** App state: the last request asked while signed out, offered again after Connect. */
     internal var assistantAskAgain: String
         get() = prefs.getString("ASSISTANT_ASK_AGAIN", "").orEmpty()
         set(value) = prefs.edit { putString("ASSISTANT_ASK_AGAIN", value) }
-
-    /** App state: the marker stays hidden until this time, from "Hide 1 hour". */
-    internal var assistantHiddenUntil: Long
-        get() = prefs.getLong("ASSISTANT_HIDDEN_UNTIL", 0L)
-        set(value) = prefs.edit { putLong("ASSISTANT_HIDDEN_UNTIL", value) }
-
-    /** App state: the capsule opens typing when it was last used that way. */
-    internal var assistantTyping: Boolean
-        get() = prefs.getBoolean("ASSISTANT_TYPING", false)
-        set(value) = prefs.edit { putBoolean("ASSISTANT_TYPING", value) }
 
     var chatGptModel: String
         get() = prefs.getString(CHAT_GPT_MODEL, "gpt-5.6-terra").orEmpty()
@@ -960,11 +924,6 @@ class Prefs(context: Context) {
     var chatGptUserName: String
         get() = prefs.getString(CHAT_GPT_USER_NAME, "").orEmpty().trim().take(60)
         set(value) = prefs.edit { putString(CHAT_GPT_USER_NAME, value.trim().take(60)).apply() }
-
-    /** [com.vkpdeveloper.ftw.ai.AiTrust] keys chat may run without an approval card. */
-    var chatGptAlwaysAllow: Set<String>
-        get() = prefs.getStringSet(CHAT_GPT_ALWAYS_ALLOW, emptySet()).orEmpty().toSet()
-        set(value) = prefs.edit { putStringSet(CHAT_GPT_ALWAYS_ALLOW, value.toSortedSet()) }
 
     /** Four-digit birth year the user gave during Meet Your Bot; 0 means unknown or skipped. */
     var chatGptUserBirthYear: Int

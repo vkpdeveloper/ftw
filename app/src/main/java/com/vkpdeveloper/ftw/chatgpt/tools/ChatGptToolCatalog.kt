@@ -32,19 +32,8 @@ data class ChatGptToolSpec(
      * Whether this specific call needs the user to confirm. Arguments that fail
      * to parse are treated as needing approval: the executor will reject them
      * anyway, and guessing "safe" on unreadable input is the wrong default.
-     * Tools in [trusted] (see [com.vkpdeveloper.ftw.ai.AiTrust]) run without asking.
      */
-    fun requiresApprovalFor(arguments: JSONObject?, trusted: Set<String> = emptySet()): Boolean =
-        // The risk table decides for every tool it knows; the policy here covers the rest.
-        if (name in trusted) {
-            false
-        } else if (com.vkpdeveloper.ftw.ai.AiTools.info(name) != null) {
-            com.vkpdeveloper.ftw.ai.AiTools.needsConfirm(name, arguments)
-        } else {
-            policyRequiresApproval(arguments)
-        }
-
-    private fun policyRequiresApproval(arguments: JSONObject?): Boolean = when (approvalPolicy) {
+    fun requiresApprovalFor(arguments: JSONObject?): Boolean = when (approvalPolicy) {
         ToolApprovalPolicy.AUTOMATIC -> false
         ToolApprovalPolicy.REQUIRE_USER_APPROVAL -> true
         ToolApprovalPolicy.DEPENDS_ON_ARGUMENTS -> {
@@ -224,12 +213,10 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "set_deep_mode",
-            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. A block can end on its own after a set time, and can keep a few apps open for the task (other apps then stay closed from the launcher). Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
+            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
                 "active" to booleanProperty("True to start a focus block, false to end the running one."),
-                "description" to nullableStringProperty("What the block is for. Kept when starting and recorded when ending.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
-                "minutes" to nullableIntegerProperty("When starting: minutes until the block ends on its own, worked out from the current time for \"till 5\". Null for no end time.", minimum = 1, maximum = 720),
-                "allowed_apps" to stringArrayProperty("When starting: package names from list_installed_apps the task needs, for example the writing and reference apps for \"focus on my thesis\". Empty for none.", minItems = 0, maxItems = 12, itemMaxLength = 200),
+                "description" to nullableStringProperty("What the block was for; recorded when ending a session and ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
@@ -334,64 +321,6 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
-            name = "get_settings",
-            description = "Read the launcher settings AI may change (appearance, gestures, search, glance bar, tips, notifications, offers, renamed apps, app aliases), as config.json sections. Call before propose_config_change.",
-            properties = linkedMapOf(),
-        ),
-        spec(
-            name = "propose_config_change",
-            description = "Change launcher settings when the user asks. Paths are dot paths into get_settings, e.g. appearance.theme. The user sees each change and approves it; it can be undone. App lock, AI settings, accounts and profiles can't be changed here: tell the user to use Settings.",
-            properties = linkedMapOf(
-                "changes" to JSONObject()
-                    .put("type", "array")
-                    .put("description", "The settings to change.")
-                    .put("minItems", 1)
-                    .put("maxItems", 10)
-                    .put(
-                        "items",
-                        JSONObject()
-                            .put("type", "object")
-                            .put(
-                                "properties",
-                                JSONObject()
-                                    .put("path", stringProperty("Dot path, e.g. appearance.theme.", maxLength = 80))
-                                    .put("value", stringProperty("New value as JSON, e.g. \"light\", true, 4 or [\"a\"].", maxLength = 2000)),
-                            )
-                            .put("required", JSONArray().put("path").put("value"))
-                            .put("additionalProperties", false),
-                    ),
-            ),
-        ),
-        spec(
-            name = "list_events",
-            description = "List events from the phone's calendar (every synced account) between two local times. Times are YYYY-MM-DD or YYYY-MM-DDTHH:MM; a bare date as `to` means the end of that day. At most 31 days.",
-            properties = linkedMapOf(
-                "from" to stringProperty("Start, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
-                "to" to stringProperty("End, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
-            ),
-        ),
-        spec(
-            name = "find_free_time",
-            description = "Find open stretches of at least duration_minutes in the phone's calendar between two local times, within waking hours (08:00-21:00). Use for \"when am I free\" questions.",
-            properties = linkedMapOf(
-                "duration_minutes" to integerProperty("Shortest useful stretch, in minutes.", minimum = 5, maximum = 720),
-                "from" to stringProperty("Start, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
-                "to" to stringProperty("End, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", maxLength = 16),
-            ),
-        ),
-        spec(
-            name = "create_event",
-            description = "Open the calendar app's new-event screen filled in. The person saves it there. The app must obtain explicit user approval before executing this tool.",
-            properties = linkedMapOf(
-                "title" to stringProperty("Short event title.", maxLength = 120),
-                "start" to stringProperty("Start, YYYY-MM-DDTHH:MM, or YYYY-MM-DD for all-day.", maxLength = 16),
-                "end" to nullableStringProperty("End in the same format; null means one hour (or the whole day when all_day).", maxLength = 16),
-                "all_day" to booleanProperty("True for an all-day event."),
-                "location" to nullableStringProperty("Place, or null.", maxLength = 120),
-            ),
-            approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
-        ),
-        spec(
             name = "list_tasks",
             description = "List the user's tasks for one day. Tasks live on the launcher home screen and unfinished ones roll over automatically.",
             properties = linkedMapOf(
@@ -434,13 +363,10 @@ object ChatGptToolCatalog {
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
-    ) + com.vkpdeveloper.ftw.actions.ActionCatalog.specs + com.vkpdeveloper.ftw.index.IndexTools.specs
+    )
 
-    /** Tools that read or write saved memories; a private chat goes without them (N16, C21). */
-    val MEMORY_TOOLS = setOf("recall_memories", "remember_memory", "forget_memory", "suggest_memory")
-
-    fun responsesApiDefinitions(except: Set<String> = emptySet()): JSONArray = JSONArray().apply {
-        specs.filterNot { it.name in except }.forEach { put(JSONObject(it.definition.toString())) }
+    fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
+        specs.forEach { put(JSONObject(it.definition.toString())) }
     }
 
     fun metadata(): JSONArray = JSONArray().apply {

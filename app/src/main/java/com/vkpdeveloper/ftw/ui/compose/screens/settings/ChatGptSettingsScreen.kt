@@ -1,8 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import com.vkpdeveloper.ftw.ai.voice.VoiceSettings
-import com.vkpdeveloper.ftw.ai.answer.SettingsPages
-import com.vkpdeveloper.ftw.ai.screen.FtwVoiceInteractionService
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,20 +21,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.vkpdeveloper.ftw.ai.AiGate
-import com.vkpdeveloper.ftw.ai.AiLog
-import com.vkpdeveloper.ftw.ai.AiMode
-import com.vkpdeveloper.ftw.ai.AiTrust
+import com.vkpdeveloper.ftw.assistant.AssistantActivity
+import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.chatgpt.resetTimeLabel
-import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.ui.text.style.TextAlign
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -48,90 +46,72 @@ fun AiPage(
     onOpenChat: () -> Unit,
     onMeetYourBot: () -> Unit,
     onRefresh: () -> Unit,
-    onRefreshUsage: () -> Unit,
     onSelectDefaultModel: (String) -> Unit,
     onSelectDefaultReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
-    onOpen: (SettingsPane) -> Unit,
-    savedChatCount: suspend () -> Int,
-    onDeleteAllChats: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var mode by remember(state.accountState) { mutableStateOf(AiGate.mode(context)) }
-    var phoneAssistant by remember { mutableStateOf(FtwVoiceInteractionService.isActive(context)) }
-    var asksToday by remember { mutableStateOf<Int?>(null) }
-    var memoryCount by remember { mutableStateOf<Int?>(null) }
+    var enabled by remember(state.accountState) { mutableStateOf(prefs.chatGptEnabled) }
     var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
+    var assistantOn by remember { mutableStateOf(prefs.assistantEnabled) }
+    var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        mode = AiGate.mode(context)
-        phoneAssistant = FtwVoiceInteractionService.isActive(context)
-        scope.launch { asksToday = AiLog.countToday(context) }
-        onRefreshUsage()
-        scope.launch { memoryCount = runCatching { MemoryRepository(context).all().size }.getOrNull() }
+        enabled = prefs.chatGptEnabled
+        defaultLauncher = context.isDefaultLauncher()
+    }
+    // Setup finishes in the capsule over this page, so the switch follows the pref live (A36).
+    DisposableEffect(prefs) {
+        val shared = context.getSharedPreferences("com.vkpdeveloper.ftw", Context.MODE_PRIVATE)
+        val listener =
+            SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == "ASSISTANT_ENABLED") assistantOn = prefs.assistantEnabled
+            }
+        shared.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { shared.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
-    var confirmDeleteChats by remember { mutableStateOf<Int?>(null) }
-    // Chat, the bot and the assistant need the cloud: only with AI fully on.
-    val enabled = mode == AiMode.ON
     val ready = enabled && state.accountState == ChatGptAccountState.READY
 
     SettingsPage(title = "AI", onBack = onBack) {
         SettingsCard {
-            Column(Modifier.padding(8.dp)) {
-                AiMode.entries.forEach { option ->
-                    OptionLine(option.label, option == mode) {
-                        AiGate.setMode(context, option)
-                        mode = option
-                        onRefresh()
-                    }
+            SwitchRow("Chat", enabled, subtitle = "Talk to your bot from search") {
+                enabled = it
+                prefs.chatGptEnabled = it
+                onRefresh()
+            }
+            if (enabled) {
+                if (ready) {
+                    NavRow("Account", value = "Connected", onClick = onOpenChat)
+                } else {
+                    ActionRow("Account", "Connect", onClick = onOpenChat)
                 }
             }
         }
 
-        if (mode != AiMode.OFF) {
-            SettingsCard {
-                if (enabled) {
-                    if (ready) {
-                        // Who is signed in and on which plan (C35).
-                        NavRow(
-                            "Account",
-                            value = state.accountLabel ?: "Connected",
-                            subtitle = planName(state.planLabel),
-                            onClick = onOpenChat,
-                        )
-                    } else {
-                        ActionRow("Account", "Connect", onClick = onOpenChat)
-                    }
-                }
-                NavRow("Model") { onOpen(SettingsPane.AI_MODEL) }
-                if (enabled) NavRow("Set up FTW by describing") { onOpen(SettingsPane.AI_SETUP) }
-                NavRow("Usage", value = usageLine(asksToday, state)) { onOpen(SettingsPane.AI_USAGE) }
-                NavRow("What AI can use") { onOpen(SettingsPane.AI_SCOPES) }
-                NavRow("Activity") { onOpen(SettingsPane.AI_ACTIVITY) }
-                NavRow("Scheduled") { onOpen(SettingsPane.AI_SCHEDULED) }
-                NavRow("Errands") { onOpen(SettingsPane.AI_ERRANDS) }
-                NavRow("How you write") { onOpen(SettingsPane.AI_WRITING) }
-            }
-            SettingsCard {
-                // Android lets only the person pick the assistant, in its own settings.
-                NavRow("Phone assistant", value = if (phoneAssistant) "FTW" else "Not FTW") {
-                    context.startActivity(SettingsPages.intent(context, requireNotNull(SettingsPages.find("assistant"))))
-                }
-                NavRow("Languages", value = languagesSummary(VoiceSettings(context).config)) { onOpen(SettingsPane.AI_LANGUAGES) }
-                // Off: before unlock FTW only asks to unlock (N57).
-                var lockScreen by remember { mutableStateOf(VoiceSettings(context).config.answerOnLockScreen) }
-                SwitchRow("Answer on lock screen", checked = lockScreen) { on ->
-                    VoiceSettings(context).update { it.copy(answerOnLockScreen = on) }
-                    lockScreen = on
+        // Timers, calls and apps need no AI account, so this stays on with Chat off (A32).
+        SettingsCard {
+            SwitchRow(
+                "Assistant over apps",
+                assistantOn && defaultLauncher,
+                subtitle = if (defaultLauncher) null else "Needs ftw as your home app",
+            ) {
+                if (it) {
+                    context.startActivity(AssistantActivity.intent(context, enable = true))
+                } else {
+                    prefs.assistantEnabled = false
+                    assistantOn = false
+                    AssistantOverlayService.sync(context)
+                    scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
                 }
             }
         }
 
         if (ready) {
+            UsageCard(state)
             // The default for new chats, always from Prefs, never the open chat's own model (C11).
             SettingsCard(label = "New chats") {
                 val models = state.availableModels
@@ -161,16 +141,6 @@ fun AiPage(
         }
 
         if (enabled) {
-            // On means chat shows an approval card first; "Always allow" on that card turns it off (C40).
-            SettingsCard(label = "Ask before") {
-                AiTrust.entries.forEach { trust ->
-                    var asks by remember(trust) { mutableStateOf(trust !in AiTrust.trusted(context)) }
-                    SwitchRow(trust.label, checked = asks) { on ->
-                        AiTrust.set(context, trust, allowed = !on)
-                        asks = on
-                    }
-                }
-            }
             val preset = state.persona.preset
             val presets = ChatGptPersonaPreset.settingsChoices
             SettingsCard(label = "Your bot") {
@@ -190,19 +160,13 @@ fun AiPage(
                 if (preset == ChatGptPersonaPreset.CUSTOM) {
                     ValueRow("Your words", state.persona.customInstructions.ifBlank { "Not set" }) { editCustom = true }
                 }
-                NavRow("Memory", value = memoryCount?.toString()) { onOpen(SettingsPane.AI_MEMORY) }
                 if (ready) NavRow("Meet your bot", value = "Run again", onClick = onMeetYourBot)
             }
         }
 
-        LifeAiRows(prefs)
-
-        if (mode != AiMode.OFF) {
+        if (ready) {
             SettingsCard {
-                SettingsItem("Delete all chats", titleColor = DangerColor, onClick = {
-                    scope.launch { confirmDeleteChats = savedChatCount() }
-                })
-                if (ready) SettingsItem("Sign out", titleColor = DangerColor, onClick = { confirmSignOut = true })
+                SettingsItem("Sign out", titleColor = DangerColor, onClick = { confirmSignOut = true })
             }
         }
     }
@@ -235,32 +199,15 @@ fun AiPage(
             },
         )
     }
-    confirmDeleteChats?.let { count ->
-        FtwSheet(onDismiss = { confirmDeleteChats = null }, title = "Delete all chats?") {
-            SheetText(
-                when (count) {
-                    0 -> "No chats saved on this phone."
-                    1 -> "Deletes 1 chat from this phone. This can't be undone."
-                    else -> "Deletes $count chats from this phone. This can't be undone."
-                },
-            )
-            if (count > 0) {
-                SolidButton("Delete all chats", modifier = Modifier.padding(top = 12.dp)) {
-                    confirmDeleteChats = null
-                    onDeleteAllChats()
-                }
-            }
-        }
-    }
     if (confirmSignOut) {
         FtwSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
-            SheetText("AI turns off until you connect again. Your chats stay on this phone.")
+            SheetText("Chat turns off until you connect again. Your chats stay on this phone.")
             SolidButton("Sign out", modifier = Modifier.padding(top = 12.dp)) {
                 confirmSignOut = false
-                // Leaving AI on with no account would make every AI surface
+                // Leaving chat "on" with no account would make every AI surface
                 // offer itself and then fail.
-                AiGate.setMode(context, AiMode.OFF)
-                mode = AiMode.OFF
+                enabled = false
+                prefs.chatGptEnabled = false
                 onSignOut()
             }
         }
@@ -268,7 +215,7 @@ fun AiPage(
 }
 
 @Composable
-internal fun PlanUsageCard(state: ChatGptUiState) {
+private fun UsageCard(state: ChatGptUiState) {
     val limits = listOfNotNull(
         state.usageRemainingPercent?.let { Triple(it, state.usageWindowLabel ?: "Usage", state.usageResetsAtMs) },
         state.secondaryUsageRemainingPercent?.let {
@@ -276,7 +223,7 @@ internal fun PlanUsageCard(state: ChatGptUiState) {
         },
     )
     val is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    SettingsCard(label = "Plan left") {
+    SettingsCard(label = "Usage left") {
         if (limits.isEmpty()) {
             ValueRow("Usage", "Not available")
         }
@@ -302,18 +249,6 @@ internal fun PlanUsageCard(state: ChatGptUiState) {
             }
         }
     }
-}
-
-/** "Today 23 asks · 40% of plan used", the plan part only when the account reports it. */
-/** "plus" from the account is shown as "Plus"; unknown or blank shows nothing. */
-internal fun planName(plan: String?): String? =
-    plan?.trim()?.takeIf(String::isNotEmpty)?.replace('_', ' ')?.replaceFirstChar(Char::uppercase)
-
-private fun usageLine(asks: Int?, state: ChatGptUiState): String? {
-    if (asks == null) return null
-    val today = "Today $asks ${if (asks == 1) "ask" else "asks"}"
-    val used = state.usageRemainingPercent?.let { 100 - it.coerceIn(0, 100) } ?: return today
-    return "$today · $used% of plan used"
 }
 
 private fun reasoningLabel(value: String): String = when (value) {

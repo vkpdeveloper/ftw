@@ -10,10 +10,6 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
-import com.vkpdeveloper.ftw.actions.DrawerActionGrammar
-import com.vkpdeveloper.ftw.ai.AiGate
-import com.vkpdeveloper.ftw.actions.DrawerActions
-import com.vkpdeveloper.ftw.actions.SavedPlaces
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
@@ -96,10 +92,9 @@ class AppDrawerState(
 
     suspend fun filter(rawQuery: String) {
         _lastQuery.value = rawQuery
-        if (AiGate.isOn(context) && DrawerActionGrammar.parse(rawQuery) != null) SavedPlaces.refresh(context)
         val results = withContext(Dispatchers.Default) {
             PerfLog.measure("drawer.filter") { performFiltering(rawQuery) }
-        }.let { found -> found + indexRows(rawQuery).filterNot { it in found } }
+        }
         if (_lastQuery.value == rawQuery) {
             _searchResults.value = results
             // Questions always qualify; anything else only when nothing in
@@ -113,34 +108,6 @@ class AppDrawerState(
                 results.none { it is SearchResult.Calculator || it is SearchResult.Currency || it is SearchResult.TimeZone || it is SearchResult.DateMath } &&
                 (DrawerQueryClassifier.isConversationalPrompt(rawQuery) || results.isEmpty())
         }
-    }
-
-    /**
-     * Saved links found by what their page is about (N70), screenshots
-     * found by their words (N69) and what notifications said (N28), after
-     * everything else. AI on only.
-     */
-    private suspend fun indexRows(rawQuery: String): List<SearchResult> {
-        val query = rawQuery.trim()
-        if (flag != Constants.FLAG_LAUNCH_APP || clipboardMode || subscriptionsMode || query.length < 3 || !AiGate.isOn(context)) return emptyList()
-        val hits = com.vkpdeveloper.ftw.index.PersonalIndex.search(
-            context,
-            query,
-            setOf(com.vkpdeveloper.ftw.index.IndexSource.LINK, com.vkpdeveloper.ftw.index.IndexSource.SCREENSHOT),
-            limit = 4,
-        )
-        return hits.mapNotNull { hit ->
-            when (hit.doc.source) {
-                com.vkpdeveloper.ftw.index.IndexSource.LINK.id -> LinkController.find(context, hit.doc.ref)?.let { SearchResult.Link(it) }
-                else -> SearchResult.AppAction(
-                    com.vkpdeveloper.ftw.index.IndexText.snippet(hit.doc.body, com.vkpdeveloper.ftw.index.IndexText.terms(query), width = 60),
-                    "From your screenshots, ${hit.doc.title}",
-                    context.packageName,
-                    com.vkpdeveloper.ftw.index.ScreenshotSearch.viewIntent(context, hit.doc.ref),
-                    SearchResult.AppAction.Source.DEEPLINK,
-                )
-            }
-        } + com.vkpdeveloper.ftw.ai.answer.PhoneSearch.notifications(context, query)
     }
 
     fun removeAt(position: Int) {
@@ -332,35 +299,6 @@ class AppDrawerState(
         if (detectedPhone != null) {
             results += SearchResult.PhoneCall(detectedPhone.e164, detectedPhone.display)
             results += SearchResult.WhatsApp(detectedPhone.e164, detectedPhone.display)
-        }
-        // Typed requests like "navigate to office" or "text ana running late" (N61, N44).
-        if (flag == Constants.FLAG_LAUNCH_APP && AiGate.isOn(context) && query.isNotBlank() && smartResults.isEmpty()) {
-            results += DrawerActions.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
-        }
-        // "split 2400 rahul ana" (N86).
-        if (flag == Constants.FLAG_LAUNCH_APP && AiGate.isOn(context) && query.isNotBlank()) {
-            results += com.vkpdeveloper.ftw.actions.SplitBill.rows(context, query, if (hasContactsPermission()) allContacts else emptyList())
-            // "receipt" (N87): a photo of a receipt becomes a cash spend.
-            val typed = query.trim().lowercase()
-            // "screenshots" (N69): picked screenshots become searchable by their words.
-            if ((typed.length >= 6 && ("add screenshots".startsWith(typed) || "screenshots".startsWith(typed))) || typed.startsWith("screenshot")) {
-                results += SearchResult.AppAction(
-                    "Add screenshots to search",
-                    "Pick screenshots, find them later by their words",
-                    context.packageName,
-                    com.vkpdeveloper.ftw.index.ScreenshotSearch.intent(context),
-                    SearchResult.AppAction.Source.DEEPLINK,
-                )
-            }
-            if ((typed.length >= 4 && "add a receipt".startsWith(typed)) || typed.startsWith("receipt")) {
-                results += SearchResult.AppAction(
-                    "Add a receipt",
-                    "Pick a photo, its total becomes a spend",
-                    context.packageName,
-                    com.vkpdeveloper.ftw.finance.Receipts.intent(context),
-                    SearchResult.AppAction.Source.DEEPLINK,
-                )
-            }
         }
         if (chatGptHit) {
             results += SearchResult.ChatGptNewChat

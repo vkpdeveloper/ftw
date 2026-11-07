@@ -35,11 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,8 +48,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -99,8 +93,6 @@ internal fun AssistantCapsule(
     action: String,
     onLeft: Boolean,
     listening: Boolean,
-    /** The mic button's scale while listening, read at draw time. */
-    level: () -> Float,
     typing: Boolean,
     typed: String,
     /** A reply or status, read out by TalkBack. Partial words are not. */
@@ -108,10 +100,6 @@ internal fun AssistantCapsule(
     /** A reply is showing, so the pill may grow past two lines. */
     tall: Boolean,
     choices: List<AssistantChoice>,
-    plan: List<PlanStep>,
-    done: List<PlanDone>,
-    onRunPlan: (Set<Int>) -> Unit,
-    onUndoStep: (Long) -> Unit,
     actions: List<CapsuleAction>,
     onAction: () -> Unit,
     onClose: () -> Unit,
@@ -119,7 +107,6 @@ internal fun AssistantCapsule(
     onTyped: (String) -> Unit,
     onConfirm: (String) -> Unit,
     onReject: () -> Unit,
-    onTouch: () -> Unit,
     onHeight: (Int) -> Unit,
 ) {
     val inputFocus = remember { FocusRequester() }
@@ -135,7 +122,7 @@ internal fun AssistantCapsule(
     val configuration = LocalConfiguration.current
     val maxWidth = (configuration.screenWidthDp.dp - 32.dp).coerceIn(100.dp, 360.dp)
     // Full width while an answer streams in, so the window doesn't resize on every word.
-    val expanded = typing || tall || action == "Cancel" || choices.isNotEmpty() || actions.isNotEmpty() || plan.isNotEmpty() || done.isNotEmpty()
+    val expanded = typing || tall || action == "Cancel" || choices.isNotEmpty() || actions.isNotEmpty()
     val base = rowStyle()
     val style = base.copy(lineHeight = base.fontSize * 1.4f)
     val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
@@ -151,14 +138,6 @@ internal fun AssistantCapsule(
         Modifier.widthIn(min = 100.dp, max = maxWidth)
             .then(if (expanded) Modifier.width(maxWidth) else Modifier.width(IntrinsicSize.Max))
             .onSizeChanged { onHeight(it.height) }
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent(PointerEventPass.Initial)
-                        onTouch()
-                    }
-                }
-            }
             .graphicsLayer {
                 scaleX = bobble.value
                 scaleY = bobble.value
@@ -182,7 +161,7 @@ internal fun AssistantCapsule(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (microphoneFirst) CapsuleMicrophone(action, listening, level, onAction, onClose, onTyping)
+            if (microphoneFirst) CapsuleMicrophone(action, listening, onAction, onClose, onTyping)
             Row(
                 Modifier.weight(1f).surface(pill),
                 verticalAlignment = Alignment.CenterVertically,
@@ -217,31 +196,12 @@ internal fun AssistantCapsule(
                                 .semantics {
                                     if (announce) liveRegion = LiveRegionMode.Polite
                                 }
-                                .padding(
-                                    start = 18.dp,
-                                    end = if (listening) 4.dp else 18.dp,
-                                    top = textInset,
-                                    bottom = textInset,
-                                )
+                                .padding(horizontal = 18.dp, vertical = textInset)
                                 .heightIn(max = textMax)
                                 .verticalScroll(textScroll),
                     )
-                if (listening)
-                    Box(
-                        Modifier.size(CAPSULE_HEIGHT)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClickLabel = "Type instead", onClick = onTyping),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_hi_keyboard),
-                            contentDescription = "Type instead",
-                            tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
             }
-            if (!microphoneFirst) CapsuleMicrophone(action, listening, level, onAction, onClose, onTyping)
+            if (!microphoneFirst) CapsuleMicrophone(action, listening, onAction, onClose, onTyping)
         }
         when {
             choices.size == 1 ->
@@ -250,8 +210,6 @@ internal fun AssistantCapsule(
                     CapsuleChip("Cancel", onClick = onReject)
                 }
             choices.isNotEmpty() -> ChoiceCard(choices, onConfirm, onReject)
-            plan.isNotEmpty() -> PlanCard(plan, onRunPlan, onReject)
-            done.isNotEmpty() -> DoneCard(done, onUndoStep)
         }
         if (actions.isNotEmpty())
             CapsuleChips { actions.forEach { CapsuleChip(it.label, onClick = it.run) } }
@@ -293,71 +251,6 @@ private fun ChoiceCard(
     }
 }
 
-/** Several actions (N63): one row per step, ticked to start; only ticked ones run. */
-@Composable
-private fun PlanCard(plan: List<PlanStep>, onRun: (Set<Int>) -> Unit, onCancel: () -> Unit) {
-    var ticked by remember(plan) { mutableStateOf(plan.map { it.index }.toSet()) }
-    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).padding(vertical = 6.dp)) {
-        plan.forEach { step ->
-            val on = step.index in ticked
-            StepRow(
-                text = step.label,
-                area = step.area,
-                mark = if (on) R.drawable.ic_hi_check_circle else null,
-                modifier = Modifier.toggleable(on, role = Role.Checkbox) {
-                    ticked = if (on) ticked - step.index else ticked + step.index
-                },
-            )
-        }
-    }
-    CapsuleChips {
-        if (ticked.isNotEmpty()) CapsuleChip(if (ticked.size == 1) "Do this" else "Do these", selected = true) { onRun(ticked) }
-        CapsuleChip("Cancel", onClick = onCancel)
-    }
-}
-
-/** What Do these did: a tick per step that worked, and Undo while it can. */
-@Composable
-private fun DoneCard(done: List<PlanDone>, onUndo: (Long) -> Unit) {
-    Column(Modifier.fillMaxWidth().surface(RoundedCornerShape(24.dp)).padding(vertical = 6.dp)) {
-        done.forEach { step ->
-            StepRow(
-                text = step.text,
-                area = step.area,
-                mark = if (step.ok) R.drawable.ic_hi_check_circle else R.drawable.ic_hi_cancel_circle,
-                trailing = step.receiptId?.let { id -> { CapsuleChip("Undo") { onUndo(id) } } },
-            )
-        }
-    }
-}
-
-@Composable
-private fun StepRow(
-    text: String,
-    area: String,
-    @DrawableRes mark: Int?,
-    modifier: Modifier = Modifier,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            Modifier.size(22.dp).border(1.5.dp, FtwTheme.colors.primary.copy(alpha = if (mark == null) 0.35f else 0f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (mark != null) Icon(painterResource(mark), contentDescription = null, tint = FtwTheme.colors.primary, modifier = Modifier.size(22.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            FtwText(text, style = rowStyle(), maxLines = 2)
-            FtwText(area, style = subStyle(), color = dimColor())
-        }
-        trailing?.invoke()
-    }
-}
-
 /** The sheet surface with a faint ink outline, so it separates from any app behind it. */
 @Composable
 private fun Modifier.surface(shape: Shape, color: Color = sheetSurface()): Modifier =
@@ -369,7 +262,6 @@ private fun Modifier.surface(shape: Shape, color: Color = sheetSurface()): Modif
 private fun CapsuleMicrophone(
     action: String,
     listening: Boolean,
-    level: () -> Float,
     onAction: () -> Unit,
     onClose: () -> Unit,
     onTyping: () -> Unit,
@@ -379,11 +271,6 @@ private fun CapsuleMicrophone(
     val filled = listening || action == "Send"
     Box(
         Modifier.size(CAPSULE_HEIGHT)
-            .graphicsLayer {
-                val scale = if (listening) level() else 1f
-                scaleX = scale
-                scaleY = scale
-            }
             .surface(CircleShape, if (filled) FtwTheme.colors.primary else sheetSurface())
             .combinedClickable(
                 onClick = {

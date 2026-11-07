@@ -93,7 +93,6 @@ class MyAccessibilityService : AccessibilityService() {
         if (isActivity(foreground, event.className)) {
             foregroundPackage = foreground
             mainHandler.removeCallbacks(openWindowCheck)
-            com.vkpdeveloper.ftw.wellbeing.PurposeWatch.onForeground(this, foreground)
             AppLock.sessions.foreground(foreground, AppLock.now(), AppLock.graceMillis(this))
         }
         if (foreground == packageName) return
@@ -106,7 +105,7 @@ class MyAccessibilityService : AccessibilityService() {
 
     /** Sends a blocked app home during deep mode. True when it did. */
     private fun enforceDeepMode(foreground: String): Boolean {
-        if (!DeepModeManager.isBlockedApp(this, foreground) || !DeepModeManager.isActive(this)) return false
+        if (!DeepModeManager.isBlockedApp(foreground) || !DeepModeManager.isActive(this)) return false
         performGlobalActionSafe(GLOBAL_ACTION_HOME)
         // One app often fires several window changes while it is sent away.
         val now = System.currentTimeMillis()

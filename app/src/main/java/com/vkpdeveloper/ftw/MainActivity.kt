@@ -198,7 +198,6 @@ class MainActivity : AppCompatActivity() {
         // requested just-in-time at money-log entry points and from the
         // Settings → System → Setup hub.
         binding.root.post { startDeferredInitialization() }
-        if (savedInstanceState == null) openChatFromIntent(intent)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
@@ -208,14 +207,12 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         restartLauncherOrCheckTheme()
         MoneyLogRepository(this).enqueueNightlyReconciliationIfNeeded()
+        showPendingMoneyLogIfNeeded()
     }
 
     override fun onResume() {
         super.onResume()
-        // On resume, not start: a see-through sheet on top (Capture) only pauses home.
-        showPendingMoneyLogIfNeeded()
         com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(this)
-        lifecycleScope.launch { com.vkpdeveloper.ftw.offers.OfferFilter.reviewUnsure(applicationContext) }
     }
 
     override fun onStop() {
@@ -243,10 +240,7 @@ class MainActivity : AppCompatActivity() {
         // chat keep their place: this also fires for the system screens they
         // open (account picker, permission grants, browser sign-in), and
         // pressing home still returns home through onNewIntent.
-        // A chat opened from search counts as chat: the photo picker must not close it.
-        val drawer = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
-            ?.childFragmentManager?.primaryNavigationFragment as? com.vkpdeveloper.ftw.ui.AppDrawerFragment
-        if (navController.currentDestination?.id == R.id.appListFragment && drawer?.showsChat != true) backToHomeScreen()
+        if (navController.currentDestination?.id == R.id.appListFragment) backToHomeScreen()
         super.onUserLeaveHint()
     }
 
@@ -257,14 +251,6 @@ class MainActivity : AppCompatActivity() {
         // same guard keeps SetupFragment on screen.
         if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
-        openChatFromIntent(intent)
-    }
-
-    /** "Continue in chat" from a surface outside the app: a new chat with that prompt. */
-    private fun openChatFromIntent(intent: Intent) {
-        val prompt = intent.getStringExtra(EXTRA_CHAT_PROMPT)?.takeIf { it.isNotBlank() } ?: return
-        intent.removeExtra(EXTRA_CHAT_PROMPT)
-        com.vkpdeveloper.ftw.chatgpt.ChatGptFragment.open(navController, newChat = true, initialPrompt = prompt, backToHome = true)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -560,15 +546,5 @@ class MainActivity : AppCompatActivity() {
             )
                 restartLauncherOrCheckTheme(true)
         }
-    }
-
-    companion object {
-        private const val EXTRA_CHAT_PROMPT = "chat_prompt"
-
-        /** Opens FTW on a new chat that starts with [prompt]. */
-        fun chatIntent(context: Context, prompt: String): Intent =
-            Intent(context, MainActivity::class.java)
-                .putExtra(EXTRA_CHAT_PROMPT, prompt.take(20_000))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 }

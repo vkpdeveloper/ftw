@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Person
-import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -133,12 +132,11 @@ class DndHider(private val service: NotificationListenerService) {
             shown,
             service.packageName,
             now,
-            { senderOf(service, it) },
+            ::senderOf,
         )
         handler.removeCallbacks(recheck)
         decision.recheckAt?.let { handler.postDelayed(recheck, it - now + RECHECK_SLACK_MS) }
-        // Important ones stay in the shade (N35); LetThrough rings for them.
-        val keys = decision.hide.filterNot { key -> active.firstOrNull { it.key == key }?.let { LetThrough.keeps(service, it) } == true }
+        val keys = decision.hide
         if (keys.isNotEmpty()) {
             val hideFor = DndHiding.hideFor(now)
             hidden.edit {
@@ -237,6 +235,48 @@ class DndHider(private val service: NotificationListenerService) {
         )
     }
 
+    /**
+     * FTW's own run of the contact check Android makes after posting, using
+     * the same lookups, so a sender DND won't let through can be hidden
+     * straight away. Null when FTW can't read contacts.
+     */
+    private fun senderOf(people: List<String>): DndHiding.Sender? {
+        if (service.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        var sender = DndHiding.Sender.STRANGER
+        for (handle in people.take(MAX_PEOPLE)) {
+            val uri = Uri.parse(handle)
+            val lookup = when {
+                uri.scheme == "tel" ->
+                    Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(uri.schemeSpecificPart))
+                uri.scheme == "mailto" ->
+                    Uri.withAppendedPath(ContactsContract.CommonDataKinds.Email.CONTENT_LOOKUP_URI, Uri.encode(uri.schemeSpecificPart))
+                handle.startsWith(ContactsContract.Contacts.CONTENT_LOOKUP_URI.toString()) -> uri
+                // Android can't place `name:` people either.
+                else -> continue
+            }
+            val rows = runCatching {
+                service.contentResolver.query(lookup, arrayOf(ContactsContract.Contacts.STARRED), null, null, null)
+            }.getOrElse { return null } ?: continue
+            rows.use {
+                while (it.moveToNext()) {
+                    if (it.getInt(0) != 0) return DndHiding.Sender.STARRED
+                    sender = DndHiding.Sender.CONTACT
+                }
+            }
+        }
+        return sender
+    }
+
+    /** The people on a notification, read the way Android reads them for its contact check. */
+    private fun Notification.people(): List<String> {
+        val list = BundleCompat.getParcelableArrayList(extras, Notification.EXTRA_PEOPLE_LIST, Person::class.java)
+            .orEmpty()
+            .map { it.uri ?: it.name?.let { name -> "name:$name" }.orEmpty() }
+        @Suppress("DEPRECATION")
+        val legacy = extras.getStringArray(Notification.EXTRA_PEOPLE).orEmpty().toList()
+        return (legacy + list).filter { it.isNotEmpty() }.distinct()
+    }
+
     private companion object {
         const val PREFS_FILE = "com.vkpdeveloper.ftw"
         const val HIDDEN_FILE = "dnd_hidden_notifications"
@@ -246,55 +286,13 @@ class DndHider(private val service: NotificationListenerService) {
         const val RECHECK_SLACK_MS = 100L
         const val CODE_CHECK_MS = 5_000L
 
+        /** Android looks at no more than this many people per notification. */
+        const val MAX_PEOPLE = 10
+
         const val HIDDEN_BY_ANDROID =
             NotificationManager.Policy.SUPPRESSED_EFFECT_STATUS_BAR or NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST
 
         /** Notification.FLAG_AUTOGROUP_SUMMARY, hidden from the SDK. */
         const val FLAG_AUTOGROUP_SUMMARY = 0x400
     }
-}
-
-/** Android looks at no more than this many people per notification. */
-private const val MAX_PEOPLE = 10
-
-/**
- * FTW's own run of the contact check Android makes after posting, using
- * the same lookups, so a sender DND won't let through can be hidden
- * straight away. Null when FTW can't read contacts.
- */
-internal fun senderOf(context: Context, people: List<String>): DndHiding.Sender? {
-    if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
-    var sender = DndHiding.Sender.STRANGER
-    for (handle in people.take(MAX_PEOPLE)) {
-        val uri = Uri.parse(handle)
-        val lookup = when {
-            uri.scheme == "tel" ->
-                Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(uri.schemeSpecificPart))
-            uri.scheme == "mailto" ->
-                Uri.withAppendedPath(ContactsContract.CommonDataKinds.Email.CONTENT_LOOKUP_URI, Uri.encode(uri.schemeSpecificPart))
-            handle.startsWith(ContactsContract.Contacts.CONTENT_LOOKUP_URI.toString()) -> uri
-            // Android can't place `name:` people either.
-            else -> continue
-        }
-        val rows = runCatching {
-            context.contentResolver.query(lookup, arrayOf(ContactsContract.Contacts.STARRED), null, null, null)
-        }.getOrElse { return null } ?: continue
-        rows.use {
-            while (it.moveToNext()) {
-                if (it.getInt(0) != 0) return DndHiding.Sender.STARRED
-                sender = DndHiding.Sender.CONTACT
-            }
-        }
-    }
-    return sender
-}
-
-/** The people on a notification, read the way Android reads them for its contact check. */
-internal fun Notification.people(): List<String> {
-    val list = BundleCompat.getParcelableArrayList(extras, Notification.EXTRA_PEOPLE_LIST, Person::class.java)
-        .orEmpty()
-        .map { it.uri ?: it.name?.let { name -> "name:$name" }.orEmpty() }
-    @Suppress("DEPRECATION")
-    val legacy = extras.getStringArray(Notification.EXTRA_PEOPLE).orEmpty().toList()
-    return (legacy + list).filter { it.isNotEmpty() }.distinct()
 }

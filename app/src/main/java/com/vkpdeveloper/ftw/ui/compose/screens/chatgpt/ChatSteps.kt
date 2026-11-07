@@ -257,13 +257,13 @@ internal fun WorkBlock(work: ChatRow.Work) {
 }
 
 private fun headerLabel(work: ChatRow.Work, live: Boolean, now: Long): String {
-    // Time an approval card or a settings page sat waiting on the user is not thinking.
-    val waited = work.steps.sumOf { it.approvalWaitMs }
     if (live) {
-        val seconds = ((now - work.startedAt - waited) / 1_000).toInt()
+        val seconds = ((now - work.startedAt) / 1_000).toInt()
         return if (work.startedAt > 0 && seconds >= ELAPSED_VISIBLE_AFTER_SECONDS) "Thinking · ${seconds}s" else "Thinking"
     }
     if (work.startedAt <= 0 || work.endedAt <= 0) return "Thought for a few seconds"
+    // Time an approval card sat waiting on the user is not thinking.
+    val waited = work.steps.sumOf { it.approvalWaitMs }
     val seconds = ((work.endedAt - work.startedAt - waited) / 1_000).coerceAtLeast(1)
     return "Thought for ${seconds}s"
 }
@@ -327,7 +327,6 @@ internal fun Modifier.riseIn(enabled: Boolean): Modifier = composed {
 
 /** What a tool call reads as while it runs, and once it's done. */
 private fun toolLabels(name: String?): Pair<String, String> = when (name) {
-    "web_search" -> "Searching the web" to "Searched the web"
     "get_spend_summary" -> "Reading spend summary" to "Read spend summary"
     "list_transactions" -> "Reading transactions" to "Read transactions"
     "get_budget_overview" -> "Reading budget" to "Read budget"

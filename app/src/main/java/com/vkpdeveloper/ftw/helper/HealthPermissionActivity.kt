@@ -15,25 +15,10 @@ import com.vkpdeveloper.ftw.data.Prefs
  */
 class HealthPermissionActivity : ComponentActivity() {
 
-    /** With [EXTRA_SLEEP], asks for sleep (N95) and turns the brief's sleep line back off if refused. */
-    private val sleep get() = intent.getBooleanExtra(EXTRA_SLEEP, false)
-
-    companion object {
-        const val EXTRA_SLEEP = "sleep"
-    }
-
     private val launcher = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract()
     ) { granted ->
         val prefs = Prefs(this)
-        if (sleep) {
-            if (!granted.containsAll(HealthSleep.READ_SLEEP_PERMISSION)) {
-                prefs.lifeConfig = prefs.lifeConfig.copy(briefSleep = false)
-                showToast("Sleep stays off")
-            }
-            finish()
-            return@registerForActivityResult
-        }
         if (granted.containsAll(HealthSteps.READ_STEPS_PERMISSION)) {
             prefs.glanceShowSteps = true
             showToast("Steps enabled")
@@ -55,7 +40,7 @@ class HealthPermissionActivity : ComponentActivity() {
             finish()
             return
         }
-        runCatching { launcher.launch(if (sleep) HealthSleep.READ_SLEEP_PERMISSION else HealthSteps.READ_STEPS_PERMISSION) }
+        runCatching { launcher.launch(HealthSteps.READ_STEPS_PERMISSION) }
             .onFailure {
                 android.util.Log.e("HealthPerm", "launch failed", it)
                 showToast("Could not request HC permission: ${it.message}")

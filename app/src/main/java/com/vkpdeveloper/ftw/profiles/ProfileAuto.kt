@@ -83,12 +83,9 @@ object ProfileAuto {
     /** A manual switch: holds the choice until a rule starts or ends. */
     fun switchManually(context: Context, id: String) {
         val app = context.applicationContext
-        val snap = ProfileStore.snapshot(app)
-        val now = conditions(app)
-        val matching = ProfileRules.matching(snap.profiles, now)
+        val matching = ProfileRules.matching(ProfileStore.snapshot(app).profiles, conditions(app))
         ProfileStore.switchTo(app, id, auto = false)
         ProfileStore.setHold(app, matching.toSet())
-        ProfileHints.onManualSwitch(app, from = snap.activeId, to = id, c = now)
     }
 
     fun setTyping(context: Context, value: Boolean) {

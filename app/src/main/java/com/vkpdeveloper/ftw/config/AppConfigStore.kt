@@ -65,7 +65,6 @@ object AppConfigStore {
         "PROFILES",
         "AUTO_SHOW_KEYBOARD",
         "NOW_PLAYING",
-        "LIFE_CONFIG",
         // gestures
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
@@ -82,16 +81,12 @@ object AppConfigStore {
         "ASSISTANT_ENABLED",
         "ASSISTANT_ON_LEFT",
         "ASSISTANT_HEIGHT_PERCENT",
-        "ASSISTANT_MODEL",
-        "ASSISTANT_READ_ALOUD",
-        "ASSISTANT_CONTACT_NAMES",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
         "CHAT_GPT_BOT_NAME",
         "CHAT_GPT_PERSONA_PRESET",
         "CHAT_GPT_CUSTOM_PERSONA",
         "CHAT_GPT_USER_NAME",
-        "CHAT_GPT_ALWAYS_ALLOW",
         // glance bar
         "GLANCE_SHOW_BATTERY",
         "GLANCE_SHOW_SPEND",
@@ -110,8 +105,7 @@ object AppConfigStore {
         // app lock
         Prefs.APP_LOCK_ENABLED,
         Prefs.APP_LOCK_PACKAGES,
-    ) + com.vkpdeveloper.ftw.ai.AiSettings.KEYS + com.vkpdeveloper.ftw.actions.ActionsSettings.KEYS +
-        com.vkpdeveloper.ftw.ai.voice.VoiceSettings.KEYS + (1..8).flatMap { i ->
+    ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
 
@@ -410,25 +404,6 @@ object AppConfigStore {
         pendingWrite.set(job)
     }
 
-    /** The config as Prefs hold it right now; AI settings changes diff against it. */
-    fun live(context: Context): AppConfig = snapshotLiveFromPrefs(context, Prefs(context))
-
-    /**
-     * Applies [config] to Prefs and writes config.json, as loading a file would
-     * (App lock excluded), then shows theme, font and ink right away.
-     */
-    suspend fun applyLive(context: Context, config: AppConfig) {
-        val prefs = Prefs(context)
-        withContext(Dispatchers.IO) { applyToPrefs(context, prefs, config) }
-        withContext(Dispatchers.Main) {
-            com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
-            com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController.init(prefs)
-            // Recreates open activities only when the mode actually changed.
-            androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
-        }
-        withContext(Dispatchers.IO) { snapshotNow(context) }
-    }
-
     private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig =
         com.vkpdeveloper.ftw.profiles.ProfileStore.foldIntoConfig(context, snapshotLiveFromPrefs(context, prefs))
 
@@ -502,21 +477,13 @@ object AppConfigStore {
             assistantEnabled = prefs.assistantEnabled,
             assistantOnLeft = prefs.assistantOnLeft,
             assistantHeightPercent = prefs.assistantHeightPercent,
-            assistantModel = prefs.assistantModel,
-            assistantReadAloud = prefs.assistantReadAloud,
-            assistantContactNames = prefs.assistantContactNames,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
             botName = prefs.chatGptBotName,
             personaPreset = prefs.chatGptPersonaPreset,
             customPersona = prefs.chatGptCustomPersona,
             userName = prefs.chatGptUserName,
-            alwaysAllow = prefs.chatGptAlwaysAllow.sorted(),
         ),
-        life = prefs.lifeConfig,
-        ai = com.vkpdeveloper.ftw.ai.AiSettings(context).snapshot(),
-        actions = com.vkpdeveloper.ftw.actions.ActionsSettings(context).config,
-        voice = com.vkpdeveloper.ftw.ai.voice.VoiceSettings(context).config,
     )
 
     /**
@@ -605,7 +572,6 @@ object AppConfigStore {
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
         prefs.nowPlayingEnabled = config.appearance.nowPlaying
-        prefs.lifeConfig = config.life
         if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
@@ -638,30 +604,12 @@ object AppConfigStore {
         prefs.assistantEnabled = config.chatGpt.assistantEnabled
         prefs.assistantOnLeft = config.chatGpt.assistantOnLeft
         prefs.assistantHeightPercent = config.chatGpt.assistantHeightPercent
-        prefs.assistantModel = config.chatGpt.assistantModel
-        prefs.assistantReadAloud = config.chatGpt.assistantReadAloud
-        prefs.assistantContactNames = config.chatGpt.assistantContactNames
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
         prefs.chatGptBotName = config.chatGpt.botName
         prefs.chatGptPersonaPreset = config.chatGpt.personaPreset
         prefs.chatGptCustomPersona = config.chatGpt.customPersona
         prefs.chatGptUserName = config.chatGpt.userName
-        prefs.chatGptAlwaysAllow = config.chatGpt.alwaysAllow.toSet()
-        config.ai?.let {
-            com.vkpdeveloper.ftw.ai.AiSettings(context).apply(it)
-            // Cloud chat and the assistant exist only with AI fully on.
-            if (it.mode != com.vkpdeveloper.ftw.ai.AiMode.ON) {
-                prefs.chatGptEnabled = false
-                prefs.assistantEnabled = false
-            }
-        }
-        config.actions?.let {
-            com.vkpdeveloper.ftw.actions.ActionsSettings(context).config = it
-            com.vkpdeveloper.ftw.notifications.NotificationBatches.arm(context)
-            com.vkpdeveloper.ftw.actions.ScheduledAsks.sync(context)
-        }
-        config.voice?.let { com.vkpdeveloper.ftw.ai.voice.VoiceSettings(context).config = it }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
@@ -803,9 +751,6 @@ object AppConfigStore {
             // Habits are not derived from Prefs; preserve disk state.
             habits = existingConfig.habits,
             profiles = next.profiles ?: existingConfig.profiles,
-            ai = next.ai ?: existingConfig.ai,
-            actions = next.actions ?: existingConfig.actions,
-            voice = next.voice ?: existingConfig.voice,
         )
     }
 

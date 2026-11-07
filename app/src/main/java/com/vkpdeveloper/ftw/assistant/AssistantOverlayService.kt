@@ -45,7 +45,6 @@ class AssistantOverlayService : Service() {
     private val windows by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
     private var marker: AssistantMarkerView? = null
     private var idle: Job? = null
-    private var reveal: Job? = null
     private var stopping = false
     private val homeChanged =
         object : BroadcastReceiver() {
@@ -63,12 +62,6 @@ class AssistantOverlayService : Service() {
             if (!stopping && !enabled(this)) {
                 stopSelf()
             }
-        }
-        // The marker reads theme and ink when drawn, so a change rebuilds it.
-        if ((key == "APP_THEME" || key == "APP_INK") && marker != null) {
-            removeMarker()
-            showMarker()
-            refreshMarker()
         }
     }
 
@@ -88,11 +81,9 @@ class AssistantOverlayService : Service() {
 
     private fun enterForeground() {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        // Minimum importance keeps it out of the status bar. Android lowers an existing
-        // channel's importance unless the user changed it.
         if (Build.VERSION.SDK_INT >= 26)
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Assistant", NotificationManager.IMPORTANCE_MIN)
+                NotificationChannel(CHANNEL, "Assistant", NotificationManager.IMPORTANCE_LOW)
             )
         val open =
             PendingIntent.getActivity(
@@ -108,24 +99,13 @@ class AssistantOverlayService : Service() {
                 Intent(this, javaClass).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        val hidden = hiddenNow()
-        val toggle =
-            PendingIntent.getService(
-                this,
-                2,
-                Intent(this, javaClass).setAction(if (hidden) SHOW else HIDE),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
         val notification =
             NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_assistant_mic)
                 .setContentTitle("FTW assistant")
-                .setContentText(if (hidden) "Hidden for now" else "Tap the floating button to speak")
+                .setContentText("Double tap or hold the floating button to speak")
                 .setContentIntent(open)
-                .addAction(0, "Speak", open)
-                .addAction(0, if (hidden) "Show" else "Hide 1 hour", toggle)
                 .addAction(0, "Turn off", stop)
-                .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setOngoing(true)
                 .setSilent(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -139,10 +119,6 @@ class AssistantOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            HIDE -> prefs.assistantHiddenUntil = System.currentTimeMillis() + HIDE_FOR
-            SHOW -> prefs.assistantHiddenUntil = 0L
-        }
         enterForeground()
         if (intent?.action == STOP) {
             stopping = true
@@ -216,8 +192,6 @@ class AssistantOverlayService : Service() {
                     dragged = false
                     idle?.cancel()
                     view.retract(false)
-                    // So the capsule finds the speech check already done.
-                    OnDeviceSpeech.warm(this)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
@@ -279,34 +253,12 @@ class AssistantOverlayService : Service() {
         }
     }
 
-    private fun hiddenNow() = System.currentTimeMillis() < prefs.assistantHiddenUntil
-
     private fun refreshMarker() {
         idle?.cancel()
-        reveal?.cancel()
-        val snoozed = hiddenNow()
-        if (snoozed) {
-            reveal = scope.launch {
-                delay(prefs.assistantHiddenUntil - System.currentTimeMillis())
-                enterForeground()
-                refreshMarker()
-            }
-        }
-        val away = hidden() || snoozed
-        if (away) marker?.cancelGesture()
-        marker?.let { view ->
-            view.visibility = if (away) View.INVISIBLE else View.VISIBLE
-            // An invisible view's window still takes touches; let them reach the app below.
-            val params = view.layoutParams as? WindowManager.LayoutParams ?: return@let
-            val flags =
-                if (away) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            if (flags != params.flags) {
-                params.flags = flags
-                updateMarker(view, params)
-            }
-        }
-        if (!away) {
+        val hidden = hidden()
+        if (hidden) marker?.cancelGesture()
+        marker?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        if (!hidden) {
             marker?.retract(false)
             scheduleRetraction()
         }
@@ -322,7 +274,6 @@ class AssistantOverlayService : Service() {
 
     private fun removeMarker() {
         idle?.cancel()
-        reveal?.cancel()
         marker?.let {
             it.cancelGesture()
             runCatching { windows.removeView(it) }
@@ -343,9 +294,6 @@ class AssistantOverlayService : Service() {
         internal const val HOME_CHANGED = "android.intent.action.ACTION_PREFERRED_ACTIVITY_CHANGED"
         private const val CHANNEL = "ftw_assistant"
         private const val STOP = "assistant.stop"
-        private const val HIDE = "assistant.hide"
-        private const val SHOW = "assistant.show"
-        private const val HIDE_FOR = 60 * 60 * 1000L
         private const val REFRESH = "com.vkpdeveloper.ftw.assistant.REFRESH"
         private var sessionVisible = false
         private var chatOpen = false
@@ -367,7 +315,6 @@ class AssistantOverlayService : Service() {
         fun enabled(context: Context): Boolean =
             Prefs(context).let {
                 it.assistantEnabled &&
-                    com.vkpdeveloper.ftw.ai.AiGate.cloudAllowed(context) &&
                     Settings.canDrawOverlays(context) &&
                     context.isDefaultLauncher()
             }

@@ -87,40 +87,6 @@ class QuickLogRepository(private val context: Context) {
         return null
     }
 
-    /**
-     * Removes the entry [append] wrote at [atMs] (Undo for an AI log). Only
-     * the last match goes, so a second entry in the same second stays.
-     * Returns false when it is already gone.
-     */
-    fun remove(kind: String, atMs: Long): Result<Boolean> = runCatching {
-        require(kind in SUPPORTED_KINDS) { "Unsupported log kind" }
-        writeMutex.withLock {
-            val week = weekFormat.format(Date(atMs))
-            val name = if (kind == "workout") "$week.json" else "$week.jsonl"
-            val file = logsDir()?.findFile(kind)?.findFile(name)?.takeIf { it.isFile } ?: return@withLock false
-            val at = isoDateTime.format(Date(atMs))
-            val text = context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val payload = if (kind == "workout") {
-                val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withLock false
-                val entries = json.optJSONObject("days")?.optJSONArray(dayKeyFormat.format(Date(atMs))) ?: return@withLock false
-                val index = (entries.length() - 1 downTo 0).firstOrNull { entries.optJSONObject(it)?.optString("at") == at }
-                    ?: return@withLock false
-                entries.remove(index)
-                json.toString(2)
-            } else {
-                val lines = text.lines().filter { it.isNotBlank() }
-                val index = lines.indexOfLast { line ->
-                    runCatching { JSONObject(line) }.getOrNull()?.let { it.optString("at") == at && it.optString("kind") == kind } == true
-                }
-                if (index < 0) return@withLock false
-                lines.filterIndexed { i, _ -> i != index }.joinToString("") { "$it\n" }
-            }
-            context.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(payload.toByteArray()) }
-                ?: error("Could not write $name")
-            true
-        }
-    }
-
     /** Bounded structured read; callers never supply a relative path. */
     fun readEntries(
         kind: String,

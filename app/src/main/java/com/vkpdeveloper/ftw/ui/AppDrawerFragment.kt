@@ -30,7 +30,6 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.chatgpt.ChatGptFragment
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
-import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatGptScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
@@ -116,10 +115,6 @@ class AppDrawerFragment : Fragment() {
 
     /** True once a message was sent to the AI from here: the chat replaces the results. */
     private var chatOpen by mutableStateOf(false)
-    val showsChat: Boolean get() = chatOpen
-
-    /** A chat used in the last half hour; a question can be added to it (C10). */
-    private var followUpChat by mutableStateOf<ChatHistoryMeta?>(null)
     private var suppressAutoLaunch = false
 
     /** Set while the drawer is on screen: explains a missing grant before a command sends the user to Android. */
@@ -157,9 +152,6 @@ class AppDrawerFragment : Fragment() {
 
         if (flag == Constants.FLAG_LAUNCH_APP) {
             ClipboardWatcher.start(requireContext())
-        }
-        if (flag == Constants.FLAG_LAUNCH_APP && prefs.chatGptEnabled) {
-            lifecycleScope.launch { followUpChat = runCatching { chatGptViewModel.recentChat() }.getOrNull() }
         }
 
         return ComposeView(requireContext()).apply {
@@ -216,9 +208,6 @@ class AppDrawerFragment : Fragment() {
                             onOverScrollExit = ::checkMessageAndExit,
                             onKeyboardHidden = {},
                             onAiSend = ::sendToAi,
-                            onAiSendPrivately = { sendToAi(it, private = true) },
-                            followUpTitle = followUpChat?.title?.ifBlank { null },
-                            onAiFollowUp = ::addToRecentChat,
                             chat = if (chatOpen) {
                                 { SearchChat() }
                             } else null,
@@ -483,20 +472,12 @@ class AppDrawerFragment : Fragment() {
     /**
      * Starts a new chat with [prompt] right here: the conversation takes over
      * the page and is saved to history like any other, so closing search
-     * leaves it waiting on the chat page. A [private] one is never saved.
+     * leaves it waiting on the chat page.
      */
-    private fun sendToAi(prompt: String, private: Boolean = false) {
+    private fun sendToAi(prompt: String) {
         if (prompt.isBlank()) return
         chatGptViewModel.refreshLocalSettings()
-        chatGptViewModel.startNewChat(prompt, private)
-        chatOpen = true
-    }
-
-    private fun addToRecentChat(prompt: String) {
-        val chat = followUpChat ?: return sendToAi(prompt)
-        if (prompt.isBlank()) return
-        chatGptViewModel.refreshLocalSettings()
-        chatGptViewModel.continueChat(chat.id, prompt)
+        chatGptViewModel.startNewChat(prompt)
         chatOpen = true
     }
 
@@ -512,21 +493,15 @@ class AppDrawerFragment : Fragment() {
             onCancel = chatGptViewModel::cancelResponse,
             onApproveTool = chatGptViewModel::approvePendingTool,
             onDenyTool = chatGptViewModel::denyPendingTool,
-            onAttachPhotos = chatGptViewModel::attachPhotos,
-            onRemovePhoto = chatGptViewModel::removePhoto,
             onNewChat = chatGptViewModel::newChat,
             onKeepBotName = chatGptViewModel::keepCurrentBotName,
             onSelectPersona = chatGptViewModel::selectMeetYourBotPersona,
             onSkipMeetYourBotStep = chatGptViewModel::skipMeetYourBotStep,
             onRetry = chatGptViewModel::retryLastMessage,
-            onRecheckBlocked = chatGptViewModel::recheckBlockedCapability,
             onContinue = chatGptViewModel::continueAnswer,
             onAnswerMemory = chatGptViewModel::answerMemorySuggestion,
-            onTryAgain = chatGptViewModel::tryAgain,
-            onEditLast = chatGptViewModel::editLastMessage,
             onRenameChat = chatGptViewModel::renameChat,
             onStarterSelected = chatGptViewModel::sendStarter,
-            onOpenHistory = ::openChatGptHistory,
             // Lines the composer up with the search bar it replaces.
             horizontalPadding = 20.dp,
             fromSearch = true,
