@@ -48,22 +48,15 @@ import kotlin.math.sign
  * so the app below keeps its keyboard and every touch outside the pill.
  *
  * Never shows over the lock screen or over FTW's home, in any view: there the
- * code waits on home's own line. Hides after [SHOW_FOR_MS], on Copy, on a
- * swipe up or sideways, when the screen goes off and when home comes back.
+ * code waits on home's own line. Hides after [HomeOtp.SHOW_FOR_MS], on Copy,
+ * on a swipe up or sideways, when the screen goes off and when home comes back.
  */
 object OtpOverApps {
-    /**
-     * A minute: time to read the code, copy it and paste it, short enough that
-     * a pill over the top of another app's screen doesn't linger once the
-     * moment has passed. Home keeps the code for its full ten minutes.
-     */
-    const val SHOW_FOR_MS = 60_000L
-
     /** Set by home while it is in front. */
     var homeInFront = false
 
     private val handler = Handler(Looper.getMainLooper())
-    private val timeUp = Runnable { hide() }
+    private val timeUp = Runnable { OtpOnHome.dismiss() }
     private var pill: Pill? = null
 
     /** Main thread only, like every caller: the SMS receiver and the notification listener. */
@@ -73,7 +66,7 @@ object OtpOverApps {
         if (homeInFront || !Settings.canDrawOverlays(app)) return
         if (app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) return
         if (app.getSystemService(PowerManager::class.java)?.isInteractive != true) return
-        val left = home.receivedAt + SHOW_FOR_MS - System.currentTimeMillis()
+        val left = home.hidesAt - System.currentTimeMillis()
         if (left <= 0) return
         pill = runCatching { Pill(app, home.otp) }.onFailure { it.printStackTrace() }.getOrNull() ?: return
         handler.postDelayed(timeUp, left)
@@ -210,7 +203,7 @@ private class Pill(context: Context, otp: Otp) : LifecycleOwner, SavedStateRegis
             }
             if (end != Swipe.BACK) {
                 addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) = OtpOverApps.hide()
+                    override fun onAnimationEnd(animation: android.animation.Animator) = OtpOnHome.dismiss()
                 })
             }
             start()

@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.otp
 
 import android.app.Application
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +35,25 @@ class OtpOnHomeTest {
     @Test
     fun `a newer code replaces the one held`() {
         OtpOnHome.onMessage(context, "AX-PAYTM", "Your Paytm OTP is 905532.", now - 270_000L)
+        OtpOnHome.onMessage(context, "56161702", venn, now - 1_000L)
+
+        assertEquals("712061", held())
+    }
+
+    @Test
+    fun `once hidden, a re-posted older code or the same code stays away`() {
+        OtpOnHome.onMessage(context, "56161702", venn, now - 1_000L)
+        OtpOnHome.dismiss()
+        OtpOnHome.onMessage(context, "56161702", venn, now - 1_000L)
+        OtpOnHome.onMessage(context, "AX-PAYTM", "Your Paytm OTP is 905532.", now - 270_000L)
+
+        assertNull(held())
+    }
+
+    @Test
+    fun `a new code after one is hidden shows again`() {
+        OtpOnHome.onMessage(context, "AX-PAYTM", "Your Paytm OTP is 905532.", now - 270_000L)
+        OtpOnHome.dismiss()
         OtpOnHome.onMessage(context, "56161702", venn, now - 1_000L)
 
         assertEquals("712061", held())

@@ -16,15 +16,20 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** A code on home and when its SMS arrived, in wall-clock millis. */
-data class HomeOtp(val otp: Otp, val receivedAt: Long) {
-    val hidesAt: Long get() = receivedAt + SHOW_FOR_MS
+/** A code, when its SMS arrived and when it went up on screen, in wall-clock millis. */
+data class HomeOtp(val otp: Otp, val receivedAt: Long, val shownAt: Long = receivedAt) {
+    val hidesAt: Long get() = shownAt + SHOW_FOR_MS
 
-    /** False once the time is up, and when the clock reads earlier than the arrival. */
-    fun isLive(now: Long): Boolean = now in receivedAt until hidesAt
+    /** On screen for [SHOW_FOR_MS]; false too when the clock reads earlier than the showing. */
+    fun isLive(now: Long): Boolean = now in shownAt until hidesAt
+
+    /** Whether the SMS is recent enough to show, and to hold back older or repeated codes. */
+    fun isNew(now: Long): Boolean = now in receivedAt until receivedAt + NEW_FOR_MS
 
     companion object {
-        const val SHOW_FOR_MS = 10 * 60 * 1000L
+        /** Long enough to read and copy the code, short enough not to sit over the screen. */
+        const val SHOW_FOR_MS = 8_000L
+        const val NEW_FOR_MS = 10 * 60 * 1000L
     }
 }
 
@@ -32,21 +37,27 @@ data class HomeOtp(val otp: Otp, val receivedAt: Long) {
 data class SmsInNotification(val sender: String, val body: String, val sentAt: Long)
 
 /**
- * The newest code from SMS, for home. Held in memory and in a small prefs file
- * of its own (code, brand and arrival time, never the message), so a restart
- * inside the ten minutes still shows it. Its own file keeps it out of Drive
- * backups, which copy the main prefs file whole.
+ * The newest code from SMS, on home and over apps for a few seconds. The last
+ * code stays in memory and in a small prefs file of its own (code, brand and
+ * times, never the message) for ten minutes, so an older or repeated code
+ * never shows after it, even after a restart. Its own file keeps it out of
+ * Drive backups, which copy the main prefs file whole.
  */
 object OtpOnHome {
     private const val FILE = "otp_on_home"
     private const val CODE = "code"
     private const val BRAND = "brand"
     private const val RECEIVED_AT = "received_at"
+    private const val SHOWN_AT = "shown_at"
 
     /** Key of ClipDescription.EXTRA_IS_SENSITIVE, which is only named from API 33. */
     private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
+    /** The code on screen, null once it hides. */
     private val state = MutableStateFlow<HomeOtp?>(null)
+
+    /** The last code shown, kept after it hides so older or repeated codes stay away. */
+    private var latest: HomeOtp? = null
     private var loaded = false
 
     fun current(context: Context): StateFlow<HomeOtp?> {
@@ -103,30 +114,41 @@ object OtpOnHome {
         val otp = OtpParser.parse(sender, body) ?: return
         load(context)
         val now = System.currentTimeMillis()
-        val home = HomeOtp(otp, receivedAt)
-        if (!home.isLive(now)) return
-        val held = state.value?.takeIf { it.isLive(now) }
+        val home = HomeOtp(otp, receivedAt, shownAt = now)
+        if (!home.isNew(now)) return
+        val held = latest?.takeIf { it.isNew(now) }
         if (held != null && (held.otp.code == otp.code || receivedAt <= held.receivedAt)) return
         file(context).edit {
             putString(CODE, otp.code)
             putString(BRAND, otp.brand)
             putLong(RECEIVED_AT, home.receivedAt)
+            putLong(SHOWN_AT, home.shownAt)
         }
+        latest = home
         state.value = home
         OtpOverApps.show(context, home)
     }
 
-    /** Drops the code once its time is up, or straight away when the setting is off. */
+    /** Hides the code once its time is up, and drops it straight away when the setting is off. */
     fun refresh(context: Context) {
         load(context)
         val home = state.value ?: return
-        if (!home.isLive(System.currentTimeMillis()) || !Prefs(context).glanceShowCodes) clear(context)
+        when {
+            !Prefs(context).glanceShowCodes -> clear(context)
+            !home.isLive(System.currentTimeMillis()) -> dismiss()
+        }
+    }
+
+    /** Takes the code off screen, on home and over apps. */
+    fun dismiss() {
+        state.value = null
+        OtpOverApps.hide()
     }
 
     fun clear(context: Context) {
         file(context).edit { clear() }
-        state.value = null
-        OtpOverApps.hide()
+        latest = null
+        dismiss()
     }
 
     fun copy(context: Context, otp: Otp) {
@@ -147,8 +169,15 @@ object OtpOnHome {
         loaded = true
         val file = file(context)
         val code = file.getString(CODE, null) ?: return
-        val home = HomeOtp(Otp(code, file.getString(BRAND, null)), file.getLong(RECEIVED_AT, 0))
-        if (home.isLive(System.currentTimeMillis())) state.value = home else file.edit { clear() }
+        val receivedAt = file.getLong(RECEIVED_AT, 0)
+        val home = HomeOtp(Otp(code, file.getString(BRAND, null)), receivedAt, file.getLong(SHOWN_AT, receivedAt))
+        val now = System.currentTimeMillis()
+        if (!home.isNew(now)) {
+            file.edit { clear() }
+            return
+        }
+        latest = home
+        if (home.isLive(now)) state.value = home
     }
 
     private fun file(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
