@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.ui.compose.gesture.SwipeAway
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SwitchRow
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -53,7 +54,7 @@ private val OTP_LINE_HEIGHT = 44.dp
 private val GAP = 10.dp
 private const val BRAND_ALPHA = 0.55f
 
-/** The code home should show right now, or null. Hides itself when its ten minutes are up. */
+/** The code home should show right now, or null. Hides itself when its time is up. */
 @Composable
 fun rememberHomeOtp(): HomeOtp? {
     val context = LocalContext.current
@@ -88,17 +89,20 @@ fun OtpLine(home: HomeOtp?, visible: Boolean, modifier: Modifier = Modifier) {
         exit = fadeOut(tween(160)),
         modifier = modifier,
     ) {
-        val otp = last?.otp ?: return@AnimatedVisibility
+        val shown = last ?: return@AnimatedVisibility
+        val otp = shown.otp
         val context = LocalContext.current
-        OtpRow(
-            otp = otp,
-            onCopy = { OtpOnHome.copy(context, otp) },
-            // The extra start evens out the padding inside Copy, so the words sit centred.
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp + GAP, end = 20.dp),
-            arrangement = Arrangement.Center,
-        )
+        SwipeAway(key = shown, onDismiss = { OtpOnHome.dismiss() }) {
+            OtpRow(
+                otp = otp,
+                onCopy = { OtpOnHome.copy(context, otp) },
+                // The extra start evens out the padding inside Copy, so the words sit centred.
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp + GAP, end = 20.dp),
+                arrangement = Arrangement.Center,
+            )
+        }
     }
 }
 

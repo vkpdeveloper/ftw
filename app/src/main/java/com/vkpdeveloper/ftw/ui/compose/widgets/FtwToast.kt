@@ -60,6 +60,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import com.vkpdeveloper.ftw.ui.compose.gesture.SwipeAway
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
@@ -174,10 +175,10 @@ fun ToastHost(aboveDock: Boolean? = false) {
         position.gap = gap
     }
     // A window takes every touch inside it, so at rest the popup is only as big as the pill,
-    // and only a resting pill with an action takes touches. The rest reaches the screen below.
+    // and only a resting pill takes touches (a swipe, or its action). The rest reaches the screen below.
     val resting = visible.isIdle && visible.currentState
     val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-        if (toast.action != null && resting) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (resting) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
     Popup(popupPositionProvider = position, properties = PopupProperties(flags = flags)) {
         Layout(
             content = {
@@ -186,7 +187,12 @@ fun ToastHost(aboveDock: Boolean? = false) {
                     enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { (it + position.gap) / 3 },
                     exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { (it + position.gap) / 3 },
                 ) {
-                    ToastPill(toast)
+                    SwipeAway(
+                        key = toast.id,
+                        onDismiss = { if (FtwToast.current.value?.id == toast.id) FtwToast.dismiss() },
+                    ) {
+                        ToastPill(toast)
+                    }
                 }
             },
         ) { measurables, constraints ->
