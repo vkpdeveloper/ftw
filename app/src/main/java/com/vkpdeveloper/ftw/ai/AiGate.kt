@@ -50,6 +50,8 @@ enum class AiScope(val id: String, val label: String, val tools: Set<String>) {
     HEALTH("health", "Steps", setOf("get_steps")),
     CONTACTS("contacts", "Contacts", setOf("call_contact")),
     MEMORY("memory", "Memory", setOf("recall_memories", "remember_memory", "forget_memory", "suggest_memory")),
+    // No tools: it decides whether the assistant reads what is on screen (N18).
+    SCREEN("screen", "Screen", emptySet()),
     ;
 
     companion object {

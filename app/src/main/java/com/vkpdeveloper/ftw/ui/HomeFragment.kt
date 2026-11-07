@@ -13,6 +13,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.assistant.DockHandoff
 import com.vkpdeveloper.ftw.chatgpt.ChatGptFragment
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsScreen
@@ -60,6 +61,27 @@ class HomeFragment : Fragment() {
                 )
             }
         }
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        DockHandoff.homePage = true
+    }
+
+    override fun onDestroyView() {
+        DockHandoff.homePage = false
+        super.onDestroyView()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        DockHandoff.homeStarted = true
+    }
+
+    override fun onStop() {
+        DockHandoff.homeStarted = false
+        DockHandoff.homeStoppedAt = android.os.SystemClock.elapsedRealtime()
+        super.onStop()
     }
 
     override fun onResume() {

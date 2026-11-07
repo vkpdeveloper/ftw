@@ -34,6 +34,25 @@ enum class AssistantHandoff {
             pending.value = entries.firstOrNull { it.name == name }
         }
 
+        private const val QUESTION = "com.vkpdeveloper.ftw.assistant.CHAT_QUESTION"
+        private const val ANSWER = "com.vkpdeveloper.ftw.assistant.CHAT_ANSWER"
+
+        /** The bar pulled up into the full chat: the question and answer carry on there. */
+        internal fun chatIntent(context: Context, question: String, answer: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(QUESTION, question)
+                .putExtra(ANSWER, answer)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+        /** The question and answer to open the chat with, taken once. */
+        fun takeChat(intent: Intent?): Pair<String, String>? {
+            val question = intent?.getStringExtra(QUESTION) ?: return null
+            val answer = intent.getStringExtra(ANSWER).orEmpty()
+            intent.removeExtra(QUESTION)
+            intent.removeExtra(ANSWER)
+            return question to answer
+        }
+
         /** Clears [handoff] if it is still the one waiting, so it is handled once. */
         fun consume(handoff: AssistantHandoff) {
             pending.compareAndSet(handoff, null)

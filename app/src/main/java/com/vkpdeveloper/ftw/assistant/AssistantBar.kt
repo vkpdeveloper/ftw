@@ -1,0 +1,650 @@
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+)
+
+package com.vkpdeveloper.ftw.assistant
+
+import android.view.HapticFeedbackConstants
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_GAP
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_SIDE_PADDING
+import com.vkpdeveloper.ftw.ui.compose.screens.home.SEARCH_ICON_SIZE
+import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
+import com.vkpdeveloper.ftw.ui.compose.screens.home.searchLabelStyle
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwChip
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.edgeLight
+import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlinx.coroutines.launch
+
+internal const val TYPE_PROMPT = "Type a question"
+
+/** A chip in the answer card: a way forward the round button doesn't already offer. */
+internal data class CapsuleAction(val label: String, val run: () -> Unit)
+
+internal enum class BarMode { IDLE, LISTENING, THINKING, TYPING }
+
+/** What the card above the bar shows: a reply, a status line or an answer coming in. */
+internal data class BarCard(
+    val heard: String,
+    val text: String,
+    /** Read out by TalkBack. Partial answers are not. */
+    val announce: Boolean,
+    val choices: List<AssistantChoice>,
+    val actions: List<CapsuleAction>,
+    /** The card can be pulled up into the full chat. */
+    val canChat: Boolean,
+)
+
+private val PILL = RoundedCornerShape(DOCK_HEIGHT / 2)
+private val CARD = RoundedCornerShape(24.dp)
+
+/**
+ * The assistant at the bottom of the screen, where the home dock sits and in
+ * its shapes: a pill for words and a round button for the microphone. Over
+ * home it opens drawn as the dock ([face]) and turns into the bar; over an
+ * app it rises from the bottom edge. A soft glow comes up behind it, and the
+ * light on the pill's edge runs while it listens or thinks.
+ *
+ * An answer shows in a card above. Pulling the card up (or tapping its
+ * handle) grows it over the whole screen and hands it to the chat
+ * ([onExpanded]), so the chat looks like the card filling the page.
+ */
+@Composable
+internal fun AssistantBar(
+    face: DockFace?,
+    /** False while opening and once closing: the bar shows as the dock, or out of sight. */
+    shown: Boolean,
+    mode: BarMode,
+    pillText: String,
+    placeholder: String,
+    level: Float,
+    typed: String,
+    action: String,
+    card: BarCard?,
+    seeing: String?,
+    expanding: Boolean,
+    onAction: () -> Unit,
+    onClose: () -> Unit,
+    onTyping: () -> Unit,
+    onTyped: (String) -> Unit,
+    onConfirm: (String) -> Unit,
+    onReject: () -> Unit,
+    onExpand: () -> Unit,
+    onExpanded: () -> Unit,
+    onTouch: () -> Unit,
+) {
+    // 0 = the dock (or below the screen), 1 = the bar.
+    val open by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "assistantOpen",
+    )
+    val glow by animateFloatAsState(
+        targetValue = when {
+            !shown -> 0f
+            mode == BarMode.LISTENING -> 0.75f + 0.25f * level
+            mode == BarMode.THINKING -> 0.85f
+            else -> 0.6f
+        },
+        animationSpec = tween(if (shown) 420 else 220),
+        label = "assistantGlow",
+    )
+    var cardBounds by remember { mutableStateOf(Rect.Zero) }
+    val ink = FtwTheme.colors.primary
+
+    Box(
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        onTouch()
+                    }
+                }
+            }
+            // A tap anywhere off the bar closes it, like the system's own assistant.
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(320.dp).align(Alignment.BottomCenter)) {
+            if (glow <= 0f) return@Canvas
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.55f to ink.copy(alpha = 0.05f * glow),
+                    1f to ink.copy(alpha = 0.22f * glow),
+                )
+            )
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .padding(horizontal = DOCK_SIDE_PADDING)
+                .padding(bottom = DOCK_BOTTOM_MARGIN),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AnimatedVisibility(
+                visible = card != null && shown && !expanding,
+                enter = fadeIn(tween(200)) + slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) { it / 4 },
+                exit = fadeOut(tween(160)),
+            ) {
+                // Holds the last card so it can fade out with its words still showing.
+                var last by remember { mutableStateOf(card) }
+                if (card != null) last = card
+                last?.let {
+                    AnswerCard(
+                        card = it,
+                        onConfirm = onConfirm,
+                        onReject = onReject,
+                        onExpand = onExpand,
+                        modifier = Modifier.onGloballyPositioned { layout -> cardBounds = layout.boundsInRoot() },
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = seeing != null && shown && card == null,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(120)),
+            ) {
+                FtwText(
+                    text = "Sees ${seeing.orEmpty()}",
+                    style = subStyle(),
+                    color = dimColor(),
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = 18.dp),
+                )
+            }
+            Bar(
+                face = face,
+                open = open,
+                mode = mode,
+                pillText = pillText,
+                placeholder = placeholder,
+                level = level,
+                typed = typed,
+                action = action,
+                onAction = onAction,
+                onClose = onClose,
+                onTyping = onTyping,
+                onTyped = onTyped,
+            )
+        }
+        if (expanding) ExpandingCard(from = cardBounds, card = card, onExpanded = onExpanded)
+    }
+}
+
+@Composable
+private fun Bar(
+    face: DockFace?,
+    open: Float,
+    mode: BarMode,
+    pillText: String,
+    placeholder: String,
+    level: Float,
+    typed: String,
+    action: String,
+    onAction: () -> Unit,
+    onClose: () -> Unit,
+    onTyping: () -> Unit,
+    onTyped: (String) -> Unit,
+) {
+    val view = LocalView.current
+    val inputFocus = remember { FocusRequester() }
+    LaunchedEffect(mode) { if (mode == BarMode.TYPING) inputFocus.requestFocus() }
+    // Over home the bar keeps the dock's see-through fill; over an app it
+    // needs the solid sheet to read.
+    val surface = if (face != null) dockSurface() else sheetSurface()
+    val rise = if (face == null) (1f - open.coerceIn(0f, 1f)) else 0f
+    val dockShown = if (face == null) 0f else (1f - open * 2f).coerceIn(0f, 1f)
+    val barShown = if (face == null) 1f else ((open - 0.35f) / 0.65f).coerceIn(0f, 1f)
+    val moving = mode == BarMode.LISTENING || mode == BarMode.THINKING
+    val style = searchLabelStyle()
+
+    Row(
+        Modifier.fillMaxWidth()
+            .graphicsLayer {
+                translationY = rise * (DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 48.dp).toPx()
+                alpha = if (face == null) open.coerceIn(0f, 1f) else 1f
+            },
+        horizontalArrangement = Arrangement.spacedBy(DOCK_GAP),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        // The words: search pill's place and size, so the swap reads as the pill coming alive.
+        Box(
+            Modifier.weight(1f)
+                .heightIn(min = DOCK_HEIGHT)
+                .then(if (open > 0.5f) Modifier.edgeLight(PILL, moving = moving, width = 1.2.dp) else Modifier)
+                .clip(PILL)
+                .background(surface)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = mode == BarMode.IDLE,
+                    onClickLabel = TYPE_PROMPT,
+                    onClick = onTyping,
+                )
+                .animateContentSize(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (face != null && dockShown > 0f) {
+                PillRow(Modifier.graphicsLayer { alpha = dockShown }) {
+                    Icon(
+                        painterResource(face.pillIcon),
+                        contentDescription = null,
+                        tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+                        modifier = Modifier.size(SEARCH_ICON_SIZE),
+                    )
+                    FtwText(face.label, style = style, alpha = 0.55f, maxLines = 1)
+                }
+            }
+            PillRow(Modifier.graphicsLayer { alpha = barShown }) {
+                Box(Modifier.size(SEARCH_ICON_SIZE), contentAlignment = Alignment.Center) {
+                    if (mode == BarMode.LISTENING) Waveform(level)
+                    else Spark(thinking = mode == BarMode.THINKING)
+                }
+                if (mode == BarMode.TYPING) {
+                    BasicTextField(
+                        typed,
+                        onTyped,
+                        modifier = Modifier.weight(1f).focusRequester(inputFocus).padding(end = 18.dp),
+                        textStyle = style.copy(color = FtwTheme.colors.primary),
+                        maxLines = 3,
+                        cursorBrush = SolidColor(FtwTheme.colors.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { if (typed.isNotBlank()) onAction() }),
+                        decorationBox = { field ->
+                            Box {
+                                if (typed.isEmpty()) FtwText(TYPE_PROMPT, style = style, alpha = 0.55f, maxLines = 1)
+                                field()
+                            }
+                        },
+                    )
+                } else {
+                    val words = pillText.ifBlank { placeholder }
+                    FtwText(
+                        text = words,
+                        style = style,
+                        alpha = if (pillText.isBlank()) 0.55f else 0.9f,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 18.dp),
+                    )
+                }
+            }
+        }
+        // The round button: the view button's place, now the microphone.
+        val filled = mode == BarMode.LISTENING || action == "Send"
+        val fill by animateColorAsState(
+            if (filled && open > 0.5f) FtwTheme.colors.primary else surface,
+            animationSpec = tween(180),
+            label = "micFill",
+        )
+        Box(
+            Modifier.size(DOCK_HEIGHT)
+                .clip(CircleShape)
+                .background(fill)
+                .combinedClickable(
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        onAction()
+                    },
+                    onLongClick = onTyping,
+                    onLongClickLabel = "Type instead",
+                )
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction("Close") { onClose(); true },
+                        CustomAccessibilityAction("Type instead") { onTyping(); true },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (face != null && dockShown > 0f) {
+                Icon(
+                    painterResource(face.viewIcon),
+                    contentDescription = null,
+                    tint = FtwTheme.colors.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(22.dp).graphicsLayer { alpha = dockShown },
+                )
+            }
+            Icon(
+                painterResource(actionIcon(action)),
+                contentDescription = action,
+                tint = if (filled) FtwTheme.colors.primaryInverse else FtwTheme.colors.primary,
+                modifier = Modifier.size(20.dp).graphicsLayer {
+                    alpha = barShown
+                    rotationZ = -90f * (1f - barShown)
+                },
+            )
+        }
+    }
+}
+
+/** The pill's icon and words, placed exactly as the dock's search pill places them. */
+@Composable
+private fun PillRow(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Row(
+        modifier.fillMaxWidth()
+            .heightIn(min = DOCK_HEIGHT)
+            .padding(start = (DOCK_HEIGHT - SEARCH_ICON_SIZE) / 2, top = 14.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
+}
+
+/** Bars that follow the voice. Only drawn while listening. */
+@Composable
+private fun Waveform(level: Float) {
+    val loud by animateFloatAsState(level, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium), label = "voiceLevel")
+    val phase by rememberInfiniteTransition(label = "voice").animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+        label = "voicePhase",
+    )
+    val ink = FtwTheme.colors.primary
+    Canvas(Modifier.requiredSize(SEARCH_ICON_SIZE + 4.dp, SEARCH_ICON_SIZE)) {
+        val bars = 4
+        val barWidth = 3.dp.toPx()
+        val gap = (size.width - bars * barWidth) / (bars - 1)
+        for (i in 0 until bars) {
+            val wave = 0.5f + 0.5f * sin(phase + i * 1.4f)
+            val reach = 0.22f + 0.78f * (0.25f + 0.75f * loud) * (0.45f + 0.55f * wave)
+            val height = size.height * reach.coerceIn(0.18f, 1f)
+            drawRoundRect(
+                color = ink,
+                topLeft = Offset(i * (barWidth + gap), (size.height - height) / 2),
+                size = Size(barWidth, height),
+                cornerRadius = CornerRadius(barWidth / 2),
+            )
+        }
+    }
+}
+
+/** A four-point star: the assistant, at rest or thinking (turning slowly). */
+@Composable
+private fun Spark(thinking: Boolean) {
+    val turn = remember { Animatable(0f) }
+    LaunchedEffect(thinking) {
+        if (thinking) while (true) {
+            turn.animateTo(turn.value + 90f, tween(700, easing = FastOutSlowInEasing))
+        }
+    }
+    val ink = FtwTheme.colors.primary
+    Canvas(Modifier.size(16.dp).graphicsLayer { rotationZ = turn.value }) {
+        val c = center
+        val r = size.minDimension / 2
+        val waist = r * 0.22f
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(c.x, c.y - r)
+            quadraticTo(c.x + waist, c.y - waist, c.x + r, c.y)
+            quadraticTo(c.x + waist, c.y + waist, c.x, c.y + r)
+            quadraticTo(c.x - waist, c.y + waist, c.x - r, c.y)
+            quadraticTo(c.x - waist, c.y - waist, c.x, c.y - r)
+            close()
+        }
+        drawPath(path, ink.copy(alpha = 0.85f))
+    }
+}
+
+@Composable
+private fun AnswerCard(
+    card: BarCard,
+    onConfirm: (String) -> Unit,
+    onReject: () -> Unit,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val pull = remember { Animatable(0f) }
+    val pullFar = with(density) { 72.dp.toPx() }
+    val configuration = LocalConfiguration.current
+    val textMax = configuration.screenHeightDp.dp * 0.42f
+    val scroll = rememberScrollState()
+    LaunchedEffect(card.text) { if (!card.announce) scroll.scrollTo(scroll.maxValue) }
+    val drag = rememberDraggableState { delta ->
+        if (card.canChat) scope.launch { pull.snapTo((pull.value + delta).coerceIn(-pullFar * 2, 0f)) }
+    }
+    Column(
+        modifier.fillMaxWidth()
+            .offset { IntOffset(0, (pull.value * 0.5f).toInt()) }
+            .edgeLight(CARD)
+            .clip(CARD)
+            .background(sheetSurface())
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            .draggable(
+                state = drag,
+                orientation = Orientation.Vertical,
+                enabled = card.canChat,
+                onDragStopped = { velocity ->
+                    if (pull.value < -pullFar || velocity < -1200f) onExpand() else pull.animateTo(0f)
+                },
+            )
+            .semantics {
+                if (card.canChat) customActions = listOf(CustomAccessibilityAction("Open in chat") { onExpand(); true })
+            }
+            .padding(horizontal = 18.dp)
+            .padding(top = if (card.canChat) 8.dp else 16.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (card.canChat) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .clickable(onClickLabel = "Open in chat", role = Role.Button, onClick = onExpand)
+                    .padding(bottom = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(width = 36.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
+                )
+            }
+        }
+        if (card.heard.isNotBlank()) FtwText(card.heard, style = subStyle(), color = dimColor(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        FtwText(
+            card.text,
+            style = rowStyle().let { it.copy(lineHeight = it.fontSize * 1.4f) },
+            modifier = Modifier.fillMaxWidth()
+                .semantics { if (card.announce) liveRegion = LiveRegionMode.Polite }
+                .heightIn(max = textMax)
+                .verticalScroll(scroll),
+        )
+        when {
+            card.choices.size == 1 -> Chips {
+                FtwChip(card.choices.single().label, selected = true) { onConfirm(card.choices.single().id) }
+                FtwChip("Cancel", onClick = onReject)
+            }
+            card.choices.isNotEmpty() -> Column(Modifier.padding(top = 4.dp)) {
+                card.choices.forEach { choice ->
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(role = Role.Button) { onConfirm(choice.id) }
+                            .padding(vertical = 10.dp),
+                    ) {
+                        FtwText(choice.label, style = rowStyle())
+                        if (choice.detail.isNotBlank()) FtwText(choice.detail, style = subStyle(), color = dimColor())
+                    }
+                }
+                FtwText(
+                    "None of these",
+                    style = rowStyle(),
+                    color = dimColor(),
+                    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onReject).padding(vertical = 10.dp),
+                )
+            }
+        }
+        if (card.actions.isNotEmpty()) Chips { card.actions.forEach { FtwChip(it.label, onClick = it.run) } }
+    }
+}
+
+@Composable
+private fun Chips(content: @Composable () -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) { content() }
+}
+
+/**
+ * The card growing from where it sat to the whole screen, in the page's own
+ * colour, with its words kept in place, so the chat opening under it reads as
+ * this card becoming the chat.
+ */
+@Composable
+private fun ExpandingCard(from: Rect, card: BarCard?, onExpanded: () -> Unit) {
+    val grow = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        grow.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+        onExpanded()
+    }
+    val page = FtwTheme.colors.primaryInverse
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val full = with(density) { Rect(0f, 0f, maxWidth.toPx(), maxHeight.toPx()) }
+        val start = if (from == Rect.Zero) full.copy(top = full.bottom * 0.6f) else from
+        val t = grow.value
+        val left = start.left + (full.left - start.left) * t
+        val top = start.top + (full.top - start.top) * t
+        val right = start.right + (full.right - start.right) * t
+        val bottom = start.bottom + (full.bottom - start.bottom) * t
+        val surface = sheetSurface()
+        Box(
+            Modifier.offset { IntOffset(left.toInt(), top.toInt()) }
+                .size(with(density) { (right - left).toDp() }, with(density) { (bottom - top).toDp() })
+                .clip(RoundedCornerShape(lerp(24.dp, 0.dp, t)))
+                .background(androidx.compose.ui.graphics.lerp(surface, page, t))
+        ) {
+            if (card != null) {
+                Column(
+                    Modifier.statusBarsPadding()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = lerp(0.dp, 56.dp, t))
+                        .graphicsLayer { alpha = 1f - t * 0.4f },
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Spacer(Modifier.height(16.dp))
+                    if (card.heard.isNotBlank()) FtwText(card.heard, style = subStyle(), color = dimColor(), maxLines = 2)
+                    FtwText(card.text, style = rowStyle(), maxLines = 12, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@DrawableRes
+private fun actionIcon(action: String): Int = when (action) {
+    "Send" -> R.drawable.ic_hi_arrow_up
+    "Cancel", "Close" -> R.drawable.ic_hi_close
+    "Done" -> R.drawable.ic_hi_stop
+    else -> R.drawable.ic_assistant_mic
+}

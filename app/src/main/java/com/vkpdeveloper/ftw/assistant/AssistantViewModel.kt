@@ -119,6 +119,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                 },
                 online = ::online,
                 phoneOnly = { !AiGate.cloudAllowed(getApplication()) },
+                screen = ScreenContext.latest.value?.let(ScreenContext::prompt),
             )
         }
     }

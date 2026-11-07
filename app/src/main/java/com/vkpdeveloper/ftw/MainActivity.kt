@@ -190,6 +190,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
+        // After the nav host has made its graph.
+        binding.root.post { openAssistantChat(intent) }
         initClickListeners()
         initObservers(viewModel)
         setupOrientation()
@@ -251,6 +253,15 @@ class MainActivity : AppCompatActivity() {
         // same guard keeps SetupFragment on screen.
         if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
+        openAssistantChat(intent)
+    }
+
+    /** The assistant bar was pulled up: its question and answer open as a chat. */
+    private fun openAssistantChat(intent: Intent?) {
+        val (question, answer) = com.vkpdeveloper.ftw.assistant.AssistantHandoff.takeChat(intent) ?: return
+        ViewModelProvider(this)[com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel::class.java]
+            .continueFromAssistant(question, answer)
+        com.vkpdeveloper.ftw.chatgpt.ChatGptFragment.open(navController, backToHome = true)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

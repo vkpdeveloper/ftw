@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
@@ -20,7 +19,6 @@ import androidx.compose.runtime.remember
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -31,12 +29,14 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.core.view.WindowCompat
+import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
@@ -44,7 +44,6 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
-import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -61,7 +60,15 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var typing by mutableStateOf(false)
     // A card the assistant opened (the spend card) takes focus; the close wait restarts once it is gone.
     private var focused by mutableStateOf(true)
-    private var capsuleHeight = 0
+    /** Opened over home's own page: the bar starts as the dock ([face]) and goes back to it. */
+    private var overHome = false
+    private var face: DockFace? = null
+    /** False until the first frame, and again once closing starts. */
+    private var shown by mutableStateOf(false)
+    private var closing = false
+    private var expanding by mutableStateOf(false)
+    /** The voice's loudness, 0 to 1, for the waveform and glow. */
+    private var level by mutableFloatStateOf(0f)
     private var permissionTrip = false
     private var startOnFocus = false
     private var speechTimeout: Job? = null
@@ -101,25 +108,28 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             runCatching { model.speechHints() }.onSuccess { speechHints = it }
         }
         startOnFocus = savedInstanceState == null
+        // The voice session decides from the screen; the ASSIST entry has only this guess.
+        overHome = intent.getBooleanExtra(EXTRA_OVER_HOME, DockHandoff.homeWasInFront())
+        face = if (overHome) DockHandoff.face else null
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            positionWindow()
-        }
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        // The keyboard opening or closing moves the capsule.
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
-            view.post { positionWindow() }
-            ViewCompat.onApplyWindowInsets(view, insets)
-        }
-        setFinishOnTouchOutside(true)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         setContent {
-            FtwTheme {
+            // Home is always drawn dark, so over it the bar is too.
+            FtwTheme(darkTheme = if (overHome) true else androidx.compose.foundation.isSystemInDarkTheme()) {
                 ToastHost()
                 val state by model.state.collectAsStateWithLifecycle()
+                val seeing by ScreenContext.latest.collectAsState()
                 var touches by remember { mutableIntStateOf(0) }
                 BackHandler { finish() }
-                SideEffect { positionWindow() }
+                LaunchedEffect(Unit) {
+                    // Drawn as the dock on this first frame: only now may the dock hide.
+                    withFrameNanos {}
+                    if (face != null) DockHandoff.barOverDock.value = true
+                    withFrameNanos {}
+                    shown = true
+                }
                 LaunchedEffect(state.checkingAccount, state.connected) {
                     if (!state.checkingAccount && state.connected && prefs.assistantAskAgain.isNotBlank()) {
                         askAgain = prefs.assistantAskAgain
@@ -137,10 +147,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     }
                 }
                 // A touch restarts the wait, so a reply being read never vanishes under a finger.
-                LaunchedEffect(state.reply, listening, typing, state.working, touches, askAgain, focused) {
+                LaunchedEffect(state.reply, listening, typing, state.working, touches, askAgain, focused, expanding) {
                     val reply = state.reply ?: return@LaunchedEffect
                     if (
-                        !focused ||
+                        expanding ||
+                            !focused ||
                             listening ||
                             typing ||
                             state.working ||
@@ -170,28 +181,47 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         else -> "Speak"
                     }
                 val idle = !listening && !state.working && !typing
-                AssistantCapsule(
-                    text =
-                        when {
-                            listening ->
-                                partial.ifBlank {
-                                    if (finishingSpeech) "Finishing speech..." else "Listening..."
-                                }
-                            state.working -> state.progress.ifBlank { "Working..." }
-                            status.isNotBlank() -> status
-                            askAgain.isNotBlank() -> "Connected. Ask \"$askAgain\" again?"
-                            reply != null -> reply.text
-                            typing -> TYPE_PROMPT
-                            else -> "Tap to speak"
-                        },
-                    action = action,
-                    listening = listening,
-                    typing = typing,
+                val cardText =
+                    when {
+                        state.working -> state.progress
+                        status.isNotBlank() -> status
+                        askAgain.isNotBlank() -> "Connected. Ask \"$askAgain\" again?"
+                        reply != null && !listening -> reply.text
+                        else -> ""
+                    }
+                val card =
+                    if (cardText.isBlank()) null
+                    else BarCard(
+                        heard = if (status.isBlank() && askAgain.isBlank()) state.heard else "",
+                        text = cardText,
+                        announce = !state.working,
+                        choices = if (idle) reply?.choices.orEmpty() else emptyList(),
+                        actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
+                        canChat = idle && reply != null && !reply.failed && status.isBlank() &&
+                            state.heard.isNotBlank() && state.connected && prefs.chatGptEnabled &&
+                            AiGate.cloudAllowed(this@AssistantActivity),
+                    )
+                AssistantBar(
+                    face = face,
+                    shown = shown,
+                    mode = when {
+                        typing -> BarMode.TYPING
+                        listening -> BarMode.LISTENING
+                        state.working -> BarMode.THINKING
+                        else -> BarMode.IDLE
+                    },
+                    pillText = when {
+                        listening -> partial.ifBlank { if (finishingSpeech) "Finishing..." else "Listening..." }
+                        state.working -> if (state.progress.isBlank()) "Thinking..." else ""
+                        else -> ""
+                    },
+                    placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask ftw",
+                    level = level,
                     typed = typed,
-                    announce = !(listening && partial.isNotBlank()),
-                    tall = idle && reply != null && status.isBlank(),
-                    choices = if (idle) reply?.choices.orEmpty() else emptyList(),
-                    actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
+                    action = action,
+                    card = card,
+                    seeing = seeing?.appLabel,
+                    expanding = expanding,
                     onAction = {
                         when {
                             state.working -> finish()
@@ -218,12 +248,26 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         status = ""
                         model.submit("no")
                     },
+                    onExpand = {
+                        cancelSpeech()
+                        expanding = true
+                    },
+                    onExpanded = { openChat(state.heard, reply?.text.orEmpty()) },
                     onTouch = { touches++ },
-                    onHeight = ::updateCapsuleHeight,
                 )
             }
         }
-        positionWindow()
+    }
+
+    /** The card has grown over the screen: the chat opens under it, then the card fades. */
+    @Suppress("DEPRECATION")
+    private fun openChat(question: String, answer: String) {
+        startActivity(AssistantHandoff.chatIntent(this, question, answer))
+        overridePendingTransition(0, 0)
+        lifecycleScope.launch {
+            delay(260)
+            finishNow(fade = true)
+        }
     }
 
     /** The ways forward a reply offers besides the round button. */
@@ -299,46 +343,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             .toLong()
     }
 
-    internal fun updateCapsuleHeight(height: Int) {
-        capsuleHeight = height
-        positionWindow()
-    }
-
-    // The physical right edge, independent of text direction.
-    @SuppressLint("RtlHardcoded")
-    private fun positionWindow() {
-        val attrs = window.attributes
-        // The screen area left by the status bar, cutout, navigation bar and keyboard, in
-        // screen coordinates. The window's y counts from its own origin, found from where
-        // it sits now, so the capsule stays inside that area whichever bars it fits.
-        val frame = Rect()
-        window.decorView.getWindowVisibleDisplayFrame(frame)
-        val location = IntArray(2)
-        window.decorView.getLocationOnScreen(location)
-        val origin = if (window.decorView.isAttachedToWindow) location[1] - attrs.y else 0
-        val wanted = resources.displayMetrics.heightPixels * 3 / 10
-        val top =
-            if (frame.height() <= 0) wanted
-            else {
-                val minY = frame.top - origin
-                wanted.coerceAtMost(frame.bottom - origin - capsuleHeight).coerceAtLeast(minY)
-            }
-        val gravity = Gravity.TOP or Gravity.RIGHT
-        if (
-            attrs.gravity != gravity ||
-                attrs.width != WindowManager.LayoutParams.WRAP_CONTENT ||
-                attrs.y != top ||
-                attrs.height != WindowManager.LayoutParams.WRAP_CONTENT
-        ) {
-            attrs.gravity = gravity
-            attrs.width = WindowManager.LayoutParams.WRAP_CONTENT
-            attrs.height = WindowManager.LayoutParams.WRAP_CONTENT
-            attrs.x = 0
-            attrs.y = top
-            window.attributes = attrs
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         model.visible = true
@@ -401,7 +405,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             recognizer =
                 (if (usingOnDeviceSpeech && Build.VERSION.SDK_INT >= 31)
                         SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                    else SpeechRecognizer.createSpeechRecognizer(this))
+                    else PhoneRecognizer.component(this)
+                        // Straight to the phone's recognizer, not through FTW's forwarding one.
+                        ?.let { SpeechRecognizer.createSpeechRecognizer(this, it) }
+                        ?: SpeechRecognizer.createSpeechRecognizer(this))
                     .also { speech ->
                         speech.setRecognitionListener(
                             object : RecognitionListener by this@AssistantActivity {
@@ -423,6 +430,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                 override fun onEndOfSpeech() {
                                     if (generation == speechGeneration)
                                         this@AssistantActivity.onEndOfSpeech()
+                                }
+
+                                override fun onRmsChanged(rmsdB: Float) {
+                                    if (generation == speechGeneration)
+                                        this@AssistantActivity.onRmsChanged(rmsdB)
                                 }
                             }
                         )
@@ -519,6 +531,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         acceptingSpeech = false
         listening = false
         finishingSpeech = false
+        level = 0f
         speechTimeout?.cancel()
         recognizer?.cancel()
         recognizer?.destroy()
@@ -535,22 +548,43 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onStop() {
         super.onStop()
         if (!permissionTrip && !isChangingConfigurations && !isFinishing) {
-            finish()
+            finishNow()
         }
     }
 
+    /** Closes the way it opened: back into the dock over home, down off the screen over an app. */
     override fun finish() {
-        if (isFinishing) return
+        if (isFinishing || closing) return
+        closing = true
         model.visible = false
         cancelSpeech()
         model.cancel()
+        if (!shown) return finishNow()
+        shown = false
+        lifecycleScope.launch {
+            delay(CLOSE_MS)
+            finishNow()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun finishNow(fade: Boolean = false) {
+        if (isFinishing) return
+        closing = true
+        model.visible = false
+        cancelSpeech()
+        model.cancel()
+        DockHandoff.barOverDock.value = false
         // This translucent activity owns a separate, temporary task. Leaving the empty
-        // task behind can expose the system task switcher when the capsule disappears.
+        // task behind can expose the system task switcher when the bar disappears.
         if (isTaskRoot) super.finishAndRemoveTask() else super.finish()
+        overridePendingTransition(0, if (fade) android.R.anim.fade_out else 0)
     }
 
     override fun onDestroy() {
         cancelSpeech()
+        // However it ended, the dock must come back.
+        if (isFinishing) DockHandoff.barOverDock.value = false
         super.onDestroy()
     }
 
@@ -558,7 +592,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onBeginningOfSpeech() = Unit
 
-    override fun onRmsChanged(rmsdB: Float) = Unit
+    override fun onRmsChanged(rmsdB: Float) {
+        // Recognizers report roughly -2 (silence) to 10 dB.
+        if (acceptingSpeech) level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+    }
 
     override fun onBufferReceived(buffer: ByteArray?) = Unit
 
@@ -624,6 +661,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     companion object {
+        private const val CLOSE_MS = 260L
+        internal const val EXTRA_OVER_HOME = "com.vkpdeveloper.ftw.assistant.OVER_HOME"
+
         fun intent(context: Context): Intent =
             Intent(context, AssistantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }

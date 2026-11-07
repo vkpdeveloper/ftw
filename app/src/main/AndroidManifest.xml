@@ -105,6 +105,7 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.assistant"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/AssistantTheme" />
         <!-- FTW as the phone's assistant: Android lists any app that handles
              ASSIST. PhoneAssistant.sync keeps it off while AI is off. -->
@@ -118,6 +119,36 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+        <!-- The assistant as Android picks it: only a voice interaction service
+             is shown the screen. PhoneAssistant.sync keeps both off while AI is off. -->
+        <service
+            android:name=".assistant.FtwVoiceInteractionService"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/ftw_voice_interaction" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".assistant.FtwVoiceSessionService"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <!-- Forwards to the phone's own recognizer; see FtwRecognitionService. -->
+        <service
+            android:name=".assistant.FtwRecognitionService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/ftw_recognition" />
+        </service>
         <!-- "Ask" and "Rewrite" in other apps' text selection menus. Both
              aliases start disabled; AiSurfaces turns them on only while AI is On. -->
         <activity

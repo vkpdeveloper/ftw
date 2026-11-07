@@ -35,7 +35,7 @@ object DemoChatStream {
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
         if (request.promptCacheKey?.startsWith("assistant-") == true) {
-            assistant(last, userText.substringBefore("\n\nNow:").lowercase())
+            assistant(last, userText.substringBefore("\n\nNow:").lowercase(), userText)
             emit(CodexStreamEvent.Completed(null, null, null))
             return@flow
         }
@@ -108,9 +108,16 @@ object DemoChatStream {
     }
 
     /** The assistant over apps takes one tool per round and answers in a sentence or two. */
-    private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String) {
+    private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String, raw: String) {
         val spending = listOf("budget", "spend", "money").any { it in ask }
         when {
+            // The bar opened over an app: answer from the screen it was sent.
+            last is CodexInputItem.Message && raw.startsWith("<screen app=\"") -> {
+                delay(500)
+                val app = raw.substringAfter("<screen app=\"").substringBefore('"')
+                val lines = raw.substringAfter(">\n").substringBefore("\n</screen>").lines().filter { it.isNotBlank() }
+                write("You're in $app. It shows " + lines.take(4).joinToString(", ") + ".")
+            }
             last is CodexInputItem.Message && "metro" in ask -> webAnswer()
             last is CodexInputItem.ToolResult && "task" in ask -> {
                 val tasks = JSONObject(last.output).optJSONObject("data")?.optJSONArray("tasks") ?: JSONArray()

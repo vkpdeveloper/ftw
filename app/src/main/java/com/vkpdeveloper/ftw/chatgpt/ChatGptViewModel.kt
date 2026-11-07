@@ -1073,6 +1073,33 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    /**
+     * The assistant bar pulled up into the chat: its question and answer
+     * become the start of a new chat, saved like any other, and the next
+     * message carries on from them.
+     */
+    fun continueFromAssistant(question: String, answer: String) {
+        val asked = question.trim()
+        if (asked.isEmpty()) return
+        newChat()
+        closeHistory()
+        transcript += CodexInputItem.Message("user", asked)
+        if (answer.isNotBlank()) transcript += CodexInputItem.Message("assistant", answer)
+        mutableUiState.update {
+            it.copy(
+                chatTitle = firstLineTitle(asked),
+                messages = listOfNotNull(
+                    ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, asked),
+                    answer.takeIf { text -> text.isNotBlank() }?.let { text ->
+                        ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.ASSISTANT, text)
+                    },
+                ),
+            )
+        }
+        startTitleGeneration(asked, replaceExisting = true)
+        persistCurrentChat()
+    }
+
     fun newChat() {
         launchPromptJob?.cancel()
         launchPromptJob = null

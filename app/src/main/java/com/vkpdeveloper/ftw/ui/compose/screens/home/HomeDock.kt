@@ -75,6 +75,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.assistant.DockFace
+import com.vkpdeveloper.ftw.assistant.DockHandoff
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
@@ -126,8 +130,8 @@ private fun dockSelected(): Color =
 @Composable
 internal fun isDarkInk(): Boolean = FtwTheme.colors.primaryInverse == Color.Black
 
-private val DOCK_GAP = 10.dp
-private val DOCK_SIDE_PADDING = 20.dp
+internal val DOCK_GAP = 10.dp
+internal val DOCK_SIDE_PADDING = 20.dp
 
 /**
  * Bottom bar of the home screen. Collapsed, it is a search pill plus a round
@@ -161,9 +165,27 @@ fun HomeDock(
         label = "homeDockTyping",
     )
 
+    // The assistant bar opens drawn as this dock, so it needs to know what the dock shows.
+    val face = when {
+        expanded || taskField?.typing == true -> null
+        taskField != null -> DockFace(
+            label = taskField.draft.ifBlank { taskField.placeholder },
+            pillIcon = if (taskField.editing) R.drawable.ic_hi_rename else R.drawable.ic_hi_plus,
+            viewIcon = current.icon,
+        )
+        else -> DockFace("Search apps", R.drawable.ic_hi_search, current.icon)
+    }
+    DisposableEffect(face) {
+        DockHandoff.face = face
+        onDispose { if (DockHandoff.face == face) DockHandoff.face = null }
+    }
+    // Hidden while the assistant bar stands in its place.
+    val underBar by DockHandoff.barOverDock.collectAsState()
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer { alpha = if (underBar) 0f else 1f }
             .padding(horizontal = DOCK_SIDE_PADDING),
     ) {
         // The spring may overshoot; clamp so the circles never squash into ovals.
