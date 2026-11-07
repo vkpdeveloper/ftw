@@ -17,9 +17,6 @@ import java.io.File
  * Tool calls are real; only the model is faked.
  */
 object DemoChatStream {
-    /** How the voice assistant's instructions begin, so its asks get short demo answers. */
-    private const val ASSISTANT_PROMPT = "You are FTW's compact voice assistant."
-
     fun isOn(context: Context): Boolean =
         BuildConfig.DEBUG && File(context.filesDir, "chat_demo").exists()
 
@@ -31,8 +28,8 @@ object DemoChatStream {
         }
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
-        if (request.instructions.startsWith(ASSISTANT_PROMPT)) {
-            assistant(last, userText.lowercase())
+        if (request.promptCacheKey?.startsWith("assistant-") == true) {
+            assistant(last, userText.substringBefore("\n\nNow:").lowercase())
             emit(CodexStreamEvent.Completed(null, null, null))
             return@flow
         }

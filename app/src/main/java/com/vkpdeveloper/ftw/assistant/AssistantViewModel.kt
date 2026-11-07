@@ -105,8 +105,9 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                 text,
                 model,
                 effort,
-                SimpleDateFormat("yyyy-MM-dd EEEE HH:mm:ss Z", Locale.US).format(Date()) +
-                    " (${TimeZone.getDefault().id})",
+                // Minute precision: the model needs no seconds, and they'd change every ask.
+                SimpleDateFormat("EEE d MMM yyyy HH:mm", Locale.US).format(Date()) +
+                    " ${TimeZone.getDefault().id}",
                 aiAvailable = {
                     demo ||
                         prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null)

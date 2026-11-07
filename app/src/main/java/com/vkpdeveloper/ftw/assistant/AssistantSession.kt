@@ -106,7 +106,8 @@ internal class AssistantSession(
         storedTurns = snapshot.messages.size
         val opened = openedAt?.takeIf { it <= snapshot.messages.size } ?: snapshot.messages.size
         openedAt = opened
-        // A reopened capsule never answers a question it didn't ask. Not stored.
+        // A reopened capsule never answers a question it didn't ask. Not stored, so
+        // today's earlier turns stay a stable, cacheable prefix.
         if (opened > 0) transcript.add(opened, CodexInputItem.Message("developer", CLOSED_QUESTIONS))
     }
 
@@ -170,7 +171,9 @@ internal class AssistantSession(
         if (!aiAvailable()) return AssistantReply(CONNECT_TEXT, link = AssistantLink.CONNECT)
         if (!online()) return AssistantReply(OFFLINE_TEXT)
         val savedMemories = memoryContext()
-        transcript += CodexInputItem.Message("user", text.take(2000))
+        // The time rides at the end of the new message, so the instructions and
+        // today's earlier turns stay byte-stable for the prompt cache.
+        transcript += CodexInputItem.Message("user", text.take(2000) + "\n\nNow: " + localTime)
         var writeAllowed = true
         var memorySaved = false
         var memorySuggestion: MemorySuggestion? = null
@@ -186,9 +189,10 @@ internal class AssistantSession(
                     CodexResponseRequest(
                         model = model,
                         reasoningEffort = reasoning,
-                        instructions = instructions(localTime, savedMemories),
+                        instructions = instructions(savedMemories),
                         input = transcript.toList(),
                         toolDefinitions = definitions(),
+                        promptCacheKey = "assistant-$conversationDay",
                     )
                 )
                 .collect { event ->
@@ -461,9 +465,9 @@ internal class AssistantSession(
          */
         fun compact(text: String): String = text.replace(Regex("\\s+"), " ").trim()
 
-        private fun instructions(localTime: String, memoryContext: String) =
+        private fun instructions(memoryContext: String) =
             """
-            You are FTW's compact voice assistant. Local date, time and zone: $localTime.
+            You are FTW's compact voice assistant. The user's latest message ends with "Now:" and the local date, time and zone.
             The user tapped the assistant and spoke. Answer in the user's language in one short sentence, at most 35 words.
             Do not use markdown, greetings, introductions, suggestions or chatty follow-ups.
             Use saved memories below for known personal facts, and tools for current personal data and device actions. Never invent data or claim an action without a successful tool result.

@@ -600,7 +600,7 @@ class AssistantSessionTest {
                 { request ->
                     val messages = request.input.map { it as CodexInputItem.Message }
                     assertEquals(
-                        listOf("turn on the flashlight", "Flashlight on.", "turn off"),
+                        listOf("turn on the flashlight", "Flashlight on.", "turn off\n\nNow: later"),
                         messages.filter { it.role != "developer" }.map { it.text },
                     )
                     // Reopening closes old questions, so a bare "yes" can't confirm them.
@@ -758,5 +758,23 @@ class AssistantSessionTest {
             AssistantSession.OFFLINE_TEXT,
             session.respond("What is the capital of France", "model", "low", "now", online = { false }).text,
         )
+    }
+
+    @Test
+    fun `time rides on the user message so the cached prefix stays the same`() = runBlocking {
+        val requests = mutableListOf<CodexResponseRequest>()
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                flowOf(CodexStreamEvent.TextDelta("Paris."), completed)
+            }) { _, _ -> error("Nothing to run") }
+        session.respond("Capital of France", "model", "low", "Sat 7 Nov 2026 10:42 Asia/Kolkata")
+        session.respond("And of Spain", "model", "low", "Sat 7 Nov 2026 10:43 Asia/Kolkata")
+        assertEquals(requests[0].instructions, requests[1].instructions)
+        assertFalse(requests[0].instructions.contains("10:42"))
+        assertTrue(requests.all { it.promptCacheKey == requests[0].promptCacheKey })
+        assertTrue(requests[0].promptCacheKey!!.startsWith("assistant-"))
+        val asked = requests[1].input.filterIsInstance<CodexInputItem.Message>().last { it.role == "user" }
+        assertEquals("And of Spain\n\nNow: Sat 7 Nov 2026 10:43 Asia/Kolkata", asked.text)
     }
 }
