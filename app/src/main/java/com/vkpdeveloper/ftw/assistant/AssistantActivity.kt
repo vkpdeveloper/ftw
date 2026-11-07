@@ -537,9 +537,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         typing = false
         try {
             val generation = speechGeneration
-            val language = java.util.Locale.getDefault().toLanguageTag()
+            val language = OnDeviceSpeech.language()
+            val installed = OnDeviceSpeech.cached(this, language)
             usingOnDeviceSpeech =
                 !forceDefault &&
+                    installed != false &&
                     Build.VERSION.SDK_INT >= 33 &&
                     SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
             recognizer =
@@ -607,30 +609,16 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     stopListening()
                 }
             }
-            if (usingOnDeviceSpeech && Build.VERSION.SDK_INT >= 33) {
+            if (usingOnDeviceSpeech && installed == null && Build.VERSION.SDK_INT >= 33) {
                 partial = "Preparing microphone..."
                 supportTimeout = lifecycleScope.launch {
                     delay(1500)
                     if (generation == speechGeneration) startListening(forceDefault = true)
                 }
-                recognizer?.checkRecognitionSupport(
-                    request,
-                    mainExecutor,
-                    object : android.speech.RecognitionSupportCallback {
-                        override fun onSupportResult(support: android.speech.RecognitionSupport) {
-                            if (generation != speechGeneration) return
-                            val installed =
-                                support.installedOnDeviceLanguages.any {
-                                    it.equals(language, ignoreCase = true)
-                                }
-                            if (installed) begin() else startListening(forceDefault = true)
-                        }
-
-                        override fun onError(error: Int) {
-                            if (generation == speechGeneration) startListening(forceDefault = true)
-                        }
-                    },
-                )
+                OnDeviceSpeech.check(this, language) { ready ->
+                    if (generation != speechGeneration) return@check
+                    if (ready) begin() else startListening(forceDefault = true)
+                }
             } else begin()
         } catch (_: RuntimeException) {
             if (usingOnDeviceSpeech && !forceDefault) startListening(forceDefault = true)
@@ -765,6 +753,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
                     )
         ) {
+            OnDeviceSpeech.remember(this, OnDeviceSpeech.language(), false)
             startListening(forceDefault = true)
             partial = "Please speak again. Using your default speech service."
             return

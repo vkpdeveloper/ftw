@@ -192,6 +192,8 @@ class AssistantOverlayService : Service() {
                     dragged = false
                     idle?.cancel()
                     view.retract(false)
+                    // So the capsule finds the speech check already done.
+                    OnDeviceSpeech.warm(this)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
