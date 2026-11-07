@@ -5,17 +5,14 @@ import com.vkpdeveloper.ftw.ai.WebSearch
 import com.vkpdeveloper.ftw.helper.openUrl
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.provider.ContactsContract
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,29 +25,22 @@ import android.view.HapticFeedbackConstants
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
-import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.isDefaultLauncher
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.SolidButton
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -65,7 +55,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var recognizer: SpeechRecognizer? = null
     private var listening by mutableStateOf(false)
     private var finishingSpeech by mutableStateOf(false)
-    private var defaultLauncher by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var partial by mutableStateOf("")
     private var typed by mutableStateOf("")
@@ -87,19 +76,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var focusLoss: Job? = null
     /** What the user asked before connecting their account, offered again once connected. */
     private var askAgain by mutableStateOf("")
-    private val homeChanged =
-        object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                refreshDefaultLauncher()
-            }
-        }
-
-    private val launcherSettings =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            permissionTrip = false
-            refreshDefaultLauncher()
-        }
-
     private val microphonePermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             permissionTrip = false
@@ -119,18 +95,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         // This can open before the rest of the app has run.
         FtwFontController.init(prefs)
         FtwInkController.init(prefs)
-        defaultLauncher = isDefaultLauncher()
         // So the first listen finds the on-device speech check already done.
         OnDeviceSpeech.warm(this)
         lifecycleScope.launch {
             runCatching { model.speechHints() }.onSuccess { speechHints = it }
         }
-        ContextCompat.registerReceiver(
-            this,
-            homeChanged,
-            IntentFilter(HOME_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
         startOnFocus = savedInstanceState == null
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -191,76 +160,67 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         )
                     finish()
                 }
-                if (defaultLauncher) {
-                    val reply = state.reply
-                    val action =
-                        when {
-                            state.working -> "Cancel"
-                            listening -> if (finishingSpeech) "Cancel" else "Done"
-                            typing -> if (typed.isBlank()) "Speak" else "Send"
-                            reply?.completedAction == true && !reply.failed -> "Close"
-                            else -> "Speak"
-                        }
-                    val idle = !listening && !state.working && !typing
-                    AssistantCapsule(
-                        text =
-                            when {
-                                listening ->
-                                    partial.ifBlank {
-                                        if (finishingSpeech) "Finishing speech..." else "Listening..."
-                                    }
-                                state.working -> state.progress.ifBlank { "Working..." }
-                                status.isNotBlank() -> status
-                                askAgain.isNotBlank() -> "Connected. Ask \"$askAgain\" again?"
-                                reply != null -> reply.text
-                                typing -> TYPE_PROMPT
-                                else -> "Tap to speak"
-                            },
-                        action = action,
-                        listening = listening,
-                        typing = typing,
-                        typed = typed,
-                        announce = !(listening && partial.isNotBlank()),
-                        tall = idle && reply != null && status.isBlank(),
-                        choices = if (idle) reply?.choices.orEmpty() else emptyList(),
-                        actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
-                        onAction = {
-                            when {
-                                state.working -> finish()
-                                listening -> if (finishingSpeech) cancelSpeech() else stopListening()
-                                typing && typed.isBlank() -> startListening()
-                                typing -> {
-                                    status = ""
-                                    model.submit(typed)
-                                    typed = ""
-                                    typing = false
-                                }
-                                reply?.completedAction == true && !reply.failed -> finish()
-                                else -> startListening()
-                            }
-                        },
-                        onClose = { finish() },
-                        onTyping = ::startTyping,
-                        onTyped = { typed = it.take(2000) },
-                        onConfirm = {
-                            status = ""
-                            model.confirm(it)
-                        },
-                        onReject = {
-                            status = ""
-                            model.submit("no")
-                        },
-                        onTouch = { touches++ },
-                        onHeight = ::updateCapsuleHeight,
-                    )
-                } else
-                    FtwSheet(onDismiss = { finish() }, title = prefs.chatGptBotName) {
-                        SheetText("Set FTW as your home app to use the assistant.")
-                        SolidButton(text = "Choose home app", modifier = Modifier.padding(top = 12.dp)) {
-                            permissionTrip = true
-                            launcherSettings.launch(Intent(Settings.ACTION_HOME_SETTINGS))
-                        }
+                val reply = state.reply
+                val action =
+                    when {
+                        state.working -> "Cancel"
+                        listening -> if (finishingSpeech) "Cancel" else "Done"
+                        typing -> if (typed.isBlank()) "Speak" else "Send"
+                        reply?.completedAction == true && !reply.failed -> "Close"
+                        else -> "Speak"
                     }
+                val idle = !listening && !state.working && !typing
+                AssistantCapsule(
+                    text =
+                        when {
+                            listening ->
+                                partial.ifBlank {
+                                    if (finishingSpeech) "Finishing speech..." else "Listening..."
+                                }
+                            state.working -> state.progress.ifBlank { "Working..." }
+                            status.isNotBlank() -> status
+                            askAgain.isNotBlank() -> "Connected. Ask \"$askAgain\" again?"
+                            reply != null -> reply.text
+                            typing -> TYPE_PROMPT
+                            else -> "Tap to speak"
+                        },
+                    action = action,
+                    listening = listening,
+                    typing = typing,
+                    typed = typed,
+                    announce = !(listening && partial.isNotBlank()),
+                    tall = idle && reply != null && status.isBlank(),
+                    choices = if (idle) reply?.choices.orEmpty() else emptyList(),
+                    actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
+                    onAction = {
+                        when {
+                            state.working -> finish()
+                            listening -> if (finishingSpeech) cancelSpeech() else stopListening()
+                            typing && typed.isBlank() -> startListening()
+                            typing -> {
+                                status = ""
+                                model.submit(typed)
+                                typed = ""
+                                typing = false
+                            }
+                            reply?.completedAction == true && !reply.failed -> finish()
+                            else -> startListening()
+                        }
+                    },
+                    onClose = { finish() },
+                    onTyping = ::startTyping,
+                    onTyped = { typed = it.take(2000) },
+                    onConfirm = {
+                        status = ""
+                        model.confirm(it)
+                    },
+                    onReject = {
+                        status = ""
+                        model.submit("no")
+                    },
+                    onTouch = { touches++ },
+                    onHeight = ::updateCapsuleHeight,
+                )
             }
         }
         positionWindow()
@@ -348,7 +308,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     @SuppressLint("RtlHardcoded")
     private fun positionWindow() {
         val attrs = window.attributes
-        val panel = !defaultLauncher
         // The screen area left by the status bar, cutout, navigation bar and keyboard, in
         // screen coordinates. The window's y counts from its own origin, found from where
         // it sits now, so the capsule stays inside that area whichever bars it fits.
@@ -364,24 +323,18 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 val minY = frame.top - origin
                 wanted.coerceAtMost(frame.bottom - origin - capsuleHeight).coerceAtLeast(minY)
             }
-        val gravity =
-            if (panel) Gravity.BOTTOM
-            else Gravity.TOP or Gravity.RIGHT
-        val width =
-            if (panel) WindowManager.LayoutParams.MATCH_PARENT
-            else WindowManager.LayoutParams.WRAP_CONTENT
-        val y = if (panel) 0 else top
+        val gravity = Gravity.TOP or Gravity.RIGHT
         if (
             attrs.gravity != gravity ||
-                attrs.width != width ||
-                attrs.y != y ||
+                attrs.width != WindowManager.LayoutParams.WRAP_CONTENT ||
+                attrs.y != top ||
                 attrs.height != WindowManager.LayoutParams.WRAP_CONTENT
         ) {
             attrs.gravity = gravity
-            attrs.width = width
+            attrs.width = WindowManager.LayoutParams.WRAP_CONTENT
             attrs.height = WindowManager.LayoutParams.WRAP_CONTENT
             attrs.x = 0
-            attrs.y = y
+            attrs.y = top
             window.attributes = attrs
         }
     }
@@ -389,15 +342,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onResume() {
         super.onResume()
         model.visible = true
-        refreshDefaultLauncher()
-    }
-
-    private fun refreshDefaultLauncher() {
-        defaultLauncher = isDefaultLauncher()
-        if (!defaultLauncher) {
-            cancelSpeech()
-            model.cancel()
-        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -426,7 +370,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     private fun startListening(forceDefault: Boolean = false) {
-        if (!hasWindowFocus() || !isDefaultLauncher() || model.state.value.working) return
+        if (!hasWindowFocus() || model.state.value.working) return
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED
@@ -607,7 +551,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onDestroy() {
         cancelSpeech()
-        unregisterReceiver(homeChanged)
         super.onDestroy()
     }
 
@@ -681,9 +624,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     companion object {
-        // Android broadcasts this when default apps change; its constant is not in the public SDK.
-        private const val HOME_CHANGED = "android.intent.action.ACTION_PREFERRED_ACTIVITY_CHANGED"
-
         fun intent(context: Context): Intent =
             Intent(context, AssistantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }

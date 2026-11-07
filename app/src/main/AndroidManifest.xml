@@ -106,6 +106,18 @@
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.assistant"
             android:theme="@style/AssistantTheme" />
+        <!-- FTW as the phone's assistant: Android lists any app that handles
+             ASSIST. PhoneAssistant.sync keeps it off while AI is off. -->
+        <activity-alias
+            android:name=".assistant.PhoneAssistantEntry"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".assistant.AssistantActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
         <!-- "Ask" and "Rewrite" in other apps' text selection menus. Both
              aliases start disabled; AiSurfaces turns them on only while AI is On. -->
         <activity

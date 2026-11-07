@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.assistant.PhoneAssistant
 import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
@@ -38,7 +39,6 @@ import com.vkpdeveloper.ftw.chatgpt.resetTimeLabel
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.ui.text.style.TextAlign
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -60,10 +60,10 @@ fun AiPage(
     var mode by remember(state.accountState) { mutableStateOf(prefs.aiMode) }
     var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
-    var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
+    var phoneAssistant by remember { mutableStateOf(PhoneAssistant.isFtw(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = prefs.aiMode
-        defaultLauncher = context.isDefaultLauncher()
+        phoneAssistant = PhoneAssistant.isFtw(context)
     }
     var assistantModel by remember { mutableStateOf(prefs.assistantModel) }
     var pickAssistantModel by remember { mutableStateOf(false) }
@@ -81,6 +81,8 @@ fun AiPage(
                     OptionLine(option.label, option == mode) {
                         AiGate.setMode(context, option)
                         mode = option
+                        // Off takes ftw out of the assistant list, and Android drops it a moment later.
+                        if (option == AiMode.OFF) phoneAssistant = false
                         onRefresh()
                     }
                 }
@@ -97,9 +99,17 @@ fun AiPage(
             }
         }
 
-        if (enabled && defaultLauncher) SettingsCard(label = "Assistant") {
-            NavRow("Assistant model", value = if (assistantModel == "chat") "Same as chat" else "Fast") {
-                pickAssistantModel = true
+        // Timers, calls and apps need no AI account, so this stays with AI on this phone only (A32).
+        if (mode != AiMode.OFF) SettingsCard(label = "Assistant") {
+            if (phoneAssistant) {
+                NavRow("Phone assistant", value = "ftw") { PhoneAssistant.openSettings(context) }
+            } else {
+                ActionRow("Phone assistant", "Set up") { PhoneAssistant.openSettings(context) }
+            }
+            if (enabled) {
+                NavRow("Assistant model", value = if (assistantModel == "chat") "Same as chat" else "Fast") {
+                    pickAssistantModel = true
+                }
             }
         }
 
