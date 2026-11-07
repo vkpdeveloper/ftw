@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -78,6 +79,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.edgeLight
 import com.vkpdeveloper.ftw.ui.compose.widgets.LocalInSheet
 import java.util.Locale
 
@@ -103,6 +105,11 @@ internal fun settingsInsets(): PaddingValues = LocalSettingsInsets.current ?: Pa
 /** Fill of cards and fields. Inside a sheet it matches the sheet's rows. */
 @Composable
 internal fun cardColor(): Color = if (LocalInSheet.current) dockSurface() else FtwTheme.colors.primary.copy(alpha = 0.07f)
+
+/** A card: its fill, with the light that runs once around the edge as it appears. */
+@Composable
+internal fun Modifier.cardSurface(shape: Shape = RoundedCornerShape(20.dp)): Modifier =
+    edgeLight(shape).clip(shape).background(cardColor())
 
 @Composable
 internal fun raisedColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.12f)
@@ -205,8 +212,7 @@ fun SettingsCard(
         content = content,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(cardColor())
+            .cardSurface()
             .drawWithContent {
                 drawContent()
                 val stroke = 1.dp.toPx()

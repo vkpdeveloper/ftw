@@ -423,7 +423,7 @@ private val HELP_ROWS = listOf(
 @Composable
 private fun HelpSheet(onDismiss: () -> Unit) {
     FtwSheet(onDismiss = onDismiss, title = "What you can type") {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cardColor())) {
+        Column(Modifier.fillMaxWidth().cardSurface()) {
             HELP_ROWS.forEach { (typed, meaning) ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -491,7 +491,7 @@ fun HabitPage(habitId: String, onEnable: EnableCapability, onBack: () -> Unit, o
         if (data == null || habit == null) return@SettingsPage
         Snapshot(data)
         GroupLabel("Last 5 weeks")
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Box(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp, vertical = 12.dp)) {
             val today = data.today
             val monday = HabitDay.addDays(today, -(HabitDay.isoWeekday(today) - 1) - 28)
             DayGrid(
@@ -590,7 +590,7 @@ fun HabitPage(habitId: String, onEnable: EnableCapability, onBack: () -> Unit, o
 private fun Snapshot(data: HabitData) {
     val habit = data.habit
     val display = data.display
-    Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(18.dp)) {
+    Column(Modifier.padding(top = 10.dp).fillMaxWidth().cardSurface().padding(18.dp)) {
         FtwText(text = "Days done", style = subStyle(), color = dimColor())
         FtwText(text = display.doneDays.toString(), style = bigNumberStyle())
         val first = data.firstDone
@@ -676,7 +676,7 @@ private fun MonthBlock(first: String, data: HabitData) {
         FtwText(text = monthLabel(first, data.today, short = false), style = rowStyle(), modifier = Modifier.weight(1f))
         FtwText(text = "$done of $owed", style = rowStyle(), color = dimColor())
     }
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cardColor()).padding(horizontal = 14.dp, vertical = 12.dp)) {
+    Box(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp, vertical = 12.dp)) {
         val lead = List<String?>(HabitDay.isoWeekday(first) - 1) { null }
         DayGrid(
             days = lead + dates.map { it.takeIf { d -> d <= data.today } },

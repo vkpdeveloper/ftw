@@ -101,6 +101,8 @@ internal val LocalInSheet = staticCompositionLocalOf { false }
  * The sheet in its own window. Dragging it down, tapping the scrim or back
  * slides it away and then calls [onDismiss]. Tall content scrolls.
  */
+private val SHEET_SHAPE = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FtwSheet(
@@ -261,7 +263,8 @@ private fun SheetPanel(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .edgeLight(SHEET_SHAPE)
+                .clip(SHEET_SHAPE)
                 .background(sheetSurface())
                 .navigationBarsPadding()
                 .imePadding()

@@ -221,8 +221,7 @@ private fun SnapshotCard(
         Modifier
             .fillMaxWidth()
             .padding(bottom = 14.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(cardColor())
+            .cardSurface()
             .clickable(onClick = onClick)
             .padding(20.dp),
     ) {
@@ -454,8 +453,7 @@ fun BudgetPage(
             Modifier
                 .fillMaxWidth()
                 .padding(bottom = 14.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(cardColor())
+                .cardSurface()
                 .padding(20.dp),
         ) {
             SmallLabel("Free to spend each month")
