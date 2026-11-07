@@ -2,7 +2,18 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import com.vkpdeveloper.ftw.chatgpt.humanizeModelId
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,6 +82,8 @@ fun AiPage(
         shared.registerOnSharedPreferenceChangeListener(listener)
         onDispose { shared.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    var assistantModel by remember { mutableStateOf(prefs.assistantModel) }
+    var pickAssistantModel by remember { mutableStateOf(false) }
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
@@ -93,7 +106,7 @@ fun AiPage(
         }
 
         // Timers, calls and apps need no AI account, so this stays on with Chat off (A32).
-        SettingsCard {
+        SettingsCard(label = "Assistant") {
             SwitchRow(
                 "Assistant over apps",
                 assistantOn && defaultLauncher,
@@ -106,6 +119,11 @@ fun AiPage(
                     assistantOn = false
                     AssistantOverlayService.sync(context)
                     scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
+                }
+            }
+            if (assistantOn && defaultLauncher) {
+                NavRow("Assistant model", value = if (assistantModel == "chat") "Same as chat" else "Fast") {
+                    pickAssistantModel = true
                 }
             }
         }
@@ -199,6 +217,22 @@ fun AiPage(
             },
         )
     }
+    if (pickAssistantModel) {
+        val chatModel =
+            state.availableModels.firstOrNull { it.id == defaultModel }?.label ?: humanizeModelId(defaultModel)
+        FtwSheet(onDismiss = { pickAssistantModel = false }, title = "Assistant model") {
+            listOf(
+                Triple("fast", "Fast", "Quick one-line answers"),
+                Triple("chat", "Same as chat", "$chatModel, Thinking: ${reasoningLabel(defaultThinking)}"),
+            ).forEach { (id, title, subtitle) ->
+                RadioRow(title, subtitle, selected = assistantModel == id) {
+                    assistantModel = id
+                    prefs.assistantModel = id
+                }
+            }
+            SolidButton("Done", modifier = Modifier.padding(top = 16.dp)) { pickAssistantModel = false }
+        }
+    }
     if (confirmSignOut) {
         FtwSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
             SheetText("Chat turns off until you connect again. Your chats stay on this phone.")
@@ -246,6 +280,38 @@ private fun UsageCard(state: ChatGptUiState) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+            }
+        }
+    }
+}
+
+/** A sheet row with a hairline above and a radio circle on the right. */
+@Composable
+private fun RadioRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+    val ink = FtwTheme.colors.primary
+    Column(Modifier.drawBehind { drawLine(ink.copy(alpha = 0.12f), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }) {
+        Row(
+            Modifier.fillMaxWidth()
+                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                FtwText(title, style = rowStyle())
+                Spacer(Modifier.height(2.dp))
+                FtwText(subtitle, style = subStyle(), color = ink.copy(alpha = 0.45f))
+            }
+            Box(
+                Modifier.padding(start = 12.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .then(
+                        if (selected) Modifier.background(ink)
+                        else Modifier.border(1.5.dp, ink.copy(alpha = 0.35f), CircleShape)
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) Box(Modifier.size(8.dp).clip(CircleShape).background(FtwTheme.colors.primaryInverse))
             }
         }
     }

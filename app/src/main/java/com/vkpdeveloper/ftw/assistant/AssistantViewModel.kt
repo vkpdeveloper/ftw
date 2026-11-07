@@ -10,6 +10,7 @@ import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
+import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.DemoChatStream
 import com.vkpdeveloper.ftw.data.Prefs
@@ -49,6 +50,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val auth = CodexAuthRepository(CodexCredentialStore(application), client)
     private val authenticated = CodexAuthenticatedClient(client, auth)
     private val responses = CodexResponsesRepository(authenticated)
+    private val models =
+        CodexModelsRepository(application, authenticated, CodexModelsRepository.CLIENT_VERSION)
     private val demo = DemoChatStream.isOn(application)
     private val tools = AssistantTools(application) { available() }
     private val memories = MemoryRepository(application)
@@ -97,10 +100,11 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         lastRequest = text
         mutableState.update { it.copy(heard = text) }
         runRequest {
+            val (model, effort) = modelFor()
             session.respond(
                 text,
-                prefs.chatGptModel,
-                prefs.chatGptReasoningEffort,
+                model,
+                effort,
                 SimpleDateFormat("yyyy-MM-dd EEEE HH:mm:ss Z", Locale.US).format(Date()) +
                     " (${TimeZone.getDefault().id})",
                 aiAvailable = {
@@ -111,6 +115,11 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             )
         }
     }
+
+    /** The fast model unless the user chose the chat's; see [AssistantModels.fast]. */
+    private suspend fun modelFor(): Pair<String, String> =
+        if (prefs.assistantModel == "chat") prefs.chatGptModel to prefs.chatGptReasoningEffort
+        else AssistantModels.fast(models.cachedModels())
 
     private fun online(): Boolean {
         if (demo) return true

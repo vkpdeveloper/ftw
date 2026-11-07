@@ -868,6 +868,11 @@ class Prefs(context: Context) {
         get() = prefs.getInt("ASSISTANT_HEIGHT_PERCENT", 30).coerceIn(0, 100)
         set(value) = prefs.edit { putInt("ASSISTANT_HEIGHT_PERCENT", value.coerceIn(0, 100)) }
 
+    /** "fast" or "chat"; see ChatGptConfig.assistantModel. */
+    var assistantModel: String
+        get() = prefs.getString("ASSISTANT_MODEL", "fast").takeIf { it == "chat" } ?: "fast"
+        set(value) = prefs.edit { putString("ASSISTANT_MODEL", value) }
+
     /** App state: the last request asked while signed out, offered again after Connect. */
     internal var assistantAskAgain: String
         get() = prefs.getString("ASSISTANT_ASK_AGAIN", "").orEmpty()
