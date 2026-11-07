@@ -167,7 +167,8 @@ object SmsTransactionParser {
         rawMessage: String,
         source: String,
     ): PendingMoneyTransaction {
-        val sourceHash = rawMessage.sha256()
+        // A typed spend has no SMS behind it: the same words later are a new spend, not a repeat.
+        val sourceHash = if (source == "manual") "$rawMessage|$receivedAt".sha256() else rawMessage.sha256()
         val identityTime = if (source == "manual" || source == "reconciliation" || (reference.isBlank() && bankReportedAt.isBlank())) {
             receivedAt.toString()
         } else {
