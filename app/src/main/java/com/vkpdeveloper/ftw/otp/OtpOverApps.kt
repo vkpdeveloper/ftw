@@ -52,8 +52,20 @@ import kotlin.math.sign
  * on a swipe up or sideways, when the screen goes off and when home comes back.
  */
 object OtpOverApps {
-    /** Set by home while it is in front. */
-    var homeInFront = false
+    /**
+     * The home screen in front, if any. Each home clears only itself, so an old
+     * home torn down after a new one came up can't let the pill over the new one.
+     */
+    private var frontHome: Any? = null
+
+    fun homeInFront(owner: Any) {
+        frontHome = owner
+        hide()
+    }
+
+    fun homeLeft(owner: Any) {
+        if (frontHome === owner) frontHome = null
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val timeUp = Runnable { OtpOnHome.dismiss() }
@@ -63,7 +75,7 @@ object OtpOverApps {
     fun show(context: Context, home: HomeOtp) {
         hide()
         val app = context.applicationContext
-        if (homeInFront || !Settings.canDrawOverlays(app)) return
+        if (frontHome != null || !Settings.canDrawOverlays(app)) return
         if (app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) return
         if (app.getSystemService(PowerManager::class.java)?.isInteractive != true) return
         val left = home.hidesAt - System.currentTimeMillis()

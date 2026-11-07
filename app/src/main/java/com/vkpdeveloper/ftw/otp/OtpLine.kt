@@ -76,9 +76,9 @@ fun OtpLine(home: HomeOtp?, visible: Boolean, modifier: Modifier = Modifier) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val inFront = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     DisposableEffect(inFront) {
-        OtpOverApps.homeInFront = inFront
-        if (inFront) OtpOverApps.hide()
-        onDispose { OtpOverApps.homeInFront = false }
+        val owner = Any()
+        if (inFront) OtpOverApps.homeInFront(owner)
+        onDispose { OtpOverApps.homeLeft(owner) }
     }
     // Kept so the line can fade out with its words still on it.
     var last by remember { mutableStateOf(home) }
