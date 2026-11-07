@@ -87,6 +87,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var partial by mutableStateOf("")
     private var typed by mutableStateOf("")
     private var typing by mutableStateOf(false)
+    // A card the assistant opened (the spend card) takes focus; the close wait restarts once it is gone.
+    private var focused by mutableStateOf(true)
     private var capsuleHeight = 0
     private var permissionTrip = false
     private var startOnFocus = false
@@ -194,10 +196,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     }
                 }
                 // A touch restarts the wait, so a reply being read never vanishes under a finger.
-                LaunchedEffect(state.reply, listening, typing, state.working, touches, askAgain) {
+                LaunchedEffect(state.reply, listening, typing, state.working, touches, askAgain, focused) {
                     val reply = state.reply ?: return@LaunchedEffect
                     if (
-                        listening ||
+                        !focused ||
+                            listening ||
                             typing ||
                             state.working ||
                             askAgain.isNotBlank() ||
@@ -518,6 +521,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         focusLoss?.cancel()
+        focused = hasFocus
         if (hasFocus) {
             model.visible = true
             maybeStartListening()
