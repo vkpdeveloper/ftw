@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.AiGate
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
@@ -75,6 +76,8 @@ internal class AssistantTools(private val context: Context, private val availabl
     }
 
     suspend fun execute(name: String, args: JSONObject): JSONObject {
+        if (!AiGate.toolAllowed(context, name))
+            return result(name) { throw ToolInputException("scope_off", "Turned off in What AI can use.") }
         // Ending a session asks what got done, which only home's end card does.
         if (name == "set_deep_mode" && !args.optBoolean("active") && DeepModeManager.isActive(context))
             return result(name) {

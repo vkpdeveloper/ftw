@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
+import com.vkpdeveloper.ftw.ai.AiGate
 import android.content.Context
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryDocument
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
@@ -54,6 +55,9 @@ class ChatGptToolExecutor(
     ): JSONObject = withContext(Dispatchers.IO) {
         val spec = ChatGptToolCatalog.find(name)
             ?: return@withContext failure(name, "unknown_tool", "This tool is not available.")
+        if (!AiGate.toolAllowed(appContext, name)) {
+            return@withContext failure(name, "scope_off", "The user turned this data off in What AI can use.")
+        }
         if (spec.requiresApprovalFor(arguments) && !userApproved) {
             return@withContext failure(
                 name,

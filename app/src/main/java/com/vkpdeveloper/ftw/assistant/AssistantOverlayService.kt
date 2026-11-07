@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.AiGate
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -317,6 +318,7 @@ class AssistantOverlayService : Service() {
         fun enabled(context: Context): Boolean =
             Prefs(context).let {
                 it.assistantEnabled &&
+                    AiGate.isOn(context) &&
                     Settings.canDrawOverlays(context) &&
                     context.isDefaultLauncher()
             }

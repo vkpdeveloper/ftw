@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.assistant.AssistantActivity
 import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
@@ -60,16 +62,17 @@ fun AiPage(
     onSelectDefaultModel: (String) -> Unit,
     onSelectDefaultReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
+    onOpenScopes: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var enabled by remember(state.accountState) { mutableStateOf(prefs.chatGptEnabled) }
+    var mode by remember(state.accountState) { mutableStateOf(prefs.aiMode) }
     var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     var assistantOn by remember { mutableStateOf(prefs.assistantEnabled) }
     var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        enabled = prefs.chatGptEnabled
+        mode = prefs.aiMode
         defaultLauncher = context.isDefaultLauncher()
     }
     // Setup finishes in the capsule over this page, so the switch follows the pref live (A36).
@@ -87,16 +90,26 @@ fun AiPage(
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    // Chat and the bot need the cloud model, so only with AI fully on.
+    val enabled = mode == AiMode.ON
     val ready = enabled && state.accountState == ChatGptAccountState.READY
 
     SettingsPage(title = "AI", onBack = onBack) {
         SettingsCard {
-            SwitchRow("Chat", enabled, subtitle = "Talk to your bot from search") {
-                enabled = it
-                prefs.chatGptEnabled = it
-                onRefresh()
+            Column(Modifier.padding(8.dp)) {
+                AiMode.entries.forEach { option ->
+                    OptionLine(option.label, option == mode) {
+                        AiGate.setMode(context, option)
+                        mode = option
+                        assistantOn = prefs.assistantEnabled
+                        onRefresh()
+                    }
+                }
             }
-            if (enabled) {
+        }
+
+        if (enabled) {
+            SettingsCard {
                 if (ready) {
                     NavRow("Account", value = "Connected", onClick = onOpenChat)
                 } else {
@@ -105,8 +118,8 @@ fun AiPage(
             }
         }
 
-        // Timers, calls and apps need no AI account, so this stays on with Chat off (A32).
-        SettingsCard(label = "Assistant") {
+        // Timers, calls and apps need no AI account, so this stays with AI on this phone only (A32).
+        if (mode != AiMode.OFF) SettingsCard(label = "Assistant") {
             SwitchRow(
                 "Assistant over apps",
                 assistantOn && defaultLauncher,
@@ -121,11 +134,15 @@ fun AiPage(
                     scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
                 }
             }
-            if (assistantOn && defaultLauncher) {
+            if (enabled && assistantOn && defaultLauncher) {
                 NavRow("Assistant model", value = if (assistantModel == "chat") "Same as chat" else "Fast") {
                     pickAssistantModel = true
                 }
             }
+        }
+
+        if (mode != AiMode.OFF) {
+            SettingsCard { NavRow("What AI can use", onClick = onOpenScopes) }
         }
 
         if (ready) {
@@ -235,13 +252,13 @@ fun AiPage(
     }
     if (confirmSignOut) {
         FtwSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
-            SheetText("Chat turns off until you connect again. Your chats stay on this phone.")
+            SheetText("AI stays on this phone only until you connect again. Your chats stay on this phone.")
             SolidButton("Sign out", modifier = Modifier.padding(top = 12.dp)) {
                 confirmSignOut = false
-                // Leaving chat "on" with no account would make every AI surface
+                // Leaving AI on with no account would make every AI surface
                 // offer itself and then fail.
-                enabled = false
-                prefs.chatGptEnabled = false
+                AiGate.setMode(context, AiMode.LOCAL)
+                mode = AiMode.LOCAL
                 onSignOut()
             }
         }

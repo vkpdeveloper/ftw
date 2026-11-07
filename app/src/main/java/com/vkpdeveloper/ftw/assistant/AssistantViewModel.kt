@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
@@ -83,6 +84,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             conversation = conversation,
             execute = tools::execute,
             progress = { text -> mutableState.update { it.copy(progress = text) } },
+            toolAllowed = { AiGate.toolAllowed(getApplication(), it) },
         )
 
     suspend fun speechHints(): AssistantTools.SpeechHints = tools.speechHints()
@@ -116,6 +118,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                         prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null)
                 },
                 online = ::online,
+                phoneOnly = { !AiGate.cloudAllowed(getApplication()) },
             )
         }
     }

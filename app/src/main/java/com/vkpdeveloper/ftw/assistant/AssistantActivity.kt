@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.AiGate
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -136,6 +137,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         super.onCreate(savedInstanceState)
+        if (!AiGate.isOn(this)) {
+            finish()
+            return
+        }
         // The marker can open this before the rest of the app has run.
         FtwFontController.init(prefs)
         FtwInkController.init(prefs)

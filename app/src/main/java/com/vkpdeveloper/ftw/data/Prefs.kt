@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
+import com.vkpdeveloper.ftw.ai.AiMode
+import com.vkpdeveloper.ftw.ai.AiScope
 import com.vkpdeveloper.ftw.config.SearchConfig
 
 class Prefs(context: Context) {
@@ -873,6 +875,21 @@ class Prefs(context: Context) {
         get() = prefs.getString("ASSISTANT_MODEL", "fast").takeIf { it == "chat" } ?: "fast"
         set(value) = prefs.edit { putString("ASSISTANT_MODEL", value) }
 
+    /** Off, this phone only or on; see [AiMode]. Before the switch existed, chat meant on. */
+    var aiMode: AiMode
+        get() = AiMode.from(prefs.getString(AI_MODE, null))
+            ?: when {
+                chatGptEnabled -> AiMode.ON
+                assistantEnabled -> AiMode.LOCAL
+                else -> AiMode.OFF
+            }
+        set(value) = prefs.edit { putString(AI_MODE, value.id) }
+
+    /** Data AI may not read (What AI can use). Stored as the off set so new scopes start on. */
+    var aiScopesOff: Set<AiScope>
+        get() = prefs.getString(AI_SCOPES_OFF, "").orEmpty().split(',').mapNotNull { AiScope.from(it.trim()) }.toSet()
+        set(value) = prefs.edit { putString(AI_SCOPES_OFF, value.map { it.id }.sorted().joinToString(",")) }
+
     /** App state: the last request asked while signed out, offered again after Connect. */
     internal var assistantAskAgain: String
         get() = prefs.getString("ASSISTANT_ASK_AGAIN", "").orEmpty()
@@ -1033,5 +1050,7 @@ class Prefs(context: Context) {
         const val HIDE_NOTIFICATIONS_DURING_DND = "HIDE_NOTIFICATIONS_DURING_DND"
         const val APP_LOCK_ENABLED = "APP_LOCK_ENABLED"
         const val APP_LOCK_PACKAGES = "APP_LOCK_PACKAGES"
+        const val AI_MODE = "AI_MODE"
+        const val AI_SCOPES_OFF = "AI_SCOPES_OFF"
     }
 }

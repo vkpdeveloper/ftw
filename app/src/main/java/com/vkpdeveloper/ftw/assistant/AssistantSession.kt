@@ -44,6 +44,8 @@ internal class AssistantSession(
     private val conversation: AssistantConversation = AssistantConversation(),
     /** What the capsule shows while it waits: a tool's plain label, then the answer as it types in. */
     private val progress: (String) -> Unit = {},
+    /** False for tools whose data is off in What AI can use. */
+    private val toolAllowed: (String) -> Boolean = { true },
     private val execute: suspend (String, JSONObject) -> JSONObject,
 ) {
     private val transcript = mutableListOf<CodexInputItem>()
@@ -86,11 +88,12 @@ internal class AssistantSession(
         localTime: String,
         aiAvailable: suspend () -> Boolean = { true },
         online: () -> Boolean = { true },
+        phoneOnly: () -> Boolean = { false },
     ): AssistantReply {
         refreshConversation()
         answerContext = null
         val day = requireNotNull(conversationDay)
-        val reply = respondToRequest(text, model, reasoning, localTime, aiAvailable, online)
+        val reply = respondToRequest(text, model, reasoning, localTime, aiAvailable, online, phoneOnly)
         conversation.append(day, text, answerContext ?: reply.text)
         return reply
     }
@@ -123,6 +126,7 @@ internal class AssistantSession(
         localTime: String,
         aiAvailable: suspend () -> Boolean,
         online: () -> Boolean,
+        phoneOnly: () -> Boolean,
     ): AssistantReply {
         check(!actionAttempted) { "This action was already sent. Start a new request." }
         val local = AssistantCommandRouter.parse(text)
@@ -170,6 +174,7 @@ internal class AssistantSession(
             // These errors are raised before any side effect. Let AI repair the interpretation.
             actionAttempted = false
         }
+        if (phoneOnly()) return AssistantReply(PHONE_ONLY_TEXT)
         if (!aiAvailable()) return AssistantReply(CONNECT_TEXT, link = AssistantLink.CONNECT)
         if (!online()) return AssistantReply(OFFLINE_TEXT)
         val savedMemories = memoryContext()
@@ -193,7 +198,7 @@ internal class AssistantSession(
                         reasoningEffort = reasoning,
                         instructions = instructions(savedMemories),
                         input = transcript.toList(),
-                        toolDefinitions = definitions(),
+                        toolDefinitions = definitions().filterTools(toolAllowed),
                         promptCacheKey = "assistant-$conversationDay",
                     )
                 )
@@ -474,6 +479,16 @@ internal class AssistantSession(
                 "call_contact" -> "Looking up the contact..."
                 "open_app" -> "Finding the app..."
                 else -> "Working..."
+            }
+
+        internal const val PHONE_ONLY_TEXT = "AI is set to this phone only. Timers, calls and apps still work."
+
+        private fun JSONArray.filterTools(allowed: (String) -> Boolean): JSONArray =
+            JSONArray().also { kept ->
+                for (i in 0 until length()) {
+                    val definition = getJSONObject(i)
+                    if (allowed(definition.getString("name"))) kept.put(definition)
+                }
             }
 
         internal const val CONNECT_TEXT =

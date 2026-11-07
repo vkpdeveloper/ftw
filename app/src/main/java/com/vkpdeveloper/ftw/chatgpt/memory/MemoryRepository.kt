@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.chatgpt.memory
 
 import android.content.Context
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.ai.AiScope
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
@@ -18,7 +20,9 @@ class MemoryRepository(context: Context) {
     private val appContext = context.applicationContext
     val revision: Long get() = updates.get()
 
+    /** Empty when Memory is off in What AI can use. */
     suspend fun promptContext(): String = withContext(Dispatchers.IO) {
+        if (!AiGate.allows(appContext, AiScope.MEMORY)) return@withContext ""
         try {
             memoryLock.withLock { MemoryDocument.promptContext(readEntries(requireRoot = false)) }
         } catch (cancelled: CancellationException) {

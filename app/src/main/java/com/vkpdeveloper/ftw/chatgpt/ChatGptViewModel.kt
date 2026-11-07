@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import android.app.Application
@@ -1718,7 +1719,7 @@ class ChatGptViewModel internal constructor(
                     instructions = snapshot.text,
                     input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
                     toolDefinitions = if (meetStage == null) {
-                        ChatGptToolCatalog.responsesApiDefinitions()
+                        AiGate.filterTools(getApplication(), ChatGptToolCatalog.responsesApiDefinitions())
                     } else if (setupUpdateApplied) {
                         JSONArray()
                     } else {
