@@ -21,6 +21,10 @@ object DemoChatStream {
         BuildConfig.DEBUG && File(context.filesDir, "chat_demo").exists()
 
     fun stream(request: CodexResponseRequest): Flow<CodexStreamEvent> = flow {
+        if (com.vkpdeveloper.ftw.ai.DemoQuick.handles(request)) {
+            with(com.vkpdeveloper.ftw.ai.DemoQuick) { reply(request) }
+            return@flow
+        }
         if (request.promptCacheKey?.startsWith("ftw-chat-title") == true) {
             emit(CodexStreamEvent.TextDelta("Budget check"))
             emit(CodexStreamEvent.Completed(null, null, null))

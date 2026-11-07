@@ -107,6 +107,43 @@
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.assistant"
             android:theme="@style/AssistantTheme" />
+        <!-- "Ask" and "Rewrite" in other apps' text selection menus. Both
+             aliases start disabled; AiSurfaces turns them on only while AI is On. -->
+        <activity
+            android:name=".ai.text.SelectedTextActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/PinShortcutTheme"
+            android:windowSoftInputMode="adjustResize" />
+        <activity-alias
+            android:name=".ai.text.AskFtwText"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/ask_selected_text"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".ai.text.SelectedTextActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ai.text.RewriteWithFtw"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/rewrite_selected_text"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".ai.text.SelectedTextActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
         <service
             android:name=".assistant.AssistantOverlayService"
             android:exported="false"
