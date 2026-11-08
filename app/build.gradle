@@ -47,6 +47,10 @@ android {
 
         def exchangeRateApiKey = keystoreProperties.getProperty('exchangeRateApiKey', '')
         buildConfigField "String", "EXCHANGE_RATE_API_KEY", "\"${exchangeRateApiKey}\""
+        // Anonymous usage stats (PostHog project "CalmOS"). A public, write-only
+        // project key that is meant to ship inside apps; it cannot read data.
+        buildConfigField "String", "POSTHOG_PROJECT_KEY", "\"phc_znSpaWKL6qC7Y4oSRyHw5eyBBfef4G2a7h9bEiMC8mo7\""
+        buildConfigField "String", "POSTHOG_HOST", "\"https://us.i.posthog.com\""
     }
 
     buildTypes {
@@ -114,6 +118,9 @@ dependencies {
     // Task.await(). Arrives transitively via play-services-auth, but this code
     // imports it directly, so declare it rather than depend on that staying true.
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.0'
+
+    // Anonymous usage stats. Replay, autocapture and person profiles stay off; see analytics/Analytics.kt.
+    implementation 'com.posthog:posthog-android:3.76.1'
 
     // App lock: fingerprint or device PIN before a locked app opens.
     // 1.1.0 is the current stable; 1.4.0 is still in beta.

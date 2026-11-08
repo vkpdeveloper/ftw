@@ -163,6 +163,7 @@ fun SettingsScreen(
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS)
         pane = SettingsPane.AI
     }
+    LaunchedEffect(pane) { com.vkpdeveloper.ftw.analytics.Analytics.settingsOpened(pane.name) }
     val parent = pane.parent
     BackHandler(enabled = parent != null) { if (parent != null) pane = parent }
     val up: () -> Unit = { parent?.let { pane = it } }
