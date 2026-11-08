@@ -47,6 +47,23 @@ Environment Variables): `NODE_ENV`, `PORT`, `LOG_LEVEL`, `LOGS_DIR`,
 `GOOGLE_GENERATIVE_AI_API_KEY`, `GROQ_API_KEY`. The local `.env` is already
 gitignored.
 
+## Stats dashboard
+
+`/dashboard` shows the app's anonymous usage stats from PostHog. It returns
+404 unless both of these are set:
+
+- `DASHBOARD_PASSWORD`: the login password.
+- `DASHBOARD_SECRET`: signs the session cookie, at least 32 characters
+  (`openssl rand -hex 32`). Changing it signs everyone out.
+
+The data comes from server-side HogQL queries, cached for 5 minutes:
+
+- `POSTHOG_PERSONAL_API_KEY`: a personal API key with read access to queries.
+  It never reaches the browser.
+- `POSTHOG_PROJECT_ID`: `720026`.
+
+In production, emulator installs are left out of every number.
+
 ## Landing page
 
 The homepage is `landing.html` (served at `/`), with interactivity in
@@ -62,6 +79,7 @@ compiled output lives at `public/styles.css`.
 | ------------------- | ---------------------------------------- |
 | `GET /`             | Landing page (`landing.html`)            |
 | `GET /privacy`      | Privacy policy                           |
+| `GET /dashboard`    | Password-protected app usage stats       |
 | `GET /health`       | `{ "status": "ok" }`                     |
 | `GET /api/hello`    | `{ "message": "Hello from FTW Server!" }`|
 | `GET /styles.css`   | Static from `./public/`                  |

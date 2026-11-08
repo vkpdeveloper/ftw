@@ -5,6 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { env, isProd, logger } from "./lib/index.js";
+import { dashboard } from "./dashboard/index.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -858,6 +859,7 @@ app.get("/download", async (c) => {
 });
 
 app.get("/privacy", (c) => c.html(renderPrivacyPage()));
+app.route("/dashboard", dashboard);
 app.get("/robots.txt", (c) => c.text(ROBOTS_TXT));
 app.get("/sitemap.xml", (c) =>
   c.body(SITEMAP_XML, 200, { "Content-Type": "application/xml; charset=utf-8" }),
