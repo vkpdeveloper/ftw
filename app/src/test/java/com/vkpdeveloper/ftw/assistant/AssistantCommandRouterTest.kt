@@ -105,6 +105,25 @@ class AssistantCommandRouterTest {
     }
 
     @Test
+    fun `an alarm in or after a duration stays an alarm`() {
+        listOf(
+                "set an alarm after 45 mins" to 45,
+                "set alarm in 2 hours" to 120,
+                "set an alarm for 45 minutes" to 45,
+                "set an alarm in one hour thirty minutes" to 90,
+            )
+            .forEach { (text, minutes) ->
+                val command = requireNotNull(AssistantCommandRouter.parse(text)) { text }
+                assertEquals(text, "set_alarm", command.name)
+                assertEquals(text, minutes, command.arguments.getInt("in_minutes"))
+                ClockRequest.parse(command.name, command.arguments)
+            }
+        // A clock time after "for" is still a clock time.
+        assertEquals("nearest", AssistantCommandRouter.parse("set an alarm for 7")?.arguments?.getString("period"))
+        assertFalse(AssistantCommandRouter.parse("set an alarm for 7")!!.arguments.has("in_minutes"))
+    }
+
+    @Test
     fun `timer units and word numbers produce seconds`() {
         listOf(
                 "set timer for five minutes" to 300,

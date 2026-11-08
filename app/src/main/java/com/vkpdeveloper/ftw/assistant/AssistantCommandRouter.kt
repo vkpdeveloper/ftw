@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,6 +58,19 @@ internal object AssistantCommandRouter {
             val query = it.groupValues[1]
             if (Regex("\\b(habit|and|then|yesterday|tomorrow)\\b").containsMatchIn(query) || query.length > 80) return null
             return command("finish_task", "query" to query)
+        }
+        // Ahead of the "after" rule below: "set an alarm after 45 mins" is an alarm, never a timer.
+        Regex("(?:set|add|create) (?:an? )?alarm (?:in|after|for) (.+)").matchEntire(s)?.let { relative ->
+            val minutes = durationSeconds(numbers(relative.groupValues[1]))?.let { it / 60 }
+            if (minutes != null && minutes in 1..ClockRequest.MAX_ALARM_MINUTES)
+                return command(
+                    "set_alarm",
+                    "hour" to null,
+                    "minute" to null,
+                    "period" to "nearest",
+                    "in_minutes" to minutes.toInt(),
+                    "label" to null,
+                )
         }
         // Ahead of the comma rule below: "deep mode for 50 minutes, writing the report" is one command.
         deepModeStart(original)?.let { return it }
@@ -203,29 +217,34 @@ internal object AssistantCommandRouter {
             Regex("(?:set|start) (?:an? )?timer (?:for )?(.+)").matchEntire(s)
                 ?: Regex("(?:set|start) (?:an? )?(.+) timer").matchEntire(s)
         if (timer != null) {
-            var rest = numbers(timer.groupValues[1]).replace('-', ' ')
-            var total = 0L
-            val units = mutableSetOf<String>()
-            while (rest.isNotBlank()) {
-                val match =
-                    Regex("^(\\d+) (hours?|hrs?|minutes?|mins?|seconds?|secs?)(?: |$)").find(rest)
-                        ?: return null
-                val unit = match.groupValues[2].take(1)
-                if (!units.add(unit)) return null
-                val n = match.groupValues[1].toLongOrNull()?.takeIf { it <= 86400 } ?: return null
-                total +=
-                    n *
-                        when (unit) {
-                            "h" -> 3600
-                            "m" -> 60
-                            else -> 1
-                        }
-                rest = rest.substring(match.value.length)
-            }
-            if (total in 1..86400)
+            val total = durationSeconds(numbers(timer.groupValues[1]))
+            if (total != null && total in 1..86400)
                 return command("start_timer", "seconds" to total.toInt(), "label" to null)
         }
         return null
+    }
+
+    /** "1 hour 30 mins" in seconds, or null when it is not only a duration. */
+    private fun durationSeconds(text: String): Long? {
+        var rest = text.replace('-', ' ')
+        var total = 0L
+        val units = mutableSetOf<String>()
+        while (rest.isNotBlank()) {
+            val match =
+                Regex("^(\\d+) (hours?|hrs?|minutes?|mins?|seconds?|secs?)(?: |$)").find(rest) ?: return null
+            val unit = match.groupValues[2].take(1)
+            if (!units.add(unit)) return null
+            val n = match.groupValues[1].toLongOrNull()?.takeIf { it <= 86400 } ?: return null
+            total +=
+                n *
+                    when (unit) {
+                        "h" -> 3600
+                        "m" -> 60
+                        else -> 1
+                    }
+            rest = rest.substring(match.value.length)
+        }
+        return total
     }
 
     private fun toggle(target: String, enabled: Boolean) =
