@@ -16,6 +16,7 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.DemoChatStream
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,30 +109,45 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         if (state.value.canRetry) submit(lastRequest)
     }
 
+    /** After "Turn on": once the access is really on, the blocked request runs again (C04). */
+    fun resumeBlocked() {
+        val reply = state.value.reply ?: return
+        val blocked = reply.blocked ?: return
+        val call = reply.retry ?: return
+        if (!available() || state.value.working) return
+        if (!PermissionStatus.isGranted(getApplication(), prefs, blocked.capability)) return
+        session = newSession()
+        tools.prepare(emptyList())
+        val text = lastRequest
+        runRequest(Analytics.AiInput.TYPED) { session.resume(text, call) { ask(text) } }
+    }
+
     fun submit(text: String, alternatives: List<String> = emptyList(), voice: Boolean = false) {
         if (!available() || state.value.working || text.isBlank()) return
         if (state.value.reply?.completedAction == true) session = newSession()
         if (!session.hasPendingChoice) tools.prepare(alternatives)
         lastRequest = text
         mutableState.update { it.copy(heard = text) }
-        runRequest(if (voice) Analytics.AiInput.VOICE else Analytics.AiInput.TYPED) {
-            val (model, effort) = modelFor()
-            session.respond(
-                text,
-                model,
-                effort,
-                // Minute precision: the model needs no seconds, and they'd change every ask.
-                SimpleDateFormat("EEE d MMM yyyy HH:mm", Locale.US).format(Date()) +
-                    " ${TimeZone.getDefault().id}",
-                aiAvailable = {
-                    demo ||
-                        prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null)
-                },
-                online = ::online,
-                phoneOnly = { !AiGate.cloudAllowed(getApplication()) },
-                screen = ScreenContext.latest.value?.let(ScreenContext::prompt),
-            )
-        }
+        runRequest(if (voice) Analytics.AiInput.VOICE else Analytics.AiInput.TYPED) { ask(text) }
+    }
+
+    private suspend fun ask(text: String): AssistantReply {
+        val (model, effort) = modelFor()
+        return session.respond(
+            text,
+            model,
+            effort,
+            // Minute precision: the model needs no seconds, and they'd change every ask.
+            SimpleDateFormat("EEE d MMM yyyy HH:mm", Locale.US).format(Date()) +
+                " ${TimeZone.getDefault().id}",
+            aiAvailable = {
+                demo ||
+                    prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null)
+            },
+            online = ::online,
+            phoneOnly = { !AiGate.cloudAllowed(getApplication()) },
+            screen = ScreenContext.latest.value?.let(ScreenContext::prompt),
+        )
     }
 
     /** The fast model unless the user chose the chat's; see [AssistantModels.fast]. */

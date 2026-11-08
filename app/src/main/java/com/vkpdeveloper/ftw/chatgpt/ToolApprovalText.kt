@@ -55,6 +55,19 @@ internal class ToolApprovalText(context: Context) {
                 "Open ${args.text("query") ?: "an app"}",
                 args.text("profile")?.takeIf { it == "personal" || it == "work" }?.let { "${it.replaceFirstChar(Char::uppercase)} profile" },
             )
+            "message_contact" -> ApprovalText(
+                "Message ${args.text("contact") ?: "a contact"}" + (args.text("app")?.let { " on $it" } ?: ""),
+                "\"${args.text("text")?.take(120).orEmpty()}\". You tap Send.",
+            )
+            "pay_upi" -> ApprovalText(
+                "Open UPI to pay ${args.text("payee") ?: args.text("upi_id") ?: "someone"}" +
+                    (args.optDouble("amount").takeIf { !it.isNaN() }?.let { " " + money(it) } ?: ""),
+                "You enter the PIN there.",
+            )
+            "compose_email" -> ApprovalText(
+                "Draft an email" + (args.text("to")?.let { " to $it" } ?: ""),
+                args.text("subject")?.take(120) ?: "You tap Send.",
+            )
             "run_system_command" -> when (args.text("command")) {
                 "lock" -> ApprovalText("Lock the screen")
                 "screenshot" -> ApprovalText("Take a screenshot")

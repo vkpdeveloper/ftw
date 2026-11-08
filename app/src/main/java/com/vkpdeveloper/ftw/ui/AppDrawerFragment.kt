@@ -521,6 +521,7 @@ class AppDrawerFragment : Fragment() {
             onSelectPersona = chatGptViewModel::selectMeetYourBotPersona,
             onSkipMeetYourBotStep = chatGptViewModel::skipMeetYourBotStep,
             onRetry = chatGptViewModel::retryLastMessage,
+            onRecheckBlocked = chatGptViewModel::recheckBlockedCapability,
             onContinue = chatGptViewModel::continueAnswer,
             onAnswerMemory = chatGptViewModel::answerMemorySuggestion,
             onRenameChat = chatGptViewModel::renameChat,

@@ -45,8 +45,26 @@ internal object AssistantToolDefinitions {
                     "amount" to JSONObject().put("type", "number").put("exclusiveMinimum", 0),
                     "note" to JSONObject().put("type", JSONArray(listOf("string", "null"))).put("maxLength", 80),
                 ),
+                definition(
+                    SAVE_FROM_SCREEN,
+                    "Save something from <screen> when the user says 'add this as a task', 'log this spend' or 'put this on my calendar'. Read the fields from the screen; never invent them.",
+                    "kind" to string("task", "spend", "event"),
+                    "title" to JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 200)
+                        .put("description", "Task text, merchant, or event title."),
+                    "amount" to nullable("number", "Spend amount as shown, else null."),
+                    "date" to nullable("string", "YYYY-MM-DD from the screen, else null."),
+                    "time" to nullable("string", "HH:MM 24-hour from the screen, else null."),
+                    "place" to nullable("string", "Event place from the screen, else null."),
+                    "sure" to JSONObject().put("type", "boolean")
+                        .put("description", "False when any field was a guess or the screen shows several candidates."),
+                ),
             )
             .associateBy { it.getString("name") }
+
+    const val SAVE_FROM_SCREEN = "save_from_screen"
+
+    private fun nullable(type: String, description: String) =
+        JSONObject().put("type", JSONArray(listOf(type, "null"))).put("description", description)
 
     private fun string(vararg choices: String) =
         JSONObject().put("type", "string").apply {

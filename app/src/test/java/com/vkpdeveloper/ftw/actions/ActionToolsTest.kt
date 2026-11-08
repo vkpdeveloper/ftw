@@ -1,0 +1,125 @@
+package com.vkpdeveloper.ftw.actions
+
+import android.app.Application
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.ResolveInfo
+import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class ActionToolsTest {
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val tools = ActionTools(context)
+
+    @Test
+    fun `one app that can share opens straight away, never the chooser`() = runBlocking {
+        handlesShare("com.google.android.keep", "Keep")
+        val done = tools.execute(ActionTools.SHARE_TEXT, share(null)) as ActionResult.Done
+        assertEquals("Keep", done.data.getString("app"))
+        assertEquals("com.google.android.keep", started()?.component?.packageName)
+    }
+
+    @Test
+    fun `several apps ask which one, and the pick opens that app`() = runBlocking {
+        handlesShare("com.google.android.keep", "Keep")
+        handlesShare("com.google.android.gm", "Gmail")
+        val choose = tools.execute(ActionTools.SHARE_TEXT, share(null)) as ActionResult.Choose
+        assertEquals("Which app?", choose.prompt)
+        assertEquals(setOf("Keep", "Gmail"), choose.options.map { it.label }.toSet())
+        assertNull(started())
+        choose.options.first { it.label == "Gmail" }.run()
+        assertEquals("com.google.android.gm", started()?.component?.packageName)
+    }
+
+    @Test
+    fun `a named app opens with no question, and a wrong name fails without opening anything`() = runBlocking {
+        handlesShare("com.google.android.keep", "Keep")
+        handlesShare("com.google.android.gm", "Gmail")
+        val done = tools.execute(ActionTools.SHARE_TEXT, share("gmail")) as ActionResult.Done
+        assertEquals("Gmail", done.data.getString("app"))
+        started()
+        val error = runCatching { tools.execute(ActionTools.SHARE_TEXT, share("Telegram")) }.exceptionOrNull()
+        assertEquals("app_not_found", (error as ToolInputException).code)
+        assertNull(started())
+    }
+
+    @Test
+    fun `chat gets a question back to ask, or the confirmed action run`() = runBlocking {
+        var ran = 0
+        val single = ActionResult.Choose("WhatsApp to Ana", listOf(ActionResult.Choose.Option("Open WhatsApp") {
+            ran++
+            ActionResult.Done(JSONObject().put("message", "Opened"))
+        }))
+        assertEquals("Opened", ActionTools.forChat(single).getString("message"))
+        assertEquals(1, ran)
+        val several = ActionResult.Choose("Which app?", listOf("Keep", "Gmail").map {
+            ActionResult.Choose.Option(it) { error("not picked") }
+        })
+        val asked = ActionTools.forChat(several)
+        assertTrue(asked.getBoolean("needs_choice"))
+        assertEquals(2, asked.getJSONArray("options").length())
+    }
+
+    @Test
+    fun `payment and message links carry the details`() {
+        assertEquals(
+            "upi://pay?pa=ravi%40okaxis&pn=Ravi&am=250.00&cu=INR",
+            AppIntents.upiLink("ravi@okaxis", "Ravi", 250.0, null),
+        )
+        assertNull(AppIntents.upiLink("ravi", null, null, null))
+        assertEquals(
+            "https://api.whatsapp.com/send?phone=919876543210&text=Running%20late",
+            AppIntents.whatsAppLink("+91 98765 43210", "Running late"),
+        )
+        assertEquals("mailto:?subject=Lunch", AppIntents.mailto(null, "Lunch", null))
+    }
+
+    @Test
+    fun `message tools never advertise sending`() {
+        val message = ActionTools.specs.first { it.name == ActionTools.MESSAGE_CONTACT }
+        assertFalse(message.definition.getString("description").contains("Sends"))
+        assertEquals(ActionTools.names - ActionTools.FIND_SHORTCUTS, ActionTools.opening)
+    }
+
+    private fun share(app: String?) = JSONObject().put("text", "Meet at 6").put("app", app ?: JSONObject.NULL)
+
+    private fun started(): Intent? = shadowOf(context).nextStartedActivity
+
+    private fun handlesShare(pkg: String, label: String) {
+        val app = ApplicationInfo().apply {
+            packageName = pkg
+            nonLocalizedLabel = label
+            enabled = true
+        }
+        val pm = shadowOf(context.packageManager)
+        pm.installPackage(PackageInfo().apply {
+            packageName = pkg
+            applicationInfo = app
+        })
+        pm.addResolveInfoForIntent(
+            AppIntents.shareText("x"),
+            ResolveInfo().apply {
+                activityInfo = ActivityInfo().apply {
+                    packageName = pkg
+                    name = "$pkg.Share"
+                    applicationInfo = app
+                }
+            },
+        )
+    }
+}

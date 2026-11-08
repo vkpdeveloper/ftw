@@ -127,6 +127,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.chatgpt.ApprovalText
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilityUi
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -162,9 +163,10 @@ fun ChatGptScreen(
     onSelectPersona: (ChatGptPersonaPreset) -> Unit,
     onSkipMeetYourBotStep: () -> Unit,
     onRetry: () -> Unit,
-    // Back from a system settings page, the chat checks if a blocked step can run now (C04).
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
+    // Back from granting an access, the chat checks if a blocked step can run now (C04).
+    onRecheckBlocked: () -> Unit = {},
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
     horizontalPadding: Dp = 18.dp,
@@ -238,6 +240,7 @@ fun ChatGptScreen(
                 onRetry = onRetry,
                 onContinue = onContinue,
                 onAnswerMemory = onAnswerMemory,
+                onRecheckBlocked = onRecheckBlocked,
                 onConnect = onConnect,
                 onStarterSelected = onStarterSelected,
                 fromSearch = fromSearch,
@@ -376,9 +379,10 @@ private fun ColumnScope.Conversation(
     onSelectPersona: (ChatGptPersonaPreset) -> Unit,
     onSkipMeetYourBotStep: () -> Unit,
     onRetry: () -> Unit,
-    // Back from a system settings page, the chat checks if a blocked step can run now (C04).
     onContinue: () -> Unit = {},
     onAnswerMemory: (Boolean) -> Unit = {},
+    // Back from granting an access, the chat checks if a blocked step can run now (C04).
+    onRecheckBlocked: () -> Unit = {},
     onConnect: () -> Unit = {},
     onStarterSelected: (String) -> Unit,
     fromSearch: Boolean,
@@ -518,6 +522,10 @@ private fun ColumnScope.Conversation(
                 onContinue()
             }
         }
+        Spacer(Modifier.height(8.dp))
+    }
+    state.blockedCapability?.takeIf { !state.isResponding }?.let { blocked ->
+        BlockedCapabilityRow(blocked, onRecheck = onRecheckBlocked)
         Spacer(Modifier.height(8.dp))
     }
     state.memorySuggestion?.takeIf { !state.isResponding }?.let { suggestion ->
@@ -1229,4 +1237,31 @@ private fun Modifier.flyUpFrom(composerTop: () -> Float): Modifier = composed {
                 translationY = (1f - progress.value) * distance
             }
         }
+}
+
+/** "Needs Contacts access  Turn on": the grant the failed step was missing, one tap away (C04). */
+@Composable
+private fun BlockedCapabilityRow(blocked: BlockedCapabilityUi, onRecheck: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    // Runtime dialogs and settings pages both hand back through a resume.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onRecheck() }
+    CapabilityEnabler(prefs) { enable ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FtwText(
+                text = "Needs ${blocked.label}",
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primaryTrans80,
+                modifier = Modifier.weight(1f),
+            )
+            FtwChip("Turn on") {
+                context.hapticTick()
+                enable(blocked.capability, blocked.why)
+            }
+        }
+    }
 }

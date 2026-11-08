@@ -242,8 +242,11 @@ class MainActivity : AppCompatActivity() {
         // Only search snaps back to home when the user leaves. Settings and
         // chat keep their place: this also fires for the system screens they
         // open (account picker, permission grants, browser sign-in), and
-        // pressing home still returns home through onNewIntent.
-        if (navController.currentDestination?.id == R.id.appListFragment) backToHomeScreen()
+        // pressing home still returns home through onNewIntent. A grant asked
+        // for from a chat inside search keeps search open too.
+        if (navController.currentDestination?.id == R.id.appListFragment &&
+            !com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive
+        ) backToHomeScreen()
         super.onUserLeaveHint()
     }
 

@@ -311,6 +311,44 @@ class ChatGptViewModelTest {
         }
     }
 
+    @Test
+    fun `a step blocked on an access offers it and reruns that round once it is on`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val screenTime = """{"start_date":"2026-11-08","end_date":"2026-11-08","limit":5}"""
+        fun usageAccess(mode: Int) = shadowOf(app.getSystemService(AppOpsManager::class.java))
+            .setMode(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), app.packageName, mode)
+        usageAccess(AppOpsManager.MODE_IGNORED)
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-1", "get_screen_time", screenTime))
+            emit(completed())
+        }
+        rounds += answer("I need usage access for that.")
+        send("screen time today")
+        assertEquals(PermissionStatus.Capability.USAGE_STATS, viewModel.uiState.value.blockedCapability?.capability)
+
+        // Still off: nothing reruns.
+        viewModel.recheckBlockedCapability()
+        settle()
+        assertEquals(2, requests.size)
+
+        usageAccess(AppOpsManager.MODE_ALLOWED)
+        rounds += {
+            emit(CodexStreamEvent.ToolCall("call-2", "get_screen_time", screenTime))
+            emit(completed())
+        }
+        rounds += answer("About an hour today.")
+        viewModel.recheckBlockedCapability()
+        settle()
+
+        assertEquals(4, requests.size)
+        assertEquals(requests.first().input.size, requests[2].input.size)
+        assertTrue(outputFor(requests.last().input, "call-2").getBoolean("ok"))
+        val state = viewModel.uiState.value
+        assertNull(state.blockedCapability)
+        assertEquals("About an hour today.", state.messages.last().text)
+        assertFalse(state.messages.any { it.text == "I need usage access for that." })
+    }
+
     private fun settleOn(done: () -> Boolean) {
         repeat(300) {
             idle()
