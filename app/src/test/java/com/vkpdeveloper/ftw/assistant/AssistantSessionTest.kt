@@ -749,6 +749,23 @@ class AssistantSessionTest {
     }
 
     @Test
+    fun `an answer keeps its markdown lines and loses inline citations`() {
+        assertEquals(
+            "Titanoboa was about 13 meters long.\n\n- **1 m** wide\n- 1,100 kg",
+            AssistantSession.answerText(
+                "Titanoboa was about 13 meters long. " +
+                    "([nature.com](https://www.nature.com/articles/nature07671?utm_source=openai))\r\n\n\n\n" +
+                    "- **1 m** wide\n- 1,100 kg\n",
+            ),
+        )
+        // A link the answer means to show stays.
+        assertEquals(
+            "See [the paper](https://nature.com/x).",
+            AssistantSession.answerText("See [the paper](https://nature.com/x)."),
+        )
+    }
+
+    @Test
     fun `a bare yes with nothing to confirm asks again without AI`() = runBlocking {
         val session = AssistantSession({ error("No AI") }) { _, _ -> error("Nothing to run") }
         assertEquals("Yes to what? Ask me again.", session.respond("yes", "model", "low", "now").text)
