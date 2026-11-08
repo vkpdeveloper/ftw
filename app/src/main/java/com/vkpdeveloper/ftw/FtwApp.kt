@@ -10,6 +10,13 @@ class FtwApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Debug only: `adb shell run-as com.vkpdeveloper.ftw.debug touch files/strict_mode`
+        // logs every disk or network call on the main thread (logcat -s StrictMode).
+        if (BuildConfig.DEBUG && java.io.File(filesDir, "strict_mode").exists()) {
+            android.os.StrictMode.setThreadPolicy(
+                android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build()
+            )
+        }
         // First, so a user who turned sharing off never starts the SDK.
         com.vkpdeveloper.ftw.analytics.Analytics.start(this)
         Prefs(this).dropRetiredHiddenAppKeys()
