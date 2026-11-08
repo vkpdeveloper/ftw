@@ -227,7 +227,7 @@ fun ChatGptScreen(
         // A chat that lost its sign-in stays on screen with a Connect line (C29).
         val keepsChat = state.messages.isNotEmpty() && state.accountState != ChatGptAccountState.DISABLED
         when (if (keepsChat) ChatGptAccountState.READY else state.accountState) {
-            ChatGptAccountState.READY -> Conversation(
+            ChatGptAccountState.READY -> if (state.loadingChat) LoadingConversation() else Conversation(
                 state = state,
                 onInputChange = onInputChange,
                 onSend = onSend,
@@ -388,7 +388,10 @@ private fun ColumnScope.Conversation(
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
 ) {
-    val listState = rememberLazyListState()
+    val rows = chatRows(state)
+    // A chat opened with messages starts at its end instead of scrolling there.
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (rows.size - 1).coerceAtLeast(0))
+    var opened by remember { mutableStateOf(false) }
     // Where the composer sits on screen, so a sent message can start there.
     var composerTop by remember { mutableFloatStateOf(0f) }
     var followLatest by remember { mutableStateOf(true) }
@@ -410,7 +413,6 @@ private fun ColumnScope.Conversation(
     var optionsFor by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     var selecting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     val latestUserMessageId = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.id
-    val rows = chatRows(state)
     val visibleItemCount = rows.size
     // Rows already on screen when the chat opens appear as they are; only
     // what arrives afterwards rises in. From search everything is new.
@@ -431,7 +433,8 @@ private fun ColumnScope.Conversation(
         state.meetYourBotStage,
         followLatest,
     ) {
-        if (followLatest) listState.scrollToBottom(visibleItemCount)
+        if (followLatest) listState.scrollToBottom(visibleItemCount, animate = opened)
+        opened = true
     }
     // Tapping the composer means "I want to be at the end", and the keyboard then
     // animates the viewport shorter under us, so the bottom has to be re-taken
@@ -1127,6 +1130,25 @@ private fun SignedOutState(
         )
         Spacer(Modifier.height(20.dp))
         SolidButton("Connect ChatGPT", modifier = Modifier.widthIn(max = 280.dp), onClick = onConnect)
+    }
+}
+
+/**
+ * A chat from history while its file is read: still, faint shapes where the
+ * messages will be. Nothing moves, so nothing repaints while it waits.
+ */
+@Composable
+private fun LoadingConversation() {
+    val shape = RoundedCornerShape(16.dp)
+    val color = FtwTheme.colors.primary.copy(alpha = 0.06f)
+    Column(
+        modifier = Modifier.fillMaxSize().padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.align(Alignment.End).fillMaxWidth(0.55f).height(44.dp).clip(shape).background(color))
+        Box(Modifier.fillMaxWidth(0.9f).height(16.dp).clip(shape).background(color))
+        Box(Modifier.fillMaxWidth(0.75f).height(16.dp).clip(shape).background(color))
+        Box(Modifier.fillMaxWidth(0.82f).height(16.dp).clip(shape).background(color))
     }
 }
 

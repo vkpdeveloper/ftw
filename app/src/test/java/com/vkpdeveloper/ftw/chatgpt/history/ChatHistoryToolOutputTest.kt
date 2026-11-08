@@ -75,6 +75,8 @@ class ChatHistoryToolOutputTest {
 
         assertFalse(savedText("old").contains("Swiggy"))
         assertFalse(savedText("new").contains("Swiggy"))
-        assertEquals(listOf("new", "old"), ChatHistoryRepository(app).loadPage(0, 10).items.map { it.id })
+        // Recency comes from the file time, so the rewrite puts each one back.
+        assertEquals(1_000_000L, File(dir, "old.json").lastModified())
+        assertEquals(2_000_000L, File(dir, "new.json").lastModified())
     }
 }

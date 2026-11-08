@@ -25,5 +25,6 @@ class FtwApp : Application() {
         com.vkpdeveloper.ftw.profiles.ProfileAuto.start(this)
         DeepModeManager.restore(this)
         com.vkpdeveloper.ftw.ai.AiSurfaces.start(this)
+        com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository.warm(this)
     }
 }

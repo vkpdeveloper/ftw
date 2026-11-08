@@ -5,10 +5,21 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.os.bundleOf
@@ -18,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.navOptions
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.chatgpt.history.ChatTiming
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatGptScreen
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatHistoryScreen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -45,7 +57,7 @@ class ChatGptFragment : Fragment() {
         val args = arguments ?: return
         val initialPrompt = args.getString(ARG_INITIAL_PROMPT)
         if (initialPrompt != null) viewModel.startNewChat(initialPrompt)
-        else if (args.getBoolean(ARG_NEW_CHAT)) viewModel.newChatFromHistory()
+        else if (args.getBoolean(ARG_NEW_CHAT)) viewModel.startNewChat("")
         if (args.getBoolean(ARG_OPEN_HISTORY)) viewModel.openHistory()
         if (args.getBoolean(ARG_MEET_YOUR_BOT)) viewModel.requestMeetYourBot()
     }
@@ -68,43 +80,77 @@ class ChatGptFragment : Fragment() {
                         .fillMaxSize()
                         .background(FtwTheme.colors.primaryInverse),
                 ) {
-                    if (historyState.visible) {
-                        BackHandler { viewModel.closeHistory() }
-                        ChatHistoryScreen(
-                            state = historyState,
-                            onBack = viewModel::closeHistory,
-                            onQueryChange = viewModel::searchHistory,
-                            onNewChat = viewModel::newChatFromHistory,
-                            onSelectChat = viewModel::loadChat,
-                            onLoadMore = viewModel::loadMoreHistory,
-                            onRenameChat = viewModel::renameHistoryChat,
-                            onDeleteChat = viewModel::deleteHistoryChat,
-                        )
-                    } else {
-                        ChatGptScreen(
-                            state = state,
-                            onBack = { requireActivity().onBackPressedDispatcher.onBackPressed() },
-                            onConnect = viewModel::connect,
-                            onInputChange = viewModel::updateInput,
-                            onSend = viewModel::sendMessage,
-                            onCancel = viewModel::cancelResponse,
-                            onApproveTool = viewModel::approvePendingTool,
-                            onDenyTool = viewModel::denyPendingTool,
-                            onNewChat = viewModel::newChat,
-                            onKeepBotName = viewModel::keepCurrentBotName,
-                            onSelectPersona = viewModel::selectMeetYourBotPersona,
-                            onSkipMeetYourBotStep = viewModel::skipMeetYourBotStep,
-                            onRetry = viewModel::retryLastMessage,
-                            onRecheckBlocked = viewModel::recheckBlockedCapability,
-                            onContinue = viewModel::continueAnswer,
-                            onAnswerMemory = viewModel::answerMemorySuggestion,
-                            onRenameChat = viewModel::renameChat,
-                            onStarterSelected = viewModel::sendStarter,
-                        )
+                    // History and a chat opened from it are two pages: back from the
+                    // chat returns to the list, back from the list leaves this page.
+                    val historyList = rememberLazyListState()
+                    BackHandler(enabled = !historyState.visible && historyState.chatFromHistory) {
+                        viewModel.backToHistory()
+                    }
+                    AnimatedContent(
+                        targetState = historyState.visible,
+                        label = "chatPage",
+                        transitionSpec = {
+                            // Same page turn as Settings: into a chat slides in from the
+                            // right, back to the list slides back.
+                            val dir = if (targetState) -1 else 1
+                            val slide = tween<IntOffset>(220)
+                            val fade = tween<Float>(220)
+                            (slideInHorizontally(slide) { dir * it / 6 } + fadeIn(fade)) togetherWith
+                                (slideOutHorizontally(slide) { -dir * it / 6 } + fadeOut(fade))
+                        },
+                    ) { showHistory ->
+                        val rowsShown = showHistory && historyState.items.isNotEmpty()
+                        LaunchedEffect(rowsShown) {
+                            withFrameNanos {}
+                            when {
+                                !showHistory -> ChatTiming.mark("chat", "chat page frame")
+                                rowsShown -> ChatTiming.mark("history", "rows on screen (${historyState.items.size})")
+                                else -> ChatTiming.mark("history", "first frame, no rows")
+                            }
+                        }
+                        if (showHistory) {
+                            ChatHistoryScreen(
+                                state = historyState,
+                                onBack = { requireActivity().onBackPressedDispatcher.onBackPressed() },
+                                onQueryChange = viewModel::searchHistory,
+                                onNewChat = viewModel::newChatFromHistory,
+                                onSelectChat = viewModel::loadChat,
+                                onRenameChat = viewModel::renameHistoryChat,
+                                onDeleteChat = viewModel::deleteHistoryChat,
+                                listState = historyList,
+                            )
+                        } else {
+                            ChatGptScreen(
+                                state = state,
+                                onBack = { requireActivity().onBackPressedDispatcher.onBackPressed() },
+                                onConnect = viewModel::connect,
+                                onInputChange = viewModel::updateInput,
+                                onSend = viewModel::sendMessage,
+                                onCancel = viewModel::cancelResponse,
+                                onApproveTool = viewModel::approvePendingTool,
+                                onDenyTool = viewModel::denyPendingTool,
+                                onNewChat = viewModel::newChat,
+                                onKeepBotName = viewModel::keepCurrentBotName,
+                                onSelectPersona = viewModel::selectMeetYourBotPersona,
+                                onSkipMeetYourBotStep = viewModel::skipMeetYourBotStep,
+                                onRetry = viewModel::retryLastMessage,
+                                onRecheckBlocked = viewModel::recheckBlockedCapability,
+                                onContinue = viewModel::continueAnswer,
+                                onAnswerMemory = viewModel::answerMemorySuggestion,
+                                onRenameChat = viewModel::renameChat,
+                                onStarterSelected = viewModel::sendStarter,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        // Popped (back, home): the next open starts on the chat, not where this left off.
+        if (isRemoving) viewModel.leaveChatPage()
+        super.onDestroy()
     }
 
     override fun onResume() {

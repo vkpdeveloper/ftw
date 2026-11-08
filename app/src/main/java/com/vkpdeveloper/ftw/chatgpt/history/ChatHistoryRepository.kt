@@ -4,13 +4,16 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
+import androidx.core.util.AtomicFile
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,12 +26,6 @@ data class ChatHistoryMeta(
     val id: String,
     val title: String,
     val updatedAt: Long,
-)
-
-/** One page of the recency list plus the total number of chats on disk. */
-data class ChatHistoryPage(
-    val items: List<ChatHistoryMeta>,
-    val total: Int,
 )
 
 /**
@@ -63,18 +60,22 @@ data class ChatHistoryRecord(
  * root is unreachable, history is silently disabled: chat still works, nothing
  * persists.
  *
- * SAF DocumentFile IO is slow, so listing a custom root uses a single bulk
- * children query (name + lastModified) to order by recency without touching
- * file contents; the internal root lists straight off the filesystem. Only the
- * visible page's files are read+parsed for their titles. Parsed metadata and
- * per-chat search text are cached for the session so re-opening history and
- * re-running searches are cheap.
+ * SAF DocumentFile IO is slow, so the history list never waits on it: every
+ * chat's title and time are kept in a small index in app storage
+ * ([INDEX_FILE]), shown as is, then [refresh]ed against the folder. A refresh
+ * lists the folder with one bulk children query (name + lastModified) and
+ * opens only the files the index doesn't know or that changed since.
+ * Per-chat search text is cached for the session.
  */
 class ChatHistoryRepository(private val context: Context) {
 
     private val cacheLock = Any()
     @Volatile private var fileIndex: List<FileEntry>? = null
-    private val metaCache = ConcurrentHashMap<String, ChatHistoryMeta>()
+    /** Every chat's list row, by id, with the file time it was read at. */
+    private val rows = ConcurrentHashMap<String, IndexRow>()
+    @Volatile private var rowsLoaded = false
+    private val indexPath = File(context.filesDir, INDEX_FILE)
+    private val indexFile = AtomicFile(indexPath)
     private val searchCache = ConcurrentHashMap<String, SearchDoc>()
     private val toolOutputs = ToolOutputStash(context)
 
@@ -95,11 +96,12 @@ class ChatHistoryRepository(private val context: Context) {
                 it.write(json.toString().toByteArray())
             } ?: return@withContext false
             toolOutputs.put(record.id, outputs)
-            // Refresh caches: the row metadata and search text are known from the
-            // record itself; drop the file index so the next open re-orders by the
-            // new modification time.
+            // The row and search text are known from the record itself; drop the
+            // file listing so the next one re-orders by the new modification time.
             synchronized(cacheLock) { fileIndex = null }
-            metaCache[record.id] = ChatHistoryMeta(record.id, record.title, record.updatedAt)
+            loadRows()
+            rows[record.id] = IndexRow(ChatHistoryMeta(record.id, record.title, record.updatedAt), file.lastModified())
+            writeRows()
             searchCache[record.id] = record.toSearchDoc()
             true
         } catch (t: Throwable) {
@@ -108,17 +110,35 @@ class ChatHistoryRepository(private val context: Context) {
         }
     }
 
-    /** Recency-ordered metadata slice `[offset, offset + limit)`, newest first. */
-    suspend fun loadPage(offset: Int, limit: Int): ChatHistoryPage = withContext(Dispatchers.IO) {
-        val index = index()
-        val slice = index.drop(offset).take(limit)
-        val items = slice.mapNotNull { entry ->
-            metaCache[entry.id]
-                ?: searchCache[entry.id]?.let { ChatHistoryMeta(it.id, it.title, it.updatedAt) }
-                ?: readMeta(entry)?.also { metaCache[it.id] = it }
-        }
-        ChatHistoryPage(items = items, total = index.size)
+    /** Every chat as the index last saw it, newest first. Opens no chat file. */
+    suspend fun cached(): List<ChatHistoryMeta> = withContext(Dispatchers.IO) {
+        loadRows()
+        sortedRows()
     }
+
+    /**
+     * The index checked against the folder: new and changed chats are read,
+     * deleted ones dropped. [onRows] gets the list every [REFRESH_BATCH] chats
+     * read, so a first run with no index still shows rows early.
+     */
+    suspend fun refresh(onRows: (List<ChatHistoryMeta>) -> Unit = {}): List<ChatHistoryMeta> =
+        withContext(Dispatchers.IO) {
+            loadRows()
+            // An unreadable folder keeps the index: it may just be a slow provider.
+            val entries = listFilesSorted() ?: return@withContext sortedRows()
+            synchronized(cacheLock) { fileIndex = entries }
+            var changed = rows.keys.retainAll(entries.mapTo(HashSet()) { it.id })
+            var read = 0
+            for (entry in entries) {
+                if (rows[entry.id]?.modified == entry.lastModified) continue
+                val meta = readMeta(entry) ?: continue
+                rows[entry.id] = IndexRow(meta, entry.lastModified)
+                changed = true
+                if (++read % REFRESH_BATCH == 0) onRows(sortedRows())
+            }
+            if (changed) writeRows()
+            sortedRows()
+        }
 
     /**
      * Case-insensitive substring search over `title` + user/assistant message
@@ -138,9 +158,11 @@ class ChatHistoryRepository(private val context: Context) {
     /** Read and fully parse a single chat for resume. */
     suspend fun load(id: String): ChatHistoryRecord? = withContext(Dispatchers.IO) {
         try {
-            val dir = aiDirForRead() ?: return@withContext null
-            val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext null
-            val json = readText(file.uri)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withContext null
+            // The listing already knows the file; finding it again lists the whole folder.
+            val uri = fileIndex?.firstOrNull { it.id == id }?.uri
+                ?: aiDirForRead()?.findFile("$id.json")?.takeIf { it.isFile }?.uri
+                ?: return@withContext null
+            val json = readText(uri)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withContext null
             json.optJSONArray("transcript")?.let { toolOutputs.restore(id, it) }
             parseRecord(json.toString())
         } catch (t: Throwable) {
@@ -157,7 +179,9 @@ class ChatHistoryRepository(private val context: Context) {
             if (!file.delete()) return@withContext false
             toolOutputs.delete(id)
             synchronized(cacheLock) { fileIndex = null }
-            metaCache.remove(id)
+            loadRows()
+            rows.remove(id)
+            writeRows()
             searchCache.remove(id)
             true
         } catch (t: Throwable) {
@@ -189,12 +213,46 @@ class ChatHistoryRepository(private val context: Context) {
     private fun index(): List<FileEntry> {
         fileIndex?.let { return it }
         return synchronized(cacheLock) {
-            fileIndex ?: listFilesSorted().also { fileIndex = it }
+            fileIndex ?: (listFilesSorted() ?: emptyList()).also { fileIndex = it }
         }
     }
 
-    /** Single bulk children query → (id, uri, lastModified), newest first. */
-    private fun listFilesSorted(): List<FileEntry> {
+    private fun loadRows() {
+        if (rowsLoaded) return
+        synchronized(cacheLock) {
+            if (rowsLoaded) return
+            runCatching {
+                val array = JSONArray(String(indexFile.readFully()))
+                for (i in 0 until array.length()) {
+                    val row = array.getJSONObject(i)
+                    val id = row.getString("id")
+                    rows.putIfAbsent(id, IndexRow(ChatHistoryMeta(id, row.optString("title"), row.optLong("updatedAt")), row.optLong("modified")))
+                }
+            }
+            rowsLoaded = true
+        }
+    }
+
+    private fun writeRows() = synchronized(cacheLock) {
+        val array = JSONArray()
+        rows.values.forEach {
+            array.put(JSONObject().put("id", it.meta.id).put("title", it.meta.title).put("updatedAt", it.meta.updatedAt).put("modified", it.modified))
+        }
+        val out = indexFile.startWrite()
+        try {
+            out.write(array.toString().toByteArray())
+            indexFile.finishWrite(out)
+            sortedRows()
+        } catch (t: Throwable) {
+            indexFile.failWrite(out)
+            Log.w(TAG, "Failed to write the history index", t)
+        }
+    }
+
+    private fun sortedRows() = rows.values.map { it.meta }.sortedByDescending { it.updatedAt }.also { memory = indexPath to it }
+
+    /** Single bulk children query → (id, uri, lastModified), newest first. Null when the folder can't be listed. */
+    private fun listFilesSorted(): List<FileEntry>? {
         val dir = aiDirForRead() ?: return emptyList()
         // The bulk query below is a SAF-tree API. The internal root is plain
         // files, where listFiles() is already cheap.
@@ -215,9 +273,9 @@ class ChatHistoryRepository(private val context: Context) {
                 treeUri,
                 DocumentsContract.getDocumentId(dir.uri),
             )
-        }.getOrNull() ?: return emptyList()
+        }.getOrNull() ?: return null
         val out = mutableListOf<FileEntry>()
-        runCatching {
+        val listed = runCatching {
             context.contentResolver.query(
                 childrenUri,
                 arrayOf(
@@ -242,6 +300,7 @@ class ChatHistoryRepository(private val context: Context) {
                 }
             }
         }.onFailure { Log.w(TAG, "Failed to list ai/ directory", it) }
+        if (listed.isFailure) return null
         return out.sortedByDescending { it.lastModified }
     }
 
@@ -374,6 +433,8 @@ class ChatHistoryRepository(private val context: Context) {
 
     private data class FileEntry(val id: String, val uri: Uri, val lastModified: Long)
 
+    private data class IndexRow(val meta: ChatHistoryMeta, val modified: Long)
+
     private data class SearchDoc(
         val id: String,
         val title: String,
@@ -381,10 +442,28 @@ class ChatHistoryRepository(private val context: Context) {
         val haystack: String,
     )
 
-    private companion object {
-        const val TAG = "ChatHistoryRepo"
-        const val DIR_NAME = "ai"
-        const val ROLE_USER = "USER"
-        const val ROLE_ASSISTANT = "ASSISTANT"
+    companion object {
+        private const val TAG = "ChatHistoryRepo"
+        private const val DIR_NAME = "ai"
+        private const val ROLE_USER = "USER"
+        private const val ROLE_ASSISTANT = "ASSISTANT"
+        private const val INDEX_FILE = "chat_history_index.json"
+        private const val REFRESH_BATCH = 20
+
+        @Volatile private var memory: Pair<File, List<ChatHistoryMeta>>? = null
+
+        /**
+         * The list as this process last read or wrote it, with no IO. The chat
+         * page often creates the view model, so without this a fresh process
+         * would paint one empty frame while the index is read.
+         */
+        fun lastRows(context: Context): List<ChatHistoryMeta> =
+            memory?.takeIf { it.first == File(context.filesDir, INDEX_FILE) }?.second.orEmpty()
+
+        /** Reads the index into [lastRows] off the main thread. */
+        fun warm(context: Context) {
+            val app = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch { ChatHistoryRepository(app).cached() }
+        }
     }
 }
