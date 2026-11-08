@@ -20,7 +20,7 @@ class NowPlayingSession(val controller: MediaController, val track: NowPlaying?)
  * answers apps holding notification access, so it reads them as FTW's one
  * notification listener. Nothing polls: the session list and each session's
  * state and metadata push changes, and every change hands [onChange] the full
- * list again, on the main thread.
+ * list again, on the main thread. Only music apps are followed (see [MusicAppRule]).
  *
  * Holds system callbacks between [start] and [stop]; always pair them.
  */
@@ -28,6 +28,7 @@ class NowPlayingWatcher(context: Context, private val onChange: (List<NowPlaying
     private val manager = context.getSystemService(MediaSessionManager::class.java)
     private val listener = ComponentName(context, MoneyLogNotificationListenerService::class.java)
     private val handler = Handler(Looper.getMainLooper())
+    private val musicApps = MusicAppDetector(context)
     private var controllers: List<MediaController> = emptyList()
     private var started = false
 
@@ -75,9 +76,9 @@ class NowPlayingWatcher(context: Context, private val onChange: (List<NowPlaying
     private fun follow(next: List<MediaController>) {
         if (!started) return
         controllers.forEach { it.unregisterCallback(sessionChanged) }
-        controllers = next
+        controllers = next.filter { musicApps.isMusicApp(it.packageName) }
         controllers.forEach { it.registerCallback(sessionChanged, handler) }
-        pausedSince.keys.retainAll(next.map { it.sessionToken }.toSet())
+        pausedSince.keys.retainAll(controllers.map { it.sessionToken }.toSet())
         publish()
     }
 
