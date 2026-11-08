@@ -48,7 +48,7 @@ enum class AiScope(val id: String, val label: String, val tools: Set<String>) {
     ),
     USAGE("usage", "Screen time", setOf("get_screen_time", "get_app_usage_patterns", "get_deep_work_history")),
     HEALTH("health", "Steps", setOf("get_steps")),
-    CONTACTS("contacts", "Contacts", setOf("call_contact")),
+    CONTACTS("contacts", "Contacts", setOf("call_contact", "message_contact")),
     MEMORY("memory", "Memory", setOf("recall_memories", "remember_memory", "forget_memory", "suggest_memory")),
     // No tools: it decides whether the assistant reads what is on screen (N18).
     SCREEN("screen", "Screen", emptySet()),
