@@ -25,15 +25,14 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlin.math.PI
 import kotlin.math.sin
 
-private const val ONCE_MS = 1400
+private const val FINISH_MS = 1400
 private const val LOOP_MS = 2200
 
 /**
- * A hairline outline with a short light that runs once around it when the
- * surface first appears, then rests. While [moving] the light keeps going,
- * and once it stops the current lap finishes and the light goes out. Only
- * the assistant sets [moving], and only while it listens or thinks, so
- * nothing redraws forever.
+ * A hairline outline. While [moving] a short light runs around it, and once
+ * it stops the current lap finishes and the light goes out. Only the
+ * assistant sets [moving], and only while it listens or thinks, so nothing
+ * redraws forever.
  */
 fun Modifier.edgeLight(
     shape: Shape,
@@ -42,7 +41,8 @@ fun Modifier.edgeLight(
     color: Color = Color.Unspecified,
 ): Modifier = composed {
     val ink = if (color == Color.Unspecified) FtwTheme.colors.primary else color
-    val lap = remember { Animatable(0f) }
+    // Starts at rest: nothing runs when a surface first appears.
+    val lap = remember { Animatable(1f) }
     LaunchedEffect(moving) {
         if (moving) {
             while (true) {
@@ -50,7 +50,7 @@ fun Modifier.edgeLight(
                 lap.animateTo(1f, tween(((1f - lap.value) * LOOP_MS).toInt().coerceAtLeast(1), easing = LinearEasing))
             }
         } else if (lap.value < 1f) {
-            lap.animateTo(1f, tween(((1f - lap.value) * ONCE_MS).toInt().coerceAtLeast(1), easing = EaseOut))
+            lap.animateTo(1f, tween(((1f - lap.value) * FINISH_MS).toInt().coerceAtLeast(1), easing = EaseOut))
         }
     }
     drawWithContent {
@@ -60,7 +60,7 @@ fun Modifier.edgeLight(
         drawOutline(outline, ink.copy(alpha = ink.alpha * 0.12f), style = stroke)
         val t = lap.value
         if (t <= 0f || t >= 1f) return@drawWithContent
-        // A running light stays bright; a single lap fades in and out at its ends.
+        // A running light stays bright; the last lap fades out as it ends.
         val strength = if (moving) 1f else sin(PI * t).toFloat()
         drawOutline(outline, LightBrush(ink.copy(alpha = ink.alpha * 0.9f * strength), -90f + 360f * t), style = stroke)
     }
