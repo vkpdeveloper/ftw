@@ -65,6 +65,9 @@ object AppConfigStore {
         "PROFILES",
         "AUTO_SHOW_KEYBOARD",
         "NOW_PLAYING",
+        "EVENT_LINE",
+        "ORDERS_LINE",
+        "LIVE_LINE",
         // gestures
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
@@ -408,7 +411,8 @@ object AppConfigStore {
     private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig =
         com.vkpdeveloper.ftw.profiles.ProfileStore.foldIntoConfig(context, snapshotLiveFromPrefs(context, prefs))
 
-    private fun snapshotLiveFromPrefs(context: Context, prefs: Prefs): AppConfig = AppConfig(
+    @androidx.annotation.VisibleForTesting
+    internal fun snapshotLiveFromPrefs(context: Context, prefs: Prefs): AppConfig = AppConfig(
         version = AppConfig.CURRENT_VERSION,
         // Categories are not yet round-tripped through Prefs — keep whatever is
         // already in the file (callers like ensureExists() will pass through
@@ -436,6 +440,9 @@ object AppConfigStore {
             font = prefs.appFont,
             ink = prefs.appInk,
             nowPlaying = prefs.nowPlayingEnabled,
+            nextEvent = prefs.eventLineEnabled,
+            ordersAndRides = prefs.ordersLineEnabled,
+            liveUpdates = prefs.liveLineEnabled,
             currency = com.vkpdeveloper.ftw.finance.CurrencyController.resolve(prefs).let {
                 CurrencyConfig(code = it.code, symbol = it.symbol, name = it.displayName)
             },
@@ -573,6 +580,9 @@ object AppConfigStore {
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
         prefs.nowPlayingEnabled = config.appearance.nowPlaying
+        prefs.eventLineEnabled = config.appearance.nextEvent
+        prefs.ordersLineEnabled = config.appearance.ordersAndRides
+        prefs.liveLineEnabled = config.appearance.liveUpdates
         if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)

@@ -32,6 +32,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Home's next event line reads upcoming events. Asked only when it is turned on. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Keeps the Drive backup alive long enough to finish its upload, and is
          what puts the progress notification on screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -333,6 +335,10 @@
 
         <receiver
             android:name=".habits.HabitReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".homeline.EventReminderReceiver"
             android:exported="false" />
 
         <receiver

@@ -24,6 +24,10 @@ class Prefs(context: Context) {
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
     private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
     private val NOW_PLAYING = "NOW_PLAYING"
+    private val EVENT_LINE = "EVENT_LINE"
+    private val ORDERS_LINE = "ORDERS_LINE"
+    private val LIVE_LINE = "LIVE_LINE"
+    private val HOME_LINE_NOT_NOW = "HOME_LINE_NOT_NOW"
     private val DAILY_WALLPAPER = "DAILY_WALLPAPER"
     private val DAILY_WALLPAPER_URL = "DAILY_WALLPAPER_URL"
     private val HOME_ALIGNMENT = "HOME_ALIGNMENT"
@@ -260,6 +264,26 @@ class Prefs(context: Context) {
     var nowPlayingEnabled: Boolean
         get() = prefs.getBoolean(NOW_PLAYING, false)
         set(value) = prefs.edit { putBoolean(NOW_PLAYING, value).apply() }
+
+    /** Home's next calendar event line. Mirrored to config.json as appearance.nextEvent. */
+    var eventLineEnabled: Boolean
+        get() = prefs.getBoolean(EVENT_LINE, true)
+        set(value) = prefs.edit { putBoolean(EVENT_LINE, value).apply() }
+
+    /** Home's line for rides and deliveries. Mirrored to config.json as appearance.ordersAndRides. */
+    var ordersLineEnabled: Boolean
+        get() = prefs.getBoolean(ORDERS_LINE, true)
+        set(value) = prefs.edit { putBoolean(ORDERS_LINE, value).apply() }
+
+    /** Home's line for other live notifications. Mirrored to config.json as appearance.liveUpdates. */
+    var liveLineEnabled: Boolean
+        get() = prefs.getBoolean(LIVE_LINE, true)
+        set(value) = prefs.edit { putBoolean(LIVE_LINE, value).apply() }
+
+    /** Home line items hidden with "Not now", as JSON {key: untilMillis}. State only, never in config.json. */
+    var homeLineNotNow: String
+        get() = prefs.getString(HOME_LINE_NOT_NOW, "").orEmpty()
+        set(value) = prefs.edit { putString(HOME_LINE_NOT_NOW, value).apply() }
 
     var dailyWallpaper: Boolean
         get() = prefs.getBoolean(DAILY_WALLPAPER, false)
