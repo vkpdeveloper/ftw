@@ -118,20 +118,25 @@ class AppDrawerState(
         }
     }
 
-    fun launchSingleAppIfAvailable(appClickListener: (AppModel) -> Unit): Boolean {
-        val results = _searchResults.value
-        if (results.size != 1) return false
-        val singleApp = results[0] as? SearchResult.App ?: return false
-        appClickListener(
-            AppModel(
-                appLabel = singleApp.appLabel,
-                key = null,
-                appPackage = singleApp.appPackage,
-                activityClassName = singleApp.activityClassName,
-                isNew = false,
-                user = singleApp.user
+    /** Opens the one result left, an app or a saved link; false when the query hasn't narrowed to one. */
+    fun launchSingleIfAvailable(
+        appClickListener: (AppModel) -> Unit,
+        linkClickListener: (SavedLink) -> Unit,
+    ): Boolean {
+        when (val single = singleAutoOpenTarget(_searchResults.value)) {
+            is SearchResult.App -> appClickListener(
+                AppModel(
+                    appLabel = single.appLabel,
+                    key = null,
+                    appPackage = single.appPackage,
+                    activityClassName = single.activityClassName,
+                    isNew = false,
+                    user = single.user
+                )
             )
-        )
+            is SearchResult.Link -> linkClickListener(single.link)
+            else -> return false
+        }
         return true
     }
 
@@ -509,3 +514,7 @@ internal fun matchesChatGptTrigger(query: String, botName: String): Boolean {
     if (q == "ai" || q == "chat" || q == botName.trim().lowercase()) return true
     return listOf("new chat", "newchat").any { it.startsWith(q) }
 }
+
+/** The result a query opens on its own: the only one left, when it is an app or a saved link. */
+internal fun singleAutoOpenTarget(results: List<SearchResult>): SearchResult? =
+    results.singleOrNull()?.takeIf { it is SearchResult.App || it is SearchResult.Link }
