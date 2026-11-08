@@ -38,14 +38,13 @@
 
   const SECTION_NAMES = {
     top: "Home — hero",
-    idea: "Home — idea",
-    why: "Home — why",
-    folder: "Home — folder",
+    search: "Home — search",
+    assistant: "Home — assistant",
+    today: "Home — tasks and habits",
+    spends: "Home — spends",
+    focus: "Home — deep mode",
     privacy: "Home — privacy section",
-    devices: "Home — devices",
-    pricing: "Home — pricing",
-    faq: "Home — FAQ",
-    "cta-title": "Home — CTA",
+    download: "Home — download",
   };
 
   function pathForHash(hash) {
@@ -81,11 +80,7 @@
             link_url: url,
             link_text: (a.textContent || "").trim().slice(0, 80),
           });
-          trackEvent("generate_lead", {
-            currency: document.documentElement.getAttribute("data-pricing") === "in" ? "INR" : "USD",
-            value: document.documentElement.getAttribute("data-pricing") === "in" ? 299 : 10,
-            method: "play_store",
-          });
+          trackEvent("generate_lead", { method: "play_store" });
           return;
         }
 
@@ -134,7 +129,7 @@
       { threshold: 0.35 },
     );
 
-    ["why", "folder", "privacy", "pricing", "faq", "devices", "idea"].forEach(function (id) {
+    ["today", "search", "assistant", "spends", "focus", "privacy", "download"].forEach(function (id) {
       const el = document.getElementById(id);
       if (el) observer.observe(el);
     });

@@ -1,7 +1,7 @@
 {
-  "name": "ftw — quiet Android launcher",
-  "short_name": "ftw",
-  "description": "Minimalist Android launcher with text home screen and on-device command-bar search. One-time purchase on Google Play.",
+  "name": "CalmOS",
+  "short_name": "CalmOS",
+  "description": "A home screen for Android made of words. Free on Google Play.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
