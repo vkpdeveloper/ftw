@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.assistant
 
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.analytics.Analytics
 import com.vkpdeveloper.ftw.ai.WebSearch
 import com.vkpdeveloper.ftw.helper.openUrl
 import android.Manifest
@@ -128,6 +129,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         // The voice session decides from the screen; the ASSIST entry has only this guess.
         overHome = intent.getBooleanExtra(EXTRA_OVER_HOME, DockHandoff.homeWasInFront())
         face = if (overHome) DockHandoff.face else null
+        if (savedInstanceState == null) {
+            Analytics.use(this, Analytics.Feature.ASSISTANT, if (overHome) Analytics.Source.HOME else Analytics.Source.OVER_APPS)
+        }
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -617,7 +621,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         if (text.isNotBlank()) notifySpeechEnd()
         cancelSpeech()
         status = if (text.isBlank()) "Didn't catch that. Please try again." else ""
-        if (text.isNotBlank() && model.visible) model.submit(text, alternatives.drop(1))
+        if (text.isNotBlank() && model.visible) model.submit(text, alternatives.drop(1), voice = true)
     }
 
     override fun onError(error: Int) {

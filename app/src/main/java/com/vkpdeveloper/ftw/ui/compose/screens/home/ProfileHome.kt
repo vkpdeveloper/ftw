@@ -111,7 +111,7 @@ private fun ProfileListSheet(onDismiss: () -> Unit) {
             OptionLine(text = profile.name, selected = profile.id == snap.activeId) {
                 if (profile.id != snap.activeId) {
                     context.hapticTick()
-                    ProfileAuto.switchManually(context, profile.id)
+                    ProfileAuto.switchManually(context, profile.id, com.vkpdeveloper.ftw.analytics.Analytics.Source.HOME)
                 }
                 onDismiss()
             }

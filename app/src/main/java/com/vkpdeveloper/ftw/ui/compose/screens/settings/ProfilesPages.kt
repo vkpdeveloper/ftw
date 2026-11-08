@@ -145,7 +145,7 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onEnable: EnableCap
         SettingsCard {
             ValueRow("Name", profile.name) { sheet = ProfileSheet.NAME }
             if (profile.id != snap.activeId) {
-                ActionRow("Not on now", "Switch") { ProfileAuto.switchManually(context, profile.id) }
+                ActionRow("Not on now", "Switch") { ProfileAuto.switchManually(context, profile.id, com.vkpdeveloper.ftw.analytics.Analytics.Source.SETTINGS) }
             }
             val others = snap.profiles.filterNot { it.isPersonal }
             val rank = others.indexOfFirst { it.id == profile.id }

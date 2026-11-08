@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.analytics.Analytics
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
@@ -65,6 +66,9 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val conversation = AssistantConversation.stored(application)
     private var session = newSession()
     @Volatile var visible = false
+    /** For the request's ai_request event: tool names it ran, and whether it reached the model. */
+    private val requestTools = java.util.concurrent.CopyOnWriteArraySet<String>()
+    @Volatile private var requestUsedCloud = false
 
     private fun available() = visible && AiGate.isOn(getApplication())
 
@@ -77,12 +81,18 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
 
     private fun newSession() =
         AssistantSession(
-            if (demo) DemoChatStream::stream else responses::stream,
+            { request ->
+                requestUsedCloud = true
+                if (demo) DemoChatStream.stream(request) else responses.stream(request)
+            },
             tools::confirm,
             tools::clearPending,
             memoryContext = memories::promptContext,
             conversation = conversation,
-            execute = tools::execute,
+            execute = { name, args ->
+                requestTools += name
+                tools.execute(name, args)
+            },
             progress = { text -> mutableState.update { it.copy(progress = text) } },
             toolAllowed = { AiGate.toolAllowed(getApplication(), it) },
         )
@@ -91,20 +101,20 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
 
     fun confirm(id: String) {
         if (!available() || state.value.working) return
-        runRequest { session.confirm(id) }
+        runRequest(Analytics.AiInput.TYPED) { session.confirm(id) }
     }
 
     fun retry() {
         if (state.value.canRetry) submit(lastRequest)
     }
 
-    fun submit(text: String, alternatives: List<String> = emptyList()) {
+    fun submit(text: String, alternatives: List<String> = emptyList(), voice: Boolean = false) {
         if (!available() || state.value.working || text.isBlank()) return
         if (state.value.reply?.completedAction == true) session = newSession()
         if (!session.hasPendingChoice) tools.prepare(alternatives)
         lastRequest = text
         mutableState.update { it.copy(heard = text) }
-        runRequest {
+        runRequest(if (voice) Analytics.AiInput.VOICE else Analytics.AiInput.TYPED) {
             val (model, effort) = modelFor()
             session.respond(
                 text,
@@ -136,17 +146,38 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    private fun runRequest(request: suspend () -> AssistantReply) {
+    private fun runRequest(input: Analytics.AiInput, request: suspend () -> AssistantReply) {
         mutableState.update { it.copy(working = true, reply = null, progress = "", canRetry = false) }
+        requestTools.clear()
+        requestUsedCloud = false
+        val startedAt = System.currentTimeMillis()
+        fun report(outcome: Analytics.AiOutcome) = Analytics.aiRequest(
+            Analytics.AiSurface.ASSISTANT,
+            input,
+            if (requestUsedCloud) Analytics.AiRuntime.CLOUD else Analytics.AiRuntime.ON_DEVICE,
+            outcome,
+            requestTools.toList(),
+            System.currentTimeMillis() - startedAt,
+        )
         job = viewModelScope.launch {
             try {
                 val reply = withTimeout(20_000) { request() }
                 mutableState.update { it.copy(working = false, reply = reply) }
+                report(
+                    when {
+                        reply.link == AssistantLink.CONNECT -> Analytics.AiOutcome.SIGNED_OUT
+                        reply.failed -> Analytics.AiOutcome.FAILED
+                        else -> Analytics.AiOutcome.SUCCESS
+                    }
+                )
             } catch (_: TimeoutCancellationException) {
+                report(Analytics.AiOutcome.TIMEOUT)
                 failed(timedOut = true)
             } catch (cancelled: CancellationException) {
+                report(Analytics.AiOutcome.CANCELLED)
                 throw cancelled
             } catch (_: Exception) {
+                report(Analytics.AiOutcome.FAILED)
                 failed(timedOut = false)
             } finally {
                 mutableState.update { it.copy(working = false, progress = "") }
