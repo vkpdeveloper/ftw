@@ -130,6 +130,15 @@ object DemoChatStream {
                 emit(CodexStreamEvent.ToolCall("demo-action", action.first, action.second.toString()))
             }
             last is CodexInputItem.ToolResult && action != null -> write(DemoActions.answer(last.output))
+            last is CodexInputItem.Message && "titanoboa" in spoken.lowercase() -> {
+                delay(400)
+                write(
+                    "**Titanoboa** was about *13 meters* (43 feet) long. " +
+                        "([nature.com](https://www.nature.com/articles/nature07671?utm_source=openai))\n\n" +
+                        "- About `1 m` wide\n- Over 1,100 kg, like a ~~bike~~ small car\n\n" +
+                        "> Bigger than any snake alive.",
+                )
+            }
             // The bar opened over an app: answer from the screen it was sent.
             last is CodexInputItem.Message && raw.startsWith("<screen app=\"") -> {
                 delay(500)
