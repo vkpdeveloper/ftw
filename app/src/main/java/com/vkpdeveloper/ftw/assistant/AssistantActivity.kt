@@ -237,17 +237,16 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         }
     }
 
-    /** The card has grown over the screen: the chat opens under it, then the card fades. */
-    @Suppress("DEPRECATION")
+    /**
+     * The card has grown over the screen: the chat opens under it and the card
+     * fades. Both happen in one transition. Removing this task a moment after
+     * home is in front makes OxygenOS slide into its recents screen.
+     */
     private fun openChat(question: String, answer: String) {
         if (chatOpened || isFinishing) return
         chatOpened = true
         startActivity(AssistantHandoff.chatIntent(this, question, answer))
-        overridePendingTransition(0, 0)
-        lifecycleScope.launch {
-            delay(260)
-            finishNow(fade = true)
-        }
+        finishNow(fade = true)
     }
 
     /** The ways forward a reply offers besides the round button. */
