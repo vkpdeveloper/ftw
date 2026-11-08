@@ -225,18 +225,19 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "set_alarm",
-            description = "Quietly ask the phone's Clock app to set a one-time alarm. Without AM/PM or a time-of-day phrase, use nearest to choose the next upcoming AM or PM occurrence on the device. Morning means am; afternoon/evening means pm. Use 24_hour for explicit 24-hour times. Does not support future calendar dates. Reports a handoff, not verified alarm creation. Requires user approval in chat.",
+            description = "Quietly ask the phone's Clock app to set a one-time alarm. Use it whenever the user says alarm or wake me, including relative ones such as \"alarm after 45 minutes\" or \"wake me in 2 hours\": pass in_minutes and the phone works out the time. Never offer a timer instead of an alarm. For a clock time, pass hour, minute and period with in_minutes null. Without AM/PM or a time-of-day phrase, use nearest to choose the next upcoming AM or PM occurrence on the device. Morning means am; afternoon/evening means pm. Use 24_hour for explicit 24-hour times. Does not support future calendar dates. Reports a handoff, not verified alarm creation. Requires user approval in chat.",
             properties = linkedMapOf(
-                "hour" to integerProperty("Hour as spoken: 1 to 12 for nearest/am/pm, 0 to 23 for 24_hour.", minimum = 0, maximum = 23),
-                "minute" to integerProperty("Minute.", minimum = 0, maximum = 59),
-                "period" to enumProperty("nearest when unspecified; am for morning; pm for afternoon/evening; 24_hour for explicit 24-hour time. Noon is 12 pm and midnight is 12 am.", listOf("nearest", "am", "pm", "24_hour")),
+                "hour" to nullableIntegerProperty("Hour as spoken: 1 to 12 for nearest/am/pm, 0 to 23 for 24_hour. Null when in_minutes is set.", minimum = 0, maximum = 23),
+                "minute" to nullableIntegerProperty("Minute. Null when in_minutes is set.", minimum = 0, maximum = 59),
+                "period" to enumProperty("nearest when unspecified; am for morning; pm for afternoon/evening; 24_hour for explicit 24-hour time. Noon is 12 pm and midnight is 12 am. Ignored when in_minutes is set.", listOf("nearest", "am", "pm", "24_hour")),
+                "in_minutes" to nullableIntegerProperty("For an alarm relative to now, minutes from now: 45 for \"in 45 minutes\", 120 for \"in 2 hours\". Null for a clock time.", minimum = 1, maximum = ClockRequest.MAX_ALARM_MINUTES),
                 "label" to nullableStringProperty("Optional alarm label.", maxLength = 120),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
         spec(
             name = "start_timer",
-            description = "Ask the phone's Clock app to start a countdown timer. Reports a handoff, not verified timer creation. Requires user approval in chat.",
+            description = "Ask the phone's Clock app to start a countdown timer. Only when the user asks for a timer or countdown; when they say alarm, use set_alarm. Reports a handoff, not verified timer creation. Requires user approval in chat.",
             properties = linkedMapOf(
                 "seconds" to integerProperty("Timer duration in seconds, at most 24 hours.", minimum = 1, maximum = 86400),
                 "label" to nullableStringProperty("Optional timer label.", maxLength = 120),

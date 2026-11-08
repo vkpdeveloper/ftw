@@ -107,4 +107,32 @@ class ClockRequestTest {
             )
         }
     }
+
+    @Test
+    fun `in_minutes counts from now on the phone, across midnight`() {
+        fun inMinutes(minutes: Int, now: Calendar) =
+            ClockRequest.parse(
+                "set_alarm",
+                JSONObject()
+                    .put("hour", JSONObject.NULL)
+                    .put("minute", JSONObject.NULL)
+                    .put("period", "nearest")
+                    .put("in_minutes", minutes)
+                    .put("label", JSONObject.NULL),
+                now,
+            ) as ClockRequest.Alarm
+        inMinutes(45, at(0, 55)).let { assertEquals(1 to 40, it.hour to it.minute) }
+        inMinutes(90, at(23, 50)).let { assertEquals(1 to 20, it.hour to it.minute) }
+    }
+
+    @Test
+    fun `a clock time still needs hour and minute when in_minutes is null`() {
+        val args = JSONObject()
+            .put("hour", JSONObject.NULL)
+            .put("minute", JSONObject.NULL)
+            .put("period", "nearest")
+            .put("in_minutes", JSONObject.NULL)
+            .put("label", JSONObject.NULL)
+        assertThrows(ToolInputException::class.java) { ClockRequest.parse("set_alarm", args, at(9)) }
+    }
 }
