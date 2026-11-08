@@ -29,6 +29,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,6 +46,8 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private val model: AssistantViewModel by viewModels()
@@ -54,6 +57,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var finishingSpeech by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var partial by mutableStateOf("")
+    /** Only what the voice said so far; [partial] also carries notices. */
+    private var spoken = ""
     private var typed by mutableStateOf("")
     private var typing by mutableStateOf(false)
     /** Opened over home's own page: the bar starts as the dock ([face]) and goes back to it. */
@@ -61,6 +66,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var face: DockFace? = null
     /** False until the first frame, and again once closing starts. */
     private var shown by mutableStateOf(false)
+    /** The window has reached the screen (its enter transition is done). */
+    private var onScreen by mutableStateOf(false)
     private var closing = false
     private var expanding by mutableStateOf(false)
     private var chatOpened = false
@@ -97,9 +104,14 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         super.attachBaseContext(context)
     }
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         super.onCreate(savedInstanceState)
+        // The system's own open animation would play first and hide the bar's
+        // morph out of the dock; the bar is the only motion.
+        if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        else overridePendingTransition(0, 0)
         if (!AiGate.isOn(this)) {
             finish()
             return
@@ -128,7 +140,10 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 val seeing by ScreenContext.latest.collectAsState()
                 BackHandler { if (!expanding) close() }
                 LaunchedEffect(Unit) {
-                    // Drawn as the dock on this first frame: only now may the dock hide.
+                    // The window can reach the screen a few frames after it first draws;
+                    // a morph started before then would already be over when it shows.
+                    withTimeoutOrNull(600) { snapshotFlow { onScreen }.first { it } }
+                    // Drawn as the dock and on screen: only now may the dock hide.
                     withFrameNanos {}
                     if (face != null) DockHandoff.barOverDock.value = true
                     withFrameNanos {}
@@ -151,14 +166,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     }
                 }
                 val reply = state.reply
-                val action =
-                    when {
-                        state.working -> "Cancel"
-                        listening -> if (finishingSpeech) "Cancel" else "Done"
-                        typing -> if (typed.isBlank()) "Speak" else "Send"
-                        reply?.completedAction == true && !reply.failed -> "Close"
-                        else -> "Speak"
-                    }
                 val idle = !listening && !state.working && !typing
                 val cardText =
                     when {
@@ -197,23 +204,17 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask ftw",
                     level = level,
                     typed = typed,
-                    action = action,
                     card = card,
                     seeing = seeing?.appLabel,
                     expanding = expanding,
+                    // Only while typing: the microphone when the field is empty, otherwise send.
                     onAction = {
-                        when {
-                            state.working -> close()
-                            listening -> if (finishingSpeech) cancelSpeech() else stopListening()
-                            typing && typed.isBlank() -> startListening()
-                            typing -> {
-                                status = ""
-                                model.submit(typed)
-                                typed = ""
-                                typing = false
-                            }
-                            reply?.completedAction == true && !reply.failed -> close()
-                            else -> startListening()
+                        if (typed.isBlank()) startListening()
+                        else {
+                            status = ""
+                            model.submit(typed)
+                            typed = ""
+                            typing = false
                         }
                     },
                     onClose = { if (!expanding) close() },
@@ -302,11 +303,18 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         finish()
     }
 
+    /** Tapping the pill. While listening, the words heard so far stay in the field to edit. */
     private fun startTyping() {
+        if (listening && spoken.isNotBlank()) typed = spoken
         cancelSpeech()
-        typing = !typing
+        typing = true
         status = ""
         askAgain = ""
+    }
+
+    override fun onEnterAnimationComplete() {
+        super.onEnterAnimationComplete()
+        onScreen = true
     }
 
     override fun onResume() {
@@ -357,6 +365,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         if (!forceDefault) speechEndNotified = false
         status = ""
         partial = ""
+        spoken = ""
         typing = false
         try {
             val generation = speechGeneration
@@ -586,12 +595,14 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
     override fun onPartialResults(partialResults: Bundle?) {
-        if (acceptingSpeech)
-            partial =
+        if (acceptingSpeech) {
+            spoken =
                 partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     .orEmpty()
+            partial = spoken
+        }
     }
 
     override fun onResults(results: Bundle?) {

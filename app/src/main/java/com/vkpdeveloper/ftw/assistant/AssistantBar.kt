@@ -6,7 +6,6 @@
 package com.vkpdeveloper.ftw.assistant
 
 import android.view.HapticFeedbackConstants
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -28,7 +27,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -102,6 +100,9 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.animation.Crossfade
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -127,7 +128,7 @@ import kotlin.math.sin
 
 internal const val TYPE_PROMPT = "Type a question"
 
-/** A chip in the answer card: a way forward the round button doesn't already offer. */
+/** A chip in the answer card: a way forward from the answer. */
 internal data class CapsuleAction(val label: String, val run: () -> Unit)
 
 internal enum class BarMode { IDLE, LISTENING, THINKING, TYPING }
@@ -148,10 +149,11 @@ private val PILL = RoundedCornerShape(DOCK_HEIGHT / 2)
 private val CARD = RoundedCornerShape(24.dp)
 
 /**
- * The assistant at the bottom of the screen, where the home dock sits and in
- * its shapes: a pill for words and a round button for the microphone. Over
- * home it opens drawn as the dock ([face]) and turns into the bar; over an
- * app it rises from the bottom edge. A soft glow comes up behind it, and the
+ * The assistant at the bottom of the screen, where the home dock sits: one
+ * pill the full width, holding the words. Tapping it types; only then a round
+ * button grows in beside it, the microphone or send. Over home it opens drawn
+ * as the dock ([face]), the dock's round button shrinking into the pill; over
+ * an app it rises from the bottom edge. A soft glow comes up behind it, and the
  * light on the pill's edge runs while it listens or thinks.
  *
  * An answer shows in a card above. Pulling the card up (or tapping its
@@ -168,7 +170,6 @@ internal fun AssistantBar(
     placeholder: String,
     level: Float,
     typed: String,
-    action: String,
     card: BarCard?,
     seeing: String?,
     expanding: Boolean,
@@ -263,7 +264,6 @@ internal fun AssistantBar(
                 placeholder = placeholder,
                 level = level,
                 typed = typed,
-                action = action,
                 onAction = onAction,
                 onClose = onClose,
                 onTyping = onTyping,
@@ -283,7 +283,6 @@ private fun Bar(
     placeholder: String,
     level: Float,
     typed: String,
-    action: String,
     onAction: () -> Unit,
     onClose: () -> Unit,
     onTyping: () -> Unit,
@@ -300,6 +299,18 @@ private fun Bar(
     val barShown = if (face == null) 1f else ((open - 0.35f) / 0.65f).coerceIn(0f, 1f)
     val moving = mode == BarMode.LISTENING || mode == BarMode.THINKING
     val style = searchLabelStyle()
+    val send = typed.isNotBlank()
+    // How much of the round button is there: 1 while typing, or while it is
+    // still the dock's own button. The pill gives up or takes back its room
+    // as this moves, so it widens and narrows in one motion.
+    val typingButton by animateFloatAsState(
+        targetValue = if (mode == BarMode.TYPING) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow),
+        label = "roundButton",
+    )
+    // The dock's button shrinks over the whole opening, not just the quick first half its icon fades in.
+    val dockButton = if (face == null) 0f else (1f - open).coerceIn(0f, 1f)
+    val slot = maxOf(typingButton, dockButton)
 
     Row(
         Modifier.fillMaxWidth()
@@ -307,10 +318,9 @@ private fun Bar(
                 translationY = rise * (DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 48.dp).toPx()
                 alpha = if (face == null) open.coerceIn(0f, 1f) else 1f
             },
-        horizontalArrangement = Arrangement.spacedBy(DOCK_GAP),
         verticalAlignment = Alignment.Bottom,
     ) {
-        // The words: search pill's place and size, so the swap reads as the pill coming alive.
+        // The words: the search pill coming alive, then the whole width.
         Box(
             Modifier.weight(1f)
                 .heightIn(min = DOCK_HEIGHT)
@@ -320,10 +330,12 @@ private fun Bar(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    enabled = mode == BarMode.IDLE,
+                    // While listening too: a tap stops the voice and keeps its words to edit.
+                    enabled = mode == BarMode.IDLE || mode == BarMode.LISTENING,
                     onClickLabel = TYPE_PROMPT,
                     onClick = onTyping,
                 )
+                .semantics { customActions = listOf(CustomAccessibilityAction("Close") { onClose(); true }) }
                 .animateContentSize(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -344,19 +356,25 @@ private fun Bar(
                     else Spark(thinking = mode == BarMode.THINKING)
                 }
                 if (mode == BarMode.TYPING) {
+                    // Words carried over from the voice start with the cursor after them.
+                    var field by remember { mutableStateOf(TextFieldValue(typed, TextRange(typed.length))) }
+                    if (field.text != typed) field = TextFieldValue(typed, TextRange(typed.length))
                     BasicTextField(
-                        typed,
-                        onTyped,
+                        field,
+                        {
+                            field = it
+                            onTyped(it.text)
+                        },
                         modifier = Modifier.weight(1f).focusRequester(inputFocus).padding(end = 18.dp),
                         textStyle = style.copy(color = FtwTheme.colors.primary),
                         maxLines = 3,
                         cursorBrush = SolidColor(FtwTheme.colors.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { if (typed.isNotBlank()) onAction() }),
-                        decorationBox = { field ->
+                        keyboardActions = KeyboardActions(onSend = { if (send) onAction() }),
+                        decorationBox = { inner ->
                             Box {
-                                if (typed.isEmpty()) FtwText(TYPE_PROMPT, style = style, alpha = 0.55f, maxLines = 1)
-                                field()
+                                if (typed.isEmpty()) FtwText(placeholder, style = style, alpha = 0.55f, maxLines = 1)
+                                inner()
                             }
                         },
                     )
@@ -373,50 +391,49 @@ private fun Bar(
                 }
             }
         }
-        // The round button: the view button's place, now the microphone.
-        val filled = mode == BarMode.LISTENING || action == "Send"
-        val fill by animateColorAsState(
-            if (filled && open > 0.5f) FtwTheme.colors.primary else surface,
-            animationSpec = tween(180),
-            label = "micFill",
-        )
-        Box(
-            Modifier.size(DOCK_HEIGHT)
-                .clip(CircleShape)
-                .background(fill)
-                .combinedClickable(
-                    onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        onAction()
-                    },
-                    onLongClick = onTyping,
-                    onLongClickLabel = "Type instead",
+        if (slot > 0f) {
+            Spacer(Modifier.width(DOCK_GAP * slot))
+            // The round button: the dock's view button shrinking away as the bar
+            // opens, and later the microphone or send growing in while typing.
+            // It keeps its full size and scales, so it stays round all the way.
+            Box(Modifier.width(DOCK_HEIGHT * slot).height(DOCK_HEIGHT), contentAlignment = Alignment.Center) {
+                val fill by animateColorAsState(
+                    if (send && open > 0.5f) FtwTheme.colors.primary else surface,
+                    animationSpec = tween(180),
+                    label = "buttonFill",
                 )
-                .semantics {
-                    customActions = listOf(
-                        CustomAccessibilityAction("Close") { onClose(); true },
-                        CustomAccessibilityAction("Type instead") { onTyping(); true },
-                    )
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (face != null && dockShown > 0f) {
-                Icon(
-                    painterResource(face.viewIcon),
-                    contentDescription = null,
-                    tint = FtwTheme.colors.primary.copy(alpha = 0.85f),
-                    modifier = Modifier.size(22.dp).graphicsLayer { alpha = dockShown },
-                )
+                Box(
+                    Modifier.requiredSize(DOCK_HEIGHT)
+                        .graphicsLayer {
+                            scaleX = slot
+                            scaleY = slot
+                        }
+                        .clip(CircleShape)
+                        .background(fill)
+                        .clickable(enabled = mode == BarMode.TYPING, onClickLabel = if (send) "Send" else "Speak") {
+                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            onAction()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (face != null && dockShown > 0f) {
+                        Icon(
+                            painterResource(face.viewIcon),
+                            contentDescription = null,
+                            tint = FtwTheme.colors.primary.copy(alpha = 0.85f),
+                            modifier = Modifier.size(22.dp).graphicsLayer { alpha = dockShown },
+                        )
+                    }
+                    Crossfade(send, animationSpec = tween(160), label = "buttonIcon") { sending ->
+                        Icon(
+                            painterResource(if (sending) R.drawable.ic_hi_arrow_up else R.drawable.ic_assistant_mic),
+                            contentDescription = if (sending) "Send" else "Speak",
+                            tint = if (sending) FtwTheme.colors.primaryInverse else FtwTheme.colors.primary,
+                            modifier = Modifier.size(20.dp).graphicsLayer { alpha = typingButton.coerceIn(0f, 1f) },
+                        )
+                    }
+                }
             }
-            Icon(
-                painterResource(actionIcon(action)),
-                contentDescription = action,
-                tint = if (filled) FtwTheme.colors.primaryInverse else FtwTheme.colors.primary,
-                modifier = Modifier.size(20.dp).graphicsLayer {
-                    alpha = barShown
-                    rotationZ = -90f * (1f - barShown)
-                },
-            )
         }
     }
 }
@@ -666,12 +683,4 @@ private fun ExpandingCard(from: Rect, card: BarCard?, onExpanded: () -> Unit) {
             }
         }
     }
-}
-
-@DrawableRes
-private fun actionIcon(action: String): Int = when (action) {
-    "Send" -> R.drawable.ic_hi_arrow_up
-    "Cancel", "Close" -> R.drawable.ic_hi_close
-    "Done" -> R.drawable.ic_hi_stop
-    else -> R.drawable.ic_assistant_mic
 }
