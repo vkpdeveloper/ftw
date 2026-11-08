@@ -1,6 +1,9 @@
 package com.vkpdeveloper.ftw.assistant
 
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.actions.ActionResult
+import com.vkpdeveloper.ftw.actions.ActionTools
+import com.vkpdeveloper.ftw.actions.ScreenPullTool
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
@@ -45,6 +48,8 @@ import org.json.JSONObject
 
 internal class AssistantTools(private val context: Context, private val available: () -> Boolean) {
     private val executor = ChatGptToolExecutor(context, available)
+    private val actions = ActionTools(context, available)
+    private val screenPull = ScreenPullTool(context, actions)
 
     private data class Pending(
         val id: String,
@@ -89,6 +94,12 @@ internal class AssistantTools(private val context: Context, private val availabl
         if (name == "set_deep_mode" && !args.optBoolean("active") && DeepModeManager.isActive(context))
             return result(name) {
                 throw ToolInputException("end_on_home", "Hold the timer on home to end deep mode.")
+            }
+        if (name in ActionTools.names || name == AssistantToolDefinitions.SAVE_FROM_SCREEN)
+            return result(name) {
+                requireAvailable()
+                val done = if (name in ActionTools.names) actions.execute(name, args) else screenPull.save(args)
+                toJson(name, done)
             }
         if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
             withContext(Dispatchers.Main.immediate) { requireAvailable() }
@@ -191,8 +202,8 @@ internal class AssistantTools(private val context: Context, private val availabl
             val query = args.requiredString("query", 80)
             if (!hasPermission(Manifest.permission.READ_CONTACTS))
                 throw ToolInputException(
-                    "contacts_permission",
-                    "Allow Contacts access for FTW in Android settings, then try again.",
+                    ActionTools.CONTACTS_PERMISSION,
+                    "Allow Contacts access so I can find $query.",
                 )
             ContactsHelper.clearCache()
             val contacts = ContactsHelper.getAllContacts(context)
@@ -500,6 +511,18 @@ internal class AssistantTools(private val context: Context, private val availabl
         context.startService(Intent(context, MoneyLogOverlayService::class.java))
         val shown = CurrencyController.format(Prefs(context), amount, if (amount % 1.0 == 0.0) 0 else 2)
         return message(if (note.isBlank()) "Spend card open for $shown." else "Spend card open for $shown, $note.")
+    }
+
+    /** A question from [ActionTools] becomes the bar's own choice chips. */
+    private suspend fun toJson(name: String, result: ActionResult): JSONObject = when (result) {
+        is ActionResult.Done -> result.data
+        is ActionResult.Choose -> requestChoice(
+            name,
+            result.prompt,
+            result.options.map { option ->
+                Pending(UUID.randomUUID().toString(), option.label, option.detail) { toJson(name, option.run()) }
+            },
+        )
     }
 
     private suspend fun requestChoice(

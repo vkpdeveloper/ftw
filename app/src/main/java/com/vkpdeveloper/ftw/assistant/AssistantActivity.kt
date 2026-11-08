@@ -28,6 +28,12 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -77,6 +83,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     /** The voice's loudness, 0 to 1, for the waveform and glow. */
     private var level by mutableFloatStateOf(0f)
     private var permissionTrip = false
+    private var enableCapability: EnableCapability? = null
     private var startOnFocus = false
     private var speechTimeout: Job? = null
     private var acceptingSpeech = false
@@ -139,105 +146,110 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         setContent {
             // Home is always drawn dark, and the bar looks the same over every app.
             FtwTheme(darkTheme = true) {
-                ToastHost()
-                val state by model.state.collectAsStateWithLifecycle()
-                val seeing by ScreenContext.latest.collectAsState()
-                BackHandler { if (!expanding) close() }
-                LaunchedEffect(Unit) {
-                    // The window can reach the screen a few frames after it first draws;
-                    // a morph started before then would already be over when it shows.
-                    withTimeoutOrNull(600) { snapshotFlow { onScreen }.first { it } }
-                    // Drawn as the dock and on screen: only now may the dock hide.
-                    withFrameNanos {}
-                    if (face != null) DockHandoff.barOverDock.value = true
-                    withFrameNanos {}
-                    shown = true
-                }
-                LaunchedEffect(state.checkingAccount, state.connected) {
-                    if (!state.checkingAccount && state.connected && prefs.assistantAskAgain.isNotBlank()) {
-                        askAgain = prefs.assistantAskAgain
-                        prefs.assistantAskAgain = ""
-                        startOnFocus = false
+                CapabilityEnabler(prefs) { enable ->
+                    ToastHost()
+                    val state by model.state.collectAsStateWithLifecycle()
+                    val seeing by ScreenContext.latest.collectAsState()
+                    BackHandler { if (!expanding) close() }
+                    LaunchedEffect(Unit) {
+                        // The window can reach the screen a few frames after it first draws;
+                        // a morph started before then would already be over when it shows.
+                        withTimeoutOrNull(600) { snapshotFlow { onScreen }.first { it } }
+                        // Drawn as the dock and on screen: only now may the dock hide.
+                        withFrameNanos {}
+                        if (face != null) DockHandoff.barOverDock.value = true
+                        withFrameNanos {}
+                        shown = true
                     }
-                    maybeStartListening()
-                }
-                LaunchedEffect(state.reply) {
-                    if (state.reply != null && model.visible && !isFinishing) {
-                        window.decorView.performHapticFeedback(
-                            if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
-                            else HapticFeedbackConstants.CONTEXT_CLICK
-                        )
-                    }
-                }
-                val reply = state.reply
-                val idle = !listening && !state.working && !typing
-                val cardText =
-                    when {
-                        state.working -> state.progress
-                        status.isNotBlank() -> status
-                        askAgain.isNotBlank() -> "Connected. Ask \"$askAgain\" again?"
-                        reply != null && !listening -> reply.text
-                        else -> ""
-                    }
-                val card =
-                    if (cardText.isBlank()) null
-                    else BarCard(
-                        heard = if (status.isBlank() && askAgain.isBlank()) state.heard else "",
-                        text = cardText,
-                        announce = !state.working,
-                        choices = if (idle) reply?.choices.orEmpty() else emptyList(),
-                        actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
-                        canChat = idle && reply != null && !reply.failed && status.isBlank() &&
-                            state.heard.isNotBlank() && state.connected && prefs.chatGptEnabled &&
-                            AiGate.cloudAllowed(this@AssistantActivity),
-                    )
-                AssistantBar(
-                    face = face,
-                    shown = shown,
-                    mode = when {
-                        typing -> BarMode.TYPING
-                        listening -> BarMode.LISTENING
-                        state.working -> BarMode.THINKING
-                        else -> BarMode.IDLE
-                    },
-                    pillText = when {
-                        listening -> partial.ifBlank { if (finishingSpeech) "Finishing..." else "Listening..." }
-                        state.working -> if (state.progress.isBlank()) "Thinking..." else ""
-                        else -> ""
-                    },
-                    placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask ftw",
-                    level = level,
-                    typed = typed,
-                    card = card,
-                    seeing = seeing?.appLabel,
-                    expanding = expanding,
-                    // Only while typing: the microphone when the field is empty, otherwise send.
-                    onAction = {
-                        if (typed.isBlank()) startListening()
-                        else {
-                            status = ""
-                            model.submit(typed)
-                            typed = ""
-                            typing = false
+                    LaunchedEffect(state.checkingAccount, state.connected) {
+                        if (!state.checkingAccount && state.connected && prefs.assistantAskAgain.isNotBlank()) {
+                            askAgain = prefs.assistantAskAgain
+                            prefs.assistantAskAgain = ""
+                            startOnFocus = false
                         }
-                    },
-                    onClose = { if (!expanding) close() },
-                    onTyping = ::startTyping,
-                    onTyped = { typed = it.take(2000) },
-                    onConfirm = {
-                        status = ""
-                        model.confirm(it)
-                    },
-                    onReject = {
-                        status = ""
-                        model.submit("no")
-                    },
-                    onExpand = {
-                        cancelSpeech()
-                        expanding = true
-                    },
-                    onExpanded = { openChat(state.heard, reply?.text.orEmpty()) },
-                )
+                        maybeStartListening()
+                    }
+                    LaunchedEffect(state.reply) {
+                        if (state.reply != null && model.visible && !isFinishing) {
+                            window.decorView.performHapticFeedback(
+                                if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
+                                else HapticFeedbackConstants.CONTEXT_CLICK
+                            )
+                        }
+                    }
+                    val reply = state.reply
+                    val idle = !listening && !state.working && !typing
+                    val cardText =
+                        when {
+                            state.working -> state.progress
+                            status.isNotBlank() -> status
+                            askAgain.isNotBlank() -> "Connected. Ask \"$askAgain\" again?"
+                            reply != null && !listening -> reply.text
+                            else -> ""
+                        }
+                    val card =
+                        if (cardText.isBlank()) null
+                        else BarCard(
+                            heard = if (status.isBlank() && askAgain.isBlank()) state.heard else "",
+                            text = cardText,
+                            announce = !state.working,
+                            choices = if (idle) reply?.choices.orEmpty() else emptyList(),
+                            actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
+                            canChat = idle && reply != null && !reply.failed && status.isBlank() &&
+                                state.heard.isNotBlank() && state.connected && prefs.chatGptEnabled &&
+                                AiGate.cloudAllowed(this@AssistantActivity),
+                        )
+                    AssistantBar(
+                        face = face,
+                        shown = shown,
+                        mode = when {
+                            typing -> BarMode.TYPING
+                            listening -> BarMode.LISTENING
+                            state.working -> BarMode.THINKING
+                            else -> BarMode.IDLE
+                        },
+                        pillText = when {
+                            listening -> partial.ifBlank { if (finishingSpeech) "Finishing..." else "Listening..." }
+                            state.working -> if (state.progress.isBlank()) "Thinking..." else ""
+                            else -> ""
+                        },
+                        placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask ftw",
+                        level = level,
+                        typed = typed,
+                        card = card,
+                        seeing = seeing?.appLabel,
+                        expanding = expanding,
+                        // Only while typing: the microphone when the field is empty, otherwise send.
+                        onAction = {
+                            if (typed.isBlank()) startListening()
+                            else {
+                                status = ""
+                                model.submit(typed)
+                                typed = ""
+                                typing = false
+                            }
+                        },
+                        onClose = { if (!expanding) close() },
+                        onTyping = ::startTyping,
+                        onTyped = { typed = it.take(2000) },
+                        onConfirm = {
+                            status = ""
+                            model.confirm(it)
+                        },
+                        onReject = {
+                            status = ""
+                            model.submit("no")
+                        },
+                        onExpand = {
+                            cancelSpeech()
+                            expanding = true
+                        },
+                        onExpanded = { openChat(state.heard, reply?.text.orEmpty()) },
+                    )
+                    // Back from granting it: the same request runs again (C04).
+                    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resumeBlocked() }
+                    SideEffect { enableCapability = enable }
+                }
             }
         }
     }
@@ -267,6 +279,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         if (status.isNotBlank() && !typing)
             return listOf(CapsuleAction("Type instead", ::startTyping))
         val actions = mutableListOf<CapsuleAction>()
+        reply?.blocked?.let { blocked ->
+            actions += CapsuleAction("Turn on") {
+                enableCapability?.invoke(blocked.capability, blocked.why)
+            }
+        }
         when (reply?.link) {
             AssistantLink.OPEN_CONTACTS ->
                 actions += CapsuleAction(AssistantLink.OPEN_CONTACTS.label) {
@@ -525,7 +542,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onStop() {
         super.onStop()
-        if (!permissionTrip && !isChangingConfigurations && !isFinishing) {
+        // A grant from the bar's "Turn on" comes back here, so leaving for it keeps the bar.
+        if (!permissionTrip && !PermissionFlowGuard.isActive && !isChangingConfigurations && !isFinishing) {
             finishNow()
         }
     }
