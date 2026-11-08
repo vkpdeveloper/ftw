@@ -35,12 +35,15 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import org.commonmark.Extension
+import org.commonmark.ext.autolink.AutolinkExtension
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.ext.task.list.items.TaskListItemMarker
+import org.commonmark.ext.task.list.items.TaskListItemsExtension
 import org.commonmark.node.Block
 import org.commonmark.node.BlockQuote
 import org.commonmark.node.BulletList
@@ -70,6 +73,8 @@ import androidx.compose.material3.Text as M3Text
 private val markdownExtensions: List<Extension> = listOf(
     StrikethroughExtension.create(),
     TablesExtension.create(),
+    AutolinkExtension.create(),
+    TaskListItemsExtension.create(),
 )
 
 private val markdownParser: Parser by lazy { Parser.builder().extensions(markdownExtensions).build() }
@@ -87,38 +92,42 @@ fun MarkdownText(
     markdown: String,
     color: Color,
     modifier: Modifier = Modifier,
+    style: TextStyle = FtwTheme.typography.textSmall,
 ) {
     val document = remember(markdown) { markdownParser.parse(markdown) }
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        RenderChildren(document, color)
+        RenderChildren(document, color, style)
     }
 }
 
 @Composable
-private fun RenderChildren(parent: Node, color: Color) {
+private fun RenderChildren(parent: Node, color: Color, style: TextStyle) {
     var child = parent.firstChild
     while (child != null) {
-        RenderBlock(child, color)
+        RenderBlock(child, color, style)
         child = child.next
     }
 }
 
 @Composable
-private fun RenderBlock(node: Node, color: Color) {
+private fun RenderBlock(node: Node, color: Color, style: TextStyle) {
     when (node) {
-        is Paragraph -> MarkdownInline(node, FtwTheme.typography.textSmall, color)
+        is Paragraph -> MarkdownInline(node, style, color)
         is Heading -> {
-            val base = if (node.level == 1) FtwTheme.typography.textMedium else FtwTheme.typography.textSmallBold
-            MarkdownInline(node, base.copy(fontWeight = FontWeight.Bold), color)
+            // Chat's old sizes: a title is a step up (18 to 20 sp), the rest are bold text.
+            val scale = if (node.level == 1) 1.11f else 1f
+            MarkdownInline(node, style.copy(fontSize = style.fontSize * scale, fontWeight = FontWeight.Bold), color)
         }
-        is FencedCodeBlock -> CodeBlock(node.literal, node.info, color)
-        is IndentedCodeBlock -> CodeBlock(node.literal, null, color)
-        is BulletList -> MarkdownList(node, color)
-        is OrderedList -> MarkdownList(node, color)
-        is TableBlock -> MarkdownTable(node, color)
+        is FencedCodeBlock -> CodeBlock(node.literal, node.info, color, style)
+        is IndentedCodeBlock -> CodeBlock(node.literal, null, color, style)
+        is BulletList -> MarkdownList(node, color, style)
+        is OrderedList -> MarkdownList(node, color, style)
+        is TableBlock -> MarkdownTable(node, color, style)
+        // Drawn as the list item's marker.
+        is TaskListItemMarker -> Unit
         is BlockQuote -> Row(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
@@ -132,7 +141,7 @@ private fun RenderBlock(node: Node, color: Color) {
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                RenderChildren(node, color.copy(alpha = 0.86f))
+                RenderChildren(node, color.copy(alpha = 0.86f), style)
             }
         }
         is ThematicBreak -> Box(
@@ -141,14 +150,14 @@ private fun RenderBlock(node: Node, color: Color) {
                 .height(1.dp)
                 .background(color.copy(alpha = 0.22f)),
         )
-        is HtmlBlock -> MarkdownInlineLiteral(node.literal, FtwTheme.typography.textSmall, color)
-        is Block -> RenderChildren(node, color)
-        else -> MarkdownInline(node, FtwTheme.typography.textSmall, color)
+        is HtmlBlock -> MarkdownInlineLiteral(node.literal.withoutHtmlTags().trim(), style, color)
+        is Block -> RenderChildren(node, color, style)
+        else -> MarkdownInline(node, style, color)
     }
 }
 
 @Composable
-private fun MarkdownTable(table: TableBlock, color: Color) {
+private fun MarkdownTable(table: TableBlock, color: Color, style: TextStyle) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -173,11 +182,7 @@ private fun MarkdownTable(table: TableBlock, color: Color) {
                             if (cell is TableCell) {
                                 MarkdownInline(
                                     node = cell,
-                                    style = if (rowIndex == 0) {
-                                        FtwTheme.typography.textSmallBold
-                                    } else {
-                                        FtwTheme.typography.textSmall
-                                    },
+                                    style = if (rowIndex == 0) style.copy(fontWeight = FontWeight.Bold) else style,
                                     color = color,
                                     modifier = Modifier
                                         .widthIn(min = 120.dp, max = 220.dp)
@@ -197,16 +202,22 @@ private fun MarkdownTable(table: TableBlock, color: Color) {
 }
 
 @Composable
-private fun MarkdownList(list: ListBlock, color: Color) {
+private fun MarkdownList(list: ListBlock, color: Color, style: TextStyle) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         var item = list.firstChild
         var number = (list as? OrderedList)?.markerStartNumber ?: 1
         while (item != null) {
             if (item is ListItem) {
+                val task = item.firstChild as? TaskListItemMarker
+                val marker = when {
+                    task != null -> if (task.isChecked) "☑" else "☐"
+                    list is OrderedList -> "${number++}."
+                    else -> "•"
+                }
                 Row(modifier = Modifier.fillMaxWidth()) {
                     MarkdownInlineLiteral(
-                        literal = if (list is OrderedList) "${number++}." else "•",
-                        style = FtwTheme.typography.textSmallBold,
+                        literal = marker,
+                        style = style.copy(fontWeight = FontWeight.Bold, lineHeight = style.fontSize * 1.38f),
                         color = color,
                         modifier = Modifier.width(28.dp),
                     )
@@ -214,7 +225,7 @@ private fun MarkdownList(list: ListBlock, color: Color) {
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        RenderChildren(item, color)
+                        RenderChildren(item, color, style)
                     }
                 }
             }
@@ -224,7 +235,7 @@ private fun MarkdownList(list: ListBlock, color: Color) {
 }
 
 @Composable
-private fun CodeBlock(code: String, language: String?, color: Color) {
+private fun CodeBlock(code: String, language: String?, color: Color, style: TextStyle) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -235,9 +246,7 @@ private fun CodeBlock(code: String, language: String?, color: Color) {
         language?.trim()?.takeIf(String::isNotBlank)?.let {
             MarkdownInlineLiteral(
                 literal = it,
-                style = FtwTheme.typography.textSmallBold.copy(
-                    fontSize = FtwTheme.typography.textSmall.fontSize * 0.72f,
-                ),
+                style = style.copy(fontWeight = FontWeight.Bold, fontSize = style.fontSize * 0.72f),
                 color = color.copy(alpha = 0.65f),
             )
             Spacer(Modifier.height(5.dp))
@@ -246,10 +255,7 @@ private fun CodeBlock(code: String, language: String?, color: Color) {
             text = code.trimEnd(),
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             style = readableStyle(
-                FtwTheme.typography.textSmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = FtwTheme.typography.textSmall.fontSize * 0.86f,
-                ),
+                style.copy(fontFamily = FontFamily.Monospace, fontSize = style.fontSize * 0.86f),
                 color,
             ),
         )
@@ -323,19 +329,31 @@ private fun AnnotatedString.Builder.appendInlineChildren(parent: Node, color: Co
                     withStyle(style) { appendInlineChildren(child, color) }
                 }
             }
-            is Image -> {
-                append("[")
+            // No pictures in text: the alt text, linked to the image.
+            is Image -> if (child.destination.isSafeWebLink()) {
+                withLink(
+                    LinkAnnotation.Url(
+                        url = child.destination,
+                        styles = TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline)),
+                    ),
+                ) { appendInlineChildren(child, color) }
+            } else {
                 appendInlineChildren(child, color)
-                append("]")
             }
             is SoftLineBreak -> append(' ')
             is HardLineBreak -> append('\n')
-            is HtmlInline -> append(child.literal)
+            // <br> breaks the line; other tags are dropped, their text stays.
+            is HtmlInline -> if (child.literal.matches(htmlBreak)) append('\n')
             else -> appendInlineChildren(child, color)
         }
         child = child.next
     }
 }
+
+private val htmlBreak = Regex("(?i)<br\\s*/?>")
+
+private fun String.withoutHtmlTags(): String =
+    replace(htmlBreak, "\n").replace(Regex("<[^>]+>"), "")
 
 private fun String.isSafeWebLink(): Boolean =
     startsWith("https://", ignoreCase = true) ||
