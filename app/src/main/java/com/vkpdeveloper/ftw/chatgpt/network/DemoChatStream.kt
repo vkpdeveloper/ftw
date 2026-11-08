@@ -49,7 +49,11 @@ object DemoChatStream {
         val timer = "timer" in lower
         val screenTime = "screen time" in lower || "instagram" in lower
         val sister = "sister" in lower
+        val action = DemoActions.call(userText, null)
         when {
+            last is CodexInputItem.ToolResult && action != null -> write(DemoActions.answer(last.output))
+            last is CodexInputItem.Message && action != null ->
+                emit(CodexStreamEvent.ToolCall("demo-action-${System.nanoTime()}", action.first, action.second.toString()))
             last is CodexInputItem.Message && "sign me out" in lower -> throw CodexAuthException("Signed out")
             last is CodexInputItem.Message && "limit" in lower ->
                 throw CodexUsageLimitException("The usage limit has been reached", System.currentTimeMillis() + 2 * 60 * 60_000L)
@@ -110,7 +114,15 @@ object DemoChatStream {
     /** The assistant over apps takes one tool per round and answers in a sentence or two. */
     private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String, raw: String) {
         val spending = listOf("budget", "spend", "money").any { it in ask }
+        val onScreen = raw.startsWith("<screen app=\"")
+        val spoken = if (onScreen) raw.substringAfterLast("</screen>").substringBefore("\n\nNow:").trim() else ask
+        val action = DemoActions.call(spoken, if (onScreen) raw.substringAfter(">\n").substringBefore("\n</screen>") else null)
         when {
+            last is CodexInputItem.Message && action != null -> {
+                delay(400)
+                emit(CodexStreamEvent.ToolCall("demo-action", action.first, action.second.toString()))
+            }
+            last is CodexInputItem.ToolResult && action != null -> write(DemoActions.answer(last.output))
             // The bar opened over an app: answer from the screen it was sent.
             last is CodexInputItem.Message && raw.startsWith("<screen app=\"") -> {
                 delay(500)
