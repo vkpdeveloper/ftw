@@ -394,6 +394,8 @@ class AppDrawerFragment : Fragment() {
             used(if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) Analytics.Feature.DEEP_MODE else Analytics.Feature.SYSTEM_COMMAND)
             if (command.id == SystemCommandHelper.ID_DEEP_MODE_OFF) {
                 viewModel.showDeepModeEndDialog.call()
+            } else if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
+                viewModel.showDeepModeStartSheet.call()
             }
             findNavController().popBackStack(R.id.mainFragment, false)
         } else if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {

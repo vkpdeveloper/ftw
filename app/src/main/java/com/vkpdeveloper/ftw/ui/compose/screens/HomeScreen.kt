@@ -58,7 +58,10 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
-import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeTimer
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeActive
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeEndSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeStartSheet
+import com.vkpdeveloper.ftw.helper.DeepModeTime
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
@@ -778,12 +781,37 @@ fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
+    // Deep mode. Read again on every start and end, wherever it came from.
+    val deepModeTick by DeepModeManager.changes.collectAsStateWithLifecycle()
+    val deepModeActive = remember(refreshTrigger, deepModeTick) { DeepModeManager.isActive(context) }
+    val deepModeTimeUp = remember(refreshTrigger, deepModeTick) { DeepModeManager.timeUp(context) }
+    // Drafts live here, not in the sheets, so Back or a tap outside never loses what was typed.
+    var deepGoalDraft by rememberSaveable { mutableStateOf("") }
+    var deepMinutes by rememberSaveable { mutableIntStateOf(DeepModeTime.DEFAULT_MINUTES) }
+    var deepNoteDraft by rememberSaveable { mutableStateOf("") }
+    var deepStartSheet by rememberSaveable { mutableStateOf(false) }
+    var deepEndSheet by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(deepModeActive) {
+        if (!deepModeActive) {
+            deepEndSheet = false
+            return@LaunchedEffect
+        }
+        // Home is only the session while it runs.
+        homeView = HomeView.ESSENTIALS
+        dockExpanded = false
+        editPrompt = false
+        editingHome = false
+        deepStartSheet = false
+    }
+
     // While the task composer is up, the home surface stops acting on swipes and
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
-    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, shortcutSheet, editPrompt, editingHome, profileState) {
-        if (taskComposing || editingHome) {
+    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, shortcutSheet, editPrompt, editingHome, profileState, deepModeActive) {
+        if (deepModeActive) {
+            FtwGestures(onDoubleClick = onDoubleTapToLock, onSwipeDown = { expandNotificationDrawer(context) })
+        } else if (taskComposing || editingHome) {
             FtwGestures()
         } else if (taskTyping) {
             // A tap outside the field puts the keyboard away; nothing else fires.
@@ -876,7 +904,7 @@ fun HomeScreen(
         // a bottom-aligned list grows up into the clock's fixed 56dp band and
         // the two overlap. The clock is the thing you can spare for the moment
         // you're typing.
-        if (!MINIMAL_HOME && homeContentAlpha > 0f && !taskComposing && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
+        if (!MINIMAL_HOME && homeContentAlpha > 0f && !taskComposing && !deepModeActive && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
@@ -921,7 +949,7 @@ fun HomeScreen(
                             ),
                     )
                 }
-                if (habits.isNotEmpty() && !prefs.deepModeActive && homeContent != Constants.HomeContent.HABITS) {
+                if (habits.isNotEmpty() && !deepModeActive && homeContent != Constants.HomeContent.HABITS) {
                     val view = LocalView.current
                     // Wraps instead of running off the edge once three or more
                     // habits (or one long name) no longer fit on a single line.
@@ -974,7 +1002,7 @@ fun HomeScreen(
         }
 
         // Screen time (top right or top left depending on alignment)
-        if (!MINIMAL_HOME && homeContentAlpha > 0f && screenTimeEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
+        if (!MINIMAL_HOME && homeContentAlpha > 0f && !deepModeActive && screenTimeEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && context.appUsagePermissionGranted()) {
             screenTime?.let { st ->
                 FtwText(
                     text = st,
@@ -993,22 +1021,26 @@ fun HomeScreen(
             }
         }
 
-        // Home apps (hidden during deep mode, replaced by the session timer)
-        var deepModeActive by remember(refreshTrigger) { mutableStateOf(prefs.deepModeActive) }
-        var showDescriptionDialog by remember { mutableStateOf(false) }
-        // The assistant's "End on home" chip opens the end card directly.
+        // The assistant's "End on home" chip opens the end sheet directly.
         LaunchedEffect(assistantHandoff, deepModeActive) {
             if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.DEEP_MODE_END) return@LaunchedEffect
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.DEEP_MODE_END)
-            if (deepModeActive) showDescriptionDialog = true
+            if (deepModeActive) deepEndSheet = true
         }
-        val endDialogLifecycleOwner = LocalLifecycleOwner.current
-        DisposableEffect(endDialogLifecycleOwner) {
-            val observer = androidx.lifecycle.Observer<Unit?> {
-                if (prefs.deepModeActive) showDescriptionDialog = true
+        val deepModeLifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(deepModeLifecycleOwner) {
+            val endObserver = androidx.lifecycle.Observer<Unit?> {
+                if (DeepModeManager.isActive(context)) deepEndSheet = true
             }
-            viewModel.showDeepModeEndDialog.observe(endDialogLifecycleOwner, observer)
-            onDispose { viewModel.showDeepModeEndDialog.removeObserver(observer) }
+            val startObserver = androidx.lifecycle.Observer<Unit?> {
+                if (!DeepModeManager.isActive(context)) deepStartSheet = true
+            }
+            viewModel.showDeepModeEndDialog.observe(deepModeLifecycleOwner, endObserver)
+            viewModel.showDeepModeStartSheet.observe(deepModeLifecycleOwner, startObserver)
+            onDispose {
+                viewModel.showDeepModeEndDialog.removeObserver(endObserver)
+                viewModel.showDeepModeStartSheet.removeObserver(startObserver)
+            }
         }
         val deepModeAlpha by animateFloatAsState(
             targetValue = if (deepModeActive) 1f else 0f,
@@ -1022,30 +1054,77 @@ fun HomeScreen(
         )
 
         if (homeContentAlpha > 0f && (deepModeActive || deepModeAlpha > 0f)) {
-            // Keyed like deepModeActive, so a session restarted while home was
-            // away shows its own start, not the one before.
-            val startedAt = remember(refreshTrigger) { prefs.deepModeStartedAt }
-            if (startedAt > 0L) {
-                DeepModeTimer(
-                    startedAt = startedAt,
-                    onEnd = { showDescriptionDialog = true },
-                    onSwipeDown = { expandNotificationDrawer(context) },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp)
-                        .alpha(deepModeAlpha * homeContentAlpha),
+            val goal = remember(refreshTrigger, deepModeTick) { prefs.deepModeGoal }
+            val endsAt = remember(refreshTrigger, deepModeTick) { DeepModeManager.endsAt(context) }
+            if (endsAt != null) {
+                DeepModeActive(
+                    goal = goal,
+                    endsAt = endsAt,
+                    bottomInset = navBottom,
+                    onDue = { DeepModeManager.endIfDue(context) },
+                    onEnd = {
+                        context.hapticTick()
+                        deepEndSheet = true
+                    },
+                    modifier = Modifier.alpha(deepModeAlpha * homeContentAlpha),
                 )
             }
         }
 
-        if (showDescriptionDialog) {
-            DeepModeDescriptionDialog(
-                onDismiss = { showDescriptionDialog = false },
-                onSubmit = { description ->
-                    showDescriptionDialog = false
-                    DeepModeManager.disable(context, description)
-                    deepModeActive = false
+        fun deepModeSaved(minutes: Int?) {
+            deepNoteDraft = ""
+            FtwToast.show(
+                context,
+                if (minutes != null && minutes > 0) ToastMessage(text = "Saved ", bold = "$minutes min of deep work")
+                else ToastMessage(text = "Session saved"),
+            )
+        }
+
+        if (deepStartSheet && !deepModeActive) {
+            DeepModeStartSheet(
+                goal = deepGoalDraft,
+                onGoalChange = { deepGoalDraft = it },
+                minutes = deepMinutes,
+                onMinutesChange = { deepMinutes = it },
+                onDismiss = { deepStartSheet = false },
+                onStart = {
+                    if (DeepModeManager.enable(context, deepGoalDraft, deepMinutes)) {
+                        deepStartSheet = false
+                        deepGoalDraft = ""
+                    }
                 },
+            )
+        }
+
+        if (deepEndSheet && deepModeActive) {
+            val endsAt = remember(deepModeTick) { DeepModeManager.endsAt(context) ?: 0L }
+            val early = DeepModeTime.minutesLeft(endsAt, System.currentTimeMillis())
+            DeepModeEndSheet(
+                title = "End $early min early?",
+                goal = prefs.deepModeGoal,
+                note = deepNoteDraft,
+                onNoteChange = { deepNoteDraft = it },
+                ghost = "Keep going",
+                solid = "End",
+                onGhost = { deepEndSheet = false },
+                onSolid = {
+                    deepEndSheet = false
+                    deepModeSaved(DeepModeManager.endNow(context, deepNoteDraft))
+                },
+                onDismiss = { deepEndSheet = false },
+            )
+        } else if (deepModeTimeUp != null && !deepModeActive) {
+            DeepModeEndSheet(
+                title = "Time's up",
+                goal = deepModeTimeUp.goal,
+                note = deepNoteDraft,
+                onNoteChange = { deepNoteDraft = it },
+                ghost = "10 more minutes",
+                solid = "Finish",
+                onGhost = { DeepModeManager.extend(context) },
+                onSolid = { deepModeSaved(DeepModeManager.finishTimeUp(context, deepNoteDraft)) },
+                // The session is saved already; closing finishes it and keeps any note.
+                onDismiss = { deepModeSaved(DeepModeManager.finishTimeUp(context, deepNoteDraft)) },
             )
         }
 
@@ -1245,7 +1324,7 @@ fun HomeScreen(
         }
 
         // Glance bar — native Compose icons + draggable
-        if (!MINIMAL_HOME && homeContentAlpha > 0f && glanceParts.isNotEmpty()) {
+        if (!MINIMAL_HOME && homeContentAlpha > 0f && !deepModeActive && glanceParts.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1450,7 +1529,7 @@ fun HomeScreen(
         // Essentials only: Tasks and Notifications already use this slot.
         NowPlayingLine(
             session = nowPlaying,
-            visible = homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
+            visible = homeView == HomeView.ESSENTIALS && !dockActive && !deepModeActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
             onOpenApp = { pkg ->
                 Analytics.use(context, Analytics.Feature.NOW_PLAYING, Analytics.Source.HOME)
                 viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
@@ -1480,7 +1559,7 @@ fun HomeScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBottom + DOCK_BOTTOM_MARGIN),
             )
-        } else if (!dockActive && !taskComposing && (!imeVisible || homeView == HomeView.TASKS)) {
+        } else if (!dockActive && !deepModeActive && !taskComposing && (!imeVisible || homeView == HomeView.TASKS)) {
             val tasksFull = tasks.size >= TasksRepository.MAX_TASKS_PER_DAY
             val draftLine = remember(taskDraft, keepAsText, dayFirst) {
                 if (keepAsText) null else TaskLineParser.parse(taskDraft, dayFirst = dayFirst).takeIf { it.hasWhen }
@@ -1586,7 +1665,7 @@ fun HomeScreen(
         val showFirstRun = prefs.firstSettingsOpen
         val showSetDefault = !showFirstRun && tourStep == null && (isDefault == false) && !prefs.hideSetDefaultLauncher
 
-        if (dockActive || homeView != HomeView.ESSENTIALS || editPrompt || editingHome) {
+        if (dockActive || deepModeActive || homeView != HomeView.ESSENTIALS || editPrompt || editingHome) {
             // nothing else on the home surface while docked, in the lists or editing
         } else if (showFirstRun && !MINIMAL_HOME) {
             FtwText(
@@ -2307,48 +2386,4 @@ private fun <T> androidx.lifecycle.LiveData<T>.observeAsStateNullable(): android
         onDispose { removeObserver(observer) }
     }
     return state
-}
-
-@Composable
-private fun DeepModeDescriptionDialog(
-    onDismiss: () -> Unit,
-    onSubmit: (String) -> Unit,
-) {
-    var text by remember { mutableStateOf("") }
-    val isValid = text.length >= 100
-    BackHandler(onBack = onDismiss)
-    PopupCard(onDismiss = onDismiss) {
-        FtwText(text = "What did you get done?", style = FtwTheme.typography.textMedium)
-        androidx.compose.foundation.text.BasicTextField(
-            value = text,
-            onValueChange = { text = it },
-            textStyle = rowStyle().copy(color = FtwTheme.colors.primary),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(FtwTheme.colors.primary),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 14.dp)
-                .heightIn(min = 110.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(FtwTheme.colors.primary.copy(alpha = 0.07f))
-                .padding(16.dp),
-            decorationBox = { inner ->
-                Box {
-                    if (text.isEmpty()) {
-                        FtwText(text = "Describe the session", style = rowStyle(), color = FtwTheme.colors.primary.copy(alpha = 0.5f))
-                    }
-                    inner()
-                }
-            },
-        )
-        FtwText(
-            text = "${text.length} / 100 characters",
-            style = subStyle(),
-            color = FtwTheme.colors.primary.copy(alpha = if (isValid) 0.5f else 0.7f),
-            modifier = Modifier.padding(start = 6.dp, top = 8.dp),
-        )
-        PopupButtons(ghost = "Keep going", solid = "End session", onGhost = onDismiss, solidEnabled = isValid) {
-            onSubmit(text)
-        }
-    }
 }
