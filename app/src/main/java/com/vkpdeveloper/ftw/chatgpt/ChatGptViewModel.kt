@@ -283,6 +283,8 @@ data class ChatGptUiState(
     val cutShort: Boolean = false,
     /** "Remember: ...?" under the last answer; gone on the next message (N67, C22). */
     val memorySuggestion: MemorySuggestion? = null,
+    /** A step failed for want of an access the user can turn on from the chat (C04). */
+    val blockedCapability: BlockedCapabilityUi? = null,
     /** Set when the last round failed in a way the user can simply try again. */
     val canRetry: Boolean = false,
     /** Conversation starters for the empty state, drawn from real launcher data. */
@@ -335,6 +337,9 @@ class ChatGptViewModel internal constructor(
 
     /** Where the last failed round started, so Retry continues from there (C28). */
     private var retryPoint: RetryPoint? = null
+    /** Where the current round began; a blocked step reruns from here once access is on (C04). */
+    private var roundStart: RetryPoint? = null
+    private var blockedPoint: RetryPoint? = null
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
     private val assistantBuffers = mutableMapOf<String, StringBuilder>()
     private var meetYourBotRequested = false
@@ -1217,6 +1222,7 @@ class ChatGptViewModel internal constructor(
                 ChatTranscript.toolErrorOutput(pending.call.name, ChatTranscript.USER_DENIED, ChatTranscript.USER_DENIED_MESSAGE)
             }
             transcript += CodexInputItem.ToolResult(pending.call.callId, output)
+            if (approved) noteBlocked(pending.call, output)
             val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
             addToolMessage(
                 name = pending.call.name,
@@ -1735,6 +1741,7 @@ class ChatGptViewModel internal constructor(
         val transcriptSizeBeforeRound = transcript.size
         val messageCountBeforeRound = mutableUiState.value.messages.size
         val meetStage = mutableUiState.value.meetYourBotStage
+        if (meetStage == null) roundStart = RetryPoint(transcriptSizeBeforeRound, messageCountBeforeRound, round)
         var cutShort = false
         mutableUiState.update { state ->
             if (state.isResponding && state.responsePhase == null) {
@@ -1984,6 +1991,7 @@ class ChatGptViewModel internal constructor(
         val output = tools.executeOutput(call.name, call.arguments)
         transcript += CodexInputItem.ToolResult(call.callId, output)
         if (call.name == "suggest_memory") offerMemory(output)
+        noteBlocked(call, output)
         val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
         finishToolMessage(
             id = toolMessageId,
@@ -2090,7 +2098,42 @@ class ChatGptViewModel internal constructor(
 
     /** Drops the offers tied to the last turn: Continue (C30) and Remember (N67). */
     private fun clearAnswerOffers() {
-        mutableUiState.update { it.copy(cutShort = false, memorySuggestion = null) }
+        blockedPoint = null
+        mutableUiState.update { it.copy(cutShort = false, memorySuggestion = null, blockedCapability = null) }
+    }
+
+    private fun noteBlocked(call: PendingCall, output: String) {
+        val blocked = BlockedCapabilities.from(output, call.arguments) ?: return
+        blockedPoint = roundStart ?: return
+        mutableUiState.update { it.copy(blockedCapability = blocked) }
+    }
+
+    /**
+     * Back from granting a blocked step's access (C04): the round that hit it
+     * runs again from its start, so the request gets its real answer. Still
+     * missing, or the chat busy, leaves the row where it is.
+     */
+    fun recheckBlockedCapability() {
+        val state = mutableUiState.value
+        val blocked = state.blockedCapability ?: return
+        if (state.isResponding || pendingRound != null || state.accountState != ChatGptAccountState.READY) return
+        if (!PermissionStatus.isGranted(getApplication(), prefs, blocked.capability)) return
+        val point = blockedPoint?.takeIf { it.transcriptSize <= transcript.size }
+        clearAnswerOffers()
+        point ?: return
+        retryPoint = null
+        trimTranscript(point.transcriptSize)
+        trimMessages(point.messageCount)
+        mutableUiState.update {
+            it.copy(
+                messages = it.messages + toolMessage("capability", ChatGptMessageUi.ToolStatus.COMPLETE, label = "${blocked.label} on"),
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+                statusMessage = null,
+                canRetry = false,
+            )
+        }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(point.round) }
     }
 
     private fun offerMemory(output: String) {
