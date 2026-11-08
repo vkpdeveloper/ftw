@@ -85,10 +85,10 @@ internal class AssistantTools(private val context: Context, private val availabl
     suspend fun execute(name: String, args: JSONObject): JSONObject {
         if (!AiGate.toolAllowed(context, name))
             return result(name) { throw ToolInputException("scope_off", "Turned off in What AI can use.") }
-        // Ending a session asks what got done, which only home's end card does.
+        // Ending early is a deliberate hold and confirm, which only home offers.
         if (name == "set_deep_mode" && !args.optBoolean("active") && DeepModeManager.isActive(context))
             return result(name) {
-                throw ToolInputException("end_on_home", "Hold the timer on home to end deep mode.")
+                throw ToolInputException("end_on_home", "Hold End on home to end deep mode.")
             }
         if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
             withContext(Dispatchers.Main.immediate) { requireAvailable() }

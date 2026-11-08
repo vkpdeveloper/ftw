@@ -58,6 +58,8 @@ internal object AssistantCommandRouter {
             if (Regex("\\b(habit|and|then|yesterday|tomorrow)\\b").containsMatchIn(query) || query.length > 80) return null
             return command("finish_task", "query" to query)
         }
+        // Ahead of the comma rule below: "deep mode for 50 minutes, writing the report" is one command.
+        deepModeStart(original)?.let { return it }
         if (
             Regex(
                     "\\b(and|then|after|every|tomorrow|yesterday|not|never|without|instead|before|until)\\b|[,;]"
@@ -228,7 +230,38 @@ internal object AssistantCommandRouter {
 
     private fun toggle(target: String, enabled: Boolean) =
         if (target in listOf("torch", "flashlight")) command("set_flashlight", "enabled" to enabled)
-        else command("set_deep_mode", "active" to enabled, "description" to null)
+        else command("set_deep_mode", "active" to enabled, "goal" to null, "minutes" to null, "description" to null)
+
+    /**
+     * A start that names a length or what it is for: "deep mode for 50
+     * minutes, writing the report", "start a 90 minute focus mode". A bare
+     * "deep mode on" is left to [toggle].
+     */
+    private fun deepModeStart(original: String): AssistantCommand? {
+        val match =
+            Regex(
+                    "(?:start |turn on |enable )?(?:a |an )?(?:(\\d+)[ -]min(?:ute)?s? )?(?:deep|focus) mode" +
+                        "(?: for (\\d+) min(?:ute)?s?)?(?:[,:]? (?:for |on |to )?(.+))?",
+                    RegexOption.IGNORE_CASE,
+                )
+                .matchEntire(original) ?: return null
+        val minutes = match.groupValues[1].ifEmpty { match.groupValues[2] }.toIntOrNull()
+        val goal = match.groupValues[3].trim()
+        if (minutes == null && goal.isEmpty()) return null
+        if (minutes != null && minutes !in 1..600) return null
+        // "deep mode on", or a length said some other way ("for an hour"): not ours to guess.
+        if (goal.lowercase(java.util.Locale.ROOT) in setOf("on", "off") ||
+            Regex("\\b(hours?|minutes?|mins?|and|then|after|every|tomorrow|yesterday|not|never|without|instead|before|until)\\b|;", RegexOption.IGNORE_CASE).containsMatchIn(goal) ||
+            goal.length > 120
+        ) return null
+        return command(
+            "set_deep_mode",
+            "active" to true,
+            "goal" to goal.replaceFirstChar { it.uppercase() }.ifEmpty { null },
+            "minutes" to minutes,
+            "description" to null,
+        )
+    }
 
     private fun command(name: String, vararg fields: Pair<String, Any?>) =
         AssistantCommand(
