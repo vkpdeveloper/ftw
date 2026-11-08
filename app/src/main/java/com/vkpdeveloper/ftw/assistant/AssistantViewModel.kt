@@ -200,7 +200,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
 
     override fun onCleared() {
         cancel()
-        client.connectionPool.evictAll()
+        // Closing a TLS connection writes to the network, which kills the app on the main thread.
+        client.dispatcher.executorService.execute { client.connectionPool.evictAll() }
         super.onCleared()
     }
 }
