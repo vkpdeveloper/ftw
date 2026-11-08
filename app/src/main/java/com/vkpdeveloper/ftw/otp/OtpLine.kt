@@ -95,7 +95,10 @@ fun OtpLine(home: HomeOtp?, visible: Boolean, modifier: Modifier = Modifier) {
         SwipeAway(key = shown, onDismiss = { OtpOnHome.dismiss() }) {
             OtpRow(
                 otp = otp,
-                onCopy = { OtpOnHome.copy(context, otp) },
+                onCopy = {
+                    com.vkpdeveloper.ftw.analytics.Analytics.use(context, com.vkpdeveloper.ftw.analytics.Analytics.Feature.OTP_COPY, com.vkpdeveloper.ftw.analytics.Analytics.Source.HOME)
+                    OtpOnHome.copy(context, otp)
+                },
                 // The extra start evens out the padding inside Copy, so the words sit centred.
                 modifier = Modifier
                     .fillMaxWidth()

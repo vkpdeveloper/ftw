@@ -10,6 +10,8 @@ class FtwApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // First, so a user who turned sharing off never starts the SDK.
+        com.vkpdeveloper.ftw.analytics.Analytics.start(this)
         Prefs(this).dropRetiredHiddenAppKeys()
         AppIndex.start(this)
         CodexModelsWorker.sync(this)

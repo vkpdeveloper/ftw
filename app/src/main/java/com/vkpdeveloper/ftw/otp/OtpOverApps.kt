@@ -168,6 +168,7 @@ private class Pill(context: Context, otp: Otp) : LifecycleOwner, SavedStateRegis
             setContent {
                 FtwTheme(darkTheme = dark) {
                     OtpPill(otp, onCopy = {
+                        com.vkpdeveloper.ftw.analytics.Analytics.use(context, com.vkpdeveloper.ftw.analytics.Analytics.Feature.OTP_COPY, com.vkpdeveloper.ftw.analytics.Analytics.Source.OVER_APPS)
                         OtpOnHome.copy(context, otp)
                         OtpOverApps.hide()
                     })

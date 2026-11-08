@@ -46,6 +46,8 @@ data class AppConfig(
     val profiles: List<com.vkpdeveloper.ftw.profiles.Profile>? = null,
     /** Null when the file predates the AI switch, so loading it never changes the AI level. */
     val ai: com.vkpdeveloper.ftw.ai.AiConfig? = null,
+    /** Null when the file predates the usage switch, so loading it never turns sharing back on. */
+    val privacy: PrivacyConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -67,6 +69,7 @@ data class AppConfig(
         .put("habits", habits.toJson())
         .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
         .apply { ai?.let { put("ai", it.toJson()) } }
+        .apply { privacy?.let { put("privacy", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -125,6 +128,7 @@ data class AppConfig(
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
                 profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
                 ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
+                privacy = json.optJSONObject("privacy")?.let(PrivacyConfig::fromJson),
             )
         }
     }
@@ -521,6 +525,20 @@ data class TipsConfig(
                 enabled = json.optBoolean("enabled", true),
             )
         }
+    }
+}
+
+/** Settings > System > Share anonymous usage. */
+data class PrivacyConfig(
+    val shareUsage: Boolean = true,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("shareUsage", shareUsage)
+
+    companion object {
+        fun fromJson(json: JSONObject): PrivacyConfig = PrivacyConfig(
+            shareUsage = json.optBoolean("shareUsage", true),
+        )
     }
 }
 

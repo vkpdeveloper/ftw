@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.chatgpt
 
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.analytics.Analytics
 import com.vkpdeveloper.ftw.ai.WebSearch
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
@@ -349,6 +350,9 @@ class ChatGptViewModel internal constructor(
 
     /** Tool names used this chat: a stronger title signal than the opening line. */
     private val toolsUsedThisChat = linkedSetOf<String>()
+    /** For the turn's ai_request event: when the user's message went out, and the tools it ran. */
+    private var turnStartedAt = 0L
+    private val turnTools = linkedSetOf<String>()
     /** One memory offer per chat, so the line never nags. */
     private var memoryOffered = false
 
@@ -652,7 +656,7 @@ class ChatGptViewModel internal constructor(
                 canRetry = false,
             )
         }
-        responseJob = viewModelScope.launch { runConversationRound(round, setupUpdateApplied = setupUpdateApplied) }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(round, setupUpdateApplied = setupUpdateApplied) }
     }
 
     private fun trimTranscript(size: Int) {
@@ -803,7 +807,7 @@ class ChatGptViewModel internal constructor(
         }
         if (shouldGenerateTitle) startTitleGeneration(firstUserMessage, replaceExisting = true)
         persistCurrentChat()
-        responseJob = viewModelScope.launch { runConversationRound(0) }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
     }
 
     fun requestMeetYourBot() {
@@ -855,7 +859,7 @@ class ChatGptViewModel internal constructor(
                 )
             }
         }
-        responseJob = viewModelScope.launch { runConversationRound(0) }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
     }
 
     fun keepCurrentBotName() {
@@ -882,7 +886,7 @@ class ChatGptViewModel internal constructor(
                 ),
             )
         }
-        responseJob = viewModelScope.launch { runConversationRound(0) }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
     }
 
     private fun applyMeetYourBotVoice(
@@ -1701,6 +1705,25 @@ class ChatGptViewModel internal constructor(
     private fun modelLabel(id: String): String =
         modelMetadata.firstOrNull { it.id == id }?.displayName ?: humanizeModelId(id)
 
+    private fun startTurn() {
+        turnStartedAt = System.currentTimeMillis()
+        turnTools.clear()
+    }
+
+    /** Meet your bot is setup, not a request, so it is left out. */
+    private fun reportTurn(outcome: Analytics.AiOutcome) {
+        if (mutableUiState.value.meetYourBotStage != null || turnStartedAt == 0L) return
+        Analytics.aiRequest(
+            Analytics.AiSurface.CHAT,
+            Analytics.AiInput.TYPED,
+            Analytics.AiRuntime.CLOUD,
+            outcome,
+            turnTools.toList(),
+            System.currentTimeMillis() - turnStartedAt,
+        )
+        turnStartedAt = 0L
+    }
+
     private suspend fun runConversationRound(round: Int, retryAttempt: Int = 0, setupUpdateApplied: Boolean = false) {
         if (round >= MAX_TOOL_ROUNDS) {
             finishWithError("AI used too many tool steps")
@@ -1770,7 +1793,10 @@ class ChatGptViewModel internal constructor(
                     is CodexStreamEvent.OutputItem -> {
                         transcript += CodexInputItem.Raw(event.rawJson)
                         val item = runCatching { JSONObject(event.rawJson) }.getOrNull()
-                        if (WebSearch.isSearch(item)) addToolMessage("web_search", ChatGptMessageUi.ToolStatus.COMPLETE)
+                        if (WebSearch.isSearch(item)) {
+                            addToolMessage("web_search", ChatGptMessageUi.ToolStatus.COMPLETE)
+                            turnTools += "web_search"
+                        }
                         val sources = WebSearch.citedUrls(item)
                         if (sources.isNotEmpty()) assistantMessageId?.let { attachSources(it, sources) }
                     }
@@ -1784,6 +1810,8 @@ class ChatGptViewModel internal constructor(
                                 .toString(),
                         )
                         if (meetStage == null) toolsUsedThisChat += event.name
+                        // Only names from our catalog; the model could make one up.
+                        if (meetStage == null && ChatGptToolCatalog.find(event.name) != null) turnTools += event.name
                         toolCalls += PendingCall(event.callId, event.name, event.arguments)
                     }
                     is CodexStreamEvent.Failed -> throw if (event.code.orEmpty().contains("usage_limit")) {
@@ -1816,6 +1844,7 @@ class ChatGptViewModel internal constructor(
                         cutShort = cutShort && meetStage == null,
                     )
                 }
+                if (meetStage == null) reportTurn(Analytics.AiOutcome.SUCCESS)
                 completeMeetYourBotTurn(meetStage)
                 if (meetStage == null) maybeRefreshTitle()
                 if (meetStage == null) persistCurrentChat()
@@ -1827,6 +1856,7 @@ class ChatGptViewModel internal constructor(
             }
         } catch (_: CancellationException) {
             assistantMessageId?.let { finishAssistantMessage(it) }
+            reportTurn(Analytics.AiOutcome.CANCELLED)
         } catch (error: Throwable) {
             // Whatever happens next, the failed round's half-streamed items
             // (calls that never ran included) must not stay in the transcript.
@@ -1851,6 +1881,13 @@ class ChatGptViewModel internal constructor(
                 if (meetStage == null) {
                     retryPoint = RetryPoint(transcriptSizeBeforeRound, messageCountBeforeRound, round)
                 }
+                reportTurn(
+                    when (error) {
+                        is CodexUsageLimitException -> Analytics.AiOutcome.LIMIT
+                        is CodexAuthException -> Analytics.AiOutcome.SIGNED_OUT
+                        else -> Analytics.AiOutcome.FAILED
+                    }
+                )
                 handleConversationError(error)
             }
         }

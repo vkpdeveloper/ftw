@@ -774,6 +774,29 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(APP_LOCK_ENABLED, false)
         set(value) = prefs.edit { putBoolean(APP_LOCK_ENABLED, value) }
 
+    /**
+     * Settings > System > Share anonymous usage. On by default. Mirrored to
+     * `config.json`; [com.vkpdeveloper.ftw.analytics.Analytics] watches it.
+     */
+    var shareUsage: Boolean
+        get() = prefs.getBoolean(SHARE_USAGE, true)
+        set(value) = prefs.edit { putBoolean(SHARE_USAGE, value) }
+
+    /** App state for analytics: features used at least once, so the first use is marked. */
+    var analyticsFeaturesSeen: Set<String>
+        get() = prefs.getStringSet("ANALYTICS_FEATURES_SEEN", emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet("ANALYTICS_FEATURES_SEEN", value) }
+
+    /** App state for analytics: when app_opened was last sent. */
+    var analyticsLastOpenAt: Long
+        get() = prefs.getLong("ANALYTICS_LAST_OPEN_AT", 0L)
+        set(value) = prefs.edit { putLong("ANALYTICS_LAST_OPEN_AT", value) }
+
+    /** App state for analytics: the local day (yyyy-MM-dd) the last features_snapshot went out. */
+    var analyticsSnapshotDay: String
+        get() = prefs.getString("ANALYTICS_SNAPSHOT_DAY", "").orEmpty()
+        set(value) = prefs.edit { putString("ANALYTICS_SNAPSHOT_DAY", value) }
+
     var appLockPackages: Set<String>
         get() = prefs.getStringSet(APP_LOCK_PACKAGES, emptySet()).orEmpty().toSet()
         set(value) = prefs.edit { putStringSet(APP_LOCK_PACKAGES, value.toSortedSet()) }
@@ -1044,5 +1067,6 @@ class Prefs(context: Context) {
         const val AI_MODE = "AI_MODE"
         const val LEGACY_ASSISTANT_ENABLED = "ASSISTANT_ENABLED"
         const val AI_SCOPES_OFF = "AI_SCOPES_OFF"
+        const val SHARE_USAGE = "SHARE_USAGE"
     }
 }

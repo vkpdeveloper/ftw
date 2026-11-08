@@ -101,7 +101,10 @@ class HomeFragment : Fragment() {
         } else {
             Prefs(context).lockModeOn
         }
-        if (enabled) SystemCommandHelper.lockScreen(context)
+        if (enabled) {
+            com.vkpdeveloper.ftw.analytics.Analytics.use(context, com.vkpdeveloper.ftw.analytics.Analytics.Feature.DOUBLE_TAP_LOCK, com.vkpdeveloper.ftw.analytics.Analytics.Source.HOME)
+            SystemCommandHelper.lockScreen(context)
+        }
     }
 
     private fun showAppList(flag: Int, rename: Boolean) {

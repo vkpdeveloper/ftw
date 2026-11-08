@@ -37,7 +37,7 @@ class ProfileTileService : TileService() {
         if (!snap.multiple) return
         val index = snap.profiles.indexOfFirst { it.id == snap.activeId }
         val next = snap.profiles[(index + 1) % snap.profiles.size]
-        ProfileAuto.switchManually(this, next.id)
+        ProfileAuto.switchManually(this, next.id, com.vkpdeveloper.ftw.analytics.Analytics.Source.QUICK_TILE)
         onStartListening()
     }
 }

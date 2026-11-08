@@ -105,6 +105,7 @@ object DeepModeManager {
         prefs.deepModeKeepsDnd = false
         nm.cancel(NOTIFICATION_ID)
         if (startedAt > 0L) {
+            com.vkpdeveloper.ftw.analytics.Analytics.deepModeEnded(((endedAt - startedAt) / 60_000L).toInt())
             val app = context.applicationContext
             sessionWriter.execute {
                 runCatching { recordSession(app, startedAt, endedAt, description) }
