@@ -321,6 +321,10 @@ data class AppearanceConfig(
     val ink: String = "paper",
     /** The music line above home's dock. Off until turned on in Appearance. */
     val nowPlaying: Boolean = false,
+    /** Home lines above the dock. On by default; each still needs its access granted. */
+    val nextEvent: Boolean = true,
+    val ordersAndRides: Boolean = true,
+    val liveUpdates: Boolean = true,
     /** Display currency (code + symbol + name). Blank code = detect from locale. */
     val currency: CurrencyConfig = CurrencyConfig(),
 ) {
@@ -331,6 +335,9 @@ data class AppearanceConfig(
         .put("font", font)
         .put("ink", ink)
         .put("nowPlaying", nowPlaying)
+        .put("nextEvent", nextEvent)
+        .put("ordersAndRides", ordersAndRides)
+        .put("liveUpdates", liveUpdates)
         .put("currency", currency.toJson())
 
     companion object {
@@ -343,6 +350,9 @@ data class AppearanceConfig(
                 font = json.optString("font", "system").ifBlank { "system" },
                 ink = json.optString("ink", "paper").ifBlank { "paper" },
                 nowPlaying = json.optBoolean("nowPlaying", false),
+                nextEvent = json.optBoolean("nextEvent", true),
+                ordersAndRides = json.optBoolean("ordersAndRides", true),
+                liveUpdates = json.optBoolean("liveUpdates", true),
                 currency = CurrencyConfig.fromJson(json.opt("currency")),
             )
         }

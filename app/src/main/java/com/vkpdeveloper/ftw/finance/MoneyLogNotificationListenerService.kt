@@ -5,6 +5,7 @@ import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.vkpdeveloper.ftw.homeline.LiveLines
 import com.vkpdeveloper.ftw.notifications.DndHider
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
 import com.vkpdeveloper.ftw.offers.OfferFilter
@@ -14,19 +15,23 @@ import com.vkpdeveloper.ftw.otp.OtpOnHome
  * The app's only notification listener, so the one notification-access grant
  * covers spend detection, the home screen's Notifications view
  * ([NotifiedApps]), hiding notifications during Do Not Disturb
- * ([DndHider]) and codes the SMS app shows ([OtpOnHome]). Renaming this
+ * ([DndHider]), codes the SMS app shows ([OtpOnHome]) and home's line for
+ * live notifications ([LiveLines]). Renaming this
  * class would silently revoke that grant.
  */
 class MoneyLogNotificationListenerService : NotificationListenerService() {
     private val dndHider = DndHider(this)
 
     override fun onListenerConnected() {
-        NotifiedApps.onConnected(runCatching { activeNotifications }.getOrNull(), packageName)
+        val active = runCatching { activeNotifications }.getOrNull()
+        NotifiedApps.onConnected(active, packageName)
+        LiveLines.onConnected(this, active, packageName)
         dndHider.onConnected()
     }
 
     override fun onListenerDisconnected() {
         NotifiedApps.onDisconnected()
+        LiveLines.onDisconnected()
         dndHider.onDisconnected()
     }
 
@@ -41,11 +46,13 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         NotifiedApps.onRemoved(notification, runCatching { activeNotifications }.getOrNull(), packageName)
+        LiveLines.onRemoved(notification)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
         NotifiedApps.onPosted(notification, packageName)
+        LiveLines.onPosted(this, notification, packageName)
         val returning = dndHider.onPosted(notification)
         // Read codes even on the way back from a Do Not Disturb hide: the SMS app
         // may have added one while it was hidden. A code read before is ignored.

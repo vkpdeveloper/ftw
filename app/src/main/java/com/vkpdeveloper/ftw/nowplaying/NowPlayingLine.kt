@@ -12,7 +12,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -139,13 +141,16 @@ private fun rememberSettingOn(context: Context): Boolean {
  * pause, and next. Tapping the words opens the player. [onOpenApp] is home's
  * usual way of opening an app, used when the player can't be opened straight
  * to what's playing, or when Paused apps or deep mode should have a say.
+ * A long-press on the words calls [onLongPress].
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NowPlayingLine(
     session: NowPlayingSession?,
     visible: Boolean,
     onOpenApp: (packageName: String) -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
 ) {
     // Kept so the line can fade out with its words still on it.
     var last by remember { mutableStateOf(session) }
@@ -176,7 +181,11 @@ fun NowPlayingLine(
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(CircleShape)
-                    .clickable(onClickLabel = "Open player", role = Role.Button) {
+                    .combinedClickable(
+                        onClickLabel = "Open player",
+                        role = Role.Button,
+                        onLongClick = onLongPress,
+                    ) {
                         openPlayer(context, current, onOpenApp)
                     }
                     .padding(start = 16.dp, end = 8.dp),
@@ -248,7 +257,7 @@ private fun openPlayer(context: Context, session: NowPlayingSession, onOpenApp: 
  * the sender has to lend its own right to start activities, which home has
  * while it's on screen.
  */
-private fun PendingIntent.sendFromHome(): Boolean = try {
+internal fun PendingIntent.sendFromHome(): Boolean = try {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
@@ -264,36 +273,4 @@ private fun PendingIntent.sendFromHome(): Boolean = try {
     true
 } catch (_: PendingIntent.CanceledException) {
     false
-}
-
-/**
- * The Settings switch. Reading media sessions needs notification access, so
- * turning it on without access goes to the grant first, and the setting turns
- * on only once access is there when the user comes back.
- */
-@Composable
-fun NowPlayingRow(prefs: Prefs, onEnable: EnableCapability) {
-    val context = LocalContext.current
-    fun accessOn() = PermissionStatus.isNotificationListenerEnabled(context)
-    var on by remember { mutableStateOf(prefs.nowPlayingEnabled && accessOn()) }
-    var asked by remember { mutableStateOf(false) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (asked && accessOn()) {
-            prefs.nowPlayingEnabled = true
-            on = true
-        }
-        asked = false
-    }
-    SwitchRow("Now playing", on) { turnOn ->
-        if (turnOn && !accessOn()) {
-            asked = true
-            onEnable(
-                PermissionStatus.Capability.NOTIFICATION_LISTENER,
-                "Now playing reads the song from your music app's notification.",
-            )
-        } else {
-            prefs.nowPlayingEnabled = turnOn
-            on = turnOn
-        }
-    }
 }

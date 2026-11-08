@@ -89,8 +89,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_DOCK_GAP
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_HEIGHT
-import com.vkpdeveloper.ftw.nowplaying.NowPlayingLine
 import com.vkpdeveloper.ftw.nowplaying.rememberNowPlaying
+import com.vkpdeveloper.ftw.homeline.HomeLine
+import com.vkpdeveloper.ftw.homeline.HomeLineMenu
+import com.vkpdeveloper.ftw.homeline.HomeLinePager
+import com.vkpdeveloper.ftw.homeline.lineActions
+import com.vkpdeveloper.ftw.homeline.rememberHomeLines
 import com.vkpdeveloper.ftw.otp.OtpLine
 import com.vkpdeveloper.ftw.otp.rememberHomeOtp
 import androidx.compose.animation.core.spring
@@ -884,10 +888,11 @@ fun HomeScreen(
             label = "essentialsAlpha",
         )
         val homeContentAlpha = (1f - dockAlpha) * essentialsAlpha
-        val nowPlaying = rememberNowPlaying()
+        val homeLines = rememberHomeLines(rememberNowPlaying())
+        var lineMenu by remember { mutableStateOf<HomeLine?>(null) }
         // Essentials and the hint above the dock move up while the line is there.
         val nowPlayingRoom by animateDpAsState(
-            targetValue = if (nowPlaying != null && !dockActive) NOW_PLAYING_HEIGHT else 0.dp,
+            targetValue = if (homeLines.lines.isNotEmpty() && !dockActive) NOW_PLAYING_HEIGHT else 0.dp,
             label = "nowPlayingRoom",
         )
         val homeOtp = rememberHomeOtp()
@@ -1527,13 +1532,16 @@ fun HomeScreen(
         }
 
         // Essentials only: Tasks and Notifications already use this slot.
-        NowPlayingLine(
-            session = nowPlaying,
-            visible = homeView == HomeView.ESSENTIALS && !dockActive && !deepModeActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
-            onOpenApp = { pkg ->
-                Analytics.use(context, Analytics.Feature.NOW_PLAYING, Analytics.Source.HOME)
-                viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
-            },
+        val lineVisible = homeView == HomeView.ESSENTIALS && !dockActive && !deepModeActive && !editPrompt && !editingHome && !taskComposing && !imeVisible
+        val openLineApp: (String) -> Unit = { pkg ->
+            Analytics.use(context, Analytics.Feature.NOW_PLAYING, Analytics.Source.HOME)
+            viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
+        }
+        HomeLinePager(
+            state = homeLines,
+            visible = lineVisible,
+            onOpenApp = openLineApp,
+            onMenu = { lineMenu = it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
@@ -1745,6 +1753,17 @@ fun HomeScreen(
                     .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(Color.White.copy(alpha = 0.35f))
                     .clickable { dockSessionDisabled = true },
+            )
+        }
+
+        // Over the dock too, so a touch anywhere closes it and goes nowhere.
+        BackHandler(enabled = lineMenu != null) { lineMenu = null }
+        CapabilityEnabler(prefs) { enable ->
+            val menuLine = lineMenu?.takeIf { lineVisible }
+            HomeLineMenu(
+                actions = menuLine?.let { lineActions(context, prefs, it, openLineApp, enable) },
+                bottom = dockTop + NOW_PLAYING_DOCK_GAP + NOW_PLAYING_HEIGHT + 4.dp,
+                onDismiss = { lineMenu = null },
             )
         }
 
