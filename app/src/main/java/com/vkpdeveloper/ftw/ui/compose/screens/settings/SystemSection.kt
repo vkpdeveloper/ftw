@@ -52,6 +52,7 @@ fun SystemPage(
     }
     var privacy by remember { mutableStateOf(prefs.privacyMode) }
     var tips by remember { mutableStateOf(prefs.tipsEnabled) }
+    var shareUsage by remember { mutableStateOf(prefs.shareUsage) }
 
     SettingsPage(title = "System", onBack = onBack) {
         SettingsCard {
@@ -67,6 +68,15 @@ fun SystemPage(
                 tips = it
             }
             if (Build.VERSION.SDK_INT >= DndHiding.MIN_SDK) HideDuringDndRow(prefs, onEnable)
+            SwitchRow(
+                "Share anonymous usage",
+                shareUsage,
+                subtitle = "Which features you use, never what you type, your apps, contacts, messages or money",
+            ) {
+                // Analytics watches this pref: off stops sending at once.
+                prefs.shareUsage = it
+                shareUsage = it
+            }
         }
         SettingsCard(label = "Files") {
             NavRow(

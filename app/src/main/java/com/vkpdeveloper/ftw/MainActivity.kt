@@ -209,6 +209,7 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         restartLauncherOrCheckTheme()
         MoneyLogRepository(this).enqueueNightlyReconciliationIfNeeded()
+        com.vkpdeveloper.ftw.analytics.Analytics.appOpened(this)
     }
 
     override fun onResume() {

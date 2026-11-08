@@ -105,6 +105,7 @@ object AppConfigStore {
         Prefs.APP_LOCK_PACKAGES,
         Prefs.AI_MODE,
         Prefs.AI_SCOPES_OFF,
+        Prefs.SHARE_USAGE,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -483,6 +484,7 @@ object AppConfigStore {
             userName = prefs.chatGptUserName,
         ),
         ai = com.vkpdeveloper.ftw.ai.AiConfig(prefs.aiMode, prefs.aiScopesOff),
+        privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
     )
 
     /**
@@ -613,6 +615,7 @@ object AppConfigStore {
             // Chat needs AI on.
             if (it.mode != com.vkpdeveloper.ftw.ai.AiMode.ON) prefs.chatGptEnabled = false
         }
+        config.privacy?.let { prefs.shareUsage = it.shareUsage }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
@@ -755,6 +758,7 @@ object AppConfigStore {
             habits = existingConfig.habits,
             profiles = next.profiles ?: existingConfig.profiles,
             ai = next.ai ?: existingConfig.ai,
+            privacy = next.privacy ?: existingConfig.privacy,
         )
     }
 

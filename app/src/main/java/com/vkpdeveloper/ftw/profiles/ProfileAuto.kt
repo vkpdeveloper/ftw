@@ -81,8 +81,9 @@ object ProfileAuto {
     }
 
     /** A manual switch: holds the choice until a rule starts or ends. */
-    fun switchManually(context: Context, id: String) {
+    fun switchManually(context: Context, id: String, source: com.vkpdeveloper.ftw.analytics.Analytics.Source) {
         val app = context.applicationContext
+        com.vkpdeveloper.ftw.analytics.Analytics.use(app, com.vkpdeveloper.ftw.analytics.Analytics.Feature.PROFILE_SWITCH, source)
         val matching = ProfileRules.matching(ProfileStore.snapshot(app).profiles, conditions(app))
         ProfileStore.switchTo(app, id, auto = false)
         ProfileStore.setHold(app, matching.toSet())

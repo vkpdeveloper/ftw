@@ -161,6 +161,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.analytics.Analytics
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -660,6 +661,7 @@ fun HomeScreen(
             runCatching { tasksRepo.add(entry.text, entry.date ?: today, entry.time) }.getOrNull() != null
         }
         if (plan is TaskInputPlan.AiSplit && added.isNotEmpty()) context.hapticTick()
+        if (added.isNotEmpty()) Analytics.use(context, Analytics.Feature.TASK_ADD, Analytics.Source.HOME)
         entries.firstOrNull { it !in added }?.let { missed ->
             val day = TaskWhen.day(missed.date ?: today, today)
             context.showToast("$day already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
@@ -809,14 +811,17 @@ fun HomeScreen(
                 },
                 // With the app sheet up, a swipe down belongs to the sheet.
                 onSwipeDown = if (sheetTarget != null || linkSheet != null || shortcutSheet != null) null else {
-                    { expandNotificationDrawer(context) }
+                    {
+                        Analytics.use(context, Analytics.Feature.NOTIFICATIONS_PULL, Analytics.Source.HOME)
+                        expandNotificationDrawer(context)
+                    }
                 },
                 // Sideways moves between profiles, when there is more than one.
                 onSwipeLeft = if (!profileState.multiple) null else {
-                    { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(1).id) }
+                    { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(1).id, Analytics.Source.HOME) }
                 },
                 onSwipeRight = if (!profileState.multiple) null else {
-                    { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(-1).id) }
+                    { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(-1).id, Analytics.Source.HOME) }
                 },
             )
         }
@@ -942,6 +947,7 @@ fun HomeScreen(
                                                 HabitsRepository(context.applicationContext)
                                                     .markToday(item.definition.id)
                                             }.onSuccess { state ->
+                                                if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
                                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                                     howItWentHabit = item.definition.id to item.definition.name
                                                 }
@@ -1100,6 +1106,15 @@ fun HomeScreen(
                                 FtwGestures(
                                     onClick = {
                                         val link = app.linkId?.let { id -> savedLinks.firstOrNull { it.id == id } }
+                                        Analytics.use(
+                                            context,
+                                            when {
+                                                link != null -> Analytics.Feature.LINK
+                                                app.isShortcut -> Analytics.Feature.PINNED_SHORTCUT
+                                                else -> Analytics.Feature.APP_OPEN
+                                            },
+                                            Analytics.Source.HOME,
+                                        )
                                         when {
                                             link != null -> LinkOpener.open(context, link)
                                             app.isShortcut -> PinnedShortcuts.find(app.pkg, app.user)
@@ -1174,6 +1189,7 @@ fun HomeScreen(
                                         HabitsRepository(context.applicationContext)
                                             .markToday(item.definition.id)
                                     }.onSuccess { state ->
+                                        if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
                                         if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                             howItWentHabit = item.definition.id to item.definition.name
                                         }
@@ -1216,7 +1232,7 @@ fun HomeScreen(
                 onComposingChange = { taskComposing = it },
                 onToggle = { task ->
                     coroutineScope.launch {
-                        runCatching { tasksRepo.setDone(task.id, !task.done) }
+                        runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) }
                     }
                 },
                 onDelete = { task ->
@@ -1319,19 +1335,19 @@ fun HomeScreen(
                 bottomInset = if (taskTyping) maxOf(imeBottom, navBottom) + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + 64.dp
                 else maxOf(imeBottom, navBottom) + DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + 8.dp,
                 onToggle = { task ->
-                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
+                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
                 onHold = { task -> taskSheet = HeldTask(task, TaskDay.today()) },
                 later = laterTasks,
                 laterOpen = laterOpen,
                 onLaterOpenChange = { laterOpen = it },
                 onLaterToggle = { task, date ->
-                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done, date) } }
+                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done, date) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
                 onLaterHold = { task, date -> taskSheet = HeldTask(task, date) },
                 others = otherTasks,
                 onOtherToggle = { task ->
-                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) } }
+                    coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
                 onLeft = { task ->
                     val leave = leavingTasks[task.id]
@@ -1355,6 +1371,7 @@ fun HomeScreen(
                                 repo.unmarkToday(item.definition.id)
                             } else if (item.display.canTapToday) {
                                 val state = repo.markToday(item.definition.id)
+                                if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                     howItWentHabit = item.definition.id to item.definition.name
                                 }
@@ -1435,6 +1452,7 @@ fun HomeScreen(
             session = nowPlaying,
             visible = homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
             onOpenApp = { pkg ->
+                Analytics.use(context, Analytics.Feature.NOW_PLAYING, Analytics.Source.HOME)
                 viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
             },
             modifier = Modifier
@@ -1481,6 +1499,7 @@ fun HomeScreen(
                 onSearchLongPress = if (!com.vkpdeveloper.ftw.ai.AiGate.isOn(context)) null else {
                     {
                         context.hapticTick()
+                        Analytics.use(context, Analytics.Feature.CAPTURE, Analytics.Source.HOME)
                         context.startActivity(com.vkpdeveloper.ftw.ai.capture.CaptureActivity.intent(context))
                     }
                 },

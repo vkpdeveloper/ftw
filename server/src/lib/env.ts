@@ -13,6 +13,14 @@ const envSchema = z.object({
 
   // Read-only token for the private ftw repo; powers the /download APK proxy.
   GITHUB_TOKEN: z.string().optional(),
+
+  // /dashboard. Loose on purpose: a bad value turns the dashboard off
+  // (see dashboard/index.ts) instead of failing the whole site at boot.
+  DASHBOARD_PASSWORD: z.string().optional(),
+  DASHBOARD_SECRET: z.string().optional(),
+  // Read-only PostHog personal API key and project id for the dashboard's HogQL queries.
+  POSTHOG_PERSONAL_API_KEY: z.string().optional(),
+  POSTHOG_PROJECT_ID: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -24,6 +24,7 @@ import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.analytics.Analytics
 import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.data.AppModel
@@ -183,23 +184,26 @@ class AppDrawerFragment : Fragment() {
                             onAppLongClickRename = ::onAppRename,
                             onAppLongClickSetAlias = ::onAppSetAlias,
                             onContactClick = ::onContactClick,
-                            onCalculatorClick = { copyToClipboard(it.result) },
-                            onCurrencyClick = { copyToClipboard(it.result) },
-                            onTimezoneClick = { copyToClipboard("${it.inputTime} ${it.fromTz} → ${it.result} ${it.toTz}") },
+                            onCalculatorClick = { used(Analytics.Feature.CALCULATOR); copyToClipboard(it.result) },
+                            onCurrencyClick = { used(Analytics.Feature.CURRENCY); copyToClipboard(it.result) },
+                            onTimezoneClick = {
+                                used(Analytics.Feature.TIMEZONE)
+                                copyToClipboard("${it.inputTime} ${it.fromTz} → ${it.result} ${it.toTz}")
+                            },
                             onSettingsClick = ::onSettingsClick,
-                            onDateMathClick = { copyToClipboard(it.result) },
+                            onDateMathClick = { used(Analytics.Feature.DATE_MATH); copyToClipboard(it.result) },
                             onSystemCommandClick = ::onSystemCommandClick,
                             onAppActionClick = ::onAppActionClick,
-                            onClipboardHistoryClick = { enterClipboardMode() },
+                            onClipboardHistoryClick = { used(Analytics.Feature.CLIPBOARD); enterClipboardMode() },
                             onClipboardBackClick = { exitClipboardMode() },
                             onClipboardItemClick = ::onClipboardItemClick,
                             onClipboardItemDelete = ::onClipboardItemDelete,
                             onChatGptNewChatClick = ::openNewChatGpt,
                             onChatGptHistoryClick = ::openChatGptHistory,
-                            onSubscriptionsClick = { enterSubscriptionsMode() },
+                            onSubscriptionsClick = { used(Analytics.Feature.SUBSCRIPTIONS); enterSubscriptionsMode() },
                             onSubscriptionsBackClick = { exitSubscriptionsMode() },
-                            onPhoneCallClick = { closeDrawerThenLaunch { makeCall(it.e164) } },
-                            onWhatsAppClick = { openWhatsApp(it.e164) },
+                            onPhoneCallClick = { used(Analytics.Feature.CALL_NUMBER); closeDrawerThenLaunch { makeCall(it.e164) } },
+                            onWhatsAppClick = { used(Analytics.Feature.WHATSAPP); openWhatsApp(it.e164) },
                             onQuickLogClick = ::onQuickLogClick,
                             onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
                             onLinkClick = ::onLinkClick,
@@ -216,6 +220,11 @@ class AppDrawerFragment : Fragment() {
                 }
             }
         }
+    }
+
+    /** Every use reached from search goes through here. */
+    private fun used(feature: Analytics.Feature) {
+        if (flag == Constants.FLAG_LAUNCH_APP) Analytics.use(requireContext(), feature, Analytics.Source.SEARCH)
     }
 
     // ── Query handling ──
@@ -251,6 +260,7 @@ class AppDrawerFragment : Fragment() {
     private fun onQuerySubmit(q: String) {
         if (flag == Constants.FLAG_LAUNCH_APP && !q.startsWith(" ")) {
             if (enqueueManualMoneyLog(q)) {
+                used(Analytics.Feature.SPEND_LOG)
                 findNavController().popBackStack(R.id.mainFragment, false)
                 return
             }
@@ -264,6 +274,7 @@ class AppDrawerFragment : Fragment() {
             }
             if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)) return
             if (q.isNotBlank()) {
+                used(Analytics.Feature.WEB_SEARCH)
                 requireContext().openSearch(q)
                 return
             }
@@ -300,6 +311,7 @@ class AppDrawerFragment : Fragment() {
             }
             val visibleIds = drawerState.currentResults.map { it.toDrawerItemId() }
             recordSelection(itemId, "app", query, rank, visibleIds)
+            used(Analytics.Feature.APP_OPEN)
         }
         if (flag == Constants.FLAG_LAUNCH_APP) {
             // Close and commit the drawer before launching the external app.
@@ -326,10 +338,12 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onLinkClick(link: SavedLink) {
+        used(Analytics.Feature.LINK)
         closeDrawerThenLaunch { LinkOpener.open(requireContext(), link) }
     }
 
     private fun onShortcutClick(shortcut: PinnedShortcut) {
+        used(Analytics.Feature.PINNED_SHORTCUT)
         closeDrawerThenLaunch { PinnedShortcuts.open(requireContext(), shortcut) }
     }
 
@@ -341,11 +355,13 @@ class AppDrawerFragment : Fragment() {
             }
             val visibleIds = drawerState.currentResults.map { it.toDrawerItemId() }
             recordSelection(itemId, "contact", query, rank, visibleIds)
+            used(Analytics.Feature.CONTACT_CALL)
         }
         makeCall(contact.phoneNumber)
     }
 
     private fun onSettingsClick(settings: SearchResult.Settings) {
+        used(if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) Analytics.Feature.APP_LOCK else Analytics.Feature.DEVICE_SETTING)
         if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) {
             viewModel.openAppLock.value = true
             findNavController().popBackStack(R.id.mainFragment, false)
@@ -375,6 +391,7 @@ class AppDrawerFragment : Fragment() {
         }
         val launched = SystemCommandHelper.perform(requireContext(), command.id)
         if (launched) {
+            used(if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) Analytics.Feature.DEEP_MODE else Analytics.Feature.SYSTEM_COMMAND)
             if (command.id == SystemCommandHelper.ID_DEEP_MODE_OFF) {
                 viewModel.showDeepModeEndDialog.call()
             }
@@ -388,6 +405,7 @@ class AppDrawerFragment : Fragment() {
 
     private fun onAppActionClick(action: SearchResult.AppAction) {
         if (AppActionHelper.launch(requireContext(), action)) {
+            used(Analytics.Feature.APP_SHORTCUT)
             findNavController().popBackStack(R.id.mainFragment, false)
         } else {
             requireContext().showToast("Unable to open ${action.subtitle}")
@@ -414,6 +432,7 @@ class AppDrawerFragment : Fragment() {
         val context = requireContext()
         val label = target.app.appLabel
         val slot = target.essentialSlot
+        used(Analytics.Feature.ESSENTIALS)
         if (slot != null) {
             Essentials.remove(prefs, slot)
             context.showToast("$label removed from Essentials")
@@ -435,6 +454,7 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onAppRename(appModel: AppModel, renameLabel: String) {
+        used(Analytics.Feature.APP_RENAME)
         prefs.setAppRenameLabel(appModel.appPackage, renameLabel)
         AppIndex.invalidateDerived()
         viewModel.getAppList()
@@ -443,6 +463,7 @@ class AppDrawerFragment : Fragment() {
     private fun onAppSetAlias(appModel: AppModel, aliases: List<String>) {
         // Controller writes Prefs + Room + memory and re-indexes; refresh the
         // current query so an alias takes effect without leaving the drawer.
+        used(Analytics.Feature.APP_ALIAS)
         com.vkpdeveloper.ftw.helper.AppAliasController.setAliases(
             requireContext(), prefs, appModel.appPackage, aliases,
         )
@@ -466,6 +487,7 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun openNewChatGpt() {
+        used(Analytics.Feature.CHAT)
         ChatGptFragment.open(findNavController(), newChat = true, backToHome = true)
     }
 
@@ -476,6 +498,7 @@ class AppDrawerFragment : Fragment() {
      */
     private fun sendToAi(prompt: String) {
         if (prompt.isBlank()) return
+        used(Analytics.Feature.CHAT)
         chatGptViewModel.refreshLocalSettings()
         chatGptViewModel.startNewChat(prompt)
         chatOpen = true
@@ -510,6 +533,7 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun openChatGptHistory() {
+        used(Analytics.Feature.CHAT_HISTORY)
         ChatGptFragment.open(findNavController(), openHistory = true, backToHome = true)
     }
 
@@ -595,6 +619,7 @@ class AppDrawerFragment : Fragment() {
         val repo = com.vkpdeveloper.ftw.logs.QuickLogRepository(requireContext())
         repo.append(entry)
             .onSuccess { setNumber ->
+                used(Analytics.Feature.QUICK_LOG)
                 val msg = if (setNumber != null) "Logged ${item.exercise} · set $setNumber" else "Logged ${item.kind}"
                 requireContext().showToast(msg)
             }
