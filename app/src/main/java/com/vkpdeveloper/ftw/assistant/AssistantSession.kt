@@ -246,7 +246,7 @@ internal class AssistantSession(
                                 if (answer.length < 2000) {
                                     answer.append(event.text)
                                     // A round that ends in a tool call replaces this with its label.
-                                    if (calls.isEmpty()) progress(compact(answer.toString()))
+                                    if (calls.isEmpty()) progress(answerText(answer.toString()))
                                 }
                             is CodexStreamEvent.OutputItem -> {
                                 transcript += CodexInputItem.Raw(event.rawJson)
@@ -275,7 +275,7 @@ internal class AssistantSession(
             }
             if (calls.isEmpty()) {
                 answerContext = answer.toString().take(2000).takeIf { it.isNotBlank() }
-                val reply = compact(answer.toString()).ifBlank { "Please try saying that again." }
+                val reply = answerText(answer.toString()).ifBlank { "Please try saying that again." }
                 return AssistantReply(
                     // A save is never silent (A37).
                     if (memorySaved && !reply.contains("memory", ignoreCase = true)) "$reply Saved to memory." else reply,
@@ -597,6 +597,19 @@ internal class AssistantSession(
          * sentence, and cutting on the phone would only hide part of it.
          */
         fun compact(text: String): String = text.replace(Regex("\\s+"), " ").trim()
+
+        /**
+         * A model answer as the card renders it: markdown, so its line breaks stay.
+         * Inline citations like " ([nature.com](https://...))" go, since the
+         * cited pages already show as chips under the answer.
+         */
+        fun answerText(text: String): String =
+            text.replace("\r\n", "\n")
+                .replace(inlineCitation, "")
+                .replace(Regex("\n{3,}"), "\n\n")
+                .trim()
+
+        private val inlineCitation = Regex("""[ \t]*\(\[[^\]\n]*]\(https?://[^)\s]*\)\)""")
 
         private fun instructions(memoryContext: String) =
             """

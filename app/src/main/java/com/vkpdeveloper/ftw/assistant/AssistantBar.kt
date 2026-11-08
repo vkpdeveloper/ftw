@@ -108,6 +108,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.MarkdownText
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.markdownPlainText
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_GAP
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
@@ -592,9 +594,10 @@ private fun AnswerCard(
             }
         }
         if (card.heard.isNotBlank()) FtwText(card.heard, style = subStyle(), color = dimColor(), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        FtwText(
-            card.text,
-            style = rowStyle().let { it.copy(lineHeight = it.fontSize * 1.4f) },
+        MarkdownText(
+            markdown = card.text,
+            color = FtwTheme.colors.primary,
+            style = rowStyle(),
             modifier = Modifier.fillMaxWidth()
                 .semantics { if (card.announce) liveRegion = LiveRegionMode.Polite }
                 .heightIn(max = textMax)
@@ -678,7 +681,7 @@ private fun ExpandingCard(from: Rect, card: BarCard?, onExpanded: () -> Unit) {
                 ) {
                     Spacer(Modifier.height(16.dp))
                     if (card.heard.isNotBlank()) FtwText(card.heard, style = subStyle(), color = dimColor(), maxLines = 2)
-                    FtwText(card.text, style = rowStyle(), maxLines = 12, overflow = TextOverflow.Ellipsis)
+                    FtwText(markdownPlainText(card.text), style = rowStyle(), maxLines = 12, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -147,6 +147,8 @@ dependencies {
     implementation libs.commonmark.core
     implementation libs.commonmark.gfm.strikethrough
     implementation libs.commonmark.gfm.tables
+    implementation libs.commonmark.autolink
+    implementation libs.commonmark.task.list.items
     debugImplementation libs.compose.ui.tooling
 
     testImplementation libs.junit
