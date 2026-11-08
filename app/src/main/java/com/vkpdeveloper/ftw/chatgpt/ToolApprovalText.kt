@@ -6,6 +6,7 @@ import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.SubscriptionStore
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.DeepModeTime
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
 import com.vkpdeveloper.ftw.chatgpt.tools.deepModeRequest
 import com.vkpdeveloper.ftw.tasks.TaskDay
 import com.vkpdeveloper.ftw.tasks.TasksRepository
@@ -166,6 +167,14 @@ internal fun durationLabel(seconds: Long): String {
 
 /** "7:30 AM", "7:30 PM", "19:30", or "7:30" when the half of the day is left open. */
 internal fun alarmTime(args: JSONObject): String {
+    // "1:45 AM, in 45 min": the time as it would be set if approved now.
+    if (args.has("in_minutes") && !args.isNull("in_minutes")) {
+        val after = "in ${durationLabel(args.optLong("in_minutes") * 60)}"
+        val alarm = runCatching { ClockRequest.parse("set_alarm", args) as ClockRequest.Alarm }.getOrNull()
+            ?: return after
+        val clock = "${(alarm.hour + 11) % 12 + 1}:${alarm.minute.toString().padStart(2, '0')}"
+        return "$clock ${if (alarm.hour < 12) "AM" else "PM"}, $after"
+    }
     val clock = "${args.optInt("hour")}:${args.optInt("minute").toString().padStart(2, '0')}"
     return when (args.optString("period")) {
         "am" -> "$clock AM"
