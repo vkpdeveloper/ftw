@@ -16,7 +16,7 @@ class FtwApp : Application() {
         AppIndex.start(this)
         CodexModelsWorker.sync(this)
         com.vkpdeveloper.ftw.profiles.ProfileAuto.start(this)
-        DeepModeManager.restoreNotification(this)
+        DeepModeManager.restore(this)
         com.vkpdeveloper.ftw.ai.AiSurfaces.start(this)
     }
 }

@@ -61,6 +61,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val checkForMessages = SingleLiveEvent<Unit?>()
     val resetLauncherLiveData = SingleLiveEvent<Unit?>()
     val showDeepModeEndDialog = SingleLiveEvent<Unit?>()
+    val showDeepModeStartSheet = SingleLiveEvent<Unit?>()
 
     /**
      * Set by drawer search's "App lock" result. Home switches to Settings,
@@ -173,7 +174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun launchApp(packageName: String, activityClassName: String?, userHandle: UserHandle): Boolean {
         val label by lazy { appList.value?.firstOrNull { it.appPackage == packageName }?.appLabel }
         if (DeepModeManager.isActive(appContext) && DeepModeManager.isBlockedApp(packageName)) {
-            appContext.showToast(DeepModeManager.blockedMessage(label))
+            appContext.startActivity(com.vkpdeveloper.ftw.helper.DeepModeBlockedActivity.intent(appContext, label))
             return false
         }
         // Lock first; the lock screen hands over to the paused gate once unlocked.

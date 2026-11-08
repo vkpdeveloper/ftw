@@ -214,10 +214,12 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "set_deep_mode",
-            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
+            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps until it ends on its own after 25, 50 or 90 minutes. Starting takes what the user is working on and the length. Ending one early records the session with an optional note. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
                 "active" to booleanProperty("True to start a focus block, false to end the running one."),
-                "description" to nullableStringProperty("What the block was for; recorded when ending a session and ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+                "goal" to nullableStringProperty("When starting: what the user is working on, in their words, as one short line such as \"Writing the report\". Null when they did not say. Ignored when ending.", maxLength = LauncherTools.MAX_DEEP_GOAL_LENGTH),
+                "minutes" to nullableIntegerProperty("When starting: 25, 50 or 90. Other lengths snap to the nearest. Null when the user gave none, which means 25. Ignored when ending.", minimum = 1, maximum = 1440),
+                "description" to nullableStringProperty("Optional note recorded when ending a session; ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),

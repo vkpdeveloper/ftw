@@ -239,6 +239,17 @@
             android:taskAffinity=".pausedapp"
             android:theme="@style/AppTheme" />
 
+        <!-- Shown when a blocked app is opened during deep mode. Own task, like
+             the paused-app screen, so the accessibility service can raise it
+             over any app. -->
+        <activity
+            android:name=".helper.DeepModeBlockedActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=".deepmode"
+            android:theme="@style/AppTheme" />
+
         <!-- Lock screen for locked apps. Own task, like the paused-app screen,
              so the accessibility service can raise it over any app. Handles
              rotation itself so the fingerprint prompt isn't restarted. -->
@@ -302,6 +313,10 @@
 
         <receiver
             android:name=".finance.MoneyLogReconciliationReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".helper.DeepModeEndReceiver"
             android:exported="false" />
 
         <receiver

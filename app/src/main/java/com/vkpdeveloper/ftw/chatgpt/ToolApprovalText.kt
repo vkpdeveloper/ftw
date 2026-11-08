@@ -5,6 +5,8 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.SubscriptionStore
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.helper.DeepModeTime
+import com.vkpdeveloper.ftw.chatgpt.tools.deepModeRequest
 import com.vkpdeveloper.ftw.tasks.TaskDay
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import kotlinx.coroutines.Dispatchers
@@ -41,10 +43,10 @@ internal class ToolApprovalText(context: Context) {
             )
             "manage_subscription" -> subscription(args)
             "set_deep_mode" -> if (args.optBoolean("active")) {
-                val minutes = args.optInt("minutes", 0)
+                val request = runCatching { deepModeRequest(args) }.getOrNull()
                 ApprovalText(
-                    if (minutes > 0) "Start deep mode for ${durationLabel(minutes * 60L)}" else "Start deep mode",
-                    "Do Not Disturb on, social apps blocked",
+                    "Start deep mode for ${request?.minutes ?: DeepModeTime.DEFAULT_MINUTES} min",
+                    request?.goal?.takeIf { it.isNotBlank() } ?: "Do Not Disturb on, social apps blocked",
                 )
             } else {
                 ApprovalText("End deep mode", args.text("description"))

@@ -67,7 +67,7 @@ object DemoChatStream {
                 )
             last is CodexInputItem.ToolResult && deepMode ->
                 write(
-                    if ("\"active\":true" in last.output) "Deep mode is on. Hold the timer on home when you're done."
+                    if ("\"active\":true" in last.output) "Deep mode is on. It ends on its own, or hold End on home to stop early."
                     else "Okay, deep mode stays off.",
                 )
             last is CodexInputItem.ToolResult -> {
@@ -95,7 +95,14 @@ object DemoChatStream {
                 think("Taking my time", "A long answer, so Stop can be tried halfway.")
                 repeat(40) { write("This answer keeps going so you can stop it. ") }
             }
-            deepMode -> emit(CodexStreamEvent.ToolCall("demo-deep", "set_deep_mode", """{"active":true,"description":null}"""))
+            deepMode -> {
+                val args = org.json.JSONObject()
+                    .put("active", true)
+                    .put("goal", userText.substringAfter(", ", "").trim().ifBlank { null } ?: org.json.JSONObject.NULL)
+                    .put("minutes", Regex("(\\d+) min").find(lower)?.groupValues?.get(1)?.toInt() ?: org.json.JSONObject.NULL)
+                    .put("description", org.json.JSONObject.NULL)
+                emit(CodexStreamEvent.ToolCall("demo-deep", "set_deep_mode", args.toString()))
+            }
             listOf("budget", "spend", "money").any { it in userText.lowercase() } -> {
                 think("Checking the budget", "Looking at this month's limits and what's been spent so far.")
                 emit(CodexStreamEvent.ReasoningDelta("\n\n"))

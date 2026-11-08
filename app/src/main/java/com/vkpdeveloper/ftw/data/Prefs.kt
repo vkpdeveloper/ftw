@@ -133,6 +133,9 @@ class Prefs(context: Context) {
     private val DEEP_MODE_ACTIVE = "DEEP_MODE_ACTIVE"
     private val DEEP_MODE_STARTED_AT = "DEEP_MODE_STARTED_AT"
     private val DEEP_MODE_KEEPS_DND = "DEEP_MODE_KEEPS_DND"
+    private val DEEP_MODE_ENDS_AT = "DEEP_MODE_ENDS_AT"
+    private val DEEP_MODE_GOAL = "DEEP_MODE_GOAL"
+    private val DEEP_MODE_TIME_UP_AT = "DEEP_MODE_TIME_UP_AT"
     private val DRAWER_SHORTCUTS_ENABLED = "DRAWER_SHORTCUTS_ENABLED"
     private val DRAWER_SHORTCUT_SCOPE = "DRAWER_SHORTCUT_SCOPE"
     private val DRAWER_SHORTCUT_DISABLED_PACKAGES = "DRAWER_SHORTCUT_DISABLED_PACKAGES"
@@ -844,6 +847,24 @@ class Prefs(context: Context) {
     var deepModeKeepsDnd: Boolean
         get() = prefs.getBoolean(DEEP_MODE_KEEPS_DND, false)
         set(value) = prefs.edit { putBoolean(DEEP_MODE_KEEPS_DND, value).apply() }
+
+    /** When the running session ends on its own. 0 for a session started before sessions had a length. */
+    var deepModeEndsAt: Long
+        get() = prefs.getLong(DEEP_MODE_ENDS_AT, 0L)
+        set(value) = prefs.edit { putLong(DEEP_MODE_ENDS_AT, value).apply() }
+
+    /** The one line typed when the session started. */
+    var deepModeGoal: String
+        get() = prefs.getString(DEEP_MODE_GOAL, "").orEmpty()
+        set(value) = prefs.edit { putString(DEEP_MODE_GOAL, value).apply() }
+
+    /**
+     * When the last session ran out of time, while home still offers to finish
+     * it or add 10 minutes. 0 otherwise. Start, goal and end stay set meanwhile.
+     */
+    var deepModeTimeUpAt: Long
+        get() = prefs.getLong(DEEP_MODE_TIME_UP_AT, 0L)
+        set(value) = prefs.edit { putLong(DEEP_MODE_TIME_UP_AT, value).apply() }
 
     var drawerShortcutsEnabled: Boolean
         get() = prefs.getBoolean(DRAWER_SHORTCUTS_ENABLED, true)

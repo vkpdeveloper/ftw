@@ -1,18 +1,24 @@
 package com.vkpdeveloper.ftw.helper
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.text.format.DateFormat
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -25,13 +31,28 @@ data class DeepWorkSession(
     val startedAt: String,
     val endedAt: String?,
     val totalMinutes: Int,
+    val goal: String?,
     val description: String?,
 )
 
+/** A session that ran its full length, waiting on home for Finish or 10 more minutes. */
+data class DeepModeTimeUp(val startedAt: Long, val endedAt: Long, val goal: String)
+
+/**
+ * Deep mode: Do Not Disturb on and social apps blocked until a set end time.
+ *
+ * The session lives in [Prefs]. It ends on its own at its end time: an
+ * inexact alarm (FTW holds no exact-alarm permission) wakes the app, and every
+ * check of [isActive] also ends a session whose time has passed, so blocking
+ * stops on time even when the alarm is late, after a reboot or process death.
+ */
 object DeepModeManager {
 
     private const val CHANNEL_ID = "deep_mode_channel"
     private const val NOTIFICATION_ID = 0xDE_E9
+
+    /** How long after running out home still offers "10 more minutes". */
+    private const val TIME_UP_OFFER_MS = 60 * DeepModeTime.MINUTE_MS
 
     private val SOCIAL_PACKAGES = setOf(
         "com.instagram.android",
@@ -55,23 +76,62 @@ object DeepModeManager {
         "tv.twitch.android.app",
     )
 
-    fun isActive(context: Context): Boolean = Prefs(context).deepModeActive
+    private val _changes = MutableStateFlow(0)
+
+    /** Ticks on every start and end, so home redraws even when nothing else changed. */
+    val changes: StateFlow<Int> = _changes.asStateFlow()
+
+    /** True while a session runs. Ends one whose time has passed, so a late alarm never keeps it going. */
+    fun isActive(context: Context, now: Long = System.currentTimeMillis()): Boolean =
+        Prefs(context).deepModeActive && !endIfDue(context, now)
 
     fun isBlockedApp(packageName: String): Boolean = packageName in SOCIAL_PACKAGES
 
-    fun blockedMessage(label: String?): String = "${label ?: "This app"} is blocked during deep mode"
+    /** When the running session ends, or null when none runs. */
+    fun endsAt(context: Context, now: Long = System.currentTimeMillis()): Long? {
+        if (!isActive(context, now)) return null
+        return sessionEndsAt(Prefs(context), now)
+    }
+
+    fun clock(context: Context, millis: Long): String =
+        DeepModeTime.clock(millis, DateFormat.is24HourFormat(context))
+
+    /** "YouTube opens at 3:40 pm". */
+    fun blockedMessage(context: Context, label: String?): String {
+        val name = label ?: "This app"
+        val endsAt = endsAt(context) ?: return "$name is blocked during deep mode"
+        return "$name opens at ${clock(context, endsAt)}"
+    }
 
     /**
-     * `deep-work.json` is read, appended to and written back, so writes run
-     * one at a time, and off the main thread because the root can be a SAF tree.
+     * `deep-work.json` is read, changed and written back, so writes run one
+     * at a time, and off the main thread because the root can be a SAF tree.
      */
     private val sessionWriter = Executors.newSingleThreadExecutor()
 
     /**
-     * Starts a session. False when FTW has no Do Not Disturb access; the
-     * settings screen to grant it is opened instead.
+     * Starts a session of [minutes] for [goal]. False when FTW has no Do Not
+     * Disturb access; the settings screen to grant it is opened instead.
      */
-    fun enable(context: Context): Boolean {
+    fun enable(
+        context: Context,
+        goal: String,
+        minutes: Int,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean = start(context, startedAt = now, endsAt = DeepModeTime.endsAt(now, minutes), goal = goal.trim())
+
+    /** "10 more minutes" after time ran out: the same session, recorded once, carries on. */
+    fun extend(context: Context, now: Long = System.currentTimeMillis()): Boolean {
+        val timeUp = timeUp(context, now) ?: return false
+        return start(
+            context,
+            startedAt = timeUp.startedAt,
+            endsAt = DeepModeTime.endsAt(now, DeepModeTime.EXTRA_MINUTES),
+            goal = timeUp.goal,
+        )
+    }
+
+    private fun start(context: Context, startedAt: Long, endsAt: Long, goal: String): Boolean {
         val nm = notificationManager(context)
         if (!nm.isNotificationPolicyAccessGranted) {
             openDndAccess(context)
@@ -81,42 +141,86 @@ object DeepModeManager {
         if (!keepsDnd) nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
         val prefs = Prefs(context)
         prefs.deepModeKeepsDnd = keepsDnd
-        prefs.deepModeStartedAt = System.currentTimeMillis()
+        prefs.deepModeStartedAt = startedAt
+        prefs.deepModeEndsAt = endsAt
+        prefs.deepModeGoal = goal
+        prefs.deepModeTimeUpAt = 0L
         prefs.deepModeActive = true
+        scheduleEnd(context, endsAt)
         showNotification(context)
+        _changes.value++
         return true
     }
 
     /**
-     * Ends the session and records it. Always ends it: if Do Not Disturb
-     * access was taken away meanwhile, DND is left for the user to turn off
-     * rather than sending them to settings just to stop.
+     * Ends the running session early and records it with [note]. Returns the
+     * minutes it ran, or null when none was running. Always ends it: if Do Not
+     * Disturb access was taken away meanwhile, DND is left for the user to
+     * turn off rather than sending them to settings just to stop.
      */
-    fun disable(context: Context, description: String = "") {
+    fun endNow(context: Context, note: String = "", now: Long = System.currentTimeMillis()): Int? {
         val prefs = Prefs(context)
+        if (!prefs.deepModeActive) return null
         val startedAt = prefs.deepModeStartedAt
-        val endedAt = System.currentTimeMillis()
-        val nm = notificationManager(context)
-        if (!prefs.deepModeKeepsDnd && nm.isNotificationPolicyAccessGranted) {
-            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-        }
-        prefs.deepModeActive = false
-        prefs.deepModeStartedAt = 0L
-        prefs.deepModeKeepsDnd = false
-        nm.cancel(NOTIFICATION_ID)
-        if (startedAt > 0L) {
-            com.vkpdeveloper.ftw.analytics.Analytics.deepModeEnded(((endedAt - startedAt) / 60_000L).toInt())
-            val app = context.applicationContext
-            sessionWriter.execute {
-                runCatching { recordSession(app, startedAt, endedAt, description) }
-                    .onFailure { it.printStackTrace() }
-            }
-        }
+        stop(context, prefs, startedAt, endedAt = now, note = note)
+        clearSession(prefs)
+        _changes.value++
+        return DeepModeTime.minutesBetween(startedAt, now)
     }
 
-    /** Puts the notification back after a reboot or force stop dropped it mid-session. */
-    fun restoreNotification(context: Context) {
-        if (Prefs(context).deepModeActive) showNotification(context)
+    /**
+     * Ends a session whose time is up, as of its end time rather than now, so
+     * one found late after a reboot still records its real length. True when
+     * it ended one.
+     */
+    fun endIfDue(context: Context, now: Long = System.currentTimeMillis()): Boolean {
+        val prefs = Prefs(context)
+        if (!prefs.deepModeActive) return false
+        val endsAt = sessionEndsAt(prefs, now)
+        if (!DeepModeTime.isDue(endsAt, now)) return false
+        stop(context, prefs, prefs.deepModeStartedAt, endedAt = endsAt, note = null)
+        prefs.deepModeTimeUpAt = endsAt
+        showTimeUpNotification(context, prefs.deepModeGoal)
+        _changes.value++
+        return true
+    }
+
+    /** The session that just ran out, while home should still offer the choice. */
+    fun timeUp(context: Context, now: Long = System.currentTimeMillis()): DeepModeTimeUp? {
+        val prefs = Prefs(context)
+        val at = prefs.deepModeTimeUpAt
+        if (at <= 0L || prefs.deepModeActive || now - at >= TIME_UP_OFFER_MS) return null
+        return DeepModeTimeUp(prefs.deepModeStartedAt, at, prefs.deepModeGoal)
+    }
+
+    /** Finish after time ran out. The session is already saved; a [note] is added to it. */
+    fun finishTimeUp(context: Context, note: String = ""): Int? {
+        val prefs = Prefs(context)
+        val at = prefs.deepModeTimeUpAt
+        if (at <= 0L || prefs.deepModeActive) return null
+        val startedAt = prefs.deepModeStartedAt
+        if (note.isNotBlank()) record(context, startedAt, at, prefs.deepModeGoal, note.trim())
+        clearSession(prefs)
+        notificationManager(context).cancel(NOTIFICATION_ID)
+        _changes.value++
+        return DeepModeTime.minutesBetween(startedAt, at)
+    }
+
+    /**
+     * Run when the app process starts, including after a reboot: ends a
+     * session that ran out while nothing was running, or puts its alarm and
+     * notification back. A stale time-up offer is dropped.
+     */
+    fun restore(context: Context, now: Long = System.currentTimeMillis()) {
+        val prefs = Prefs(context)
+        if (prefs.deepModeActive) {
+            if (endIfDue(context, now)) return
+            scheduleEnd(context, sessionEndsAt(prefs, now))
+            showNotification(context)
+        } else if (prefs.deepModeTimeUpAt > 0L && timeUp(context, now) == null) {
+            clearSession(prefs)
+            notificationManager(context).cancel(NOTIFICATION_ID)
+        }
     }
 
     /**
@@ -131,28 +235,87 @@ object DeepModeManager {
             currentFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
             currentFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
 
-    private fun recordSession(context: Context, startedAt: Long, endedAt: Long, description: String) {
-        val root = FtwRoot.dir(context) ?: return
+    private fun sessionEndsAt(prefs: Prefs, now: Long): Long {
+        val endsAt = prefs.deepModeEndsAt
+        if (endsAt > 0L) return endsAt
+        // Running since before sessions had a length.
+        return DeepModeTime.legacyEndsAt(prefs.deepModeStartedAt, now).also { prefs.deepModeEndsAt = it }
+    }
 
-        val fileName = "deep-work.json"
-        val file = FtwRoot.createFile(root, "application/json", fileName) ?: return
+    /** Turns the session off and records it. [note] null keeps any note already saved. */
+    private fun stop(context: Context, prefs: Prefs, startedAt: Long, endedAt: Long, note: String?) {
+        val nm = notificationManager(context)
+        if (!prefs.deepModeKeepsDnd && nm.isNotificationPolicyAccessGranted) {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        }
+        prefs.deepModeActive = false
+        prefs.deepModeKeepsDnd = false
+        cancelEnd(context)
+        nm.cancel(NOTIFICATION_ID)
+        if (startedAt > 0L) {
+            com.vkpdeveloper.ftw.analytics.Analytics.deepModeEnded(DeepModeTime.minutesBetween(startedAt, endedAt))
+            record(context, startedAt, endedAt, prefs.deepModeGoal, note)
+        }
+    }
+
+    private fun clearSession(prefs: Prefs) {
+        prefs.deepModeStartedAt = 0L
+        prefs.deepModeEndsAt = 0L
+        prefs.deepModeGoal = ""
+        prefs.deepModeTimeUpAt = 0L
+    }
+
+    private fun record(context: Context, startedAt: Long, endedAt: Long, goal: String, note: String?) {
+        val app = context.applicationContext
+        sessionWriter.execute {
+            runCatching { recordSession(app, startedAt, endedAt, goal, note) }
+                .onFailure { it.printStackTrace() }
+        }
+    }
+
+    private fun recordSession(context: Context, startedAt: Long, endedAt: Long, goal: String, note: String?) {
+        val root = FtwRoot.dir(context) ?: return
+        val file = FtwRoot.createFile(root, "application/json", "deep-work.json") ?: return
 
         val existingText = context.contentResolver.openInputStream(file.uri)
             ?.bufferedReader()?.use { it.readText() }?.takeIf { it.isNotBlank() }
         val sessions = existingText?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
-
-        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
-        val totalMinutes = ((endedAt - startedAt) / 60_000L).toInt()
-        sessions.put(JSONObject().apply {
-            put("startedAt", iso.format(Date(startedAt)))
-            put("endedAt", iso.format(Date(endedAt)))
-            put("totalMinutes", totalMinutes)
-            put("description", description)
-        })
+        val updated = upsertSession(sessions, isoTime(startedAt), isoTime(endedAt), DeepModeTime.minutesBetween(startedAt, endedAt), goal, note)
 
         context.contentResolver.openOutputStream(file.uri, "wt")?.use {
-            it.write(sessions.toString(2).toByteArray())
+            it.write(updated.toString(2).toByteArray())
         }
+    }
+
+    private fun isoTime(millis: Long): String =
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date(millis))
+
+    /**
+     * Writes one session into [sessions], replacing the entry with the same
+     * start: "10 more minutes" and a note added after time ran out update the
+     * session already saved instead of adding a second one.
+     */
+    @VisibleForTesting
+    internal fun upsertSession(
+        sessions: JSONArray,
+        startedAt: String,
+        endedAt: String,
+        totalMinutes: Int,
+        goal: String,
+        note: String?,
+    ): JSONArray {
+        val index = (0 until sessions.length()).lastOrNull {
+            sessions.optJSONObject(it)?.optString("startedAt") == startedAt
+        }
+        val previous = index?.let { sessions.optJSONObject(it) }
+        val entry = JSONObject()
+            .put("startedAt", startedAt)
+            .put("endedAt", endedAt)
+            .put("totalMinutes", totalMinutes)
+            .put("goal", goal)
+            .put("description", note ?: previous?.optString("description").orEmpty())
+        if (index == null) sessions.put(entry) else sessions.put(index, entry)
+        return sessions
     }
 
     /**
@@ -174,46 +337,100 @@ object DeepModeManager {
                 startedAt = startedAt,
                 endedAt = entry.optString("endedAt").takeIf { it.isNotBlank() },
                 totalMinutes = entry.optInt("totalMinutes", 0),
+                goal = entry.optString("goal").takeIf { it.isNotBlank() },
                 description = entry.optString("description").takeIf { it.isNotBlank() },
             )
         }
     }
 
+    // ── End alarm ─────────────────────────────────────────────────────────
+
+    private fun endIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        NOTIFICATION_ID,
+        Intent(context, DeepModeEndReceiver::class.java),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /**
+     * Inexact but allowed in Doze, and needs no special permission. A late
+     * alarm only leaves Do Not Disturb on a little longer: blocking and home
+     * check the end time themselves.
+     */
+    @VisibleForTesting
+    internal fun scheduleEnd(context: Context, endsAt: Long) {
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endsAt, endIntent(context))
+    }
+
+    private fun cancelEnd(context: Context) {
+        context.getSystemService(AlarmManager::class.java)?.cancel(endIntent(context))
+    }
+
+    // ── Notification ──────────────────────────────────────────────────────
+
+    private fun ensureChannel(nm: NotificationManager) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Deep mode",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Shown while deep mode is on"
+            setBypassDnd(true)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            setSound(null, null)
+            enableVibration(false)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun openHome(context: Context): PendingIntent = PendingIntent.getActivity(
+        context,
+        NOTIFICATION_ID,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     private fun showNotification(context: Context) {
         val nm = notificationManager(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Deep mode",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Shown while deep mode is on"
-                setBypassDnd(true)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                setSound(null, null)
-                enableVibration(false)
-            }
-            nm.createNotificationChannel(channel)
-        }
-        val openHome = PendingIntent.getActivity(
-            context,
-            NOTIFICATION_ID,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        ensureChannel(nm)
+        val prefs = Prefs(context)
+        val endsAt = sessionEndsAt(prefs, System.currentTimeMillis())
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_hi_notifications_off)
-            .setContentTitle("Deep mode on")
-            .setContentText("Hold the timer on home to end it.")
-            .setContentIntent(openHome)
-            // Session start, so a notification re-posted after a restart still reads "25m".
-            .setWhen(Prefs(context).deepModeStartedAt)
+            .setContentTitle(prefs.deepModeGoal.ifBlank { "Deep mode" })
+            .setContentText("Ends at ${clock(context, endsAt)}")
+            .setContentIntent(openHome(context))
+            // Counts down to the end, and still reads right when re-posted after a restart.
+            .setWhen(endsAt)
             .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            // Gone at the end even if the app is asleep when the time comes.
+            .setTimeoutAfter((endsAt - System.currentTimeMillis()).coerceAtLeast(1L))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSound(null)
+            .build()
+        nm.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun showTimeUpNotification(context: Context, goal: String) {
+        val nm = notificationManager(context)
+        ensureChannel(nm)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_hi_notifications_off)
+            .setContentTitle("Time's up")
+            .setContentText(goal.ifBlank { "Deep mode is over" })
+            .setContentIntent(openHome(context))
+            .setAutoCancel(true)
+            .setTimeoutAfter(TIME_UP_OFFER_MS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSound(null)
             .build()
         nm.notify(NOTIFICATION_ID, notification)
@@ -229,5 +446,12 @@ object DeepModeManager {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (_: Exception) {}
+    }
+}
+
+/** Wakes the app at a session's end time to end it. */
+class DeepModeEndReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        DeepModeManager.endIfDue(context)
     }
 }

@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.applock.AppLockActivity
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
@@ -84,6 +85,7 @@ class MyAccessibilityService : AccessibilityService() {
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (Prefs(this).deepModeActive) watchDeepModeEnd()
         val foreground = event.packageName?.toString() ?: return
         // System UI windows (keyboard, status bar, recents) overlay the app
         // without replacing it, so they do not change what counts as foreground.
@@ -101,21 +103,34 @@ class MyAccessibilityService : AccessibilityService() {
         enforcePause(foreground)
     }
 
-    private var lastBlockedToastAt = 0L
-
-    /** Sends a blocked app home during deep mode. True when it did. */
+    /**
+     * Covers a blocked app during deep mode with a screen that says when it
+     * opens again; its one button goes home. Raised over the app rather than
+     * after sending it home, so the app's own follow-up windows can't hide it:
+     * each one only raises it again. True when it did.
+     */
     private fun enforceDeepMode(foreground: String): Boolean {
         if (!DeepModeManager.isBlockedApp(foreground) || !DeepModeManager.isActive(this)) return false
-        performGlobalActionSafe(GLOBAL_ACTION_HOME)
-        // One app often fires several window changes while it is sent away.
-        val now = System.currentTimeMillis()
-        if (now - lastBlockedToastAt > BLOCKED_TOAST_GAP_MS) {
-            lastBlockedToastAt = now
-            val message = DeepModeManager.blockedMessage(appLabel(foreground))
-            // Once home is in front, so the toast shows there.
-            mainHandler.postDelayed({ showToast(message) }, 400L)
+        val label = appLabel(foreground)
+        try {
+            startActivity(DeepModeBlockedActivity.intent(this, label))
+        } catch (e: Exception) {
+            performGlobalActionSafe(GLOBAL_ACTION_HOME)
+            showToast(DeepModeManager.blockedMessage(this, label))
         }
         return true
+    }
+
+    private val deepModeEndCheck = Runnable { DeepModeManager.endIfDue(this) }
+
+    /**
+     * The end alarm is inexact, so while the phone is in use the service
+     * ends the session itself at the minute it is due.
+     */
+    private fun watchDeepModeEnd() {
+        mainHandler.removeCallbacks(deepModeEndCheck)
+        val endsAt = DeepModeManager.endsAt(this) ?: return
+        mainHandler.postDelayed(deepModeEndCheck, (endsAt - System.currentTimeMillis()).coerceAtLeast(0L))
     }
 
     /** Raises the lock screen over [foreground] when it is locked. True when it did. */
@@ -190,7 +205,6 @@ class MyAccessibilityService : AccessibilityService() {
         @Volatile
         var foregroundPackage: String? = null
 
-        const val BLOCKED_TOAST_GAP_MS = 2_000L
 
         val IGNORED_PACKAGES = setOf(
             "com.android.systemui",

@@ -10,6 +10,7 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsRepository
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.helper.DeepModeTime
 import com.vkpdeveloper.ftw.helper.HealthSteps
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
@@ -206,9 +207,8 @@ internal class LauncherTools(private val context: Context) {
     // ── Deep mode ─────────────────────────────────────────────────────────
 
     fun setDeepMode(args: JSONObject): JSONObject {
-        ToolInput.requireOnlyKeys(args, "active", "description")
+        ToolInput.requireOnlyKeys(args, "active", "goal", "minutes", "description")
         val active = args.requiredBoolean("active")
-        val description = args.optionalString("description", maxLength = MAX_DEEP_DESCRIPTION_LENGTH)
         val wasActive = DeepModeManager.isActive(context)
 
         if (active) {
@@ -218,13 +218,20 @@ internal class LauncherTools(private val context: Context) {
                     .put("active", true)
                     .put("note", "A focus block was already running, so nothing changed.")
             }
-            if (!DeepModeManager.enable(context)) {
+            val request = deepModeRequest(args)
+            if (!DeepModeManager.enable(context, request.goal, request.minutes)) {
                 throw ToolInputException(
                     "deep_mode_unavailable",
                     "Deep mode needs notification policy access. FTW has opened that settings screen.",
                 )
             }
-            return JSONObject().put("written", true).put("active", true)
+            val endsAt = Prefs(context).deepModeEndsAt
+            return JSONObject()
+                .put("written", true)
+                .put("active", true)
+                .put("minutes", request.minutes)
+                .put("goal", request.goal)
+                .put("ends_at", DeepModeManager.clock(context, endsAt))
         }
 
         if (!wasActive) {
@@ -233,9 +240,8 @@ internal class LauncherTools(private val context: Context) {
                 .put("active", false)
                 .put("note", "No focus block was running, so nothing changed.")
         }
-        val startedAt = Prefs(context).deepModeStartedAt
-        DeepModeManager.disable(context, description.orEmpty())
-        val minutes = if (startedAt > 0L) ((System.currentTimeMillis() - startedAt) / 60_000L).toInt() else 0
+        val description = args.optionalString("description", maxLength = MAX_DEEP_DESCRIPTION_LENGTH)
+        val minutes = DeepModeManager.endNow(context, description.orEmpty()) ?: 0
         return JSONObject()
             .put("written", true)
             .put("active", false)
@@ -261,6 +267,7 @@ internal class LauncherTools(private val context: Context) {
                         .put("started_at", session.startedAt.safeText(40))
                         .putNullable("ended_at", session.endedAt?.safeText(40))
                         .put("total_minutes", session.totalMinutes)
+                        .putNullable("goal", session.goal?.safeText(MAX_DEEP_GOAL_LENGTH))
                         .putNullable("description", session.description?.safeText(MAX_DEEP_DESCRIPTION_LENGTH)))
                 }
             })
@@ -385,5 +392,14 @@ internal class LauncherTools(private val context: Context) {
         private const val MIN_TRANSITION_COUNT = 2
         private const val MAX_DEEP_SESSION_ROWS = 50
         const val MAX_DEEP_DESCRIPTION_LENGTH = 200
+        const val MAX_DEEP_GOAL_LENGTH = 120
     }
 }
+
+/** What a deep mode start asks for: the goal line and a length snapped to 25, 50 or 90 minutes. */
+internal data class DeepModeRequest(val goal: String, val minutes: Int)
+
+internal fun deepModeRequest(args: JSONObject): DeepModeRequest = DeepModeRequest(
+    goal = args.optionalString("goal", maxLength = LauncherTools.MAX_DEEP_GOAL_LENGTH).orEmpty(),
+    minutes = DeepModeTime.length(args.optionalInt("minutes", 1, 24 * 60)),
+)

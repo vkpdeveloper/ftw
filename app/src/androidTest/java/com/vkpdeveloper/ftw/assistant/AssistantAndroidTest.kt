@@ -92,7 +92,7 @@ class AssistantAndroidTest {
     fun cleanUp() {
         if (originalHome.isBlank()) return
         instrumentation.runOnMainSync {
-            if (prefs.deepModeActive) DeepModeManager.disable(context)
+            if (prefs.deepModeActive) DeepModeManager.endNow(context)
             activity?.finish()
         }
         if (originalHome.isNotBlank()) shell("cmd package set-home-activity $originalHome")
@@ -282,7 +282,7 @@ class AssistantAndroidTest {
     fun deepModeDoesNotClaimSuccessWithoutDndAccess() {
         shell("cmd notification disallow_dnd ${context.packageName}")
         prefs.deepModeActive = false
-        instrumentation.runOnMainSync { assertFalse(DeepModeManager.enable(activity!!)) }
+        instrumentation.runOnMainSync { assertFalse(DeepModeManager.enable(activity!!, "Test", 25)) }
         assertFalse(prefs.deepModeActive)
     }
 
