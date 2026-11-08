@@ -118,10 +118,11 @@ class AppDrawerState(
         }
     }
 
-    /** Opens the one result left, an app or a saved link; false when the query hasn't narrowed to one. */
+    /** Opens the one result left (an app, saved link, or pinned shortcut or PWA); false when the query hasn't narrowed to one. */
     fun launchSingleIfAvailable(
         appClickListener: (AppModel) -> Unit,
         linkClickListener: (SavedLink) -> Unit,
+        shortcutClickListener: (PinnedShortcut) -> Unit,
     ): Boolean {
         when (val single = singleAutoOpenTarget(_searchResults.value)) {
             is SearchResult.App -> appClickListener(
@@ -135,6 +136,7 @@ class AppDrawerState(
                 )
             )
             is SearchResult.Link -> linkClickListener(single.link)
+            is SearchResult.Shortcut -> shortcutClickListener(single.shortcut)
             else -> return false
         }
         return true
@@ -515,6 +517,8 @@ internal fun matchesChatGptTrigger(query: String, botName: String): Boolean {
     return listOf("new chat", "newchat").any { it.startsWith(q) }
 }
 
-/** The result a query opens on its own: the only one left, when it is an app or a saved link. */
+/** The result a query opens on its own: the only one left, when it is an app, saved link, or pinned shortcut or PWA. */
 internal fun singleAutoOpenTarget(results: List<SearchResult>): SearchResult? =
-    results.singleOrNull()?.takeIf { it is SearchResult.App || it is SearchResult.Link }
+    results.singleOrNull()?.takeIf {
+        it is SearchResult.App || it is SearchResult.Link || it is SearchResult.Shortcut
+    }

@@ -238,7 +238,7 @@ class AppDrawerFragment : Fragment() {
                 com.vkpdeveloper.ftw.logs.QuickLogParser.workoutSuggestions(newText) == null &&
                 query == newText
             ) {
-                if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick)) {
+                if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)) {
                     performHapticTick()
                     viewModel.autoLaunchUndoQuery = newText
                     viewModel.autoLaunchUndoTimestamp = System.currentTimeMillis()
@@ -262,7 +262,7 @@ class AppDrawerFragment : Fragment() {
                 openNewChatGpt()
                 return
             }
-            if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick)) return
+            if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)) return
             if (q.isNotBlank()) {
                 requireContext().openSearch(q)
                 return
