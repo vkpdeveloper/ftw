@@ -14,22 +14,28 @@ class MusicAppRuleTest {
 
     @Test
     fun `apps with a media browser service or audio category are music apps`() {
-        assertTrue(MusicAppRule.isMusicApp(facts(mediaBrowser = true)))
-        assertTrue(MusicAppRule.isMusicApp(facts(audio = true)))
+        assertTrue(MusicAppRule.isMusicApp("com.example.player", facts(mediaBrowser = true)))
+        assertTrue(MusicAppRule.isMusicApp("com.example.player", facts(audio = true)))
     }
 
     @Test
     fun `browsers never count even with a media browser service`() {
-        assertFalse(MusicAppRule.isMusicApp(facts(browser = true, mediaBrowser = true, audio = true)))
+        assertFalse(MusicAppRule.isMusicApp("com.example.player", facts(browser = true, mediaBrowser = true, audio = true)))
     }
 
     @Test
     fun `video apps never count even with a media browser service`() {
-        assertFalse(MusicAppRule.isMusicApp(facts(video = true, mediaBrowser = true)))
+        assertFalse(MusicAppRule.isMusicApp("com.example.player", facts(video = true, mediaBrowser = true)))
     }
 
     @Test
     fun `apps with no audio signal do not count`() {
-        assertFalse(MusicAppRule.isMusicApp(facts()))
+        assertFalse(MusicAppRule.isMusicApp("com.example.player", facts()))
+    }
+
+    @Test
+    fun `YouTube video does not count even though it exports a media browser`() {
+        assertFalse(MusicAppRule.isMusicApp("com.google.android.youtube", facts(mediaBrowser = true)))
+        assertTrue(MusicAppRule.isMusicApp("com.google.android.apps.youtube.music", facts(audio = true, mediaBrowser = true)))
     }
 }

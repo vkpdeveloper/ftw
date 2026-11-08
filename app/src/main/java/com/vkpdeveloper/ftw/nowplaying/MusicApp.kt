@@ -18,10 +18,21 @@ data class PackageFacts(
 
 object MusicAppRule {
     /** Music, podcast and audiobook players only: never browsers, video or other apps that happen to hold a session. */
-    fun isMusicApp(facts: PackageFacts): Boolean = when {
-        facts.isBrowser || facts.isVideoApp -> false
+    fun isMusicApp(packageName: String, facts: PackageFacts): Boolean = when {
+        packageName in NOT_MUSIC || facts.isBrowser || facts.isVideoApp -> false
         else -> facts.hasMediaBrowser || facts.isAudioApp
     }
+
+    /**
+     * Video apps that export a media browser service but declare no category,
+     * so nothing else tells them apart from a music player. YouTube Music
+     * declares the audio category and still counts.
+     */
+    private val NOT_MUSIC = setOf(
+        "com.google.android.youtube",
+        "com.google.android.apps.youtube.kids",
+        "com.google.android.googlequicksearchbox",
+    )
 }
 
 /** Reads [PackageFacts] once per package; installs and removals are rare next to session changes. */
@@ -39,7 +50,7 @@ class MusicAppDetector(context: Context) {
     }
 
     fun isMusicApp(packageName: String): Boolean =
-        cache.getOrPut(packageName) { MusicAppRule.isMusicApp(factsOf(packageName)) }
+        cache.getOrPut(packageName) { MusicAppRule.isMusicApp(packageName, factsOf(packageName)) }
 
     private fun factsOf(packageName: String): PackageFacts {
         val category = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
