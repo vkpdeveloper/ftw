@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { env } from "../lib/index.js";
-import { getStats, statsConfigured } from "./stats.js";
+import { getStats, parseRange, statsConfigured } from "./stats.js";
 import { dashboardPage, loginPage, notConnectedPage } from "./view.js";
 
 /**
@@ -30,7 +30,7 @@ const PRIVATE_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
   "Content-Security-Policy":
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 
 const page = (c: Context, html: string, status: 200 | 401 = 200) => c.html(html, status, PRIVATE_HEADERS);
@@ -47,7 +47,7 @@ dashboard.get("/", async (c) => {
   if (!cfg) return c.notFound();
   if (!(await signedIn(c, cfg.secret))) return page(c, loginPage());
   if (!statsConfigured()) return page(c, notConnectedPage());
-  return page(c, dashboardPage(await getStats()));
+  return page(c, dashboardPage(await getStats(parseRange(c.req.query("range")))));
 });
 
 dashboard.post("/", async (c) => {

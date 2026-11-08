@@ -3,11 +3,18 @@ import { env, isProd, logger } from "../lib/index.js";
 /**
  * Reads the app's anonymous usage stats from PostHog with HogQL. Runs only on
  * the server: the personal API key never reaches the browser. Results are
- * cached in memory for five minutes per server instance.
+ * cached in memory for five minutes per server instance and range.
  */
 
 const CACHE_MS = 5 * 60 * 1000;
 const QUERY_TIMEOUT_MS = 20_000;
+
+export const RANGES = [7, 30, 90] as const;
+export type Range = (typeof RANGES)[number];
+export const DEFAULT_RANGE: Range = 30;
+
+export const parseRange = (value: string | undefined): Range =>
+  RANGES.find((r) => String(r) === value) ?? DEFAULT_RANGE;
 
 /**
  * Real phones only in production: agents and developers test on emulators all
@@ -16,7 +23,9 @@ const QUERY_TIMEOUT_MS = 20_000;
 const real = (alias = "") =>
   isProd ? `NOT ifNull(${alias ? `${alias}.` : ""}properties.$is_emulator, false)` : "1";
 
-const DAYS_30 = "timestamp > now() - INTERVAL 30 DAY";
+const within = (days: number) => `timestamp > now() - INTERVAL ${days} DAY`;
+/** The [days] days before the current period, for "vs previous period". */
+const before = (days: number) => `timestamp <= now() - INTERVAL ${days} DAY AND timestamp > now() - INTERVAL ${days * 2} DAY`;
 const FIRST_SEEN = `(SELECT distinct_id, min(timestamp) AS first_at, max(timestamp) AS last_at FROM events WHERE ${real()} GROUP BY distinct_id)`;
 
 type Row = (string | number | boolean | null)[];
@@ -25,67 +34,94 @@ const num = (v: Row[number] | undefined) => (typeof v === "number" ? v : Number(
 const str = (v: Row[number] | undefined) => (v == null ? "" : String(v));
 
 const hogql = async (query: string): Promise<Row[]> => {
-  const res = await fetch(
-    `https://us.posthog.com/api/projects/${env.POSTHOG_PROJECT_ID}/query/`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.POSTHOG_PERSONAL_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ query: { kind: "HogQLQuery", query }, name: "ftw dashboard" }),
-      signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+  const res = await fetch(`https://us.posthog.com/api/projects/${env.POSTHOG_PROJECT_ID}/query/`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.POSTHOG_PERSONAL_API_KEY}`,
+      "Content-Type": "application/json",
     },
-  );
+    body: JSON.stringify({ query: { kind: "HogQLQuery", query }, name: "calmos dashboard" }),
+    signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+  });
   if (!res.ok) throw new Error(`PostHog query -> ${res.status}`);
   const body = (await res.json()) as { results?: Row[] };
   return body.results ?? [];
 };
 
-// --- Sections ---------------------------------------------------------------
-
-const users = async () => {
-  const [[totals = []], daily, fresh] = await Promise.all([
-    hogql(
-      `SELECT uniqIf(distinct_id, timestamp > now() - INTERVAL 1 DAY),
-              uniqIf(distinct_id, timestamp > now() - INTERVAL 7 DAY),
-              uniq(distinct_id)
-       FROM events WHERE ${real()} AND ${DAYS_30}`,
-    ),
-    hogql(
-      `SELECT toDate(timestamp) AS day, uniq(distinct_id)
-       FROM events WHERE ${real()} AND ${DAYS_30} GROUP BY day ORDER BY day`,
-    ),
-    hogql(
-      `SELECT toDate(first_at) AS day, count() FROM ${FIRST_SEEN}
-       WHERE first_at > now() - INTERVAL 30 DAY GROUP BY day ORDER BY day`,
-    ),
-  ]);
-  const newIn = (days: number) => {
-    const from = dayKey(days - 1);
-    return fresh.reduce((sum, r) => (str(r[0]).slice(0, 10) >= from ? sum + num(r[1]) : sum), 0);
-  };
-  return {
-    dau: num(totals[0]),
-    wau: num(totals[1]),
-    mau: num(totals[2]),
-    new7: newIn(7),
-    new30: newIn(30),
-    daily: lastDays(30, daily),
-  };
-};
-
 /** UTC yyyy-mm-dd for [daysAgo] days before today, matching PostHog's toDate in a UTC project. */
 const dayKey = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
 
-/** One value per day for the last [days] days, oldest first, zero where nothing came in. */
-const lastDays = (days: number, rows: Row[]) => {
-  const byDay = new Map(rows.map((r) => [str(r[0]).slice(0, 10), num(r[1])]));
-  return Array.from({ length: days }, (_, i) => {
-    const day = dayKey(days - 1 - i);
-    return { day, value: byDay.get(day) ?? 0 };
-  });
+/** The last [days] days, oldest first. */
+const dayKeys = (days: number) => Array.from({ length: days }, (_, i) => dayKey(days - 1 - i));
+
+/** Rows keyed by their first column (a day), so missing days read as zero. */
+const byDay = (rows: Row[]) => new Map(rows.map((r) => [str(r[0]).slice(0, 10), r]));
+
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+/** A total for this period and the one before it. */
+export type Compare = { now: number; prev: number };
+
+// --- Sections ---------------------------------------------------------------
+
+const overview = async (range: Range) => {
+  const [series, rolling, fresh, [totals = []]] = await Promise.all([
+    hogql(
+      `SELECT toDate(timestamp) AS day,
+              uniq(distinct_id),
+              countIf(event = 'app_opened'),
+              countIf(event = 'feature_used'),
+              countIf(event = 'ai_request'),
+              sumIf(toFloat(properties.minutes), event = 'deep_mode_ended'),
+              countIf(event = 'feature_used' AND properties.feature = 'habit_done'),
+              countIf(event = 'feature_used' AND properties.feature = 'task_done')
+       FROM events WHERE ${real()} AND ${within(range * 2)} GROUP BY day ORDER BY day`,
+    ),
+    // Each active install-day counts towards the next 7 and 30 days, giving
+    // rolling weekly and monthly actives for every day in the range.
+    hogql(
+      `SELECT d + k AS day, uniqIf(id, k < 7), uniq(id)
+       FROM (SELECT DISTINCT distinct_id AS id, toDate(timestamp) AS d FROM events WHERE ${real()} AND ${within(range + 30)})
+       ARRAY JOIN range(0, 30) AS k
+       WHERE day <= today() AND day > today() - ${range}
+       GROUP BY day ORDER BY day`,
+    ),
+    hogql(
+      `SELECT toDate(first_at) AS day, count() FROM ${FIRST_SEEN}
+       WHERE first_at > now() - INTERVAL ${range * 2} DAY GROUP BY day ORDER BY day`,
+    ),
+    hogql(
+      `SELECT uniqIf(distinct_id, ${within(range)}), uniqIf(distinct_id, ${before(range)}),
+              uniqIf(distinct_id, ${within(1)}), uniqIf(distinct_id, ${before(1)})
+       FROM events WHERE ${real()} AND ${within(range * 2)}`,
+    ),
+  ]);
+  const days = dayKeys(range * 2);
+  const seriesDays = byDay(series);
+  const freshDays = byDay(fresh);
+  const rollingDays = byDay(rolling);
+  const column = (rows: Map<string, Row>, i: number) => days.map((d) => num(rows.get(d)?.[i]));
+  // Current period is the second half; the first half is only there for the comparison.
+  const split = (values: number[]) => ({ values: values.slice(range), total: { now: sum(values.slice(range)), prev: sum(values.slice(0, range)) } });
+  const current = days.slice(range);
+  return {
+    days: current,
+    active: { now: num(totals[0]), prev: num(totals[1]) },
+    today: { now: num(totals[2]), prev: num(totals[3]) },
+    dau: column(seriesDays, 1).slice(range),
+    wau: current.map((d) => num(rollingDays.get(d)?.[1])),
+    mau: current.map((d) => num(rollingDays.get(d)?.[2])),
+    newInstalls: split(column(freshDays, 1)),
+    visits: split(column(seriesDays, 2)),
+    uses: split(column(seriesDays, 3)),
+    aiRequests: split(column(seriesDays, 4)),
+    deepMinutes: split(column(seriesDays, 5)),
+    habitsDone: split(column(seriesDays, 6)),
+    tasksDone: split(column(seriesDays, 7)),
+  };
 };
+
+const COHORT_WEEKS = 8;
 
 const retention = async () => {
   const [[back = []], cohortRows] = await Promise.all([
@@ -101,8 +137,8 @@ const retention = async () => {
               dateDiff('week', toStartOfWeek(f.first_at, 1), toStartOfWeek(e.timestamp, 1)) AS wk,
               uniq(e.distinct_id)
        FROM events e JOIN ${FIRST_SEEN} AS f ON e.distinct_id = f.distinct_id
-       WHERE ${real("e")} AND f.first_at > now() - INTERVAL 8 WEEK
-       GROUP BY cohort, wk ORDER BY cohort, wk LIMIT 1000`,
+       WHERE ${real("e")} AND f.first_at > now() - INTERVAL ${COHORT_WEEKS + 2} WEEK
+       GROUP BY cohort, wk ORDER BY cohort, wk LIMIT 2000`,
     ),
   ]);
   const cohorts = new Map<string, number[]>();
@@ -118,42 +154,47 @@ const retention = async () => {
       eligible: num(back[1 + i * 2]),
       back: num(back[2 + i * 2]),
     })),
+    weeks: COHORT_WEEKS,
     cohorts: [...cohorts].map(([week, weeks]) => ({
       week: week.slice(0, 10),
       size: weeks[0] ?? 0,
-      weeks: [1, 2, 3, 4].map((w) => weeks[w] ?? 0),
+      weeks: Array.from({ length: COHORT_WEEKS }, (_, w) => weeks[w + 1] ?? 0),
     })),
   };
 };
 
 const ACTIVE_DAY_BUCKETS = [
-  { label: "1 day", min: 1, max: 1 },
-  { label: "2 to 3", min: 2, max: 3 },
-  { label: "4 to 7", min: 4, max: 7 },
-  { label: "8 to 14", min: 8, max: 14 },
-  { label: "15 or more", min: 15, max: Infinity },
+  { label: "1", min: 1, max: 1 },
+  { label: "2-3", min: 2, max: 3 },
+  { label: "4-7", min: 4, max: 7 },
+  { label: "8-14", min: 8, max: 14 },
+  { label: "15-30", min: 15, max: 30 },
+  { label: "31+", min: 31, max: Infinity },
 ];
 
-const engagement = async () => {
+const engagement = async (range: Range) => {
   const [[totals = []], dayRows] = await Promise.all([
     hogql(
-      `SELECT countIf(event = 'app_opened'), countIf(event = 'feature_used'), uniq(distinct_id, toDate(timestamp))
-       FROM events WHERE ${real()} AND ${DAYS_30}`,
+      `SELECT countIf(event = 'app_opened' AND ${within(range)}), countIf(event = 'feature_used' AND ${within(range)}),
+              uniqIf(distinct_id, toDate(timestamp), ${within(range)}),
+              countIf(event = 'app_opened' AND ${before(range)}), countIf(event = 'feature_used' AND ${before(range)}),
+              uniqIf(distinct_id, toDate(timestamp), ${before(range)})
+       FROM events WHERE ${real()} AND ${within(range * 2)}`,
     ),
     hogql(
       `SELECT days, count() FROM (
          SELECT distinct_id, uniq(toDate(timestamp)) AS days FROM events
-         WHERE ${real()} AND ${DAYS_30} GROUP BY distinct_id
+         WHERE ${real()} AND ${within(range)} GROUP BY distinct_id
        ) GROUP BY days`,
     ),
   ]);
-  const installDays = num(totals[2]);
+  const perDay = (count: number, installDays: number) => (installDays ? count / installDays : 0);
   return {
-    visitsPerDay: installDays ? num(totals[0]) / installDays : 0,
-    usesPerDay: installDays ? num(totals[1]) / installDays : 0,
-    activeDays: ACTIVE_DAY_BUCKETS.map((b) => ({
+    visitsPerDay: { now: perDay(num(totals[0]), num(totals[2])), prev: perDay(num(totals[3]), num(totals[5])) },
+    usesPerDay: { now: perDay(num(totals[1]), num(totals[2])), prev: perDay(num(totals[4]), num(totals[5])) },
+    activeDays: ACTIVE_DAY_BUCKETS.filter((b) => b.min <= range).map((b) => ({
       label: b.label,
-      installs: dayRows.reduce((sum, [d, n]) => (num(d) >= b.min && num(d) <= b.max ? sum + num(n) : sum), 0),
+      installs: dayRows.reduce((total, [d, n]) => (num(d) >= b.min && num(d) <= b.max ? total + num(n) : total), 0),
     })),
   };
 };
@@ -215,55 +256,66 @@ const enabled = async () => {
   };
 };
 
-const usage = async () => {
+const usage = async (range: Range) => {
   const rows = await hogql(
-    `SELECT properties.feature AS f, count(), uniq(distinct_id) AS n
-     FROM events WHERE ${real()} AND ${DAYS_30} AND event = 'feature_used'
-     GROUP BY f ORDER BY n DESC LIMIT 100`,
+    `SELECT properties.feature AS f, countIf(${within(range)}) AS uses, uniqIf(distinct_id, ${within(range)}) AS n,
+            countIf(${before(range)})
+     FROM events WHERE ${real()} AND ${within(range * 2)} AND event = 'feature_used'
+     GROUP BY f HAVING n > 0 ORDER BY n DESC, uses DESC LIMIT 100`,
   );
-  return rows.map(([feature, uses, installs]) => ({
+  return rows.map(([feature, uses, installs, prevUses]) => ({
     feature: str(feature),
     uses: num(uses),
     installs: num(installs),
+    prevUses: num(prevUses),
   }));
 };
 
-const discovery = async () => {
+const discovery = async (range: Range) => {
   const [firsts, sections] = await Promise.all([
     hogql(
       `SELECT properties.feature AS f, properties.source AS s, uniq(distinct_id)
-       FROM events WHERE ${real()} AND event = 'feature_used' AND properties.first_use
+       FROM events WHERE ${real()} AND ${within(range)} AND event = 'feature_used' AND properties.first_use
        GROUP BY f, s LIMIT 1000`,
     ),
     hogql(
       `SELECT properties.section AS s, uniq(distinct_id) AS n
-       FROM events WHERE ${real()} AND ${DAYS_30} AND event = 'settings_opened'
+       FROM events WHERE ${real()} AND ${within(range)} AND event = 'settings_opened'
        GROUP BY s ORDER BY n DESC LIMIT 50`,
     ),
   ]);
   const features = new Map<string, { installs: number; sources: Map<string, number> }>();
+  const sources = new Map<string, number>();
   for (const [f, s, n] of firsts) {
     const entry = features.get(str(f)) ?? { installs: 0, sources: new Map() };
     entry.installs += num(n);
     entry.sources.set(str(s), (entry.sources.get(str(s)) ?? 0) + num(n));
     features.set(str(f), entry);
+    sources.set(str(s), (sources.get(str(s)) ?? 0) + num(n));
   }
   return {
     features: [...features]
-      .map(([feature, { installs, sources }]) => ({
+      .map(([feature, entry]) => ({
         feature,
-        installs,
-        sources: [...sources].map(([source, n]) => ({ source, n })).sort((a, b) => b.n - a.n),
+        installs: entry.installs,
+        sources: [...entry.sources].map(([source, n]) => ({ source, n })).sort((a, b) => b.n - a.n),
       }))
       .sort((a, b) => b.installs - a.installs),
+    sources: [...sources].map(([source, n]) => ({ source, n })).sort((a, b) => b.n - a.n),
     sections: sections.map(([section, n]) => ({ section: str(section), installs: num(n) })),
   };
 };
 
-const ai = async () => {
-  const where = `${real()} AND ${DAYS_30} AND event = 'ai_request'`;
+const ai = async (range: Range) => {
+  const where = `${real()} AND ${within(range)} AND event = 'ai_request'`;
   const [[totals = []], splits, tools] = await Promise.all([
-    hogql(`SELECT count(), uniq(distinct_id), quantile(0.5)(toFloat(properties.duration_ms)) FROM events WHERE ${where}`),
+    hogql(
+      `SELECT countIf(${within(range)}), uniqIf(distinct_id, ${within(range)}),
+              quantileIf(0.5)(toFloat(properties.duration_ms), ${within(range)}),
+              countIf(${within(range)} AND properties.outcome = 'success'),
+              countIf(${before(range)}), countIf(${before(range)} AND properties.outcome = 'success')
+       FROM events WHERE ${real()} AND ${within(range * 2)} AND event = 'ai_request'`,
+    ),
     hogql(
       `SELECT properties.surface, properties.input, properties.runtime, properties.outcome, count()
        FROM events WHERE ${where} GROUP BY 1, 2, 3, 4 LIMIT 500`,
@@ -279,7 +331,8 @@ const ai = async () => {
     return [...counts].map(([value, n]) => ({ value, n })).sort((a, b) => b.n - a.n);
   };
   return {
-    requests: num(totals[0]),
+    requests: { now: num(totals[0]), prev: num(totals[4]) },
+    success: { now: num(totals[3]), prev: num(totals[5]) },
     installs: num(totals[1]),
     medianMs: num(totals[2]),
     surface: tally(0),
@@ -292,35 +345,33 @@ const ai = async () => {
 
 const ADVANCED_STEPS = [1, 3, 5, 8];
 
-const advanced = async () => {
+const advanced = async (range: Range) => {
   const rows = await hogql(
     `SELECT n, count() FROM (
        SELECT distinct_id, uniqIf(properties.feature, event = 'feature_used') AS n
-       FROM events WHERE ${real()} AND timestamp > now() - INTERVAL 7 DAY GROUP BY distinct_id
-     ) GROUP BY n`,
+       FROM events WHERE ${real()} AND ${within(range)} GROUP BY distinct_id
+     ) GROUP BY n ORDER BY n`,
   );
-  const weekly = rows.reduce((sum, [, c]) => sum + num(c), 0);
+  const active = rows.reduce((total, [, c]) => total + num(c), 0);
   return {
-    weekly,
+    active,
+    histogram: rows.map(([n, c]) => ({ features: num(n), installs: num(c) })),
     steps: ADVANCED_STEPS.map((min) => ({
       min,
-      installs: rows.reduce((sum, [n, c]) => (num(n) >= min ? sum + num(c) : sum), 0),
+      installs: rows.reduce((total, [n, c]) => (num(n) >= min ? total + num(c) : total), 0),
     })),
   };
 };
 
-const helps = async () => {
+const helps = async (range: Range) => {
   const [[totals = []], [visits = []]] = await Promise.all([
     hogql(
       `SELECT countIf(event = 'deep_mode_ended'),
-              sumIf(toFloat(properties.minutes), event = 'deep_mode_ended'),
               quantileIf(0.5)(toFloat(properties.minutes), event = 'deep_mode_ended'),
               uniqIf(distinct_id, event = 'deep_mode_ended'),
-              countIf(event = 'feature_used' AND properties.feature = 'habit_done'),
               uniqIf(distinct_id, event = 'feature_used' AND properties.feature = 'habit_done'),
-              countIf(event = 'feature_used' AND properties.feature = 'task_done'),
               uniqIf(distinct_id, event = 'feature_used' AND properties.feature = 'task_done')
-       FROM events WHERE ${real()} AND ${DAYS_30}`,
+       FROM events WHERE ${real()} AND ${within(range)}`,
     ),
     // Installs seen 14+ days ago and still around this week: visits a day in
     // their first week against this week.
@@ -338,13 +389,10 @@ const helps = async () => {
   ]);
   return {
     deepSessions: num(totals[0]),
-    deepMinutes: num(totals[1]),
-    deepMedian: num(totals[2]),
-    deepInstalls: num(totals[3]),
-    habitsDone: num(totals[4]),
-    habitInstalls: num(totals[5]),
-    tasksDone: num(totals[6]),
-    taskInstalls: num(totals[7]),
+    deepMedian: num(totals[1]),
+    deepInstalls: num(totals[2]),
+    habitInstalls: num(totals[3]),
+    taskInstalls: num(totals[4]),
     compared: num(visits[0]),
     visitsFirstWeek: num(visits[1]),
     visitsThisWeek: num(visits[2]),
@@ -356,21 +404,21 @@ const helps = async () => {
 /** A section either has data or failed on its own; one bad query never blanks the page. */
 export type Section<T> = { ok: true; data: T } | { ok: false };
 
-const SECTIONS = { users, retention, engagement, enabled, usage, discovery, ai, advanced, helps };
+const SECTIONS = { overview, retention, engagement, enabled, usage, discovery, ai, advanced, helps };
 
 export type Stats = {
   [K in keyof typeof SECTIONS]: Section<Awaited<ReturnType<(typeof SECTIONS)[K]>>>;
-} & { loadedAt: number };
+} & { loadedAt: number; range: Range };
 
 export const statsConfigured = () =>
   Boolean(env.POSTHOG_PERSONAL_API_KEY && env.POSTHOG_PROJECT_ID && /^\d+$/.test(env.POSTHOG_PROJECT_ID));
 
-let cache: { at: number; stats: Promise<Stats> } | null = null;
+const cache = new Map<Range, { at: number; stats: Promise<Stats> }>();
 
-const load = async (): Promise<Stats> => {
+const load = async (range: Range): Promise<Stats> => {
   const names = Object.keys(SECTIONS) as (keyof typeof SECTIONS)[];
-  const settled = await Promise.allSettled(names.map((name) => SECTIONS[name]()));
-  const stats = { loadedAt: Date.now() } as Record<string, unknown>;
+  const settled = await Promise.allSettled(names.map((name) => SECTIONS[name](range)));
+  const stats: Record<string, unknown> = { loadedAt: Date.now(), range };
   settled.forEach((result, i) => {
     const name = names[i]!;
     if (result.status === "rejected") logger.warn(`Dashboard section ${name} failed: ${String(result.reason)}`);
@@ -379,13 +427,12 @@ const load = async (): Promise<Stats> => {
   return stats as Stats;
 };
 
-export const getStats = (): Promise<Stats> => {
-  if (cache && Date.now() - cache.at < CACHE_MS) return cache.stats;
-  const stats = load();
-  cache = { at: Date.now(), stats };
+export const getStats = (range: Range): Promise<Stats> => {
+  const hit = cache.get(range);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.stats;
+  const stats = load(range);
+  cache.set(range, { at: Date.now(), stats });
   // A load that throws outright should not be served for five minutes.
-  stats.catch(() => {
-    cache = null;
-  });
+  stats.catch(() => cache.delete(range));
   return stats;
 };

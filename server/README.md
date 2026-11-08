@@ -64,6 +64,11 @@ The data comes from server-side HogQL queries, cached for 5 minutes:
 
 In production, emulator installs are left out of every number.
 
+`?range=7|30|90` picks the period (default 30). Each number is compared with
+the same number of days before it. Charts use Chart.js, loaded from jsDelivr
+with a pinned version and SRI hash (allowed by the page's CSP), and drawn by
+`public/dashboard.js`.
+
 ## Landing page
 
 The homepage is `landing.html` (served at `/`), with interactivity in
