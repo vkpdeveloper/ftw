@@ -15,19 +15,17 @@ import org.json.JSONObject
 /** [detail] is a short second line, like a contact's number type and last digits. */
 internal data class AssistantChoice(val id: String, val label: String, val detail: String = "")
 
-/**
- * The one way forward a reply can offer, shown as a chip under it. A reply
- * that [waits] stays up until the user acts, since it says what to do next.
- */
-internal enum class AssistantLink(val label: String, val waits: Boolean) {
-    OPEN_CONTACTS("Open contacts", true),
-    CONNECT("Connect", true),
-    END_DEEP_MODE("End on home", true),
+/** The one way forward a reply can offer, shown as a chip under it. */
+internal enum class AssistantLink(val label: String) {
+    OPEN_CONTACTS("Open contacts"),
+    CONNECT("Connect"),
+    END_DEEP_MODE("End on home"),
 }
 
 internal data class AssistantReply(
     val text: String,
     val completedAction: Boolean = false,
+    /** Closing the bar goes home (deep mode just started). */
     val goHome: Boolean = false,
     val choices: List<AssistantChoice> = emptyList(),
     val failed: Boolean = false,

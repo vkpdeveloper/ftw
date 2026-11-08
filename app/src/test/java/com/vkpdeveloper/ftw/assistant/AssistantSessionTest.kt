@@ -800,13 +800,6 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `replies stay long enough to read, failures close too`() {
-        assertEquals(2_300L, readingTime("Done.", failed = false))
-        assertEquals(15_000L, readingTime("x".repeat(400), failed = false))
-        assertEquals(6_000L, readingTime("AI could not finish. Please try again.", failed = true))
-    }
-
-    @Test
     fun `a web answer brings its sources, and a backend without web search is asked again without it`() = runBlocking {
         WebSearch.resetForTest()
         val requests = mutableListOf<CodexResponseRequest>()

@@ -8,14 +8,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.ContactsContract
-import android.view.accessibility.AccessibilityManager
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -58,8 +56,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var partial by mutableStateOf("")
     private var typed by mutableStateOf("")
     private var typing by mutableStateOf(false)
-    // A card the assistant opened (the spend card) takes focus; the close wait restarts once it is gone.
-    private var focused by mutableStateOf(true)
     /** Opened over home's own page: the bar starts as the dock ([face]) and goes back to it. */
     private var overHome = false
     private var face: DockFace? = null
@@ -67,6 +63,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private var shown by mutableStateOf(false)
     private var closing = false
     private var expanding by mutableStateOf(false)
+    private var chatOpened = false
+    /** Closed by the user over home, or after a reply that goes home. */
+    private var homeAfter = false
     /** The voice's loudness, 0 to 1, for the waveform and glow. */
     private var level by mutableFloatStateOf(0f)
     private var permissionTrip = false
@@ -92,6 +91,12 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             if (granted) startOnFocus = true
         }
 
+    // Same text size as the rest of ftw, so the bar matches the dock to the pixel.
+    override fun attachBaseContext(context: Context) {
+        applyOverrideConfiguration(Configuration(context.resources.configuration).apply { fontScale = Prefs(context).textSizeScale })
+        super.attachBaseContext(context)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         super.onCreate(savedInstanceState)
@@ -116,13 +121,12 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         setContent {
-            // Home is always drawn dark, so over it the bar is too.
-            FtwTheme(darkTheme = if (overHome) true else androidx.compose.foundation.isSystemInDarkTheme()) {
+            // Home is always drawn dark, and the bar looks the same over every app.
+            FtwTheme(darkTheme = true) {
                 ToastHost()
                 val state by model.state.collectAsStateWithLifecycle()
                 val seeing by ScreenContext.latest.collectAsState()
-                var touches by remember { mutableIntStateOf(0) }
-                BackHandler { finish() }
+                BackHandler { if (!expanding) close() }
                 LaunchedEffect(Unit) {
                     // Drawn as the dock on this first frame: only now may the dock hide.
                     withFrameNanos {}
@@ -145,31 +149,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             else HapticFeedbackConstants.CONTEXT_CLICK
                         )
                     }
-                }
-                // A touch restarts the wait, so a reply being read never vanishes under a finger.
-                LaunchedEffect(state.reply, listening, typing, state.working, touches, askAgain, focused, expanding) {
-                    val reply = state.reply ?: return@LaunchedEffect
-                    if (
-                        expanding ||
-                            !focused ||
-                            listening ||
-                            typing ||
-                            state.working ||
-                            askAgain.isNotBlank() ||
-                            reply.choices.isNotEmpty() ||
-                            reply.link?.waits == true ||
-                            reply.text.endsWith("?") ||
-                            reply.text.endsWith("؟")
-                    )
-                        return@LaunchedEffect
-                    delay(closeDelay(reply))
-                    if (!model.visible || isFinishing || permissionTrip) return@LaunchedEffect
-                    if (reply.goHome)
-                        startActivity(
-                            Intent(this@AssistantActivity, MainActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        )
-                    finish()
                 }
                 val reply = state.reply
                 val action =
@@ -224,7 +203,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                     expanding = expanding,
                     onAction = {
                         when {
-                            state.working -> finish()
+                            state.working -> close()
                             listening -> if (finishingSpeech) cancelSpeech() else stopListening()
                             typing && typed.isBlank() -> startListening()
                             typing -> {
@@ -233,11 +212,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                 typed = ""
                                 typing = false
                             }
-                            reply?.completedAction == true && !reply.failed -> finish()
+                            reply?.completedAction == true && !reply.failed -> close()
                             else -> startListening()
                         }
                     },
-                    onClose = { finish() },
+                    onClose = { if (!expanding) close() },
                     onTyping = ::startTyping,
                     onTyped = { typed = it.take(2000) },
                     onConfirm = {
@@ -253,7 +232,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         expanding = true
                     },
                     onExpanded = { openChat(state.heard, reply?.text.orEmpty()) },
-                    onTouch = { touches++ },
                 )
             }
         }
@@ -262,6 +240,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     /** The card has grown over the screen: the chat opens under it, then the card fades. */
     @Suppress("DEPRECATION")
     private fun openChat(question: String, answer: String) {
+        if (chatOpened || isFinishing) return
+        chatOpened = true
         startActivity(AssistantHandoff.chatIntent(this, question, answer))
         overridePendingTransition(0, 0)
         lifecycleScope.launch {
@@ -330,19 +310,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         askAgain = ""
     }
 
-    /** Long enough to read the reply, longer for TalkBack users who asked for it. */
-    private fun closeDelay(reply: AssistantReply): Long {
-        // A Remember or source chip stays long enough to reach for it.
-        val base = readingTime(reply.text, reply.failed).let {
-            if (reply.memorySuggestion != null || reply.sources.isNotEmpty()) maxOf(it, 5000) else it
-        }
-        if (Build.VERSION.SDK_INT < 29) return base
-        val accessibility = getSystemService(AccessibilityManager::class.java) ?: return base
-        return accessibility
-            .getRecommendedTimeoutMillis(base.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT)
-            .toLong()
-    }
-
     override fun onResume() {
         super.onResume()
         model.visible = true
@@ -351,7 +318,6 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         focusLoss?.cancel()
-        focused = hasFocus
         if (hasFocus) {
             model.visible = true
             maybeStartListening()
@@ -552,6 +518,16 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         }
     }
 
+    /**
+     * The user closing the bar (back, a tap off it, its close button). It
+     * lands on home when it was opened over home, or the reply said so.
+     */
+    private fun close() {
+        if (isFinishing || closing) return
+        homeAfter = overHome || model.state.value.reply?.goHome == true
+        finish()
+    }
+
     /** Closes the way it opened: back into the dock over home, down off the screen over an app. */
     override fun finish() {
         if (isFinishing || closing) return
@@ -575,6 +551,11 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         cancelSpeech()
         model.cancel()
         DockHandoff.barOverDock.value = false
+        // Bring home to the front ourselves. On some phones the system's recents
+        // screen, which the corner swipe passes through, is left under the bar,
+        // and closing would show it instead of home.
+        if (homeAfter && !chatOpened)
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         // This translucent activity owns a separate, temporary task. Leaving the empty
         // task behind can expose the system task switcher when the bar disappears.
         if (isTaskRoot) super.finishAndRemoveTask() else super.finish()
@@ -668,7 +649,3 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             Intent(context, AssistantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }
-
-/** A reply stays for 2 s plus time to read it, at most 15 s; a failure stays 6 s. */
-internal fun readingTime(text: String, failed: Boolean): Long =
-    if (failed) 6_000L else (2_000L + 60L * text.length).coerceAtMost(15_000L)

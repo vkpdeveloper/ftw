@@ -14,6 +14,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -65,9 +66,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,9 +83,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
@@ -119,7 +124,6 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.edgeLight
 import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
 import kotlin.math.PI
 import kotlin.math.sin
-import kotlinx.coroutines.launch
 
 internal const val TYPE_PROMPT = "Type a question"
 
@@ -176,7 +180,6 @@ internal fun AssistantBar(
     onReject: () -> Unit,
     onExpand: () -> Unit,
     onExpanded: () -> Unit,
-    onTouch: () -> Unit,
 ) {
     // 0 = the dock (or below the screen), 1 = the bar.
     val open by animateFloatAsState(
@@ -199,16 +202,9 @@ internal fun AssistantBar(
 
     Box(
         Modifier.fillMaxSize()
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent(PointerEventPass.Initial)
-                        onTouch()
-                    }
-                }
-            }
             // A tap anywhere off the bar closes it, like the system's own assistant.
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)
+            // Not while the card is turning into the chat.
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = !expanding, onClick = onClose)
     ) {
         Canvas(Modifier.fillMaxWidth().height(320.dp).align(Alignment.BottomCenter)) {
             if (glow <= 0f) return@Canvas
@@ -296,9 +292,9 @@ private fun Bar(
     val view = LocalView.current
     val inputFocus = remember { FocusRequester() }
     LaunchedEffect(mode) { if (mode == BarMode.TYPING) inputFocus.requestFocus() }
-    // Over home the bar keeps the dock's see-through fill; over an app it
-    // needs the solid sheet to read.
-    val surface = if (face != null) dockSurface() else sheetSurface()
+    // The dock's fill as it looks on home's black, made solid: the same over
+    // home and over any app, and the glow behind never shows through.
+    val surface = dockSurface().compositeOver(FtwTheme.colors.primaryInverse)
     val rise = if (face == null) (1f - open.coerceIn(0f, 1f)) else 0f
     val dockShown = if (face == null) 0f else (1f - open * 2f).coerceIn(0f, 1f)
     val barShown = if (face == null) 1f else ((open - 0.35f) / 0.65f).coerceIn(0f, 1f)
@@ -502,19 +498,51 @@ private fun AnswerCard(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val pull = remember { Animatable(0f) }
+    // How far the card is pulled up, in px (negative is up).
+    var pull by remember { mutableFloatStateOf(0f) }
     val pullFar = with(density) { 72.dp.toPx() }
     val configuration = LocalConfiguration.current
     val textMax = configuration.screenHeightDp.dp * 0.42f
     val scroll = rememberScrollState()
     LaunchedEffect(card.text) { if (!card.announce) scroll.scrollTo(scroll.maxValue) }
-    val drag = rememberDraggableState { delta ->
-        if (card.canChat) scope.launch { pull.snapTo((pull.value + delta).coerceIn(-pullFar * 2, 0f)) }
+    val canChat by rememberUpdatedState(card.canChat)
+    val expand by rememberUpdatedState(onExpand)
+    fun pullBy(delta: Float) {
+        pull = (pull + delta).coerceIn(-pullFar * 2, 0f)
+    }
+    suspend fun letGo(velocity: Float) {
+        if (pull < -pullFar || velocity < -1200f) expand()
+        else animate(pull, 0f, animationSpec = spring(dampingRatio = 0.8f)) { value, _ -> pull = value }
+    }
+    val drag = rememberDraggableState { delta -> if (canChat) pullBy(delta) }
+    // A drag that starts on the answer scrolls it first; what the text can't
+    // scroll (it is at its end, or too short to scroll) pulls the card.
+    val textPull = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Already pulled up: moving down lowers the card before the text scrolls.
+                if (!canChat || pull >= 0f || available.y <= 0f) return Offset.Zero
+                val used = minOf(available.y, -pull)
+                pullBy(used)
+                return Offset(0f, used)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (!canChat || available.y >= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                pullBy(available.y)
+                return Offset(0f, available.y)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!canChat || pull >= 0f) return Velocity.Zero
+                letGo(available.y)
+                return available
+            }
+        }
     }
     Column(
         modifier.fillMaxWidth()
-            .offset { IntOffset(0, (pull.value * 0.5f).toInt()) }
+            .offset { IntOffset(0, (pull * 0.5f).toInt()) }
             .edgeLight(CARD)
             .clip(CARD)
             .background(sheetSurface())
@@ -523,9 +551,7 @@ private fun AnswerCard(
                 state = drag,
                 orientation = Orientation.Vertical,
                 enabled = card.canChat,
-                onDragStopped = { velocity ->
-                    if (pull.value < -pullFar || velocity < -1200f) onExpand() else pull.animateTo(0f)
-                },
+                onDragStopped = { velocity -> letGo(velocity) },
             )
             .semantics {
                 if (card.canChat) customActions = listOf(CustomAccessibilityAction("Open in chat") { onExpand(); true })
@@ -555,6 +581,7 @@ private fun AnswerCard(
             modifier = Modifier.fillMaxWidth()
                 .semantics { if (card.announce) liveRegion = LiveRegionMode.Polite }
                 .heightIn(max = textMax)
+                .nestedScroll(textPull)
                 .verticalScroll(scroll),
         )
         when {
