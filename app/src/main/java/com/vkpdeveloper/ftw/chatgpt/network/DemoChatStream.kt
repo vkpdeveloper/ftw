@@ -33,6 +33,12 @@ object DemoChatStream {
             return@flow
         }
         val last = request.input.lastOrNull()
+        attachmentReply(last)?.let { reply ->
+            delay(600)
+            write(reply)
+            emit(CodexStreamEvent.Completed(null, null, null))
+            return@flow
+        }
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
         if (request.promptCacheKey?.startsWith("assistant-") == true) {
             assistant(request, last, userText.substringBefore("\n\nNow:").lowercase(), userText)
@@ -186,6 +192,38 @@ object DemoChatStream {
                 )
             }
         }
+    }
+
+    /**
+     * Says back what a message with attachments carried once inlined: how many
+     * photos, which files and how big, or which ones are gone from the phone.
+     * Asking with "fail" gives a backend-style error instead.
+     */
+    private fun attachmentReply(last: CodexInputItem?): String? {
+        val item = (last as? CodexInputItem.Raw)?.let { runCatching { JSONObject(it.json) }.getOrNull() } ?: return null
+        if (item.optString("role") != "user") return null
+        val content = item.optJSONArray("content") ?: return null
+        val parts = (0 until content.length()).mapNotNull(content::optJSONObject)
+        val photos = parts.filter { it.optString("type") == "input_image" }
+        val files = parts.filter { it.optString("type") == "input_file" }
+        val missing = parts.count { it.optString("type") == "input_text" && "no longer on this phone" in it.optString("text") }
+        if (photos.isEmpty() && files.isEmpty() && missing == 0) return null
+        val text = parts.lastOrNull { it.optString("type") == "input_text" }?.optString("text").orEmpty()
+        if ("fail" in text.lowercase()) {
+            throw CodexResponseException("Invalid file data: unsupported MIME type", retryable = false)
+        }
+        fun kb(dataUrl: String) = dataUrl.substringAfter("base64,").length * 3 / 4 / 1024
+        val lines = buildList {
+            if (photos.isNotEmpty()) {
+                add(
+                    "I can see **${photos.size} photo${if (photos.size == 1) "" else "s"}** (" +
+                        photos.joinToString(", ") { "${kb(it.optString("image_url"))} KB" } + ").",
+                )
+            }
+            files.forEach { add("Got **${it.optString("filename")}**, ${kb(it.optString("file_data"))} KB.") }
+            if (missing > 0) add("$missing attachment${if (missing == 1) " is" else "s are"} no longer on this phone.")
+        }
+        return lines.joinToString(" ")
     }
 
     /** A web search, then an answer citing two pages, like the hosted web_search tool. */
