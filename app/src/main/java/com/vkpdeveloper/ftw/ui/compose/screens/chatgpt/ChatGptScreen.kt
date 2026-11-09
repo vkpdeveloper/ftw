@@ -194,7 +194,7 @@ fun ChatGptScreen(
     fromSearch: Boolean = false,
     // When set, an empty composer's button closes instead of sitting disabled.
     onClose: (() -> Unit)? = null,
-    // Photos and files from the paperclip; the paperclip is hidden when null.
+    // Photos and files from the + in the composer; it is hidden when null.
     onAddAttachments: ((List<Uri>) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
 ) {
