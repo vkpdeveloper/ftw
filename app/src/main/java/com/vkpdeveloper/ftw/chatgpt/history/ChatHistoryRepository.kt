@@ -11,6 +11,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.markdownPlainText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,11 +22,17 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** Lightweight list-row metadata for a persisted chat. */
+/**
+ * Lightweight list-row metadata for a persisted chat. [preview] is the first
+ * line of the last answer; in search results it is the line that matched, with
+ * the match at [highlight].
+ */
 data class ChatHistoryMeta(
     val id: String,
     val title: String,
     val updatedAt: Long,
+    val preview: String = "",
+    val highlight: IntRange? = null,
 )
 
 /**
@@ -100,7 +107,8 @@ class ChatHistoryRepository(private val context: Context) {
             // file listing so the next one re-orders by the new modification time.
             synchronized(cacheLock) { fileIndex = null }
             loadRows()
-            rows[record.id] = IndexRow(ChatHistoryMeta(record.id, record.title, record.updatedAt), file.lastModified())
+            val preview = chatPreview(record.messages.map { it.role.name to it.text })
+            rows[record.id] = IndexRow(ChatHistoryMeta(record.id, record.title, record.updatedAt, preview), file.lastModified())
             writeRows()
             searchCache[record.id] = record.toSearchDoc()
             true
@@ -143,15 +151,16 @@ class ChatHistoryRepository(private val context: Context) {
     /**
      * Case-insensitive substring search over `title` + user/assistant message
      * text across ALL chats on disk. Tool calls/results/raw items are never
-     * searched. Results ordered by `updatedAt` desc.
+     * searched. Each result's preview is the matching line, so the list shows
+     * why it matched; a title-only match keeps the usual preview. Results
+     * ordered by `updatedAt` desc.
      */
     suspend fun search(query: String): List<ChatHistoryMeta> = withContext(Dispatchers.IO) {
-        val needle = query.trim().lowercase()
+        val needle = query.trim()
         if (needle.isBlank()) return@withContext emptyList()
         index().mapNotNull { entry ->
             val doc = searchCache[entry.id] ?: buildSearchDoc(entry)?.also { searchCache[entry.id] = it }
-            doc?.takeIf { it.haystack.contains(needle) }
-                ?.let { ChatHistoryMeta(it.id, it.title, it.updatedAt) }
+            doc?.match(needle)
         }.sortedByDescending { it.updatedAt }
     }
 
@@ -226,7 +235,10 @@ class ChatHistoryRepository(private val context: Context) {
                 for (i in 0 until array.length()) {
                     val row = array.getJSONObject(i)
                     val id = row.getString("id")
-                    rows.putIfAbsent(id, IndexRow(ChatHistoryMeta(id, row.optString("title"), row.optLong("updatedAt")), row.optLong("modified")))
+                    // Rows written before previews existed are read again once.
+                    val modified = if (row.has("preview")) row.optLong("modified") else -1L
+                    val meta = ChatHistoryMeta(id, row.optString("title"), row.optLong("updatedAt"), row.optString("preview"))
+                    rows.putIfAbsent(id, IndexRow(meta, modified))
                 }
             }
             rowsLoaded = true
@@ -236,7 +248,14 @@ class ChatHistoryRepository(private val context: Context) {
     private fun writeRows() = synchronized(cacheLock) {
         val array = JSONArray()
         rows.values.forEach {
-            array.put(JSONObject().put("id", it.meta.id).put("title", it.meta.title).put("updatedAt", it.meta.updatedAt).put("modified", it.modified))
+            array.put(
+                JSONObject()
+                    .put("id", it.meta.id)
+                    .put("title", it.meta.title)
+                    .put("updatedAt", it.meta.updatedAt)
+                    .put("preview", it.meta.preview)
+                    .put("modified", it.modified),
+            )
         }
         val out = indexFile.startWrite()
         try {
@@ -311,28 +330,25 @@ class ChatHistoryRepository(private val context: Context) {
             id = json.optString("id").ifBlank { entry.id },
             title = json.optString("title").ifBlank { "Untitled chat" },
             updatedAt = json.optLong("updatedAt", entry.lastModified),
+            preview = chatPreview(json.messagePairs()),
         )
+    }
+
+    private fun JSONObject.messagePairs(): List<Pair<String, String>> {
+        val arr = optJSONArray("messages") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { it.optString("role") to it.optString("text") }
+        }
     }
 
     private fun buildSearchDoc(entry: FileEntry): SearchDoc? {
         val text = readText(entry.uri) ?: return null
         val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
-        val title = json.optString("title")
-        val builder = StringBuilder(title)
-        json.optJSONArray("messages")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val message = arr.optJSONObject(i) ?: continue
-                val role = message.optString("role")
-                if (role == ROLE_USER || role == ROLE_ASSISTANT) {
-                    builder.append('\n').append(message.optString("text"))
-                }
-            }
-        }
-        return SearchDoc(
+        return searchDoc(
             id = json.optString("id").ifBlank { entry.id },
-            title = title.ifBlank { "Untitled chat" },
+            title = json.optString("title"),
             updatedAt = json.optLong("updatedAt", entry.lastModified),
-            haystack = builder.toString().lowercase(),
+            messages = json.messagePairs(),
         )
     }
 
@@ -421,14 +437,15 @@ class ChatHistoryRepository(private val context: Context) {
             .put("messages", messagesArr)
     }
 
-    private fun ChatHistoryRecord.toSearchDoc(): SearchDoc {
-        val builder = StringBuilder(title)
-        messages.forEach { message ->
-            if (message.role == ChatGptMessageUi.Role.USER || message.role == ChatGptMessageUi.Role.ASSISTANT) {
-                builder.append('\n').append(message.text)
-            }
-        }
-        return SearchDoc(id, title, updatedAt, builder.toString().lowercase())
+    private fun ChatHistoryRecord.toSearchDoc(): SearchDoc =
+        searchDoc(id, title, updatedAt, messages.map { it.role.name to it.text })
+
+    private fun searchDoc(id: String, title: String, updatedAt: Long, messages: List<Pair<String, String>>): SearchDoc {
+        // Plain text, so a snippet never shows markdown marks.
+        val body = messages
+            .filter { (role, _) -> role == ROLE_USER || role == ROLE_ASSISTANT }
+            .joinToString("\n") { (_, text) -> markdownPlainText(text) }
+        return SearchDoc(id, title.ifBlank { "Untitled chat" }, updatedAt, body, chatPreview(messages))
     }
 
     private data class FileEntry(val id: String, val uri: Uri, val lastModified: Long)
@@ -439,8 +456,19 @@ class ChatHistoryRepository(private val context: Context) {
         val id: String,
         val title: String,
         val updatedAt: Long,
-        val haystack: String,
-    )
+        val body: String,
+        val preview: String,
+    ) {
+        fun match(needle: String): ChatHistoryMeta? {
+            val at = body.indexOf(needle, ignoreCase = true)
+            if (at >= 0) {
+                val (line, highlight) = snippet(body, at, needle.length)
+                return ChatHistoryMeta(id, title, updatedAt, line, highlight)
+            }
+            if (!title.contains(needle, ignoreCase = true)) return null
+            return ChatHistoryMeta(id, title, updatedAt, preview)
+        }
+    }
 
     companion object {
         private const val TAG = "ChatHistoryRepo"
@@ -451,6 +479,46 @@ class ChatHistoryRepository(private val context: Context) {
         private const val REFRESH_BATCH = 20
 
         @Volatile private var memory: Pair<File, List<ChatHistoryMeta>>? = null
+
+        private const val PREVIEW_MAX = 140
+        private const val SNIPPET_BEFORE = 30
+        private const val SNIPPET_AFTER = 60
+
+        /**
+         * The row's second line: the first line of the last answer, or of the
+         * last message when no answer came. [messages] are (role, markdown).
+         */
+        internal fun chatPreview(messages: List<Pair<String, String>>): String {
+            val last = messages.lastOrNull { (role, text) -> role == ROLE_ASSISTANT && text.isNotBlank() }
+                ?: messages.lastOrNull { (role, text) -> role == ROLE_USER && text.isNotBlank() }
+                ?: return ""
+            return markdownPlainText(last.second).lineSequence()
+                .map(String::trim)
+                .firstOrNull(String::isNotEmpty)
+                .orEmpty()
+                .take(PREVIEW_MAX)
+        }
+
+        /**
+         * The line around a match, cut to [SNIPPET_BEFORE] characters before it
+         * and [SNIPPET_AFTER] after, with "..." where it was cut, and where the
+         * match sits in the result.
+         */
+        internal fun snippet(text: String, at: Int, length: Int): Pair<String, IntRange> {
+            val lineStart = text.lastIndexOf('\n', at - 1) + 1
+            val lineEnd = text.indexOf('\n', at + length).let { if (it < 0) text.length else it }
+            // Cut at spaces where there is one, so the snippet never starts or ends mid-word.
+            var from = maxOf(lineStart, at - SNIPPET_BEFORE)
+            if (from > lineStart) text.indexOf(' ', from).takeIf { it in from until at }?.let { from = it + 1 }
+            var to = minOf(lineEnd, at + length + SNIPPET_AFTER)
+            if (to < lineEnd) text.lastIndexOf(' ', to).takeIf { it >= at + length }?.let { to = it }
+            val raw = text.substring(from, to)
+            val leading = raw.length - raw.trimStart().length
+            val head = if (from > lineStart) "..." else ""
+            val tail = if (to < lineEnd) "..." else ""
+            val start = head.length + at - from - leading
+            return head + raw.trim() + tail to (start until start + length)
+        }
 
         /**
          * The list as this process last read or wrote it, with no IO. The chat
