@@ -2,7 +2,9 @@ package com.vkpdeveloper.ftw.chatgpt
 
 import android.app.AppOpsManager
 import android.app.Application
+import android.net.Uri
 import android.os.Looper
+import android.util.Base64
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
@@ -33,6 +35,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 /** The chat's turn lifecycle against a scripted model: Stop, approvals, retry. */
 @RunWith(RobolectricTestRunner::class)
@@ -422,6 +425,50 @@ class ChatGptViewModelTest {
 
     private fun suggestion(key: String, answer: String) =
         JSONObject().put("key", key).put("question", "About $key?").put("answer", answer).toString()
+
+    @Test
+    fun `a file goes out as data while the transcript keeps a reference`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val notes = File(app.cacheDir, "notes.txt").apply { writeText("The secret word is OTTER") }
+        viewModel.addAttachments(listOf(Uri.fromFile(notes)))
+        repeat(300) {
+            idle()
+            if (viewModel.uiState.value.pendingAttachments.all { it.attachment != null }) return@repeat
+            Thread.sleep(10)
+        }
+        assertTrue(viewModel.uiState.value.canSendDraft)
+
+        rounds += answer("OTTER.")
+        send("what is the word?")
+        rounds += answer("Sure.")
+        send("thanks")
+
+        val first = requests[0].input.last() as CodexInputItem.Raw
+        val part = JSONObject(first.json).getJSONArray("content").getJSONObject(0)
+        assertEquals("notes.txt", part.getString("filename"))
+        val data = part.getString("file_data")
+        assertTrue(data.startsWith("data:text/plain;base64,"))
+        assertEquals("The secret word is OTTER", String(Base64.decode(data.substringAfter(","), Base64.DEFAULT)))
+        // The next turn resends the same bytes, so the cached prefix holds.
+        assertEquals(first.json, (requests[1].input.first() as CodexInputItem.Raw).json)
+        val sent = viewModel.uiState.value.messages.first()
+        assertEquals("notes.txt", sent.attachments.single().name)
+        assertTrue(viewModel.uiState.value.pendingAttachments.isEmpty())
+    }
+
+    @Test
+    fun `unsupported files are refused with a reason`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val archive = File(app.cacheDir, "photos.zip").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        viewModel.addAttachments(listOf(Uri.fromFile(archive)))
+        repeat(300) {
+            idle()
+            if (viewModel.uiState.value.attachmentNotice != null) return@repeat
+            Thread.sleep(10)
+        }
+        assertTrue(viewModel.uiState.value.pendingAttachments.isEmpty())
+        assertEquals("Can't attach photos.zip. Photos, PDFs and text files work.", viewModel.uiState.value.attachmentNotice)
+    }
 
     private fun send(text: String) {
         waitingOnHang = false

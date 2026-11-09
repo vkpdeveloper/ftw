@@ -535,6 +535,8 @@ class AppDrawerFragment : Fragment() {
             horizontalPadding = 20.dp,
             fromSearch = true,
             onClose = ::checkMessageAndExit,
+            onAddAttachments = chatGptViewModel::addAttachments,
+            onRemoveAttachment = chatGptViewModel::removeAttachment,
         )
     }
 

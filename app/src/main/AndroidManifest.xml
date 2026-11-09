@@ -428,6 +428,17 @@
 
         <profileable android:shell="true" />
 
+        <!-- Camera shots for the chat land in cache/camera; sent chat files
+             open in other apps from files/chat_attachments. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

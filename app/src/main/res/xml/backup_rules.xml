@@ -8,6 +8,8 @@
 <full-backup-content>
     <exclude domain="file" path="chatgpt_credentials.enc" />
     <exclude domain="file" path="drive_credentials.enc" />
+    <!-- Chat photos and files would eat the 25 MB cloud backup quota. -->
+    <exclude domain="file" path="chat_attachments/" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

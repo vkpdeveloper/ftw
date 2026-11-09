@@ -25,6 +25,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import android.content.Intent
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -136,6 +137,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptResponsePhase
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
 import com.vkpdeveloper.ftw.chatgpt.MeetYourBotStage
+import com.vkpdeveloper.ftw.chatgpt.PendingAttachmentUi
 import com.vkpdeveloper.ftw.chatgpt.lowUsageLabel
 import com.vkpdeveloper.ftw.helper.hapticAlert
 import com.vkpdeveloper.ftw.helper.hapticConfirm
@@ -192,6 +194,9 @@ fun ChatGptScreen(
     fromSearch: Boolean = false,
     // When set, an empty composer's button closes instead of sitting disabled.
     onClose: (() -> Unit)? = null,
+    // Photos and files from the paperclip; the paperclip is hidden when null.
+    onAddAttachments: ((List<Uri>) -> Unit)? = null,
+    onRemoveAttachment: (String) -> Unit = {},
 ) {
     var renaming by remember { mutableStateOf(false) }
     var titleMenu by remember { mutableStateOf(false) }
@@ -288,6 +293,8 @@ fun ChatGptScreen(
                 onOpenChat = onOpenChat,
                 fromSearch = fromSearch,
                 onClose = onClose,
+                onAddAttachments = onAddAttachments,
+                onRemoveAttachment = onRemoveAttachment,
             )
 
             ChatGptAccountState.DISABLED -> CenteredState("Turn on chat in Settings > AI")
@@ -449,6 +456,8 @@ private fun ColumnScope.Conversation(
     onOpenChat: ((String) -> Unit)?,
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
+    onAddAttachments: ((List<Uri>) -> Unit)?,
+    onRemoveAttachment: (String) -> Unit,
 ) {
     val rows = chatRows(state)
     // A chat opened with messages starts at its end instead of scrolling there.
@@ -490,7 +499,7 @@ private fun ColumnScope.Conversation(
     }
     val context = LocalContext.current
     val sendWithHaptic = {
-        if (state.input.isNotBlank()) context.hapticTick()
+        if (state.canSendDraft) context.hapticTick()
         onSend()
     }
     ChatHaptics(state)
@@ -637,6 +646,17 @@ private fun ColumnScope.Conversation(
             )
         }
     }
+    // A photo or file that could not be added says why, right above where it would have sat.
+    state.attachmentNotice?.takeIf { state.meetYourBotStage == null }?.let { notice ->
+        FtwText(
+            text = notice,
+            style = subStyle(),
+            color = FtwTheme.colors.primary.copy(alpha = 0.6f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+        )
+    }
     // Used up: the composer says when it comes back, and Send waits until then.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val blockedUntil = state.usageResetsAtMs?.takeIf { state.usageRemainingPercent == 0 && it > now }
@@ -743,6 +763,10 @@ private fun ColumnScope.Conversation(
             autoFocus = fromSearch,
             onClose = onClose,
             onPlaced = { composerTop = it },
+            hasDraft = state.canSendDraft,
+            attachments = state.pendingAttachments,
+            onAddAttachments = onAddAttachments,
+            onRemoveAttachment = onRemoveAttachment,
         )
     }
 }
@@ -1072,18 +1096,23 @@ internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGp
             },
         )
     if (isUser) {
-        // Only as wide as the text, up to most of the row.
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            MarkdownText(
-                markdown = message.text,
-                color = FtwTheme.colors.primary,
-                modifier = Modifier
-                    .widthIn(max = maxWidth * USER_BUBBLE_MAX_WIDTH)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(dockSurface())
-                    .then(copyOnLongPress)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (message.attachments.isNotEmpty()) MessageAttachments(message.attachments, USER_BUBBLE_MAX_WIDTH)
+            // Only as wide as the text, up to most of the row.
+            if (message.text.isNotBlank() || message.attachments.isEmpty()) {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    MarkdownText(
+                        markdown = message.text,
+                        color = FtwTheme.colors.primary,
+                        modifier = Modifier
+                            .widthIn(max = maxWidth * USER_BUBBLE_MAX_WIDTH)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(dockSurface())
+                            .then(copyOnLongPress)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+            }
         }
     } else {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1211,6 +1240,11 @@ private fun MessageComposer(
     onPlaced: (Float) -> Unit,
     // Typing still works, so a thought is not lost; only Send waits.
     sendBlocked: Boolean = false,
+    // Something to send: words, or attachments that are ready.
+    hasDraft: Boolean = value.isNotBlank(),
+    attachments: List<PendingAttachmentUi> = emptyList(),
+    onAddAttachments: ((List<Uri>) -> Unit)? = null,
+    onRemoveAttachment: (String) -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
     // Takes focus over from the search field in the same frame it goes away,
@@ -1236,66 +1270,87 @@ private fun MessageComposer(
         verticalAlignment = Alignment.Bottom,
     ) {
         CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
-            Box(
+            // Attachments sit inside the pill above the text, like the draft they belong to.
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = DOCK_HEIGHT)
                     .clip(RoundedCornerShape(DOCK_HEIGHT / 2))
-                    .background(dockSurface())
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                contentAlignment = Alignment.CenterStart,
+                    .background(dockSurface()),
             ) {
-                BasicTextField(
-                    value = fieldValue,
-                    onValueChange = { updated ->
-                        fieldValue = updated
-                        if (updated.text != value) onValueChange(updated.text)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 144.dp)
-                        .focusRequester(focusRequester)
-                        .onFocusChanged { if (it.isFocused) onFocused() }
-                        // Hardware keyboards keep the familiar contract: Enter
-                        // sends, Shift+Enter breaks the line.
-                        .onPreviewKeyEvent { event ->
-                            val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                            if (event.type == KeyEventType.KeyDown && isEnter && !event.isShiftPressed) {
-                                if (!isResponding && !sendBlocked && value.isNotBlank()) onSend()
-                                true
-                            } else {
-                                false
-                            }
-                        },
-                    // Typing stays available while a reply streams: the send
-                    // button is what waits, not the user's train of thought.
-                    textStyle = textStyle.copy(color = FtwTheme.colors.primary),
-                    cursorBrush = SolidColor(FtwTheme.colors.primary),
-                    minLines = 1,
-                    maxLines = 6,
-                    // Enter inserts a newline; the send button sends. With
-                    // ImeAction.Send a multi-line message could only be pasted.
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Default,
-                    ),
-                    decorationBox = { innerTextField ->
-                        if (fieldValue.text.isEmpty()) {
-                            FtwText(
-                                text = placeholder,
-                                style = textStyle,
-                                color = FtwTheme.colors.primary.copy(alpha = 0.55f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                if (attachments.isNotEmpty()) {
+                    ComposerAttachments(
+                        pending = attachments,
+                        onRemove = onRemoveAttachment,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                Row(verticalAlignment = Alignment.Bottom) {
+                    if (onAddAttachments != null) {
+                        Box(modifier = Modifier.padding(start = 4.dp, bottom = (DOCK_HEIGHT - 44.dp) / 2)) {
+                            AttachButton(onAdd = onAddAttachments)
                         }
-                        innerTextField()
-                    },
-                )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = DOCK_HEIGHT)
+                            .padding(start = if (onAddAttachments != null) 2.dp else 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicTextField(
+                            value = fieldValue,
+                            onValueChange = { updated ->
+                                fieldValue = updated
+                                if (updated.text != value) onValueChange(updated.text)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 144.dp)
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { if (it.isFocused) onFocused() }
+                                // Hardware keyboards keep the familiar contract: Enter
+                                // sends, Shift+Enter breaks the line.
+                                .onPreviewKeyEvent { event ->
+                                    val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                                    if (event.type == KeyEventType.KeyDown && isEnter && !event.isShiftPressed) {
+                                        if (!isResponding && !sendBlocked && hasDraft) onSend()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
+                            // Typing stays available while a reply streams: the send
+                            // button is what waits, not the user's train of thought.
+                            textStyle = textStyle.copy(color = FtwTheme.colors.primary),
+                            cursorBrush = SolidColor(FtwTheme.colors.primary),
+                            minLines = 1,
+                            maxLines = 6,
+                            // Enter inserts a newline; the send button sends. With
+                            // ImeAction.Send a multi-line message could only be pasted.
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Default,
+                            ),
+                            decorationBox = { innerTextField ->
+                                if (fieldValue.text.isEmpty()) {
+                                    FtwText(
+                                        text = placeholder,
+                                        style = textStyle,
+                                        color = FtwTheme.colors.primary.copy(alpha = 0.55f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            },
+                        )
+                    }
+                }
             }
         }
         val context = LocalContext.current
-        val canSend = value.isNotBlank() && !sendBlocked
+        val canSend = hasDraft && !sendBlocked
         val action = when {
             isResponding -> ComposerAction.STOP
             !canSend && onClose != null -> ComposerAction.CLOSE
