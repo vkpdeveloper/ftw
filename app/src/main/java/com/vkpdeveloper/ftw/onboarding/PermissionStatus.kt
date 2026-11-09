@@ -46,6 +46,7 @@ object PermissionStatus {
         POST_NOTIFICATIONS("post_notifications"),
         DND_ACCESS("dnd_access"),
         CALENDAR("calendar"),
+        MICROPHONE("microphone"),
     }
 
     fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
@@ -65,6 +66,7 @@ object PermissionStatus {
             else true
         Capability.DND_ACCESS -> isDndAccessGranted(context)
         Capability.CALENDAR -> isPermissionGranted(context, Manifest.permission.READ_CALENDAR)
+        Capability.MICROPHONE -> isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
     }
 
     fun isDndAccessGranted(context: Context): Boolean =
@@ -122,7 +124,7 @@ object PermissionStatus {
             Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
         Capability.DEFAULT_LAUNCHER, Capability.FINANCE_FOLDER,
         Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE,
-        Capability.POST_NOTIFICATIONS, Capability.CALENDAR -> null
+        Capability.POST_NOTIFICATIONS, Capability.CALENDAR, Capability.MICROPHONE -> null
     }
 
     /**
@@ -135,6 +137,7 @@ object PermissionStatus {
         Capability.CONTACTS -> arrayOf(Manifest.permission.READ_CONTACTS)
         Capability.CALL_PHONE -> arrayOf(Manifest.permission.CALL_PHONE)
         Capability.CALENDAR -> arrayOf(Manifest.permission.READ_CALENDAR)
+        Capability.MICROPHONE -> arrayOf(Manifest.permission.RECORD_AUDIO)
         Capability.POST_NOTIFICATIONS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS)
