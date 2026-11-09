@@ -637,8 +637,8 @@ class AssistantSessionTest {
                             assertTrue(
                                 messages.any { it.contains("output_text") && it.contains("4") }
                             )
-                            // Today's turns, the reopened marker, then the new question.
-                            assertEquals(count * 2 + 2, messages.size)
+                            // Today's turns, then the new question: the bar never closed.
+                            assertEquals(count * 2 + 1, messages.size)
                         }
                         count++
                         flowOf(CodexStreamEvent.TextDelta(if (count == 1) "4" else "19"), completed)
@@ -658,33 +658,32 @@ class AssistantSessionTest {
         }
 
     @Test
-    fun `same open session drops history at six`() = runBlocking {
-        var now = 0L
+    fun `an open bar keeps its context across six, and a quiet one starts fresh`() = runBlocking {
+        var now = 6 * 60 * 60 * 1000L - 60_000
         val conversation =
             AssistantConversation(now = { now }, zone = { java.util.TimeZone.getTimeZone("UTC") })
-        var requests = 0
+        val sizes = mutableListOf<Int>()
         val session =
             AssistantSession(
                 { request ->
-                    requests++
-                    if (requests == 2) assertEquals(1, request.input.size)
+                    sizes += request.input.size
                     flowOf(CodexStreamEvent.TextDelta("4"), completed)
                 },
                 conversation = conversation,
             ) { _, _ ->
                 error("No action")
             }
-        session.respond("2+2", "model", "low", "before")
-        now = 6 * 60 * 60 * 1000L
-        session.respond("now add another 15", "model", "low", "after")
-        assertEquals(
-            listOf("now add another 15", "4"),
-            conversation.snapshot().messages.map { it.text },
-        )
+        session.respond("2+2", "model", "low", "05:59")
+        now += 2 * 60_000
+        session.respond("now add another 15", "model", "low", "06:01")
+        now += AssistantConversation.IDLE_MS + 60_000
+        session.respond("hello", "model", "low", "06:12")
+        assertEquals(listOf(1, 3, 1), sizes)
+        assertEquals(listOf("hello", "4"), conversation.snapshot().messages.map { it.text })
     }
 
     @Test
-    fun `pending confirmations expire at six without executing`() = runBlocking {
+    fun `pending confirmations expire after six once the bar went quiet`() = runBlocking {
         var now = 0L
         var cleared = 0
         val conversation =
@@ -707,27 +706,31 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `stream crossing six cannot execute an action from expired context`() = runBlocking {
-        var now = 0L
+    fun `a request still running at six finishes and keeps its context`() = runBlocking {
+        var now = 6 * 60 * 60 * 1000L - 1_000
         val conversation =
             AssistantConversation(now = { now }, zone = { java.util.TimeZone.getTimeZone("UTC") })
+        val day = conversation.snapshot().day
+        conversation.append(day, "my alarm", "Which time?")
+        var executed = 0
         val session =
             AssistantSession(
                 {
                     flow {
                         emit(alarm)
-                        now = 6 * 60 * 60 * 1000L
+                        now += 2_000
                         emit(completed)
                     }
                 },
                 conversation = conversation,
             ) { _, _ ->
-                error("Expired action must not execute")
+                executed++
+                success("Alarm set for 5:00 AM.")
             }
-        assertTrue(
-            session.respond("wake me at seven", "model", "low", "before").text.contains("ask again")
-        )
-        assertTrue(conversation.snapshot().messages.isEmpty())
+        assertEquals("Alarm set for 5:00 AM.", session.respond("wake me at five", "model", "low", "05:59").text)
+        assertEquals(1, executed)
+        assertEquals(day, conversation.snapshot().day)
+        assertEquals(4, conversation.snapshot().messages.size)
     }
 
     @Test

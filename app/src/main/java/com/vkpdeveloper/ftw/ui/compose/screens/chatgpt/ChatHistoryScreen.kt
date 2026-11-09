@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -27,10 +29,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,9 +71,10 @@ fun ChatHistoryScreen(
     onQueryChange: (String) -> Unit,
     onNewChat: () -> Unit,
     onSelectChat: (String) -> Unit,
-    onLoadMore: () -> Unit,
     onRenameChat: (String, String) -> Unit,
     onDeleteChat: (String) -> Unit,
+    // Held by the caller so coming back from a chat keeps the scroll.
+    listState: LazyListState = rememberLazyListState(),
 ) {
     var options by remember { mutableStateOf<ChatHistoryMeta?>(null) }
     var renaming by remember { mutableStateOf<ChatHistoryMeta?>(null) }
@@ -90,7 +92,7 @@ fun ChatHistoryScreen(
                 onBack = onBack,
                 onSelectChat = onSelectChat,
                 onLongPressChat = { options = it },
-                onLoadMore = onLoadMore,
+                listState = listState,
             )
         }
         HistoryDock(
@@ -132,46 +134,40 @@ private fun ChatList(
     onBack: () -> Unit,
     onSelectChat: (String) -> Unit,
     onLongPressChat: (ChatHistoryMeta) -> Unit,
-    onLoadMore: () -> Unit,
+    listState: LazyListState,
 ) {
     val context = LocalContext.current
     val groups = remember(state.items) { groupByAge(state.items) }
-    val listState = rememberLazyListState()
-    val nearEnd by remember {
-        derivedStateOf {
-            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            last >= listState.layoutInfo.totalItemsCount - 2
-        }
-    }
-    LaunchedEffect(nearEnd, state.canLoadMore, state.items.size) {
-        if (nearEnd && state.canLoadMore) onLoadMore()
-    }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp,
-            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 24.dp,
-        ),
-    ) {
-        item(key = "title") {
-            ChatTopBar(onBack = onBack) {
-                FtwText(text = "Chats", style = FtwTheme.typography.textSmallBold, textAlign = TextAlign.Center)
+    // The theme has no ripple, and the default press overlay is black: on the
+    // dark card a tapped row showed nothing at all.
+    CompositionLocalProvider(LocalIndication provides ripple(color = FtwTheme.colors.primary)) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp,
+                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                    DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 24.dp,
+            ),
+        ) {
+            item(key = "title") {
+                ChatTopBar(onBack = onBack) {
+                    FtwText(text = "Chats", style = FtwTheme.typography.textSmallBold, textAlign = TextAlign.Center)
+                }
             }
-        }
-        groups.forEach { (label, chats) ->
-            item(key = "group:$label:${chats.first().id}") {
-                SettingsCard(label = label) {
-                    chats.forEach { chat ->
-                        SettingsItem(
-                            title = chat.title.ifBlank { "Untitled chat" },
-                            onClick = { onSelectChat(chat.id) },
-                            onLongClick = { onLongPressChat(chat) },
-                        ) {
-                            TrailingValue(shortTime(context, chat.updatedAt))
+            groups.forEach { (label, chats) ->
+                item(key = "group:$label:${chats.first().id}") {
+                    SettingsCard(label = label) {
+                        chats.forEach { chat ->
+                            SettingsItem(
+                                title = chat.title.ifBlank { "Untitled chat" },
+                                onClick = { onSelectChat(chat.id) },
+                                onLongClick = { onLongPressChat(chat) },
+                            ) {
+                                TrailingValue(shortTime(context, chat.updatedAt))
+                            }
                         }
                     }
                 }

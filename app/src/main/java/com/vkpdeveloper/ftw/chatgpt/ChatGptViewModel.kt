@@ -18,6 +18,7 @@ import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRecord
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
+import com.vkpdeveloper.ftw.chatgpt.history.ChatTiming
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
@@ -44,9 +45,11 @@ import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -248,9 +251,11 @@ data class ChatHistoryUiState(
     val visible: Boolean = false,
     val query: String = "",
     val items: List<ChatHistoryMeta> = emptyList(),
+    /** True until the list has been read once, so "No chats yet" never flashes. */
     val isLoading: Boolean = false,
     val isSearching: Boolean = false,
-    val canLoadMore: Boolean = false,
+    /** The chat on screen was opened from history, so back returns there. */
+    val chatFromHistory: Boolean = false,
 )
 
 data class ChatGptUiState(
@@ -289,6 +294,8 @@ data class ChatGptUiState(
     val canRetry: Boolean = false,
     /** Conversation starters for the empty state, drawn from real launcher data. */
     val starters: List<String> = emptyList(),
+    /** A chat from history is being read; the page is already open. */
+    val loadingChat: Boolean = false,
 )
 
 class ChatGptViewModel internal constructor(
@@ -322,10 +329,16 @@ class ChatGptViewModel internal constructor(
     private val memories = MemoryRepository(application)
     private val transcript = mutableListOf<CodexInputItem>()
     private val saveLock = Mutex()
+    /**
+     * Whether the money log's folder is reachable, for the starters. Checking
+     * a picked folder asks its provider, so it runs behind [checkMoneyLog];
+     * until then the folder is assumed to be there, as it almost always is.
+     */
+    @Volatile private var hasMoneyLog = true
     private val mutableUiState = MutableStateFlow(stateFromPrefs())
     val uiState: StateFlow<ChatGptUiState> = mutableUiState.asStateFlow()
 
-    private val mutableHistoryState = MutableStateFlow(ChatHistoryUiState())
+    private val mutableHistoryState = MutableStateFlow(ChatHistoryUiState(items = ChatHistoryRepository.lastRows(application)))
     val historyState: StateFlow<ChatHistoryUiState> = mutableHistoryState.asStateFlow()
 
     private var responseJob: Job? = null
@@ -393,14 +406,20 @@ class ChatGptViewModel internal constructor(
     private var pinnedPersona: ChatGptPersona = ChatGptPersona.fromPrefs(prefs)
     private val isPinnedSession: Boolean get() = pinnedModel != null
 
-    private var historyOffset = 0
-    private var historyTotal = 0
+    private var historyJob: Job? = null
+    private var chatLoadJob: Job? = null
     // Meet Your Bot stays visible for the current session, but its message
     // prefix is never written into the normal chat-history record.
     private var historyMessageOffset = 0
     private var searchJob: Job? = null
 
     init {
+        checkMoneyLog()
+        // In case the read started at app launch hasn't finished: the index is a few KB.
+        viewModelScope.launch {
+            val cached = history.cached()
+            mutableHistoryState.update { if (it.items.isEmpty() && it.query.isBlank()) it.copy(items = cached) else it }
+        }
         viewModelScope.launch {
             CodexCredentialStore.changes.collect {
                 if (prefs.chatGptEnabled && mutableUiState.value.accountState != ChatGptAccountState.CONNECTING &&
@@ -422,7 +441,17 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    private fun checkMoneyLog() {
+        viewModelScope.launch {
+            val has = withContext(Dispatchers.IO) { FtwRoot.dir(getApplication()) != null }
+            if (has == hasMoneyLog) return@launch
+            hasMoneyLog = has
+            mutableUiState.update { it.copy(starters = currentStarters()) }
+        }
+    }
+
     fun refreshLocalSettings() {
+        checkMoneyLog()
         val enabled = prefs.chatGptEnabled
         CodexModelsWorker.sync(getApplication())
         if (currentChatId == null && transcript.isEmpty() && mutableUiState.value.meetYourBotStage == null) {
@@ -1110,6 +1139,8 @@ class ChatGptViewModel internal constructor(
     }
 
     fun newChat() {
+        chatLoadJob?.cancel()
+        chatLoadJob = null
         launchPromptJob?.cancel()
         launchPromptJob = null
         responseJob?.cancel()
@@ -1151,6 +1182,7 @@ class ChatGptViewModel internal constructor(
                 modelLabel = humanizeModelId(prefs.chatGptModel),
                 reasoningEffort = validReasoning(prefs.chatGptModel, prefs.chatGptReasoningEffort),
                 availableReasoningEfforts = reasoningEfforts(prefs.chatGptModel),
+                loadingChat = false,
             )
         }
         applyModelMetadata(modelMetadata)
@@ -1273,7 +1305,6 @@ class ChatGptViewModel internal constructor(
      * a time in call order, so an older state never lands on top of a newer one.
      */
     private fun persistCurrentChat() {
-        if (!history.hasRoot()) return
         val state = mutableUiState.value
         if (state.meetYourBotStage != null) return
         val messages = state.messages.drop(historyMessageOffset.coerceIn(0, state.messages.size))
@@ -1300,14 +1331,28 @@ class ChatGptViewModel internal constructor(
     }
 
     fun openHistory() {
-        mutableHistoryState.update { it.copy(visible = true) }
-        if (mutableHistoryState.value.query.isBlank()) loadRecencyPage(reset = true)
+        ChatTiming.start("history")
+        mutableHistoryState.update { it.copy(visible = true, chatFromHistory = false) }
+        if (mutableHistoryState.value.query.isBlank()) refreshHistory()
     }
 
     fun closeHistory() {
         searchJob?.cancel()
         searchJob = null
-        mutableHistoryState.update { it.copy(visible = false) }
+        mutableHistoryState.update { it.copy(visible = false, chatFromHistory = false) }
+    }
+
+    /** Back from a chat opened from history. A chat still loading is dropped. */
+    fun backToHistory() {
+        if (mutableUiState.value.loadingChat) newChat()
+        mutableHistoryState.update { it.copy(visible = true, chatFromHistory = false) }
+        if (mutableHistoryState.value.query.isBlank()) refreshHistory()
+    }
+
+    /** The page went away (back, home): next time it opens on the chat. */
+    fun leaveChatPage() {
+        if (mutableUiState.value.loadingChat) newChat()
+        closeHistory()
     }
 
     /** Renames a chat from the history list, open or not. */
@@ -1341,8 +1386,6 @@ class ChatGptViewModel internal constructor(
             val items = mutableHistoryState.value.items
             val index = items.indexOfFirst { it.id == id }
             val meta = items.getOrNull(index)
-            historyTotal = (historyTotal - 1).coerceAtLeast(0)
-            historyOffset = (historyOffset - 1).coerceAtLeast(0)
             mutableHistoryState.update { state -> state.copy(items = state.items.filterNot { it.id == id }) }
             if (id == currentChatId) newChat()
             if (record == null || meta == null) return@launch
@@ -1356,8 +1399,6 @@ class ChatGptViewModel internal constructor(
     private fun restoreHistoryChat(record: ChatHistoryRecord, meta: ChatHistoryMeta, index: Int) {
         viewModelScope.launch {
             if (!history.save(record)) return@launch
-            historyTotal += 1
-            historyOffset += 1
             mutableHistoryState.update { state ->
                 if (state.items.any { it.id == meta.id }) return@update state
                 state.copy(items = state.items.toMutableList().apply { add(index.coerceIn(0, size), meta) })
@@ -1367,7 +1408,7 @@ class ChatGptViewModel internal constructor(
 
     fun newChatFromHistory() {
         newChat()
-        closeHistory()
+        mutableHistoryState.update { it.copy(visible = false, chatFromHistory = true) }
     }
 
     fun searchHistory(query: String) {
@@ -1375,7 +1416,7 @@ class ChatGptViewModel internal constructor(
         searchJob?.cancel()
         if (query.isBlank()) {
             searchJob = null
-            loadRecencyPage(reset = true)
+            refreshHistory()
             return
         }
         searchJob = viewModelScope.launch {
@@ -1384,45 +1425,50 @@ class ChatGptViewModel internal constructor(
             val results = history.search(query)
             mutableHistoryState.update {
                 if (it.query != query) it // a newer query superseded this run
-                else it.copy(items = results, isSearching = false, canLoadMore = false)
+                else it.copy(items = results, isSearching = false)
             }
         }
     }
 
-    fun loadMoreHistory() {
-        val state = mutableHistoryState.value
-        if (state.query.isNotBlank() || state.isLoading || !state.canLoadMore) return
-        loadRecencyPage(reset = false)
-    }
-
-    private fun loadRecencyPage(reset: Boolean) {
-        if (mutableHistoryState.value.isLoading) return
-        mutableHistoryState.update { it.copy(isLoading = true) }
-        viewModelScope.launch {
-            val offset = if (reset) 0 else historyOffset
-            val page = history.loadPage(offset, HISTORY_PAGE_SIZE)
-            historyTotal = page.total
-            historyOffset = offset + page.items.size
-            mutableHistoryState.update { current ->
-                if (current.query.isNotBlank()) return@update current.copy(isLoading = false)
-                val combined = if (reset) page.items else current.items + page.items
-                current.copy(
-                    items = combined.distinctBy { it.id }.sortedByDescending { it.updatedAt },
-                    isLoading = false,
-                    canLoadMore = historyOffset < historyTotal,
-                )
+    /** Shows what is known at once and reads the folder behind it. */
+    private fun refreshHistory() {
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+            fun show(rows: List<ChatHistoryMeta>) = mutableHistoryState.update {
+                if (it.query.isNotBlank()) it else it.copy(items = rows, isLoading = false)
             }
+            if (mutableHistoryState.value.items.isEmpty()) {
+                mutableHistoryState.update { it.copy(isLoading = true) }
+                history.cached().takeIf { it.isNotEmpty() }?.let(::show)
+            }
+            show(history.refresh(::show))
+            ChatTiming.mark("history", "rows refreshed (${mutableHistoryState.value.items.size})")
         }
     }
 
+    /**
+     * Opens a chat from history. The page turns at once with the title and a
+     * quiet placeholder; the file is read off the main thread behind it.
+     */
     fun loadChat(id: String) {
-        responseJob?.cancel()
-        titleJob?.cancel()
-        titleJob = null
-        viewModelScope.launch {
-            val record = history.load(id) ?: return@launch
+        ChatTiming.start("chat")
+        val fromHistory = mutableHistoryState.value.visible
+        mutableHistoryState.update { it.copy(visible = false, chatFromHistory = fromHistory) }
+        if (id == currentChatId && !mutableUiState.value.loadingChat) return
+        newChat()
+        val title = mutableHistoryState.value.items.firstOrNull { it.id == id }?.title
+        mutableUiState.update { it.copy(chatTitle = title?.takeIf(String::isNotBlank), loadingChat = true) }
+        chatLoadJob = viewModelScope.launch {
             val memoryRevision = memories.revision
-            applyLoadedChat(record, memories.promptContext(), memoryRevision)
+            val memory = async { memories.promptContext() }
+            val record = history.load(id)
+            if (record == null) {
+                newChat()
+                FtwToast.show(getApplication(), ToastMessage("Couldn't open that chat"))
+                return@launch
+            }
+            applyLoadedChat(record, memory.await(), memoryRevision)
+            ChatTiming.mark("chat", "messages loaded (${record.messages.size})")
         }
     }
 
@@ -1473,9 +1519,9 @@ class ChatGptViewModel internal constructor(
                 availableReasoningEfforts = reasoningEfforts(pinnedModel!!),
                 persona = pinnedPersona,
                 meetYourBotStage = null,
+                loadingChat = false,
             )
         }
-        closeHistory()
         if (record.title.isBlank()) {
             record.messages.firstOrNull { it.role == ChatGptMessageUi.Role.USER }
                 ?.text
@@ -2328,7 +2374,7 @@ class ChatGptViewModel internal constructor(
     )
 
     private fun currentStarters(): List<String> = chatStarters(
-        hasMoneyLog = FtwRoot.dir(getApplication()) != null,
+        hasMoneyLog = hasMoneyLog,
         hasBudget = prefs.budgetIncome > 0.0,
         hasHabits = prefs.habitFileRootUri.isNotBlank(),
     )
@@ -2359,7 +2405,6 @@ class ChatGptViewModel internal constructor(
         const val TITLE_REFRESH_AFTER_MESSAGES = 8
         const val TITLE_REFRESH_SAMPLE_MESSAGES = 8
         const val TITLE_REFRESH_MESSAGE_CHARS = 400
-        const val HISTORY_PAGE_SIZE = 30
         const val SEARCH_DEBOUNCE_MS = 250L
     }
 }

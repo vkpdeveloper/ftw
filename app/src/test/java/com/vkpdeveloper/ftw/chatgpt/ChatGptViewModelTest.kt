@@ -312,6 +312,38 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `a chat from history opens at once, loads behind, and back returns to the list`() {
+        rounds += answer("Monday is gym.")
+        send("plan my week")
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // Saves run in the background; wait for the one with the answer.
+        settleOn { app.filesDir.walkTopDown().any { it.parentFile?.name == "ai" && "Monday is gym." in it.readText() } }
+        viewModel.openHistory()
+        settleOn { viewModel.historyState.value.items.isNotEmpty() }
+        val chat = viewModel.historyState.value.items.single()
+        viewModel.newChat()
+
+        viewModel.loadChat(chat.id)
+        // Before any file is read the page has turned, titled, with a placeholder.
+        assertFalse(viewModel.historyState.value.visible)
+        assertTrue(viewModel.historyState.value.chatFromHistory)
+        assertTrue(viewModel.uiState.value.loadingChat)
+        assertEquals(chat.title, viewModel.uiState.value.chatTitle)
+
+        settleOn { !viewModel.uiState.value.loadingChat }
+        assertEquals("Monday is gym.", viewModel.uiState.value.messages.last().text)
+
+        viewModel.backToHistory()
+        assertTrue(viewModel.historyState.value.visible)
+        assertEquals(chat.id, viewModel.historyState.value.items.single().id)
+
+        // Leaving the page from the list means the next open starts on the chat.
+        viewModel.leaveChatPage()
+        assertFalse(viewModel.historyState.value.visible)
+        assertFalse(viewModel.historyState.value.chatFromHistory)
+    }
+
+    @Test
     fun `a step blocked on an access offers it and reruns that round once it is on`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val screenTime = """{"start_date":"2026-11-08","end_date":"2026-11-08","limit":5}"""

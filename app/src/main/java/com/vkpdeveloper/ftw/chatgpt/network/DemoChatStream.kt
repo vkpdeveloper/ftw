@@ -35,7 +35,7 @@ object DemoChatStream {
         val last = request.input.lastOrNull()
         val userText = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "user" }?.text.orEmpty()
         if (request.promptCacheKey?.startsWith("assistant-") == true) {
-            assistant(last, userText.substringBefore("\n\nNow:").lowercase(), userText)
+            assistant(request, last, userText.substringBefore("\n\nNow:").lowercase(), userText)
             emit(CodexStreamEvent.Completed(null, null, null))
             return@flow
         }
@@ -119,7 +119,7 @@ object DemoChatStream {
     }
 
     /** The assistant over apps takes one tool per round and answers in a sentence or two. */
-    private suspend fun FlowCollector<CodexStreamEvent>.assistant(last: CodexInputItem?, ask: String, raw: String) {
+    private suspend fun FlowCollector<CodexStreamEvent>.assistant(request: CodexResponseRequest, last: CodexInputItem?, ask: String, raw: String) {
         val spending = listOf("budget", "spend", "money").any { it in ask }
         val onScreen = raw.startsWith("<screen app=\"")
         val spoken = if (onScreen) raw.substringAfterLast("</screen>").substringBefore("\n\nNow:").trim() else ask
@@ -145,6 +145,18 @@ object DemoChatStream {
                 val app = raw.substringAfter("<screen app=\"").substringBefore('"')
                 val lines = raw.substringAfter(">\n").substringBefore("\n</screen>").lines().filter { it.isNotBlank() }
                 write("You're in $app. It shows " + lines.take(4).joinToString(", ") + ".")
+            }
+            // Multi-turn check: says back what earlier turns the request carried.
+            last is CodexInputItem.Message && "what did i" in ask -> {
+                delay(300)
+                val earlier = request.input.filterIsInstance<CodexInputItem.Message>()
+                    .filter { it.role == "user" }
+                    .dropLast(1)
+                    .map { it.text.substringBefore("\n\nNow:").substringAfterLast("</screen>").trim() }
+                write(
+                    if (earlier.isEmpty()) "Nothing yet today."
+                    else "${earlier.size} earlier. Last: " + earlier.takeLast(3).joinToString(", ") { "\"$it\"" } + ".",
+                )
             }
             last is CodexInputItem.Message && "metro" in ask -> webAnswer()
             last is CodexInputItem.ToolResult && "task" in ask -> {
