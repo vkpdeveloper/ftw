@@ -22,6 +22,32 @@ internal object OnDeviceSpeech {
 
     fun language(): String = java.util.Locale.getDefault().toLanguageTag()
 
+    /**
+     * Errors from the on-device recognizer that mean "this phone can't do it
+     * here"; listening again with the default service usually works.
+     */
+    val fallbackErrors = setOf(
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+        SpeechRecognizer.ERROR_CLIENT,
+        SpeechRecognizer.ERROR_SERVER,
+        SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
+    )
+
+    /** Whether to try on-device speech first, given what [cached] knows about the language pack. */
+    fun preferred(context: Context, installed: Boolean?): Boolean =
+        installed != false &&
+            Build.VERSION.SDK_INT >= 33 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
+    /** The on-device recognizer when [onDevice], otherwise the phone's own speech service. */
+    fun recognizer(context: Context, onDevice: Boolean): SpeechRecognizer =
+        if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        else PhoneRecognizer.component(context)
+            // Straight to the phone's recognizer, not through FTW's forwarding one.
+            ?.let { SpeechRecognizer.createSpeechRecognizer(context, it) }
+            ?: SpeechRecognizer.createSpeechRecognizer(context)
+
     /** True or false when checked for [language] in the last day, null when unknown. */
     fun cached(context: Context, language: String = language(), now: Long = System.currentTimeMillis()): Boolean? {
         val stored = prefs(context).getString(KEY, null)?.split('|') ?: return null

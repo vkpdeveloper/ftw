@@ -130,6 +130,10 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilityUi
 import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.chatgpt.voice.Dictation
+import com.vkpdeveloper.ftw.chatgpt.voice.VoiceText
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
@@ -1225,7 +1229,10 @@ private fun OnboardingActions(
 
 /**
  * The chat's dock: the same pill and circle as home, with the pill as the
- * message field and the circle as send (or stop while a reply streams).
+ * message field and the circle as the mic until there is something to send,
+ * then send (or stop while a reply streams). While recording the pill shows
+ * the voice and the circle is Done; the words then land at the end of
+ * whatever was already typed.
  */
 @Composable
 private fun MessageComposer(
@@ -1262,6 +1269,15 @@ private fun MessageComposer(
         backgroundColor = FtwTheme.colors.primaryTrans50,
     )
     val textStyle = FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.95f)
+    val context = LocalContext.current
+    // Set when a transcript lands, so the field takes focus with the cursor at its end.
+    var focusAfterVoice by remember { mutableStateOf(false) }
+    val dictation = rememberDictation { transcript ->
+        onValueChange(VoiceText.appendTo(value, transcript))
+        focusAfterVoice = true
+    }
+    val voicePhase = dictation?.phase
+    val talking = voicePhase != null && voicePhase != Dictation.Phase.IDLE
 
     Row(
         modifier = Modifier
@@ -1286,85 +1302,123 @@ private fun MessageComposer(
                         modifier = Modifier.padding(top = 12.dp),
                     )
                 }
-                Row(verticalAlignment = Alignment.Bottom) {
-                    if (onAddAttachments != null) {
-                        Box(modifier = Modifier.padding(start = 4.dp, bottom = (DOCK_HEIGHT - 44.dp) / 2)) {
-                            AttachButton(room = ChatAttachments.MAX_PER_MESSAGE - attachments.size, onAdd = onAddAttachments)
+                AnimatedContent(
+                    targetState = talking,
+                    transitionSpec = {
+                        fadeIn(tween(MORPH_MS)) togetherWith fadeOut(tween(MORPH_MS / 2)) using SizeTransform(clip = false)
+                    },
+                    label = "composerVoice",
+                ) { recording ->
+                    if (recording && dictation != null) {
+                        RecordingPill(dictation, onCancel = dictation::cancel)
+                    } else Row(verticalAlignment = Alignment.Bottom) {
+                        LaunchedEffect(focusAfterVoice) {
+                            if (!focusAfterVoice) return@LaunchedEffect
+                            focusAfterVoice = false
+                            runCatching { focusRequester.requestFocus() }
                         }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = DOCK_HEIGHT)
-                            .padding(start = if (onAddAttachments != null) 2.dp else 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        BasicTextField(
-                            value = fieldValue,
-                            onValueChange = { updated ->
-                                fieldValue = updated
-                                if (updated.text != value) onValueChange(updated.text)
-                            },
+                        if (onAddAttachments != null) {
+                            Box(modifier = Modifier.padding(start = 4.dp, bottom = (DOCK_HEIGHT - 44.dp) / 2)) {
+                                AttachButton(room = ChatAttachments.MAX_PER_MESSAGE - attachments.size, onAdd = onAddAttachments)
+                            }
+                        }
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 144.dp)
-                                .focusRequester(focusRequester)
-                                .onFocusChanged { if (it.isFocused) onFocused() }
-                                // Hardware keyboards keep the familiar contract: Enter
-                                // sends, Shift+Enter breaks the line.
-                                .onPreviewKeyEvent { event ->
-                                    val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                                    if (event.type == KeyEventType.KeyDown && isEnter && !event.isShiftPressed) {
-                                        if (!isResponding && !sendBlocked && hasDraft) onSend()
-                                        true
-                                    } else {
-                                        false
-                                    }
+                                .weight(1f)
+                                .heightIn(min = DOCK_HEIGHT)
+                                .padding(start = if (onAddAttachments != null) 2.dp else 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            BasicTextField(
+                                value = fieldValue,
+                                onValueChange = { updated ->
+                                    fieldValue = updated
+                                    if (updated.text != value) onValueChange(updated.text)
                                 },
-                            // Typing stays available while a reply streams: the send
-                            // button is what waits, not the user's train of thought.
-                            textStyle = textStyle.copy(color = FtwTheme.colors.primary),
-                            cursorBrush = SolidColor(FtwTheme.colors.primary),
-                            minLines = 1,
-                            maxLines = 6,
-                            // Enter inserts a newline; the send button sends. With
-                            // ImeAction.Send a multi-line message could only be pasted.
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences,
-                                imeAction = ImeAction.Default,
-                            ),
-                            decorationBox = { innerTextField ->
-                                if (fieldValue.text.isEmpty()) {
-                                    FtwText(
-                                        text = placeholder,
-                                        style = textStyle,
-                                        color = FtwTheme.colors.primary.copy(alpha = 0.55f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                innerTextField()
-                            },
-                        )
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 144.dp)
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { if (it.isFocused) onFocused() }
+                                    // Hardware keyboards keep the familiar contract: Enter
+                                    // sends, Shift+Enter breaks the line.
+                                    .onPreviewKeyEvent { event ->
+                                        val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                                        if (event.type == KeyEventType.KeyDown && isEnter && !event.isShiftPressed) {
+                                            if (!isResponding && !sendBlocked && hasDraft) onSend()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
+                                // Typing stays available while a reply streams: the send
+                                // button is what waits, not the user's train of thought.
+                                textStyle = textStyle.copy(color = FtwTheme.colors.primary),
+                                cursorBrush = SolidColor(FtwTheme.colors.primary),
+                                minLines = 1,
+                                maxLines = 6,
+                                // Enter inserts a newline; the send button sends. With
+                                // ImeAction.Send a multi-line message could only be pasted.
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Default,
+                                ),
+                                decorationBox = { innerTextField ->
+                                    if (fieldValue.text.isEmpty()) {
+                                        FtwText(
+                                            text = placeholder,
+                                            style = textStyle,
+                                            color = FtwTheme.colors.primary.copy(alpha = 0.55f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    innerTextField()
+                                },
+                            )
+                        }
                     }
                 }
             }
         }
-        val context = LocalContext.current
-        val canSend = hasDraft && !sendBlocked
-        val action = when {
-            isResponding -> ComposerAction.STOP
-            !canSend && onClose != null -> ComposerAction.CLOSE
-            else -> ComposerAction.SEND
+        val prefs = remember { Prefs(context) }
+        var waitingForMic by remember { mutableStateOf(false) }
+        // Back from Android's microphone question: start if it was allowed.
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            if (!waitingForMic) return@LifecycleEventEffect
+            waitingForMic = false
+            if (PermissionStatus.isGranted(context, prefs, Capability.MICROPHONE)) dictation?.start()
         }
-        ComposerButton(action = action, enabled = isResponding || canSend || action == ComposerAction.CLOSE) {
-            when (action) {
-                ComposerAction.STOP -> {
-                    context.hapticTick()
-                    onCancel()
+        val (action, enabled) = composerAction(
+            voice = voicePhase,
+            isResponding = isResponding,
+            hasDraft = hasDraft,
+            sendBlocked = sendBlocked,
+            canClose = onClose != null,
+        )
+        CapabilityEnabler(prefs) { enable ->
+            ComposerButton(action = action, enabled = enabled) {
+                when (action) {
+                    ComposerAction.STOP -> {
+                        context.hapticTick()
+                        onCancel()
+                    }
+                    ComposerAction.CLOSE -> onClose?.invoke()
+                    ComposerAction.SEND -> onSend()
+                    ComposerAction.MIC -> {
+                        context.hapticTick()
+                        if (PermissionStatus.isGranted(context, prefs, Capability.MICROPHONE)) {
+                            dictation?.start()
+                        } else {
+                            waitingForMic = true
+                            enable(Capability.MICROPHONE, "Talk instead of typing. What you say is written into the message box for you to check and send.")
+                        }
+                    }
+                    ComposerAction.DONE -> {
+                        context.hapticTick()
+                        dictation?.stop()
+                    }
                 }
-                ComposerAction.CLOSE -> onClose?.invoke()
-                ComposerAction.SEND -> onSend()
             }
         }
     }
@@ -1446,17 +1500,20 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
     CLOSE(R.drawable.ic_hi_close, "Close"),
     SEND(R.drawable.ic_hi_arrow_up, "Send"),
     STOP(R.drawable.ic_hi_stop, "Stop"),
+    MIC(R.drawable.ic_hi_mic, "Talk"),
+    DONE(R.drawable.ic_hi_tick, "Done"),
 }
 
 /**
- * The circle beside a composer, shared by search and chat. Close, send and
- * stop are one button: the fill fades between grey and white while the old
+ * The circle beside a composer, shared by search and chat. Close, mic, send,
+ * done and stop are one button: the fill fades between grey and white while the old
  * icon turns away and the new one turns in, so a change of role never reads
  * as a different control.
  */
 @Composable
 fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () -> Unit) {
-    val filled = enabled && action != ComposerAction.CLOSE
+    // Close and the mic stay quiet grey; only something ready to act on is filled.
+    val filled = enabled && action != ComposerAction.CLOSE && action != ComposerAction.MIC
     val fill by animateColorAsState(
         if (filled) FtwTheme.colors.primary else dockSurface(),
         tween(MORPH_MS),
