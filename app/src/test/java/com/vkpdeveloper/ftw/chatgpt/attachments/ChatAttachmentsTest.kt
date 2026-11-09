@@ -77,6 +77,12 @@ class ChatAttachmentsTest {
     }
 
     @Test
+    fun `backend file errors read as plain words`() {
+        assertEquals("Couldn't read an attached photo or file", ChatAttachments.readableError("Invalid file data: unsupported MIME type"))
+        assertNull(ChatAttachments.readableError("Rate limit reached"))
+    }
+
+    @Test
     fun `stored ids cannot point outside the attachment folder`() {
         assertTrue(ChatAttachments.isValidId(pdf.id))
         assertFalse(ChatAttachments.isValidId("../ai/chat.json"))

@@ -2514,7 +2514,9 @@ class ChatGptViewModel internal constructor(
             }
             persistCurrentChat()
         } else {
-            finishWithError(safeError(error, "AI could not complete the response"))
+            finishWithError(
+                error.message?.let(ChatAttachments::readableError) ?: safeError(error, "AI could not complete the response"),
+            )
         }
     }
 

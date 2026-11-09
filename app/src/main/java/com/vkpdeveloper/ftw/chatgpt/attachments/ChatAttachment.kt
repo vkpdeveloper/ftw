@@ -186,4 +186,12 @@ object ChatAttachments {
         bytes >= 1024 -> "${(bytes + 512) / 1024} KB"
         else -> "$bytes B"
     }
+
+    /** The backend's complaints about a sent photo or file, in plain words; null for anything else. */
+    fun readableError(message: String): String? {
+        val lower = message.lowercase()
+        val aboutAttachment = "mime type" in lower || "file data" in lower || "image data" in lower ||
+            "image_url" in lower || "input_file" in lower || "input_image" in lower
+        return if (aboutAttachment) "Couldn't read an attached photo or file" else null
+    }
 }
