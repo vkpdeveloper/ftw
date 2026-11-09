@@ -204,6 +204,36 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `asking again replaces the last answer and sends the same question`() {
+        rounds += answer("First try.")
+        send("name a red fruit")
+        assertTrue(viewModel.uiState.value.canRegenerate)
+
+        rounds += answer("Cherry.")
+        viewModel.regenerateLastAnswer()
+        settle()
+
+        val messages = viewModel.uiState.value.messages
+        assertEquals(listOf("name a red fruit", "Cherry."), messages.map { it.text })
+        val input = requests.last().input.filterIsInstance<CodexInputItem.Message>()
+        assertEquals("user", input.last().role)
+        assertTrue(input.none { it.role == "assistant" })
+    }
+
+    @Test
+    fun `a turn that ran a tool cannot be asked again`() {
+        rounds += { emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["milk"],"date":null}""")); emit(completed()) }
+        rounds += answer("Added milk.")
+        send("add milk")
+        if (viewModel.uiState.value.pendingApproval != null) {
+            viewModel.approvePendingTool()
+            settle()
+        }
+        assertEquals("Added milk.", viewModel.uiState.value.messages.last().text)
+        assertFalse(viewModel.uiState.value.canRegenerate)
+    }
+
+    @Test
     fun `a new default model reaches the open unpinned chat`() {
         val state = viewModel.uiState.value
         val other = state.availableModels.first { it.id != state.model }.id

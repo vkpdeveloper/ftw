@@ -30,6 +30,22 @@ internal fun resetTimeLabel(
     return SimpleDateFormat(pattern, locale).apply { this.timeZone = timeZone }.format(Date(resetsAtMs))
 }
 
+/** The composer's placeholder while used up: "Back at 9:27 PM", "Back Mon, 9:00 AM", "Back 12 Nov". */
+internal fun composerBackLabel(
+    resetsAtMs: Long,
+    nowMs: Long = System.currentTimeMillis(),
+    is24Hour: Boolean = false,
+    timeZone: TimeZone = TimeZone.getDefault(),
+    locale: Locale = Locale.getDefault(),
+): String {
+    val now = Calendar.getInstance(timeZone, locale).apply { timeInMillis = nowMs }
+    val reset = Calendar.getInstance(timeZone, locale).apply { timeInMillis = resetsAtMs }
+    val sameDay = now.get(Calendar.YEAR) == reset.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == reset.get(Calendar.DAY_OF_YEAR)
+    val label = resetTimeLabel(resetsAtMs, nowMs, is24Hour, timeZone, locale)
+    return if (sameDay) "Back at $label" else "Back $label"
+}
+
 /** The status line once a plan is used up (C02). */
 internal fun usageLimitMessage(resetsAtMs: Long?, nowMs: Long = System.currentTimeMillis(), is24Hour: Boolean = false): String =
     if (resetsAtMs != null && resetsAtMs > nowMs) {

@@ -2,11 +2,14 @@ package com.vkpdeveloper.ftw.chatgpt.history
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -67,6 +70,45 @@ class ChatHistoryIndexTest {
         assertEquals(emptyList<ChatHistoryMeta>(), early)
         // The index now holds the refreshed list for the next open.
         assertEquals(rows, ChatHistoryRepository(app).cached())
+    }
+
+    @Test
+    fun `rows carry the first line of the last answer, and search shows the line that matched`() = runBlocking {
+        val history = ChatHistoryRepository(app)
+        history.save(
+            record("a", "Weekend in Pune", 10).copy(
+                messages = listOf(
+                    ChatGptMessageUi("1", ChatGptMessageUi.Role.USER, "Where to eat?"),
+                    ChatGptMessageUi("2", ChatGptMessageUi.Role.ASSISTANT, "**Try** the misal at Bedekar.\nThen walk to the fort."),
+                ),
+            ),
+        )
+        assertEquals("Try the misal at Bedekar.", ChatHistoryRepository(app).cached().single().preview)
+
+        val hit = ChatHistoryRepository(app).search("MISAL").single()
+        assertEquals("misal", hit.preview.substring(hit.highlight!!.first, hit.highlight!!.last + 1))
+    }
+
+    @Test
+    fun `an index from before previews is read again once`() = runBlocking {
+        ChatHistoryRepository(app).save(
+            record("a", "Rent", 10).copy(
+                messages = listOf(ChatGptMessageUi("1", ChatGptMessageUi.Role.ASSISTANT, "Paid on the 5th.")),
+            ),
+        )
+        val index = File(app.filesDir, "chat_history_index.json")
+        index.writeText("""[{"id":"a","title":"Rent","updatedAt":10,"modified":${file("a").lastModified()}}]""")
+
+        assertEquals("Paid on the 5th.", ChatHistoryRepository(app).refresh().single().preview)
+    }
+
+    @Test
+    fun `a snippet keeps the match and marks where it was cut`() {
+        val text = "first line\n" + "a".repeat(50) + " misal " + "b".repeat(80) + "\nlast line"
+        val (line, at) = ChatHistoryRepository.snippet(text, text.indexOf("misal"), 5)
+        assertEquals("misal", line.substring(at.first, at.last + 1))
+        assertTrue(line.startsWith("...") && line.endsWith("..."))
+        assertFalse(line.contains("line"))
     }
 
     @Test

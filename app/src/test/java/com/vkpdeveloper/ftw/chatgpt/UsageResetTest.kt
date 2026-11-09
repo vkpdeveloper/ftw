@@ -36,6 +36,12 @@ class UsageResetTest {
     }
 
     @Test
+    fun `the composer says when messages come back`() {
+        assertEquals("Back at 6:40 PM", composerBackLabel(now + 8 * hour + 40 * 60_000, now, timeZone = utc, locale = Locale.US))
+        assertEquals("Back Mon, 9:00 AM", composerBackLabel(now + 95 * hour, now, timeZone = utc, locale = Locale.US))
+    }
+
+    @Test
     fun `limit message without a reset time stays plain`() {
         assertEquals("Out of messages for now", usageLimitMessage(null, now))
     }
