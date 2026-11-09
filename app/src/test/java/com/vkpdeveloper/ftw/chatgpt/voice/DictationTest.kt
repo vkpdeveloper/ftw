@@ -17,7 +17,7 @@ class DictationTest {
     private val engine = FakeEngine()
     private val texts = mutableListOf<String>()
     private val problems = mutableListOf<String>()
-    private val dictation = Dictation(scope, { engine }, { texts += it }, { problems += it })
+    private val dictation = Dictation(scope, { engine }, { texts += it }, { problems += it }, restartDelayMs = 0)
 
     @After
     fun tearDown() = scope.cancel()
@@ -28,9 +28,11 @@ class DictationTest {
         engine.events.onWords("Plan a quiet week.")
         // Android ends a stretch on a pause with nothing said, as an error.
         engine.events.onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        // The service can still be letting go of the last stretch.
+        engine.events.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
         engine.events.onWords("Mornings start without apps.")
         engine.events.onPartial("And remind me")
-        assertEquals(4, engine.listens)
+        assertEquals(5, engine.listens)
         assertEquals(Dictation.Phase.RECORDING, dictation.phase)
 
         dictation.stop()

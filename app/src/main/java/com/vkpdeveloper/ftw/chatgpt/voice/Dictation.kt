@@ -40,6 +40,8 @@ internal class Dictation(
     private val onText: (String) -> Unit,
     private val onProblem: (String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
+    // A beat between stretches lets the speech service let go of the last one.
+    private val restartDelayMs: Long = RESTART_DELAY_MS,
 ) {
     enum class Phase { IDLE, RECORDING, FINISHING }
 
@@ -129,8 +131,9 @@ internal class Dictation(
         override fun onError(error: Int) {
             if (!current) return
             if (phase == Phase.FINISHING) return complete()
-            // A pause with nothing said ends a stretch as an error; keep listening.
-            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+            // A pause with nothing said ends a stretch as an error, and a service still
+            // winding down the last stretch can refuse the next one; keep listening.
+            if (error in KEEP_LISTENING_ERRORS) {
                 if (partial.isNotBlank()) pieces += partial
                 partial = ""
                 quietStretches++
@@ -153,7 +156,10 @@ internal class Dictation(
         }
         val id = ++stretch
         // Off the recognizer's own callback, so it can be torn down cleanly.
-        scope.launch { if (id == stretch && phase == Phase.RECORDING) listen() }
+        scope.launch {
+            delay(restartDelayMs)
+            if (id == stretch && phase == Phase.RECORDING) listen()
+        }
     }
 
     private fun complete() {
@@ -183,7 +189,14 @@ internal class Dictation(
 
     companion object {
         const val FINISH_WAIT_MS = 4_000L
-        // About two minutes of silence on most phones, or a broken recognizer.
+        const val RESTART_DELAY_MS = 250L
+        private val KEEP_LISTENING_ERRORS = setOf(
+            SpeechRecognizer.ERROR_NO_MATCH,
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+        )
+        // About two minutes of silence on most phones, or a few seconds of a broken recognizer.
         const val MAX_QUIET_STRETCHES = 20
         const val NOTHING_HEARD = "Didn't catch that. Try again."
     }
