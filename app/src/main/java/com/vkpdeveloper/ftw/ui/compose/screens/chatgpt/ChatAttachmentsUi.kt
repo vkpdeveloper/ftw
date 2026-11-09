@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -105,7 +106,6 @@ internal fun AttachButton(room: Int, onAdd: (List<Uri>) -> Unit) {
     var asked by remember { mutableStateOf(prefs.chatCameraRowAsked) }
     // Bumped when Android answers, so the open sheet reads access again.
     var answers by remember { mutableIntStateOf(0) }
-    var cameraUri by remember { mutableStateOf<Uri?>(null) }
     val photos = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(ChatAttachments.MAX_PER_MESSAGE),
     ) { uris ->
@@ -116,10 +116,11 @@ internal fun AttachButton(room: Int, onAdd: (List<Uri>) -> Unit) {
         PermissionFlowGuard.end()
         onAdd(uris)
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+    // Declaring CAMERA makes Android refuse to open the phone's camera app for
+    // us while it is off, so the Camera tile asks for it and opens ours.
+    val cameraAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         PermissionFlowGuard.end()
-        val uri = cameraUri
-        if (saved && uri != null) onAdd(listOf(uri))
+        if (granted) shooting = true else FtwToast.show(context, ToastMessage("Camera is off in Settings"))
     }
     val access = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         PermissionFlowGuard.end()
@@ -181,12 +182,10 @@ internal fun AttachButton(room: Int, onAdd: (List<Uri>) -> Unit) {
                         choosing = false
                         shooting = true
                     },
-                    onCameraApp = {
-                        openPicker("No camera app on this phone") {
-                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", newCameraFile(context))
-                            cameraUri = uri
-                            camera.launch(uri)
-                        }
+                    onCameraOff = {
+                        choosing = false
+                        PermissionFlowGuard.begin()
+                        cameraAccess.launch(Manifest.permission.CAMERA)
                     },
                     onAllPhotos = ::openPhotoPicker,
                     onFiles = { openPicker("No file picker on this phone") { files.launch(ChatAttachments.PICKER_MIME_TYPES) } },

@@ -19,8 +19,9 @@ enum class PhotoAccess { NONE, PARTIAL, FULL }
 
 /**
  * What the chat's + sheet shows. Camera and Photos degrade on their own: a
- * part without access falls back to its icon tile, which opens the phone's
- * camera app or the system photo picker as before.
+ * part without access falls back to its icon tile. Photos opens the system
+ * photo picker; Camera asks for Camera on that tap, since Android won't open
+ * the phone's camera app for an app that declares CAMERA without having it.
  */
 data class CameraRowLayout(
     /** The first-tap sheet that asks for both. */

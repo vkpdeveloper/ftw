@@ -143,7 +143,7 @@ internal fun CameraRowSheet(
     layout: CameraRowLayout,
     room: Int,
     onLiveCamera: () -> Unit,
-    onCameraApp: () -> Unit,
+    onCameraOff: () -> Unit,
     onAllPhotos: () -> Unit,
     onFiles: () -> Unit,
     onAdd: (List<Uri>) -> Unit,
@@ -179,7 +179,7 @@ internal fun CameraRowSheet(
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (layout.liveCamera) LiveCameraTile(onLiveCamera) else IconTile("Camera", R.drawable.ic_hi_camera, onCameraApp)
+            if (layout.liveCamera) LiveCameraTile(onLiveCamera) else IconTile("Camera", R.drawable.ic_hi_camera, onCameraOff)
             if (layout.photosTile) IconTile("Photos", R.drawable.ic_hi_image, onAllPhotos)
             photos.forEach { uri ->
                 key(uri) {
@@ -498,7 +498,7 @@ private fun rememberThumbnail(uri: Uri, sidePx: Int): ImageBitmap? {
 }
 
 /** A fresh file for a shot. Older shots were already copied in, so they go. */
-internal fun newCameraFile(context: Context): File {
+private fun newCameraFile(context: Context): File {
     val dir = File(context.cacheDir, "camera").apply { mkdirs() }
     dir.listFiles()?.forEach { it.delete() }
     return File(dir, "photo-${System.currentTimeMillis()}.jpg")
