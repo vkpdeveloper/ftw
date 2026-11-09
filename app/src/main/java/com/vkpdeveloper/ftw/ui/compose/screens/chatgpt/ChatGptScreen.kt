@@ -22,13 +22,11 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import android.content.Intent
 import android.content.Context
 import android.os.Build
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.size
@@ -146,6 +144,17 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import com.vkpdeveloper.ftw.chatgpt.composerBackLabel
+import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.GroupLabel
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
 
 
 @Composable
@@ -169,6 +178,13 @@ fun ChatGptScreen(
     onRecheckBlocked: () -> Unit = {},
     onRenameChat: (String) -> Unit,
     onStarterSelected: (String) -> Unit,
+    // Asks again for the latest answer (the redo icon under it).
+    onRegenerate: () -> Unit = {},
+    onDeleteChat: () -> Unit = {},
+    // "All chats" in the title menu and on an empty chat; hidden when null.
+    onOpenHistory: (() -> Unit)? = null,
+    // Opens a recent chat from the empty chat; recent chats are hidden when null.
+    onOpenChat: ((String) -> Unit)? = null,
     horizontalPadding: Dp = 18.dp,
     // Opened by sending from search: the message that was just sent flies up
     // from the composer and the keyboard stays where it was.
@@ -177,7 +193,9 @@ fun ChatGptScreen(
     onClose: (() -> Unit)? = null,
 ) {
     var renaming by remember { mutableStateOf(false) }
+    var titleMenu by remember { mutableStateOf(false) }
     val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
+    val emptyChat = state.messages.isEmpty() && state.responsePhase == null && state.meetYourBotStage == null
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -187,9 +205,13 @@ fun ChatGptScreen(
             .padding(horizontal = horizontalPadding)
             .padding(top = 12.dp, bottom = DOCK_BOTTOM_MARGIN),
     ) {
+        // An empty chat is already new, so it has no new-chat button.
         ChatTopBar(
             onBack = onBack,
-            trailing = { RoundIconButton(R.drawable.ic_hi_plus, "New chat", onClick = onNewChat) },
+            trailing = if (emptyChat) null else {
+                { RoundIconButton(R.drawable.ic_hi_plus, "New chat", onClick = onNewChat) }
+            },
+            centerTitle = false,
         ) {
             if (renaming) {
                 ChatTitleField(
@@ -207,19 +229,36 @@ fun ChatGptScreen(
                         meetYourBot = state.meetYourBotStage != null,
                     ),
                     style = FtwTheme.typography.textSmallBold,
-                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(
                             enabled = canRename,
-                            onClickLabel = "Rename chat",
+                            onClickLabel = "Chat options",
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { renaming = true }
+                        ) { titleMenu = true }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+        if (titleMenu) {
+            FtwSheet(onDismiss = { titleMenu = false }, title = chatHeaderTitle(state.chatTitle)) {
+                SheetAction(label = "Rename", icon = R.drawable.ic_hi_rename, onClick = {
+                    titleMenu = false
+                    renaming = true
+                })
+                SheetAction(label = "Delete chat", icon = R.drawable.ic_hi_delete, onClick = {
+                    titleMenu = false
+                    onDeleteChat()
+                })
+                onOpenHistory?.let { open ->
+                    SheetAction(label = "All chats", icon = R.drawable.ic_hi_search, onClick = {
+                        titleMenu = false
+                        open()
+                    })
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -243,6 +282,9 @@ fun ChatGptScreen(
                 onRecheckBlocked = onRecheckBlocked,
                 onConnect = onConnect,
                 onStarterSelected = onStarterSelected,
+                onRegenerate = onRegenerate,
+                onOpenHistory = onOpenHistory,
+                onOpenChat = onOpenChat,
                 fromSearch = fromSearch,
                 onClose = onClose,
             )
@@ -256,11 +298,16 @@ fun ChatGptScreen(
     }
 }
 
-/** Back on the left, a centred title, an optional round button on the right. */
+/**
+ * Back on the left, the title, an optional round button on the right. A
+ * left title starts right after back and runs to the button, so long chat
+ * titles keep most of the row.
+ */
 @Composable
 internal fun ChatTopBar(
     onBack: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
+    centerTitle: Boolean = true,
     title: @Composable () -> Unit,
 ) {
     Box(
@@ -283,11 +330,20 @@ internal fun ChatTopBar(
                 modifier = Modifier.size(22.dp),
             )
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 56.dp),
-        ) { title() }
+        if (centerTitle) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 56.dp),
+            ) { title() }
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth()
+                    .padding(start = 44.dp, end = if (trailing != null) 48.dp else 0.dp),
+            ) { title() }
+        }
         trailing?.let {
             Box(modifier = Modifier.align(Alignment.CenterEnd)) { it() }
         }
@@ -341,11 +397,12 @@ private fun ChatTitleField(
             onValueChange = { value = it },
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 6.dp)
                 .focusRequester(focusRequester)
                 // Tapping away keeps the old title rather than committing a
                 // half-typed one.
                 .onFocusChanged { if (!it.isFocused) onDismiss() },
-            textStyle = FtwTheme.typography.textSmallBold.copy(color = FtwTheme.colors.primary, textAlign = TextAlign.Center),
+            textStyle = FtwTheme.typography.textSmallBold.copy(color = FtwTheme.colors.primary),
             cursorBrush = SolidColor(FtwTheme.colors.primary),
             singleLine = true,
             keyboardOptions = KeyboardOptions(
@@ -367,6 +424,7 @@ internal fun chatHeaderTitle(title: String?, meetYourBot: Boolean = false): Stri
     // An empty chat has no title yet; the first message gives it one (C25).
     else title?.trim().orEmpty()
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColumnScope.Conversation(
     state: ChatGptUiState,
@@ -385,6 +443,9 @@ private fun ColumnScope.Conversation(
     onRecheckBlocked: () -> Unit = {},
     onConnect: () -> Unit = {},
     onStarterSelected: (String) -> Unit,
+    onRegenerate: () -> Unit,
+    onOpenHistory: (() -> Unit)?,
+    onOpenChat: ((String) -> Unit)?,
     fromSearch: Boolean,
     onClose: (() -> Unit)?,
 ) {
@@ -396,13 +457,35 @@ private fun ColumnScope.Conversation(
     var composerTop by remember { mutableFloatStateOf(0f) }
     var followLatest by remember { mutableStateOf(true) }
     var composerFocusTick by remember { mutableIntStateOf(0) }
+    // Dragging back through the chat stops following new text...
     val userScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f) followLatest = false
+                if (source == NestedScrollSource.UserInput && available.y > 0f) followLatest = false
                 return Offset.Zero
             }
         }
+    }
+    // ...and coming to rest near the end, however it got there, starts it again.
+    val nearEndPx = with(LocalDensity.current) { FOLLOW_AGAIN_WITHIN.toPx() }
+    val belowEnd by remember { derivedStateOf { listState.distanceBelowEnd() } }
+    LaunchedEffect(listState) {
+        snapshotFlow { !listState.isScrollInProgress && belowEnd <= nearEndPx }
+            .collect { atEnd -> if (atEnd) followLatest = true }
+    }
+    // The jump button only when there is real content to reach: at least half
+    // a screen below, held for a moment so a short scroll never flashes it.
+    val wantsJump by remember {
+        derivedStateOf { !followLatest && belowEnd >= listState.layoutInfo.viewportSize.height / 2 }
+    }
+    var showJump by remember { mutableStateOf(false) }
+    LaunchedEffect(wantsJump) {
+        if (wantsJump) delay(JUMP_SHOW_DELAY_MS)
+        showJump = wantsJump
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        // Back from granting an access: the blocked step may run now (C04).
+        if (state.blockedCapability != null && !state.isResponding) onRecheckBlocked()
     }
     val context = LocalContext.current
     val sendWithHaptic = {
@@ -413,7 +496,13 @@ private fun ColumnScope.Conversation(
     var optionsFor by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     var selecting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     val latestUserMessageId = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.id
-    val visibleItemCount = rows.size
+    // Errors, Continue and the like sit under the last message, as part of the chat.
+    val hasNotices = state.hasNotices()
+    val visibleItemCount = rows.size + if (hasNotices) 1 else 0
+    // Copy, share and redo show under the newest finished answer only.
+    val lastAnswerId = state.messages.lastOrNull()
+        ?.takeIf { it.role == ChatGptMessageUi.Role.ASSISTANT && it.text.isNotBlank() && !state.isResponding && state.meetYourBotStage == null }
+        ?.id
     // Rows already on screen when the chat opens appear as they are; only
     // what arrives afterwards rises in. From search everything is new.
     val shownAtOpen = remember { if (fromSearch) HashSet() else rows.mapTo(HashSet()) { it.key } }
@@ -431,6 +520,9 @@ private fun ColumnScope.Conversation(
         state.pendingApproval,
         state.statusMessage,
         state.meetYourBotStage,
+        state.cutShort,
+        state.memorySuggestion,
+        state.blockedCapability,
         followLatest,
     ) {
         if (followLatest) listState.scrollToBottom(visibleItemCount, animate = opened)
@@ -450,13 +542,19 @@ private fun ColumnScope.Conversation(
 
     if (state.messages.isEmpty() && state.responsePhase == null) {
         EmptyConversation(
+            recent = if (onOpenChat != null) state.recentChats else emptyList(),
             starters = state.starters,
+            onOpenChat = { id -> onOpenChat?.invoke(id) },
+            onOpenHistory = onOpenHistory,
             onStarter = { starter ->
                 context.hapticTick()
                 onStarterSelected(starter)
             },
             modifier = Modifier.weight(1f),
         )
+        if (hasNotices) {
+            ChatNotices(state, onConnect, onRetry, onContinue, onAnswerMemory)
+        }
     } else {
         Box(modifier = Modifier.weight(1f)) {
             LazyColumn(
@@ -471,17 +569,31 @@ private fun ColumnScope.Conversation(
                     val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
                     Box(modifier = if (sent) Modifier.flyUpFrom { composerTop } else Modifier.riseIn(isNew)) {
                         when (row) {
-                            is ChatRow.Message -> ConversationMessage(row.message, onLongPress = { optionsFor = it })
+                            is ChatRow.Message -> Column {
+                                ConversationMessage(row.message, onLongPress = { optionsFor = it })
+                                if (row.message.id == lastAnswerId) {
+                                    AnswerActions(
+                                        text = row.message.text,
+                                        canRegenerate = state.canRegenerate,
+                                        onRegenerate = {
+                                            context.hapticTick()
+                                            onRegenerate()
+                                        },
+                                    )
+                                }
+                            }
                             is ChatRow.Work -> WorkBlock(row)
                         }
                     }
                 }
+                if (hasNotices) {
+                    item(key = "notices") {
+                        ChatNotices(state, onConnect, onRetry, onContinue, onAnswerMemory)
+                    }
+                }
             }
-            // Once following is off there is no way back to the live end of the
-            // chat except scrolling by hand, which is hopeless in a long one.
             JumpToLatest(
-                visible = !followLatest,
-                isStreaming = state.isResponding,
+                visible = showJump,
                 onClick = {
                     context.hapticTick()
                     followLatest = true
@@ -508,98 +620,26 @@ private fun ColumnScope.Conversation(
         )
         Spacer(Modifier.height(10.dp))
     }
-    if (state.cutShort && !state.isResponding && state.statusMessage == null) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FtwText(
-                text = "Answer cut short",
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans80,
-                modifier = Modifier.weight(1f),
-            )
-            FtwChip("Continue") {
-                context.hapticTick()
-                onContinue()
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-    state.blockedCapability?.takeIf { !state.isResponding }?.let { blocked ->
-        BlockedCapabilityRow(blocked, onRecheck = onRecheckBlocked)
-        Spacer(Modifier.height(8.dp))
-    }
-    state.memorySuggestion?.takeIf { !state.isResponding }?.let { suggestion ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FtwText(
-                text = "Remember: ${suggestion.answer}?",
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans80,
-                modifier = Modifier.weight(1f),
-            )
-            FtwChip("Yes") {
-                context.hapticTick()
-                onAnswerMemory(true)
-            }
-            FtwChip("No", dim = true) { onAnswerMemory(false) }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-    if (state.accountState != ChatGptAccountState.READY) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val connecting = state.accountState == ChatGptAccountState.CONNECTING
-            FtwText(
-                text = state.statusMessage ?: if (connecting) "Waiting for sign in" else "Signed out. Connect to keep going.",
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans80,
-                modifier = Modifier.weight(1f),
-            )
-            if (!connecting) FtwChip("Connect", onClick = onConnect)
-        }
-        Spacer(Modifier.height(8.dp))
-    } else state.statusMessage?.let { message ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FtwText(
-                text = message,
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans80,
-                modifier = Modifier.weight(1f),
-            )
-            // A failure that swallowed the message and offers no way forward is
-            // the worst moment in the flow; retry re-sends the same message.
-            if (state.canRetry) {
-                FtwChip("Retry") {
-                    context.hapticTick()
-                    onRetry()
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-    if (state.statusMessage == null && state.meetYourBotStage == null) {
-        val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+    val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+    // Small and lined up with the composer text; out of the way while typing.
+    if (state.statusMessage == null && state.meetYourBotStage == null && !WindowInsets.isImeVisible) {
         lowUsageLabel(state.usageRemainingPercent, state.usageResetsAtMs, is24Hour = is24Hour)?.let { line ->
             FtwText(
                 text = line,
-                style = FtwTheme.typography.textSmall,
-                color = dimColor(),
-                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 8.dp),
+                style = subStyle(),
+                color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, bottom = 8.dp),
             )
         }
+    }
+    // Used up: the composer says when it comes back, and Send waits until then.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val blockedUntil = state.usageResetsAtMs?.takeIf { state.usageRemainingPercent == 0 && it > now }
+    LaunchedEffect(blockedUntil) {
+        val until = blockedUntil ?: return@LaunchedEffect
+        delay((until - System.currentTimeMillis()).coerceAtLeast(0))
+        now = System.currentTimeMillis()
     }
     when (state.meetYourBotStage) {
         MeetYourBotStage.VOICE -> {
@@ -689,7 +729,8 @@ private fun ColumnScope.Conversation(
         }
         null -> MessageComposer(
             value = state.input,
-            placeholder = "Message ${state.persona.botName}",
+            placeholder = blockedUntil?.let { composerBackLabel(it, is24Hour = is24Hour) } ?: "Message ${state.persona.botName}",
+            sendBlocked = blockedUntil != null,
             isResponding = state.isResponding,
             onValueChange = onInputChange,
             onSend = sendWithHaptic,
@@ -703,38 +744,197 @@ private fun ColumnScope.Conversation(
 }
 
 /**
- * An empty chat otherwise gives no hint that the assistant can read the
- * launcher's own spend, habits, and screen time, so the one screen with room to
- * show it does. Starters come from features the user actually configured.
+ * An empty chat is the way back in: the latest chats, then starters drawn
+ * from features the user actually configured, which also hint that the
+ * assistant can read the launcher's own spend, habits and screen time. Both
+ * sit at the bottom, near the thumb.
  */
 @Composable
 private fun EmptyConversation(
+    recent: List<ChatHistoryMeta>,
     starters: List<String>,
+    onOpenChat: (String) -> Unit,
+    onOpenHistory: (() -> Unit)?,
     onStarter: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        FtwText(
-            text = "Start a conversation",
-            style = FtwTheme.typography.textMedium,
-            textAlign = TextAlign.Center,
-        )
-        if (starters.isNotEmpty()) {
-            Spacer(Modifier.height(18.dp))
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                starters.forEach { starter -> FtwChip(starter) { onStarter(starter) } }
+    val context = LocalContext.current
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            if (recent.isNotEmpty()) {
+                GroupLabel("Recent")
+                recent.forEach { chat ->
+                    EmptyChatRow(
+                        text = chat.title.ifBlank { "Untitled chat" },
+                        trailing = chatTime(context, chat.updatedAt),
+                        onClick = { onOpenChat(chat.id) },
+                    )
+                }
+                onOpenHistory?.let { open ->
+                    EmptyChatRow(text = "All chats", dim = true, onClick = open)
+                }
+            }
+            if (starters.isNotEmpty()) {
+                GroupLabel("Try asking")
+                starters.forEach { starter -> EmptyChatRow(text = starter, onClick = { onStarter(starter) }) }
             }
         }
     }
 }
+
+@Composable
+private fun EmptyChatRow(text: String, trailing: String? = null, dim: Boolean = false, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FtwText(
+            text = text,
+            style = rowStyle(),
+            color = if (dim) dimColor() else FtwTheme.colors.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.let {
+            FtwText(
+                text = it,
+                style = subStyle(),
+                color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+                maxLines = 1,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+    }
+}
+
+/**
+ * What needs the user after an answer, in the chat under the last message:
+ * the error with Retry, Continue, a memory to keep, a missing access, a lost
+ * sign-in.
+ */
+@Composable
+private fun ChatNotices(
+    state: ChatGptUiState,
+    onConnect: () -> Unit,
+    onRetry: () -> Unit,
+    onContinue: () -> Unit,
+    onAnswerMemory: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.cutShort && !state.isResponding && state.statusMessage == null) {
+            NoticeRow("Answer cut short") {
+                FtwChip("Continue") {
+                    context.hapticTick()
+                    onContinue()
+                }
+            }
+        }
+        state.blockedCapability?.takeIf { !state.isResponding }?.let { blocked -> BlockedCapabilityRow(blocked) }
+        state.memorySuggestion?.takeIf { !state.isResponding }?.let { suggestion ->
+            NoticeRow("Remember: ${suggestion.answer}?") {
+                FtwChip("Yes") {
+                    context.hapticTick()
+                    onAnswerMemory(true)
+                }
+                FtwChip("No", dim = true) { onAnswerMemory(false) }
+            }
+        }
+        if (state.accountState != ChatGptAccountState.READY) {
+            val connecting = state.accountState == ChatGptAccountState.CONNECTING
+            NoticeRow(state.statusMessage ?: if (connecting) "Waiting for sign in" else "Signed out. Connect to keep going.") {
+                if (!connecting) FtwChip("Connect", onClick = onConnect)
+            }
+        } else state.statusMessage?.let { message ->
+            NoticeRow(message) {
+                // A failure that swallowed the message and offers no way forward is
+                // the worst moment in the flow; retry re-sends the same message.
+                if (state.canRetry) {
+                    FtwChip("Retry") {
+                        context.hapticTick()
+                        onRetry()
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun ChatGptUiState.hasNotices(): Boolean =
+    (cutShort && !isResponding && statusMessage == null) ||
+        (blockedCapability != null && !isResponding) ||
+        (memorySuggestion != null && !isResponding) ||
+        accountState != ChatGptAccountState.READY ||
+        statusMessage != null
+
+@Composable
+private fun NoticeRow(text: String, actions: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FtwText(
+            text = text,
+            style = rowStyle(),
+            color = FtwTheme.colors.primaryTrans80,
+            modifier = Modifier.weight(1f),
+        )
+        actions()
+    }
+}
+
+/**
+ * Copy, share and redo as quiet icons under the newest answer. Copy turns
+ * into a tick for a moment. Redo only shows when the turn ran no tools.
+ */
+@Composable
+private fun AnswerActions(text: String, canRegenerate: Boolean, onRegenerate: () -> Unit) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(COPIED_MS)
+            copied = false
+        }
+    }
+    // Pulled left so the first icon lines up with the answer text.
+    Row(modifier = Modifier.padding(top = 2.dp).offset(x = (-6).dp)) {
+        AnswerAction(if (copied) R.drawable.ic_hi_tick else R.drawable.ic_hi_copy, if (copied) "Copied" else "Copy") {
+            copyMessage(context, clipboard, markdownPlainText(text))
+            copied = true
+        }
+        AnswerAction(R.drawable.ic_hi_share, "Share") { shareMessage(context, markdownPlainText(text)) }
+        if (canRegenerate) AnswerAction(R.drawable.ic_hi_refresh, "Ask again", onClick = onRegenerate)
+    }
+}
+
+@Composable
+private fun AnswerAction(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = label,
+            tint = FtwTheme.colors.primary.copy(alpha = 0.5f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+private const val COPIED_MS = 1_500L
 
 /**
  * A BoxScope extension rather than a plain Composable: the caller is
@@ -742,29 +942,42 @@ private fun EmptyConversation(
  * Column overload and animates the wrong axis.
  */
 @Composable
-private fun BoxScope.JumpToLatest(visible: Boolean, isStreaming: Boolean, onClick: () -> Unit) {
+private fun BoxScope.JumpToLatest(visible: Boolean, onClick: () -> Unit) {
     AnimatedVisibility(
         visible = visible,
-        modifier = Modifier.align(Alignment.BottomCenter),
-        enter = fadeIn() + slideInVertically { it / 2 },
-        exit = fadeOut() + slideOutVertically { it / 2 },
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+        enter = fadeIn(tween(JUMP_IN_MS)) + scaleIn(tween(JUMP_IN_MS), initialScale = 0.85f),
+        exit = fadeOut(tween(JUMP_OUT_MS)) + scaleOut(tween(JUMP_OUT_MS), targetScale = 0.85f),
     ) {
-        FtwText(
-            text = if (isStreaming) "New reply ↓" else "Jump to latest ↓",
-            style = FtwTheme.typography.textSmallBold,
-            color = FtwTheme.colors.primary,
+        Box(
             modifier = Modifier
-                .padding(bottom = 6.dp)
+                .size(40.dp)
                 .clip(CircleShape)
                 .background(raisedSurface())
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onClick,
-                )
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-        )
+                .clickable(onClickLabel = "Jump to latest", role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_hi_arrow_down),
+                contentDescription = "Jump to latest",
+                tint = FtwTheme.colors.primary.copy(alpha = 0.85f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
+}
+
+private val FOLLOW_AGAIN_WITHIN = 48.dp
+private const val JUMP_SHOW_DELAY_MS = 200L
+private const val JUMP_IN_MS = 150
+private const val JUMP_OUT_MS = 100
+
+/** Pixels of chat below the visible end; MAX when the last row is not on screen at all. */
+private fun LazyListState.distanceBelowEnd(): Int {
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull() ?: return 0
+    if (last.index < info.totalItemsCount - 1) return Int.MAX_VALUE
+    return (last.offset + last.size - info.viewportEndOffset).coerceAtLeast(0)
 }
 
 /**
@@ -992,6 +1205,8 @@ private fun MessageComposer(
     autoFocus: Boolean,
     onClose: (() -> Unit)?,
     onPlaced: (Float) -> Unit,
+    // Typing still works, so a thought is not lost; only Send waits.
+    sendBlocked: Boolean = false,
 ) {
     val focusRequester = remember { FocusRequester() }
     // Takes focus over from the search field in the same frame it goes away,
@@ -1042,7 +1257,7 @@ private fun MessageComposer(
                         .onPreviewKeyEvent { event ->
                             val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
                             if (event.type == KeyEventType.KeyDown && isEnter && !event.isShiftPressed) {
-                                if (!isResponding && value.isNotBlank()) onSend()
+                                if (!isResponding && !sendBlocked && value.isNotBlank()) onSend()
                                 true
                             } else {
                                 false
@@ -1076,7 +1291,7 @@ private fun MessageComposer(
             }
         }
         val context = LocalContext.current
-        val canSend = value.isNotBlank()
+        val canSend = value.isNotBlank() && !sendBlocked
         val action = when {
             isResponding -> ComposerAction.STOP
             !canSend && onClose != null -> ComposerAction.CLOSE
@@ -1263,23 +1478,13 @@ private fun Modifier.flyUpFrom(composerTop: () -> Float): Modifier = composed {
 
 /** "Needs Contacts access  Turn on": the grant the failed step was missing, one tap away (C04). */
 @Composable
-private fun BlockedCapabilityRow(blocked: BlockedCapabilityUi, onRecheck: () -> Unit) {
+private fun BlockedCapabilityRow(blocked: BlockedCapabilityUi) {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
-    // Runtime dialogs and settings pages both hand back through a resume.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onRecheck() }
+    // Runtime dialogs and settings pages both hand back through a resume,
+    // which the conversation watches.
     CapabilityEnabler(prefs) { enable ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FtwText(
-                text = "Needs ${blocked.label}",
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans80,
-                modifier = Modifier.weight(1f),
-            )
+        NoticeRow("Needs ${blocked.label}") {
             FtwChip("Turn on") {
                 context.hapticTick()
                 enable(blocked.capability, blocked.why)
