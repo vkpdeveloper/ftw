@@ -147,6 +147,8 @@ class ChatGptFragment : Fragment() {
                                 onDeleteChat = viewModel::deleteCurrentChat,
                                 onOpenHistory = viewModel::openHistoryFromChat,
                                 onOpenChat = viewModel::loadChat,
+                                onAddAttachments = viewModel::addAttachments,
+                                onRemoveAttachment = viewModel::removeAttachment,
                             )
                         }
                     }
