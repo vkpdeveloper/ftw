@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Explainer art: a desk with a receipt and a mug, as the live camera -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path android:fillColor="#5b4636" android:pathData="M0,0h100v100h-100z" />
+    <path android:fillColor="#3b3d42" android:pathData="M0,0h100v34h-100z" />
+    <group android:rotation="-6" android:pivotX="40" android:pivotY="61">
+    <path android:fillColor="#ece8df" android:pathData="M20,30h40a2,2 0 0,1 2,2v58a2,2 0 0,1 -2,2h-40a2,2 0 0,1 -2,-2v-58a2,2 0 0,1 2,-2z" />
+        <path android:strokeColor="#b7b1a4" android:strokeWidth="2.4" android:strokeLineCap="round" android:pathData="M26,42h28M26,50h22M26,58h28M26,66h18M26,78h28" />
+    </group>
+    <path android:fillColor="#2c6e6a" android:pathData="M65,64a15,15 0 1,0 30,0a15,15 0 1,0 -30,0Z" />
+    <path android:fillColor="#4a2e1f" android:pathData="M70,64a10,10 0 1,0 20,0a10,10 0 1,0 -20,0Z" />
+</vector>

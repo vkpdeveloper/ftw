@@ -154,6 +154,7 @@ class Prefs(context: Context) {
     private val CHAT_GPT_USER_BIRTH_YEAR = "CHAT_GPT_USER_BIRTH_YEAR"
     private val CHAT_GPT_PERSONA_ONBOARDING_DONE = "CHAT_GPT_PERSONA_ONBOARDING_DONE"
     private val CHAT_TOOL_OUTPUTS_STRIPPED = "CHAT_TOOL_OUTPUTS_STRIPPED"
+    private val CHAT_CAMERA_ROW_ASKED = "CHAT_CAMERA_ROW_ASKED"
 
     private val DRIVE_ACCOUNT_EMAIL = "DRIVE_ACCOUNT_EMAIL"
     private val BACKUP_DAILY_ENABLED = "BACKUP_DAILY_ENABLED"
@@ -1021,6 +1022,11 @@ class Prefs(context: Context) {
     var chatToolOutputsStripped: Boolean
         get() = prefs.getBoolean(CHAT_TOOL_OUTPUTS_STRIPPED, false)
         set(value) = prefs.edit { putBoolean(CHAT_TOOL_OUTPUTS_STRIPPED, value).apply() }
+
+    /** The chat's + explainer for Camera and Photos was answered (Turn on or Not now). Device state, not backed up. */
+    var chatCameraRowAsked: Boolean
+        get() = prefs.getBoolean(CHAT_CAMERA_ROW_ASKED, false)
+        set(value) = prefs.edit { putBoolean(CHAT_CAMERA_ROW_ASKED, value).apply() }
 
     // ── Google Drive backup ──────────────────────────────────────────────────
     // All of these are device-local state and are deny-listed by PrefsCodec:

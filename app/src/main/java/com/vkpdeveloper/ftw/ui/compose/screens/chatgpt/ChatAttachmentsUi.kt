@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -70,6 +71,8 @@ import com.vkpdeveloper.ftw.chatgpt.PendingAttachmentUi
 import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
 import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachmentStore
 import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
+import com.vkpdeveloper.ftw.chatgpt.attachments.CameraRow
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
@@ -79,7 +82,6 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
-import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -88,14 +90,21 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The + in the composer. It opens Camera, Photos and Files; photos
- * use the system photo picker and files the document picker, so the chat
- * needs no storage or camera permission.
+ * The + in the composer. Its sheet shows the live camera and the latest
+ * photos when FTW may use them, asking once on the first tap. Without that
+ * access, Camera opens the phone's camera app and Photos the system photo
+ * picker. Files always uses the document picker. [room] is how many more
+ * attachments this message takes.
  */
 @Composable
-internal fun AttachButton(onAdd: (List<Uri>) -> Unit) {
+internal fun AttachButton(room: Int, onAdd: (List<Uri>) -> Unit) {
     val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
     var choosing by remember { mutableStateOf(false) }
+    var shooting by remember { mutableStateOf(false) }
+    var asked by remember { mutableStateOf(prefs.chatCameraRowAsked) }
+    // Bumped when Android answers, so the open sheet reads access again.
+    var answers by remember { mutableIntStateOf(0) }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
     val photos = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(ChatAttachments.MAX_PER_MESSAGE),
@@ -112,6 +121,12 @@ internal fun AttachButton(onAdd: (List<Uri>) -> Unit) {
         val uri = cameraUri
         if (saved && uri != null) onAdd(listOf(uri))
     }
+    val access = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        PermissionFlowGuard.end()
+        prefs.chatCameraRowAsked = true
+        asked = true
+        answers++
+    }
 
     // Opening a picker counts as leaving FTW, which closes search and the chat
     // inside it. The guard keeps the chat open until the picker answers.
@@ -124,6 +139,9 @@ internal fun AttachButton(onAdd: (List<Uri>) -> Unit) {
             PermissionFlowGuard.end()
             FtwToast.show(context, ToastMessage(missing))
         }
+    }
+    fun openPhotoPicker() = openPicker("No photo picker on this phone") {
+        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     Box(
         modifier = Modifier
@@ -140,30 +158,59 @@ internal fun AttachButton(onAdd: (List<Uri>) -> Unit) {
         )
     }
     if (choosing) {
+        val layout = remember(asked, answers) {
+            CameraRow.layout(asked, CameraRow.cameraGranted(context), CameraRow.photoAccess(context))
+        }
         FtwSheet(onDismiss = { choosing = false }) {
-            SheetAction(label = "Camera", icon = R.drawable.ic_hi_camera, onClick = {
-                openPicker("No camera app on this phone") {
-                    val uri = newCameraUri(context)
-                    cameraUri = uri
-                    camera.launch(uri)
-                }
-            })
-            SheetAction(label = "Photos", icon = R.drawable.ic_hi_image, onClick = {
-                openPicker("No photo picker on this phone") { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            })
-            SheetAction(label = "Files", icon = R.drawable.ic_hi_folder, onClick = {
-                openPicker("No file picker on this phone") { files.launch(ChatAttachments.PICKER_MIME_TYPES) }
-            })
+            if (layout.explainer) {
+                CameraRowExplainer(
+                    onTurnOn = {
+                        PermissionFlowGuard.begin()
+                        access.launch(CameraRow.permissions())
+                    },
+                    onNotNow = {
+                        prefs.chatCameraRowAsked = true
+                        asked = true
+                    },
+                )
+            } else {
+                CameraRowSheet(
+                    layout = layout,
+                    room = room,
+                    onLiveCamera = {
+                        choosing = false
+                        shooting = true
+                    },
+                    onCameraApp = {
+                        openPicker("No camera app on this phone") {
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", newCameraFile(context))
+                            cameraUri = uri
+                            camera.launch(uri)
+                        }
+                    },
+                    onAllPhotos = ::openPhotoPicker,
+                    onFiles = { openPicker("No file picker on this phone") { files.launch(ChatAttachments.PICKER_MIME_TYPES) } },
+                    onAdd = { uris ->
+                        choosing = false
+                        onAdd(uris)
+                    },
+                )
+            }
         }
     }
-}
-
-/** A fresh file for the camera to write into. Older shots were already copied in, so they go. */
-private fun newCameraUri(context: Context): Uri {
-    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
-    dir.listFiles()?.forEach { it.delete() }
-    val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
-    return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    if (shooting) {
+        ChatCamera(
+            onTaken = { uri ->
+                shooting = false
+                onAdd(listOf(uri))
+            },
+            onAllPhotos = {
+                shooting = false
+                openPhotoPicker()
+            },
+            onClose = { shooting = false },
+        )
+    }
 }
 
 /** What waits in the composer: photo tiles and file chips, each with its own remove. */

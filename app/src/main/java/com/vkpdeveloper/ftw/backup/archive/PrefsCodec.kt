@@ -70,6 +70,7 @@ object PrefsCodec {
      */
     private val DENY_KEYS = setOf(
         "CHAT_TOOL_OUTPUTS_STRIPPED",
+        "CHAT_CAMERA_ROW_ASKED",
         // device identity / onboarding
         "FIRST_OPEN",
         "FIRST_OPEN_TIME",

@@ -128,6 +128,7 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.chatgpt.ApprovalText
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilityUi
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -1288,7 +1289,7 @@ private fun MessageComposer(
                 Row(verticalAlignment = Alignment.Bottom) {
                     if (onAddAttachments != null) {
                         Box(modifier = Modifier.padding(start = 4.dp, bottom = (DOCK_HEIGHT - 44.dp) / 2)) {
-                            AttachButton(onAdd = onAddAttachments)
+                            AttachButton(room = ChatAttachments.MAX_PER_MESSAGE - attachments.size, onAdd = onAddAttachments)
                         }
                     }
                     Box(
