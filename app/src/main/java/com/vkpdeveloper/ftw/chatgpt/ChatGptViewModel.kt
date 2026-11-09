@@ -11,6 +11,9 @@ import android.net.Uri
 import com.vkpdeveloper.ftw.helper.showToast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachmentStore
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAccount
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
@@ -87,6 +90,8 @@ data class ChatGptMessageUi(
     val approvalWaitMs: Long = 0,
     /** A confirmed step reads as its card did ("Start a 25 min timer"); null uses the tool's own words. */
     val toolLabel: String? = null,
+    /** Photos and files sent with a user message. */
+    val attachments: List<ChatAttachment> = emptyList(),
 ) {
     /** THOUGHT holds the reasoning summary of one round; TOOL is one tool call. */
     enum class Role { USER, ASSISTANT, THOUGHT, TOOL }
@@ -94,6 +99,18 @@ data class ChatGptMessageUi(
 }
 
 enum class ChatGptResponsePhase { WAITING, THINKING }
+
+/**
+ * A photo or file in the composer. [attachment] is null while it is being
+ * copied in; [progress] is the copy's 0..1 for files, null for photos.
+ */
+data class PendingAttachmentUi(
+    val key: String,
+    val name: String,
+    val kind: ChatAttachment.Kind,
+    val progress: Float? = null,
+    val attachment: ChatAttachment? = null,
+)
 
 data class PendingToolApprovalUi(
     val toolName: String,
@@ -217,6 +234,14 @@ internal fun firstLineTitle(text: String): String? {
 
 private const val FIRST_LINE_TITLE_LENGTH = 40
 
+/** A wordless message's title: "Photo", "3 photos", or the first file's name. */
+internal fun attachmentTitle(attachments: List<ChatAttachment>): String? {
+    if (attachments.isEmpty()) return null
+    val file = attachments.firstOrNull { it.kind == ChatAttachment.Kind.FILE }
+    if (file != null) return firstLineTitle(file.name)
+    return if (attachments.size == 1) "Photo" else "${attachments.size} photos"
+}
+
 /**
  * Titles go to a small model when the account has one, else to the chat's own
  * model at its lowest thinking (C25). Ids carry no size, so small ones are
@@ -300,7 +325,16 @@ data class ChatGptUiState(
     val loadingChat: Boolean = false,
     /** The latest saved chats, offered on an empty chat as the way back in. */
     val recentChats: List<ChatHistoryMeta> = emptyList(),
+    /** Photos and files waiting in the composer for the next message. */
+    val pendingAttachments: List<PendingAttachmentUi> = emptyList(),
+    /** Why the last picked photo or file was not added; gone on the next pick or send. */
+    val attachmentNotice: String? = null,
 ) {
+    /** Send works with text, attachments or both, once every attachment is ready. */
+    val canSendDraft: Boolean
+        get() = pendingAttachments.all { it.attachment != null } &&
+            (input.isNotBlank() || pendingAttachments.isNotEmpty())
+
     /** The newest answer can be asked for again: it finished cleanly and ran no tools. */
     val canRegenerate: Boolean
         get() {
@@ -342,6 +376,9 @@ class ChatGptViewModel internal constructor(
     private val approvalText = ToolApprovalText(application)
     private val history = ChatHistoryRepository(application)
     private val memories = MemoryRepository(application)
+    private val attachmentStore = ChatAttachmentStore(application)
+    /** A deleted chat's attachments, removed once its Undo has passed. */
+    private val attachmentCleanups = mutableMapOf<String, Pair<Job, List<String>>>()
     private val transcript = mutableListOf<CodexInputItem>()
     private val saveLock = Mutex()
     /**
@@ -847,13 +884,17 @@ class ChatGptViewModel internal constructor(
 
     fun sendMessage() {
         val text = mutableUiState.value.input.trim()
-        if (text.isEmpty() || mutableUiState.value.accountState != ChatGptAccountState.READY ||
+        val meetStage = mutableUiState.value.meetYourBotStage
+        val pending = if (meetStage == null) mutableUiState.value.pendingAttachments else emptyList()
+        // A photo still being copied in would go out missing.
+        if (pending.any { it.attachment == null }) return
+        val attachments = pending.mapNotNull { it.attachment }
+        if ((text.isEmpty() && attachments.isEmpty()) || mutableUiState.value.accountState != ChatGptAccountState.READY ||
             mutableUiState.value.isResponding
         ) return
 
-        val meetStage = mutableUiState.value.meetYourBotStage
         if (meetStage != null) {
-            if (meetStage == MeetYourBotStage.INTRO || meetStage == MeetYourBotStage.HANDOFF) return
+            if (text.isEmpty() || meetStage == MeetYourBotStage.INTRO || meetStage == MeetYourBotStage.HANDOFF) return
             submitMeetYourBotMessage(text)
             return
         }
@@ -869,22 +910,121 @@ class ChatGptViewModel internal constructor(
             ChatTranscript.INTERRUPTED_MESSAGE,
         )
         val firstUserMessage = text
-        val shouldGenerateTitle = mutableUiState.value.chatTitle.isNullOrBlank() && titleJob == null
-        transcript += CodexInputItem.Message("user", text)
+        val needsTitle = mutableUiState.value.chatTitle.isNullOrBlank() && titleJob == null
+        // The title model never sees attachments, so a message with no words
+        // is named after what was sent until the mid-chat retitle.
+        val shouldGenerateTitle = needsTitle && text.isNotEmpty()
+        transcript += CodexInputItem.Message("user", text, attachments)
         mutableUiState.update {
             it.copy(
                 // Shown at once; the generated title replaces it when ready (C25).
-                chatTitle = if (shouldGenerateTitle) firstLineTitle(text) else it.chatTitle,
+                chatTitle = if (needsTitle) firstLineTitle(text) ?: attachmentTitle(attachments) else it.chatTitle,
                 input = "",
                 isResponding = true,
                 responsePhase = ChatGptResponsePhase.WAITING,
                 statusMessage = null,
-                messages = it.messages + ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, text),
+                pendingAttachments = emptyList(),
+                attachmentNotice = null,
+                messages = it.messages + ChatGptMessageUi(
+                    UUID.randomUUID().toString(),
+                    ChatGptMessageUi.Role.USER,
+                    text,
+                    attachments = attachments,
+                ),
             )
         }
         if (shouldGenerateTitle) startTitleGeneration(firstUserMessage, replaceExisting = true)
         persistCurrentChat()
         responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
+    }
+
+    /**
+     * Adds picked photos and files to the composer. Each one is copied into
+     * app storage at once (photos downscaled), so the original can go away and
+     * Send never waits on a slow provider.
+     */
+    fun addAttachments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val room = ChatAttachments.MAX_PER_MESSAGE - mutableUiState.value.pendingAttachments.size
+        val accepted = uris.take(room.coerceAtLeast(0))
+        val resolver = getApplication<Application>().contentResolver
+        val added = accepted.map { uri ->
+            val image = ChatAttachments.isImage(runCatching { resolver.getType(uri) }.getOrNull())
+            uri to PendingAttachmentUi(
+                key = UUID.randomUUID().toString(),
+                name = "",
+                kind = if (image) ChatAttachment.Kind.IMAGE else ChatAttachment.Kind.FILE,
+                progress = if (image) null else 0f,
+            )
+        }
+        mutableUiState.update {
+            it.copy(
+                pendingAttachments = it.pendingAttachments + added.map { (_, pending) -> pending },
+                attachmentNotice = if (accepted.size < uris.size) {
+                    "Up to ${ChatAttachments.MAX_PER_MESSAGE} at a time"
+                } else {
+                    null
+                },
+            )
+        }
+        added.forEach { (uri, pending) ->
+            viewModelScope.launch {
+                val result = attachmentStore.import(uri) { progress ->
+                    updatePending(pending.key) { it.copy(progress = progress) }
+                }
+                when (result) {
+                    is ChatAttachmentStore.ImportResult.Imported -> {
+                        val stillWanted = mutableUiState.value.pendingAttachments.any { it.key == pending.key }
+                        if (!stillWanted) {
+                            attachmentStore.delete(listOf(result.attachment.id))
+                            return@launch
+                        }
+                        updatePending(pending.key) {
+                            it.copy(name = result.attachment.name, progress = null, attachment = result.attachment)
+                        }
+                    }
+                    is ChatAttachmentStore.ImportResult.Rejected -> mutableUiState.update { state ->
+                        state.copy(
+                            pendingAttachments = state.pendingAttachments.filterNot { it.key == pending.key },
+                            attachmentNotice = result.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun removeAttachment(key: String) {
+        val removed = mutableUiState.value.pendingAttachments.firstOrNull { it.key == key } ?: return
+        mutableUiState.update { state ->
+            state.copy(pendingAttachments = state.pendingAttachments.filterNot { it.key == key }, attachmentNotice = null)
+        }
+        // One still copying is deleted when its copy lands (see addAttachments).
+        removed.attachment?.let { attachmentStore.delete(listOf(it.id)) }
+    }
+
+    private fun updatePending(key: String, change: (PendingAttachmentUi) -> PendingAttachmentUi) {
+        mutableUiState.update { state ->
+            state.copy(pendingAttachments = state.pendingAttachments.map { if (it.key == key) change(it) else it })
+        }
+    }
+
+    /** Drops what the composer holds; nothing references those files yet. */
+    private fun discardPendingAttachments() {
+        val ids = mutableUiState.value.pendingAttachments.mapNotNull { it.attachment?.id }
+        if (ids.isNotEmpty()) attachmentStore.delete(ids)
+        mutableUiState.update { it.copy(pendingAttachments = emptyList(), attachmentNotice = null) }
+    }
+
+    override fun onCleared() {
+        discardPendingAttachments()
+        // Undo is gone with this view model, so deleted chats' files go now.
+        attachmentCleanups.values.forEach { (job, ids) ->
+            job.cancel()
+            attachmentStore.delete(ids)
+        }
+        attachmentCleanups.clear()
+        super.onCleared()
     }
 
     fun requestMeetYourBot() {
@@ -1208,6 +1348,7 @@ class ChatGptViewModel internal constructor(
         titleRefreshed = false
         toolsUsedThisChat.clear()
         memoryOffered = false
+        discardPendingAttachments()
         mutableUiState.update {
             it.copy(
                 chatTitle = null,
@@ -1352,7 +1493,9 @@ class ChatGptViewModel internal constructor(
         val state = mutableUiState.value
         if (state.meetYourBotStage != null) return
         val messages = state.messages.drop(historyMessageOffset.coerceIn(0, state.messages.size))
-        val hasUser = messages.any { it.role == ChatGptMessageUi.Role.USER && it.text.isNotBlank() }
+        val hasUser = messages.any {
+            it.role == ChatGptMessageUi.Role.USER && (it.text.isNotBlank() || it.attachments.isNotEmpty())
+        }
         if (!hasUser) return
 
         val id = currentChatId ?: UUID.randomUUID().toString().also { currentChatId = it }
@@ -1439,6 +1582,15 @@ class ChatGptViewModel internal constructor(
             mutableHistoryState.update { state -> state.copy(items = state.items.filterNot { it.id == id }) }
             mutableUiState.update { state -> state.copy(recentChats = state.recentChats.filterNot { it.id == id }) }
             if (id == currentChatId) newChat()
+            val attachmentIds = record?.messages.orEmpty().flatMap { message -> message.attachments.map { it.id } }
+            if (attachmentIds.isNotEmpty()) {
+                val cleanup = viewModelScope.launch {
+                    delay(UNDO_WINDOW_MS)
+                    attachmentStore.delete(attachmentIds)
+                    attachmentCleanups.remove(id)
+                }
+                attachmentCleanups[id] = cleanup to attachmentIds
+            }
             if (record == null || meta == null) return@launch
             FtwToast.show(
                 getApplication(),
@@ -1448,6 +1600,7 @@ class ChatGptViewModel internal constructor(
     }
 
     private fun restoreHistoryChat(record: ChatHistoryRecord, meta: ChatHistoryMeta, index: Int) {
+        attachmentCleanups.remove(record.id)?.first?.cancel()
         viewModelScope.launch {
             if (!history.save(record)) return@launch
             mutableHistoryState.update { state ->
@@ -1880,7 +2033,7 @@ class ChatGptViewModel internal constructor(
                 CodexResponseRequest(
                     model = mutableUiState.value.model,
                     instructions = snapshot.text,
-                    input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
+                    input = attachmentStore.inline(CodexTranscriptWindow.apply(transcript, transcriptWindowStart)),
                     toolDefinitions = if (meetStage == null) {
                         AiGate.filterTools(getApplication(), ChatGptToolCatalog.responsesApiDefinitions()).apply {
                             WebSearch.tool()?.let(::put)
@@ -2464,5 +2617,7 @@ class ChatGptViewModel internal constructor(
         const val TITLE_REFRESH_SAMPLE_MESSAGES = 8
         const val TITLE_REFRESH_MESSAGE_CHARS = 400
         const val SEARCH_DEBOUNCE_MS = 250L
+        /** A little past the delete toast's Undo, which shows for 6 s. */
+        const val UNDO_WINDOW_MS = 8_000L
     }
 }

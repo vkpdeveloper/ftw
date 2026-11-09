@@ -8,6 +8,7 @@ import androidx.core.util.AtomicFile
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
@@ -377,6 +378,8 @@ class ChatHistoryRepository(private val context: Context) {
                     ?.let { runCatching { ChatGptMessageUi.ToolStatus.valueOf(it) }.getOrNull() },
                 approvalWaitMs = obj.optLong("approvalWaitMs", 0L),
                 toolLabel = obj.optString("toolLabel").takeIf(String::isNotBlank),
+                // Chats saved before attachments simply have none.
+                attachments = ChatAttachment.listFromJson(obj.optJSONArray("attachments")),
             )
         }
 
@@ -420,6 +423,9 @@ class ChatHistoryRepository(private val context: Context) {
                         message.toolStatus?.let { put("toolStatus", it.name) }
                         if (message.approvalWaitMs > 0) put("approvalWaitMs", message.approvalWaitMs)
                         message.toolLabel?.let { put("toolLabel", it) }
+                        if (message.attachments.isNotEmpty()) {
+                            put("attachments", JSONArray().apply { message.attachments.forEach { put(it.toJson()) } })
+                        }
                     },
             )
         }

@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.chatgpt.network
 
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachmentStore
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -15,17 +18,30 @@ import java.util.UUID
 sealed interface CodexInputItem {
     fun toJson(): JSONObject
 
-    data class Message(val role: String, val text: String) : CodexInputItem {
+    /**
+     * [attachments] go out as references; [ChatAttachmentStore.inline] swaps
+     * in the bytes right before a request. A message without them serializes
+     * exactly as before, which keeps cached prefixes of existing chats valid.
+     */
+    data class Message(
+        val role: String,
+        val text: String,
+        val attachments: List<ChatAttachment> = emptyList(),
+    ) : CodexInputItem {
         override fun toJson(): JSONObject = JSONObject()
             .put("type", "message")
             .put("role", role)
             .put(
                 "content",
-                JSONArray().put(
-                    JSONObject()
-                        .put("type", if (role == "assistant") "output_text" else "input_text")
-                        .put("text", text),
-                ),
+                if (attachments.isNotEmpty()) {
+                    ChatAttachments.contentParts(text, attachments)
+                } else {
+                    JSONArray().put(
+                        JSONObject()
+                            .put("type", if (role == "assistant") "output_text" else "input_text")
+                            .put("text", text),
+                    )
+                },
             )
     }
 
