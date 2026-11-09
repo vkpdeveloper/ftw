@@ -86,6 +86,7 @@ import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -504,8 +505,10 @@ private fun ColumnScope.Conversation(
         ?.takeIf { it.role == ChatGptMessageUi.Role.ASSISTANT && it.text.isNotBlank() && !state.isResponding && state.meetYourBotStage == null }
         ?.id
     // Rows already on screen when the chat opens appear as they are; only
-    // what arrives afterwards rises in. From search everything is new.
-    val shownAtOpen = remember { if (fromSearch) HashSet() else rows.mapTo(HashSet()) { it.key } }
+    // what arrives afterwards rises in, once. The list drops rows scrolled out
+    // of view, so this set, not the row, remembers which ones already played.
+    // From search everything is new.
+    val shown = remember { if (fromSearch) HashSet() else rows.mapTo(HashSet()) { it.key } }
     // Any character anywhere changes the content height, not just a new item:
     // a streaming reply grows the item that is already last.
     val renderedTextLength = state.messages.sumOf { it.text.length }
@@ -565,7 +568,8 @@ private fun ColumnScope.Conversation(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(rows, key = { it.key }) { row ->
-                    val isNew = row.key !in shownAtOpen
+                    val isNew = remember(row.key) { row.key !in shown }
+                    SideEffect { shown += row.key }
                     val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
                     Box(modifier = if (sent) Modifier.flyUpFrom { composerTop } else Modifier.riseIn(isNew)) {
                         when (row) {
