@@ -392,18 +392,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             val generation = speechGeneration
             val language = OnDeviceSpeech.language()
             val installed = OnDeviceSpeech.cached(this, language)
-            usingOnDeviceSpeech =
-                !forceDefault &&
-                    installed != false &&
-                    Build.VERSION.SDK_INT >= 33 &&
-                    SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+            usingOnDeviceSpeech = !forceDefault && OnDeviceSpeech.preferred(this, installed)
             recognizer =
-                (if (usingOnDeviceSpeech && Build.VERSION.SDK_INT >= 31)
-                        SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                    else PhoneRecognizer.component(this)
-                        // Straight to the phone's recognizer, not through FTW's forwarding one.
-                        ?.let { SpeechRecognizer.createSpeechRecognizer(this, it) }
-                        ?: SpeechRecognizer.createSpeechRecognizer(this))
+                OnDeviceSpeech.recognizer(this, usingOnDeviceSpeech)
                     .also { speech ->
                         speech.setRecognitionListener(
                             object : RecognitionListener by this@AssistantActivity {
@@ -644,17 +635,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onError(error: Int) {
         if (!acceptingSpeech) return
-        if (
-            usingOnDeviceSpeech &&
-                error in
-                    listOf(
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-                        SpeechRecognizer.ERROR_CLIENT,
-                        SpeechRecognizer.ERROR_SERVER,
-                        SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
-                    )
-        ) {
+        if (usingOnDeviceSpeech && error in OnDeviceSpeech.fallbackErrors) {
             OnDeviceSpeech.remember(this, OnDeviceSpeech.language(), false)
             startListening(forceDefault = true)
             partial = "Please speak again. Using your default speech service."
