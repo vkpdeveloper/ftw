@@ -256,6 +256,8 @@ data class ChatHistoryUiState(
     val isSearching: Boolean = false,
     /** The chat on screen was opened from history, so back returns there. */
     val chatFromHistory: Boolean = false,
+    /** History was opened from a chat's title menu, so back from it returns to the chat. */
+    val fromChat: Boolean = false,
 )
 
 data class ChatGptUiState(
@@ -296,7 +298,20 @@ data class ChatGptUiState(
     val starters: List<String> = emptyList(),
     /** A chat from history is being read; the page is already open. */
     val loadingChat: Boolean = false,
-)
+    /** The latest saved chats, offered on an empty chat as the way back in. */
+    val recentChats: List<ChatHistoryMeta> = emptyList(),
+) {
+    /** The newest answer can be asked for again: it finished cleanly and ran no tools. */
+    val canRegenerate: Boolean
+        get() {
+            if (isResponding || pendingApproval != null || statusMessage != null || meetYourBotStage != null) return false
+            val lastUser = messages.indexOfLast { it.role == ChatGptMessageUi.Role.USER }
+            if (lastUser < 0) return false
+            val turn = messages.subList(lastUser + 1, messages.size)
+            return turn.none { it.role == ChatGptMessageUi.Role.TOOL } &&
+                turn.lastOrNull()?.let { it.role == ChatGptMessageUi.Role.ASSISTANT && it.text.isNotBlank() } == true
+        }
+}
 
 class ChatGptViewModel internal constructor(
     application: Application,
@@ -419,6 +434,7 @@ class ChatGptViewModel internal constructor(
         viewModelScope.launch {
             val cached = history.cached()
             mutableHistoryState.update { if (it.items.isEmpty() && it.query.isBlank()) it.copy(items = cached) else it }
+            mutableUiState.update { it.copy(recentChats = cached.take(RECENT_CHATS)) }
         }
         viewModelScope.launch {
             CodexCredentialStore.changes.collect {
@@ -691,6 +707,33 @@ class ChatGptViewModel internal constructor(
             )
         }
         responseJob = viewModelScope.launch { startTurn(); runConversationRound(round, setupUpdateApplied = setupUpdateApplied) }
+    }
+
+    /**
+     * Asks again for the latest answer: the last user message stays, everything
+     * after it goes. Only offered on a turn that ran no tools, so a redo can
+     * never repeat an action on the phone.
+     */
+    fun regenerateLastAnswer() {
+        val state = mutableUiState.value
+        if (!state.canRegenerate || state.isResponding || pendingRound != null) return
+        if (state.accountState != ChatGptAccountState.READY) return
+        val lastUserItem = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
+        val lastUserMessage = state.messages.indexOfLast { it.role == ChatGptMessageUi.Role.USER }
+        if (lastUserItem < 0 || lastUserMessage < 0) return
+        retryPoint = null
+        clearAnswerOffers()
+        trimTranscript(lastUserItem + 1)
+        trimMessages(lastUserMessage + 1)
+        mutableUiState.update {
+            it.copy(
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+                statusMessage = null,
+                canRetry = false,
+            )
+        }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
     }
 
     private fun trimTranscript(size: Int) {
@@ -1183,6 +1226,7 @@ class ChatGptViewModel internal constructor(
                 reasoningEffort = validReasoning(prefs.chatGptModel, prefs.chatGptReasoningEffort),
                 availableReasoningEfforts = reasoningEfforts(prefs.chatGptModel),
                 loadingChat = false,
+                recentChats = ChatHistoryRepository.lastRows(getApplication()).take(RECENT_CHATS),
             )
         }
         applyModelMetadata(modelMetadata)
@@ -1332,14 +1376,20 @@ class ChatGptViewModel internal constructor(
 
     fun openHistory() {
         ChatTiming.start("history")
-        mutableHistoryState.update { it.copy(visible = true, chatFromHistory = false) }
+        mutableHistoryState.update { it.copy(visible = true, chatFromHistory = false, fromChat = false) }
         if (mutableHistoryState.value.query.isBlank()) refreshHistory()
+    }
+
+    /** "All chats" from inside a chat: back from the list comes back here. */
+    fun openHistoryFromChat() {
+        openHistory()
+        mutableHistoryState.update { it.copy(fromChat = true) }
     }
 
     fun closeHistory() {
         searchJob?.cancel()
         searchJob = null
-        mutableHistoryState.update { it.copy(visible = false, chatFromHistory = false) }
+        mutableHistoryState.update { it.copy(visible = false, chatFromHistory = false, fromChat = false) }
     }
 
     /** Back from a chat opened from history. A chat still loading is dropped. */
@@ -1387,6 +1437,7 @@ class ChatGptViewModel internal constructor(
             val index = items.indexOfFirst { it.id == id }
             val meta = items.getOrNull(index)
             mutableHistoryState.update { state -> state.copy(items = state.items.filterNot { it.id == id }) }
+            mutableUiState.update { state -> state.copy(recentChats = state.recentChats.filterNot { it.id == id }) }
             if (id == currentChatId) newChat()
             if (record == null || meta == null) return@launch
             FtwToast.show(
@@ -1404,6 +1455,12 @@ class ChatGptViewModel internal constructor(
                 state.copy(items = state.items.toMutableList().apply { add(index.coerceIn(0, size), meta) })
             }
         }
+    }
+
+    /** Delete from the chat's own title menu; the page turns into a new chat. */
+    fun deleteCurrentChat() {
+        val id = currentChatId
+        if (id == null) newChat() else deleteHistoryChat(id)
     }
 
     fun newChatFromHistory() {
@@ -2396,6 +2453,7 @@ class ChatGptViewModel internal constructor(
         const val AUTH_WINDOW_MS = 16 * 60_000L
         const val MAX_INPUT_LENGTH = 12_000
         const val MAX_TOOL_ROUNDS = 8
+        const val RECENT_CHATS = 3
         const val MAX_RESPONSE_RETRIES = 3
         const val STREAM_IDLE_TIMEOUT_SECONDS = 120L
         val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)

@@ -86,6 +86,10 @@ class ChatGptFragment : Fragment() {
                     BackHandler(enabled = !historyState.visible && historyState.chatFromHistory) {
                         viewModel.backToHistory()
                     }
+                    // History opened from a chat's title menu goes back to that chat.
+                    BackHandler(enabled = historyState.visible && historyState.fromChat) {
+                        viewModel.closeHistory()
+                    }
                     AnimatedContent(
                         targetState = historyState.visible,
                         label = "chatPage",
@@ -139,6 +143,10 @@ class ChatGptFragment : Fragment() {
                                 onAnswerMemory = viewModel::answerMemorySuggestion,
                                 onRenameChat = viewModel::renameChat,
                                 onStarterSelected = viewModel::sendStarter,
+                                onRegenerate = viewModel::regenerateLastAnswer,
+                                onDeleteChat = viewModel::deleteCurrentChat,
+                                onOpenHistory = viewModel::openHistoryFromChat,
+                                onOpenChat = viewModel::loadChat,
                             )
                         }
                     }
