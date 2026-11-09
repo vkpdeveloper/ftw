@@ -88,7 +88,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The paperclip in the composer. It opens Camera, Photos and Files; photos
+ * The + in the composer. It opens Camera, Photos and Files; photos
  * use the system photo picker and files the document picker, so the chat
  * needs no storage or camera permission.
  */
@@ -133,7 +133,7 @@ internal fun AttachButton(onAdd: (List<Uri>) -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_hi_attachment),
+            painter = painterResource(R.drawable.ic_hi_plus),
             contentDescription = "Add photos or files",
             tint = FtwTheme.colors.primary.copy(alpha = 0.7f),
             modifier = Modifier.size(20.dp),
