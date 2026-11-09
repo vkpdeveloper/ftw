@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Explainer art: hills under a sun -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path android:fillColor="#7fb2d9" android:pathData="M0,0h100v100h-100z" />
+    <path android:fillColor="#3f5f4a" android:pathData="M0,72l26,-30 18,18 16,-22 40,40v22H0z" />
+    <path android:fillColor="#2d4535" android:pathData="M0,84l40,-20 60,16v20H0z" />
+    <path android:fillColor="#f6e3a0" android:pathData="M67,24a9,9 0 1,0 18,0a9,9 0 1,0 -18,0Z" />
+</vector>
