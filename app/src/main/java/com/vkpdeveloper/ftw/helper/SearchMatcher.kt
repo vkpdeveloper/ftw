@@ -25,17 +25,30 @@ object SearchMatcher {
         .mapNotNull { it.firstOrNull()?.toString() }
         .joinToString("")
 
-    fun matchScore(query: String, candidate: String): Int {
-        val normalizedQuery = normalize(query)
+    /**
+     * [value] normalized once, for text matched on every keystroke (contact
+     * names, command keywords) or a query matched against many candidates.
+     */
+    class Prepared(value: String) {
+        val normalized: String = normalize(value)
+        val compact: String = normalized.replace(" ", "")
+        val tokens: List<String> = normalized.split(" ").filter { it.isNotBlank() }
+        val acronym: String = tokens.mapNotNull { it.firstOrNull()?.toString() }.joinToString("")
+    }
+
+    fun matchScore(query: String, candidate: String): Int = matchScore(Prepared(query), Prepared(candidate))
+
+    fun matchScore(query: Prepared, candidate: Prepared): Int {
+        val normalizedQuery = query.normalized
         if (normalizedQuery.isBlank()) return 0
 
-        val normalizedCandidate = normalize(candidate)
+        val normalizedCandidate = candidate.normalized
         if (normalizedCandidate.isBlank()) return 0
 
-        val compactQuery = compact(query)
-        val compactCandidate = compact(candidate)
-        val candidateTokens = tokens(candidate)
-        val candidateAcronym = acronym(candidate)
+        val compactQuery = query.compact
+        val compactCandidate = candidate.compact
+        val candidateTokens = candidate.tokens
+        val candidateAcronym = candidate.acronym
 
         return when {
             normalizedCandidate == normalizedQuery || compactCandidate == compactQuery -> 100
