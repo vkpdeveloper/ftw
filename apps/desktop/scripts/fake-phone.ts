@@ -192,6 +192,8 @@ const chats: { id: string; title: string; updated: number; messages: ChatMessage
 const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0
 const PHOTO_DIR = join(tmpdir(), 'calmos-fake-photos')
 mkdirSync(PHOTO_DIR, { recursive: true })
+/** How long after sms.send the sent text shows up in threads and messages. */
+const SMS_STORE_MS = 1500
 const PHOTOS = Array.from({ length: 18 }, (_, i) => ({ id: `p${i + 1}`, name: `IMG_2026110${(i % 9) + 1}_${1000 + i}.jpg`, time: minutes(i * 170 + 8), width: 1600, height: 1200 }))
 
 function photoFile(id: string, thumb: boolean): { path: string; mime: string } {
@@ -539,16 +541,21 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
     case 'sms.send': {
       if (!LINK_APP) return err('unsupported', 'Texts need the CalmOS Link app')
       const address = str('address')
-      let thread = threads.find((t) => t.address === address)
-      if (!thread) {
-        thread = { threadId: `t${threads.length + 1}`, address, snippet: '', time: Date.now(), unread: false }
-        threads.push(thread)
-      }
-      const message: SmsMessage = { id: randomUUID(), threadId: thread.threadId, address, body: str('body'), time: Date.now(), out: true }
-      messages.push(message)
-      thread.snippet = message.body
-      thread.time = message.time
-      log(`sms to ${address}: ${message.body}`)
+      const body = str('body')
+      const time = Date.now()
+      // Like Android: the reply comes at once, and the text is stored a moment later.
+      setTimeout(() => {
+        let thread = threads.find((t) => t.address === address)
+        if (!thread) {
+          thread = { threadId: `t${threads.length + 1}`, address, snippet: '', time, unread: false }
+          threads.push(thread)
+        }
+        const message: SmsMessage = { id: randomUUID(), threadId: thread.threadId, address, body, time, out: true }
+        messages.push(message)
+        thread.snippet = message.body
+        thread.time = message.time
+        log(`sms to ${address}: ${message.body}`)
+      }, SMS_STORE_MS)
       return ok()
     }
     case 'call.answer':
