@@ -203,7 +203,8 @@ function ZoomImage({ entry }: { entry: ViewerEntry }) {
   return (
     <div
       ref={box}
-      className={`relative grid h-full w-full place-items-center overflow-hidden ${zoomed ? 'cursor-grab active:cursor-grabbing' : loaded ? 'cursor-zoom-in' : ''}`}
+      // Flex, not grid: a grid's auto row grows to the photo's own height, so max-h-full never caps it and tall photos get cut off.
+      className={`relative flex h-full w-full items-center justify-center overflow-hidden ${zoomed ? 'cursor-grab active:cursor-grabbing' : loaded ? 'cursor-zoom-in' : ''}`}
       onWheel={onWheel}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
