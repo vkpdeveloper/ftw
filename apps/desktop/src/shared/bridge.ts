@@ -183,6 +183,12 @@ export interface Actions {
   appIcon(pkg: string): Promise<string | null>
   closeWindow(): Promise<void>
   resizeMirror(width: number, height: number): Promise<void>
+  /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
+  banner(id: string, what: BannerDo): Promise<boolean>
+  /** The banner window's content height; 0 hides it. */
+  bannerHeight(height: number): Promise<void>
+  /** Lets the banner window take the keyboard while a reply is typed. */
+  bannerFocus(on: boolean): Promise<void>
 }
 
 export type ActionName = keyof Actions
@@ -196,11 +202,26 @@ export type PushEvent =
   | { type: 'videoStop' }
   | { type: 'otp'; code: string; appName: string }
   | { type: 'sms' }
+  | { type: 'banner'; banner: Banner }
+  | { type: 'bannerGone'; id: string }
+
+/** A banner in the corner: a phone notification, or one of CalmOS's own notices. */
+export interface Banner {
+  id: string
+  title: string
+  body: string
+  time: number
+  /** Data URL of the phone app's icon. CalmOS's own notices have none. */
+  icon: string | null
+  phone?: { name: string; appName: string; canReply: boolean; actions: Notif['actions'] }
+}
+
+export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
 
 export interface CalmBridge {
   invoke<K extends ActionName>(name: K, ...args: Parameters<Actions[K]>): ReturnType<Actions[K]>
   onState(listener: (snapshot: Snapshot) => void): () => void
   onPush(listener: (event: PushEvent) => void): () => void
   pathForFile(file: File): string
-  windowKind: 'main' | 'bar' | 'call' | 'mirror'
+  windowKind: 'main' | 'bar' | 'call' | 'mirror' | 'banner'
 }

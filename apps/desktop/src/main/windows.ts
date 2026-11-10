@@ -124,3 +124,46 @@ export function createMirrorWindow(): BrowserWindow {
   load(win)
   return win
 }
+
+/** Room around the cards for their shadow. */
+export const BANNER_WIDTH = 400
+
+/**
+ * The corner window for banners. It never takes focus on its own; main makes
+ * it focusable only while a reply is typed. Linux keeps it focusable, as an
+ * unfocusable window there drops out of the window manager.
+ */
+export function createBannerWindow(): BrowserWindow {
+  const mac = process.platform === 'darwin'
+  const win = new BrowserWindow({
+    width: BANNER_WIDTH,
+    height: 120,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: process.platform === 'linux',
+    acceptFirstMouse: true,
+    hasShadow: false,
+    ...(mac ? { type: 'panel' as const } : {}),
+    // Cards arrive while the window is hidden; throttled frames would leave them stuck mid-slide.
+    webPreferences: { ...webPreferences('banner'), backgroundThrottling: false },
+  })
+  win.setAlwaysOnTop(true, 'pop-up-menu')
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  keepLinksOutside(win)
+  load(win)
+  return win
+}
+
+/** Top right of the display the pointer is on. */
+export function placeBanners(win: BrowserWindow, height: number) {
+  const { x, y, width } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  win.setBounds({ x: x + width - BANNER_WIDTH, y, width: BANNER_WIDTH, height: Math.max(1, Math.round(height)) })
+}

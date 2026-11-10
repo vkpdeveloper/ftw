@@ -27,6 +27,7 @@ import { Discovery } from './discovery'
 import { PairingAttempt, PhoneLink, type Local } from './link'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
+import { Banners } from './banners'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
@@ -226,6 +227,7 @@ function showCall() {
 // ---- notifications -------------------------------------------------------
 
 const shown = new Map<string, Notification>()
+const banners = new Banners()
 let heldBack = 0
 const iconCache = new Map<string, string | null>()
 
@@ -245,14 +247,30 @@ async function appIconData(pkg: string): Promise<string | null> {
 }
 
 function showNotice(title: string, body: string, onClick?: () => void) {
+  if (banners.supported) {
+    banners.show({ id: `notice:${Date.now()}:${Math.random()}`, title, body, time: Date.now(), icon: null }, { open: onClick })
+    return
+  }
   if (!Notification.isSupported()) return
   const note = new Notification({ title, body, icon: process.platform === 'darwin' ? undefined : appIcon })
   if (onClick) note.on('click', onClick)
   note.show()
 }
 
+/** Banners never take focus, so a click on one does not bring CalmOS forward by itself. */
+function showNotifications() {
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  showMain('notifications')
+}
+
+function closeShown(key: string) {
+  shown.get(key)?.close()
+  shown.delete(key)
+  banners.remove(key)
+}
+
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
-  if (notif.silent || !Notification.isSupported()) return
+  if (notif.silent || (!banners.supported && !Notification.isSupported())) return
   if (link.live.deep?.active) {
     heldBack++
     return
@@ -261,6 +279,39 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
     appIconData(notif.pkg),
     new Promise<null>((resolve) => setTimeout(() => resolve(null), 800)),
   ])
+  const replyFailed = () => showNotice('Reply not sent', 'The phone could not send it.')
+  if (banners.supported) {
+    const asked = async <K extends 'notif.action' | 'notif.reply'>(t: K, params: RequestParams<K>) => {
+      const peer = link.peer
+      if (!peer) return false
+      try {
+        await peer.request(t, params)
+        return true
+      } catch {
+        return false
+      }
+    }
+    banners.show(
+      {
+        id: notif.key,
+        title: notif.title || notif.appName,
+        body: notif.text,
+        time: notif.time,
+        icon: iconData ? `data:image/png;base64,${iconData}` : null,
+        phone: { name: link.phone.name, appName: notif.appName, canReply: notif.canReply, actions: notif.actions },
+      },
+      {
+        open: showNotifications,
+        action: (actionId) => asked('notif.action', { key: notif.key, actionId }),
+        reply: async (text) => {
+          const sent = await asked('notif.reply', { key: notif.key, text })
+          if (!sent) replyFailed()
+          return sent
+        },
+      },
+    )
+    return
+  }
   const mac = process.platform === 'darwin'
   const icon = iconData ? nativeImage.createFromDataURL(`data:image/png;base64,${iconData}`) : undefined
   const note = new Notification({
@@ -275,7 +326,7 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
   })
   note.on('click', () => showMain('notifications'))
   note.on('reply', (_event, text) => {
-    void link.peer?.request('notif.reply', { key: notif.key, text }).catch(() => showNotice('Reply not sent', 'The phone could not send it.'))
+    void link.peer?.request('notif.reply', { key: notif.key, text }).catch(replyFailed)
   })
   note.on('action', (_event, index) => {
     const action = notif.actions[index]
@@ -376,12 +427,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'notif.posted':
       void mirrorNotification(link, message as unknown as Notif)
       return
-    case 'notif.removed': {
-      const key = String(message.key)
-      shown.get(key)?.close()
-      shown.delete(key)
+    case 'notif.removed':
+      closeShown(String(message.key))
       return
-    }
     case 'otp':
       if (typeof message.code === 'string') handleOtp(message as unknown as Otp)
       return
@@ -395,7 +443,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       if (wasActive && !deep.active && heldBack > 0) {
         const count = heldBack
         heldBack = 0
-        showNotice('Deep mode ended', `${count} notification${count === 1 ? '' : 's'} came in.`, () => showMain('notifications'))
+        showNotice('Deep mode ended', `${count} notification${count === 1 ? '' : 's'} came in.`, showNotifications)
       }
       return
     }
@@ -540,7 +588,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     link?.peer?.send({ t, ...fields })
     if (t === 'notif.dismiss' && link) {
       link.live.notifications = link.live.notifications.filter((n) => n.key !== fields.key)
-      shown.get(fields.key)?.close()
+      closeShown(fields.key)
       changed()
     }
   },
@@ -769,6 +817,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const scale = Math.min(1, 860 / height)
     win.setAspectRatio(width / height)
     win.setContentSize(Math.round(width * scale), Math.round(height * scale))
+  },
+  banner: (id, what) => banners.do(id, what),
+  async bannerHeight(height) {
+    banners.setHeight(height)
+  },
+  async bannerFocus(on) {
+    banners.focus(on)
   },
 })
 
