@@ -43,6 +43,7 @@ import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
+import com.vkpdeveloper.ftw.widgets.WidgetsLab
 
 /** Every page inside Settings, with the page back goes to. */
 enum class SettingsPane(val parent: SettingsPane?) {
@@ -304,6 +305,8 @@ private fun SettingsRoot(
     val offersOn = remember {
         prefs.offersFilterEnabled && PermissionStatus.isGranted(context, prefs, PermissionStatus.Capability.NOTIFICATION_LISTENER)
     }
+    WidgetsLab.ensureLoaded(context)
+    val widgetsOn by WidgetsLab.enabled.collectAsStateWithLifecycle()
     SettingsPage(title = "Settings", onBack = null) {
         SettingsCard(label = "Launcher") {
             NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
@@ -331,6 +334,10 @@ private fun SettingsRoot(
             NavRow("Backup", value = BackupController.menuSubtitle(context)) { onOpen(SettingsPane.BACKUP) }
             NavRow("Offers", value = if (offersOn) "On" else "Off") { onOpen(SettingsPane.OFFERS) }
             NavRow("System") { onOpen(SettingsPane.SYSTEM) }
+        }
+        SettingsCard(label = "Labs") {
+            // Off removes every placed widget at once; the dock entry goes with it.
+            SwitchRow("Widgets", widgetsOn) { WidgetsLab.setEnabled(context, it) }
         }
         SettingsNote("ftw ${BuildConfig.VERSION_NAME}")
     }

@@ -48,6 +48,8 @@ data class AppConfig(
     val ai: com.vkpdeveloper.ftw.ai.AiConfig? = null,
     /** Null when the file predates the usage switch, so loading it never turns sharing back on. */
     val privacy: PrivacyConfig? = null,
+    /** Null when the file predates Labs, so loading it never removes placed widgets. */
+    val labs: LabsConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -70,6 +72,7 @@ data class AppConfig(
         .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
         .apply { ai?.let { put("ai", it.toJson()) } }
         .apply { privacy?.let { put("privacy", it.toJson()) } }
+        .apply { labs?.let { put("labs", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -129,6 +132,7 @@ data class AppConfig(
                 profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
                 ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
                 privacy = json.optJSONObject("privacy")?.let(PrivacyConfig::fromJson),
+                labs = json.optJSONObject("labs")?.let(LabsConfig::fromJson),
             )
         }
     }
@@ -535,6 +539,20 @@ data class TipsConfig(
                 enabled = json.optBoolean("enabled", true),
             )
         }
+    }
+}
+
+/** Settings > Labs: experiments that are off until turned on. */
+data class LabsConfig(
+    val widgets: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("widgets", widgets)
+
+    companion object {
+        fun fromJson(json: JSONObject): LabsConfig = LabsConfig(
+            widgets = json.optBoolean("widgets", false),
+        )
     }
 }
 

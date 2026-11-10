@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
@@ -44,9 +45,9 @@ import kotlinx.coroutines.launch
 
 /** The small pill a long-press on empty home space shows above the dock. */
 @Composable
-fun EditHomePrompt(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun EditHomePrompt(onClick: () -> Unit, modifier: Modifier = Modifier, text: String = "Edit home page") {
     FtwText(
-        text = "Edit home page",
+        text = text,
         style = FtwTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
         modifier = modifier
             .clip(CircleShape)
@@ -92,6 +93,8 @@ fun <T : Any> ReorderableColumn(
     horizontalAlignment: Alignment.Horizontal,
     rowSpacing: Dp,
     modifier: Modifier = Modifier,
+    /** Shape of a row's edit surface: a pill for names, a rounded card for widgets. */
+    rowShape: Shape = CircleShape,
     row: @Composable (item: T, index: Int, rowModifier: Modifier) -> Unit,
 ) {
     val context = LocalContext.current
@@ -122,7 +125,7 @@ fun <T : Any> ReorderableColumn(
                     scaleX = 1f + 0.06f * lift
                     scaleY = 1f + 0.06f * lift
                 }
-                .clip(CircleShape)
+                .clip(rowShape)
                 .background(dockSurface().copy(alpha = dockSurface().alpha * (0.5f + 0.5f * lift)))
                 .pointerInput(k, items) {
                     detectDragGestures(
