@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
         Only apps signed with the same key (the ftw launcher) may bind the
@@ -11,9 +12,28 @@
         android:label="Read and send text messages through CalmOS Link"
         android:protectionLevel="signature" />
 
+    <!-- Phone files: browse and change shared storage from a paired computer,
+         through ftw. Same signature rule as the SMS bridge. -->
+    <permission
+        android:name="${applicationId}.permission.FILES_BRIDGE"
+        android:label="Browse and change files through CalmOS Link"
+        android:protectionLevel="signature" />
+
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- Phone files. Android 11+: All files access, granted on its own
+         settings page. Android 10 and older: the storage permissions, with
+         legacy storage so Android 10 allows plain file paths. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
 
     <queries>
         <package android:name="${launcherPackage}" />
@@ -24,6 +44,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="CalmOS Link"
+        android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
@@ -42,6 +63,15 @@
             android:permission="${applicationId}.permission.SMS_BRIDGE">
             <intent-filter>
                 <action android:name="com.vkpdeveloper.ftw.link.SMS" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".files.FilesLinkService"
+            android:exported="true"
+            android:permission="${applicationId}.permission.FILES_BRIDGE">
+            <intent-filter>
+                <action android:name="com.vkpdeveloper.ftw.link.FILES" />
             </intent-filter>
         </service>
 
