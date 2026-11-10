@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -651,40 +652,55 @@ private fun monthLabel(date: String, today: String, short: Boolean): String {
 @Composable
 fun HabitHistoryPage(habitId: String, onBack: () -> Unit) {
     val data = rememberHabitData(habitId, onMissing = onBack)
-    SettingsPage(title = "History", onBack = onBack) {
-        if (data == null) return@SettingsPage
-        val today = data.today
-        var month = today.take(7) + "-01"
-        val last = (data.firstDone ?: today).take(7) + "-01"
-        while (month >= last) {
-            MonthBlock(month, data)
-            month = HabitDay.parseAtNoon(month).apply { add(Calendar.MONTH, -1) }.let {
-                "%04d-%02d-01".format(Locale.US, it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1)
-            }
+    val months = remember(data) { data?.let(::historyMonths).orEmpty() }
+    // Lazy: a habit kept for years has a month block for each month.
+    LazySettingsPage(title = "History", onBack = onBack) {
+        if (data == null) return@LazySettingsPage
+        items(months, key = { it }) { month -> MonthBlock(month, data) }
+    }
+}
+
+/** The first day of each month from this one back to the first check-in, newest first. */
+private fun historyMonths(data: HabitData): List<String> = buildList {
+    var month = data.today.take(7) + "-01"
+    val last = (data.firstDone ?: data.today).take(7) + "-01"
+    while (month >= last) {
+        add(month)
+        month = HabitDay.parseAtNoon(month).apply { add(Calendar.MONTH, -1) }.let {
+            "%04d-%02d-01".format(Locale.US, it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1)
         }
     }
 }
 
+private class MonthDays(val days: List<String?>, val done: Int, val owed: Int)
+
 @Composable
 private fun MonthBlock(first: String, data: HabitData) {
-    val length = HabitDay.parseAtNoon(first).getActualMaximum(Calendar.DAY_OF_MONTH)
-    val dates = (0 until length).map { HabitDay.addDays(first, it) }
-    val statuses = dates.map(data::status)
-    val done = statuses.count { it == HabitDayStatus.DONE }
-    val owed = statuses.count { it == HabitDayStatus.DONE || it == HabitDayStatus.MISSED || it == HabitDayStatus.PENDING }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 8.dp)) {
-        FtwText(text = monthLabel(first, data.today, short = false), style = rowStyle(), modifier = Modifier.weight(1f))
-        FtwText(text = "$done of $owed", style = rowStyle(), color = dimColor())
-    }
-    Box(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp, vertical = 12.dp)) {
+    val month = remember(first, data) {
+        val length = HabitDay.parseAtNoon(first).getActualMaximum(Calendar.DAY_OF_MONTH)
+        val dates = (0 until length).map { HabitDay.addDays(first, it) }
+        val statuses = dates.map(data::status)
         val lead = List<String?>(HabitDay.isoWeekday(first) - 1) { null }
-        DayGrid(
+        MonthDays(
             days = lead + dates.map { it.takeIf { d -> d <= data.today } },
-            today = data.today,
-            status = data::status,
-            header = false,
-            cellHeight = 24.dp,
+            done = statuses.count { it == HabitDayStatus.DONE },
+            owed = statuses.count { it == HabitDayStatus.DONE || it == HabitDayStatus.MISSED || it == HabitDayStatus.PENDING },
         )
+    }
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 8.dp)) {
+            FtwText(text = monthLabel(first, data.today, short = false), style = rowStyle(), modifier = Modifier.weight(1f))
+            FtwText(text = "${month.done} of ${month.owed}", style = rowStyle(), color = dimColor())
+        }
+        Box(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp, vertical = 12.dp)) {
+            DayGrid(
+                days = month.days,
+                today = data.today,
+                status = data::status,
+                header = false,
+                cellHeight = 24.dp,
+            )
+        }
     }
 }
 
