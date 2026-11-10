@@ -27,7 +27,7 @@ export class PeerError extends Error {
 interface Pending {
   resolve: (data: Wire) => void
   reject: (error: Error) => void
-  onDelta?: (text: string) => void
+  onProgress?: (message: Wire) => void
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -126,7 +126,8 @@ export class Peer {
   request(
     t: string,
     params: object = {},
-    options: { timeoutMs?: number; onDelta?: (text: string) => void } = {},
+    /** [onProgress] gets the `assistant.delta` and `chats.step` events of this request. */
+    options: { timeoutMs?: number; onProgress?: (message: Wire) => void } = {},
   ): Promise<Wire> {
     if (this.closed) return Promise.reject(new PeerError('failed', 'Phone is not connected'))
     const id = this.nextId++
@@ -135,7 +136,7 @@ export class Peer {
         this.pending.delete(id)
         reject(new PeerError('failed', 'The phone did not answer'))
       }, options.timeoutMs ?? 30_000)
-      this.pending.set(id, { resolve, reject, onDelta: options.onDelta, timer })
+      this.pending.set(id, { resolve, reject, onProgress: options.onProgress, timer })
       this.send({ ...params, t, id })
     })
   }
@@ -269,16 +270,17 @@ export class Peer {
         else pending.reject(new PeerError(String(message.code ?? 'failed'), String(message.msg ?? 'Something went wrong')))
         return
       }
-      case 'assistant.delta': {
+      case 'assistant.delta':
+      case 'chats.step': {
         const pending = typeof message.re === 'number' ? this.pending.get(message.re) : undefined
-        if (pending && typeof message.text === 'string') {
+        if (pending) {
           // Streaming answers can run long; each delta restarts the clock.
           clearTimeout(pending.timer)
           pending.timer = setTimeout(() => {
             this.pending.delete(message.re as number)
             pending.reject(new PeerError('failed', 'The phone stopped answering'))
           }, 60_000)
-          pending.onDelta?.(message.text)
+          pending.onProgress?.(message)
         }
         return
       }

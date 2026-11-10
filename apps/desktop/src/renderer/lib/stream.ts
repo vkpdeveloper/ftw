@@ -1,46 +1,42 @@
 import { useRef, useState } from 'react'
+import type { ChatStep } from '../../shared/protocol'
 import { RequestError, usePush } from './calm'
 
-/** Runs one streaming assistant request at a time and collects its appended deltas. */
+/** What a running answer has shown so far, in order: persona bubbles and the steps between them. */
+export type LiveItem = { kind: 'text'; text: string } | { kind: 'step'; stepId: string; step: ChatStep }
+
+/** Runs one streaming assistant request at a time and collects its deltas and steps. */
 export function useAssistantStream() {
-  const [text, setText] = useState('')
+  const [items, setItems] = useState<LiveItem[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const tag = useRef<string | null>(null)
-  const collected = useRef('')
 
   usePush((event) => {
-    if (event.type !== 'delta' || event.tag !== tag.current) return
-    collected.current += event.text
-    setText(collected.current)
+    if ((event.type !== 'delta' && event.type !== 'step') || event.tag !== tag.current) return
+    setItems((current) => {
+      if (event.type === 'step') {
+        const at = current.findIndex((item) => item.kind === 'step' && item.stepId === event.stepId)
+        const item: LiveItem = { kind: 'step', stepId: event.stepId, step: event.step }
+        return at < 0 ? [...current, item] : current.map((old, i) => (i === at ? item : old))
+      }
+      const last = current.at(-1)
+      if (event.bubble || last?.kind !== 'text') return [...current, { kind: 'text', text: event.text }]
+      return [...current.slice(0, -1), { kind: 'text', text: last.text + event.text }]
+    })
   })
 
   /** `start` sends the request with the tag that main uses to push its deltas back. */
-  async function run<R extends { text?: string }>(start: (tag: string) => Promise<R>): Promise<R | null> {
+  async function run<R>(start: (tag: string) => Promise<R>): Promise<R | null> {
     const mine = `${Date.now()}-${Math.random().toString(36).slice(2)}`
     tag.current = mine
-    collected.current = ''
-    setText('')
+    setItems([])
     setError(null)
     setBusy(true)
     try {
-      const result = await start(mine)
-      // The final reply may carry the full text; prefer it over the deltas when present.
-      const full = result.text || collected.current
-      if (tag.current === mine) setText(full)
-      return { ...result, text: full }
+      return await start(mine)
     } catch (e) {
-      if (tag.current === mine) {
-        setError(
-          e instanceof RequestError && e.code === 'denied'
-            ? 'Sign in to the assistant on the phone first'
-            : e instanceof RequestError && e.code === 'busy'
-              ? 'The phone is still answering, try again in a moment'
-              : e instanceof RequestError
-                ? e.message
-                : 'The phone did not respond',
-        )
-      }
+      if (tag.current === mine) setError(readableError(e))
       return null
     } finally {
       if (tag.current === mine) setBusy(false)
@@ -49,10 +45,21 @@ export function useAssistantStream() {
 
   const reset = () => {
     tag.current = null
-    setText('')
+    setItems([])
     setError(null)
     setBusy(false)
   }
 
-  return { text, busy, error, run, reset }
+  const text = items
+    .filter((item) => item.kind === 'text')
+    .map((item) => item.text)
+    .join('\n\n')
+  return { items, text, busy, error, run, reset }
+}
+
+function readableError(e: unknown): string {
+  if (!(e instanceof RequestError)) return 'The phone did not respond'
+  if (e.code === 'denied') return 'Sign in to the assistant on the phone first'
+  if (e.code === 'busy') return 'The phone is still answering, try again in a moment'
+  return e.message
 }
