@@ -126,6 +126,9 @@ dependencies {
     // 1.1.0 is the current stable; 1.4.0 is still in beta.
     implementation 'androidx.biometric:biometric:1.1.0'
 
+    // Computers: X25519 for the Noise handshake. Android only has it from API 33.
+    implementation 'com.google.crypto.tink:tink-android:1.24.0'
+
     // Chat + sheet: live camera tile and the in-app camera. 1.6.2 is the
     // current stable; it needs compileSdk 36 and AGP 8.9.1, which we have.
     implementation 'androidx.camera:camera-camera2:1.6.2'
