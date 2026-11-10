@@ -111,6 +111,12 @@ object AppConfigStore {
         Prefs.SHARE_USAGE,
         // labs
         "WIDGETS_LAB",
+        // computers
+        Prefs.COMPANION_ENABLED,
+        Prefs.COMPANION_NOTIFICATIONS,
+        Prefs.COMPANION_CALLS,
+        Prefs.COMPANION_PHOTOS,
+        Prefs.COMPANION_SCREEN_TIME,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -495,6 +501,14 @@ object AppConfigStore {
         ai = com.vkpdeveloper.ftw.ai.AiConfig(prefs.aiMode, prefs.aiScopesOff),
         privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
         labs = LabsConfig(widgets = prefs.widgetsEnabled),
+        companion = CompanionConfig(
+            enabled = prefs.companionEnabled,
+            notifications = prefs.companionNotifications,
+            calls = prefs.companionCalls,
+            photos = prefs.companionPhotos,
+            screenTime = prefs.companionScreenTime,
+            files = prefs.companionFiles,
+        ),
     )
 
     /**
@@ -631,6 +645,15 @@ object AppConfigStore {
         config.privacy?.let { prefs.shareUsage = it.shareUsage }
         // Turning Widgets off here removes every placed widget, as the switch does.
         config.labs?.let { com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets) }
+        config.companion?.let {
+            prefs.companionNotifications = it.notifications
+            prefs.companionCalls = it.calls
+            prefs.companionPhotos = it.photos
+            prefs.companionScreenTime = it.screenTime
+            prefs.companionFiles = it.files
+            prefs.companionEnabled = it.enabled
+            com.vkpdeveloper.ftw.link.Link.sync(context)
+        }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
@@ -774,6 +797,7 @@ object AppConfigStore {
             profiles = next.profiles ?: existingConfig.profiles,
             ai = next.ai ?: existingConfig.ai,
             privacy = next.privacy ?: existingConfig.privacy,
+            companion = next.companion ?: existingConfig.companion,
         )
     }
 

@@ -130,13 +130,13 @@ private fun ChatRow.Work.toSteps(): List<Step> = steps.flatMapIndexed { index, m
     val isLast = index == steps.lastIndex
     when (message.role) {
         Role.THOUGHT -> {
-            val parts = thoughtParts(message.text)
-            parts.mapIndexed { part, (title, body) ->
+            val parts = thoughtStepTexts(message.text)
+            parts.mapIndexed { part, text ->
                 Step(
                     key = "${message.id}:$part",
                     icon = R.drawable.ic_hi_brain,
-                    label = title ?: body.orEmpty(),
-                    detail = if (title != null) body else null,
+                    label = text.label,
+                    detail = text.detail,
                     state = if (live && isLast && part == parts.lastIndex) StepState.ACTIVE else StepState.DONE,
                 )
             }
@@ -146,15 +146,32 @@ private fun ChatRow.Work.toSteps(): List<Step> = steps.flatMapIndexed { index, m
 }
 
 private fun toolStep(message: ChatGptMessageUi): Step {
+    val text = toolStepText(message)
+    val (icon, state) = when (message.toolStatus) {
+        ToolStatus.RUNNING, null -> R.drawable.ic_hi_wrench to StepState.ACTIVE
+        ToolStatus.COMPLETE, ToolStatus.APPROVED -> R.drawable.ic_hi_check_circle to StepState.DONE
+        ToolStatus.FAILED, ToolStatus.DENIED, ToolStatus.STOPPED -> R.drawable.ic_hi_cancel_circle to StepState.FAILED
+    }
+    return Step(message.id, icon, text.label, text.detail, state)
+}
+
+/** A step's words, shared by this chat and the computer's view of it (LinkChats). */
+internal data class StepText(val label: String, val detail: String?)
+
+internal fun toolStepText(message: ChatGptMessageUi): StepText {
     val (running, done) = message.toolLabel?.let { it to it } ?: toolLabels(message.toolName)
     return when (message.toolStatus) {
-        ToolStatus.RUNNING, null -> Step(message.id, R.drawable.ic_hi_wrench, running, null, StepState.ACTIVE)
-        ToolStatus.COMPLETE, ToolStatus.APPROVED -> Step(message.id, R.drawable.ic_hi_check_circle, done, null, StepState.DONE)
-        ToolStatus.FAILED -> Step(message.id, R.drawable.ic_hi_cancel_circle, running, "Didn't work", StepState.FAILED)
-        ToolStatus.DENIED -> Step(message.id, R.drawable.ic_hi_cancel_circle, running, "You said no", StepState.FAILED)
-        ToolStatus.STOPPED -> Step(message.id, R.drawable.ic_hi_cancel_circle, running, "Stopped", StepState.FAILED)
+        ToolStatus.RUNNING, null -> StepText(running, null)
+        ToolStatus.COMPLETE, ToolStatus.APPROVED -> StepText(done, null)
+        ToolStatus.FAILED -> StepText(running, "Didn't work")
+        ToolStatus.DENIED -> StepText(running, "You said no")
+        ToolStatus.STOPPED -> StepText(running, "Stopped")
     }
 }
+
+/** One step per "**Title** body" part of a reasoning summary. */
+internal fun thoughtStepTexts(text: String): List<StepText> =
+    thoughtParts(text).map { (title, body) -> StepText(title ?: body.orEmpty(), if (title != null) body else null) }
 
 /**
  * Reasoning summaries arrive as "**Title** body" parts. Each part becomes a

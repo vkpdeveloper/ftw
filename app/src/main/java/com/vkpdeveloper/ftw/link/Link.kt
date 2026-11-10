@@ -1,0 +1,288 @@
+package com.vkpdeveloper.ftw.link
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+/** A computer asking to pair, with the code both screens show. */
+data class LinkPairingOffer(val name: String, val platform: String, val code: String)
+
+data class LinkUiState(
+    val listening: Boolean = false,
+    /** Fingerprint of each connected computer and how it reached the phone. */
+    val connected: Map<String, LinkWire.Path> = emptyMap(),
+    /** Set while the Pair a computer screen is open. */
+    val pairingUntil: Long? = null,
+    val offer: LinkPairingOffer? = null,
+)
+
+/**
+ * The phone side of Computers (docs/companion-protocol.md). While the switch
+ * in Settings > Computers is on, the phone listens on [LinkWire.PORT] and
+ * advertises itself with NSD; computers dial in. Each connection is a
+ * [LinkConnection]; this object holds them, fans phone events out to the
+ * ready ones, and keeps [LinkService] running while at least one is.
+ *
+ * Everything lives in the launcher's own process, which Android rarely
+ * kills because it is the home app with a bound notification listener.
+ */
+object Link {
+    private const val TAG = "Link"
+    private const val PAIRING_WINDOW_MS = 2 * 60_000L
+    private const val PING_EVERY_S = 20L
+    private const val SILENT_LIMIT_MS = 60_000L
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val timer = Executors.newSingleThreadScheduledExecutor()
+
+    private val mutable = MutableStateFlow(LinkUiState())
+    val state: StateFlow<LinkUiState> = mutable
+
+    private val connections = CopyOnWriteArrayList<LinkConnection>()
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var nsdListener: NsdManager.RegistrationListener? = null
+    @Volatile private var pending: LinkConnection? = null
+    private var pairingTimeout: ScheduledFuture<*>? = null
+    private var pinger: ScheduledFuture<*>? = null
+    @Volatile private lateinit var app: Context
+
+    /**
+     * Matches Settings > Computers: listens or stops with the switch, and
+     * tells connected computers when a feature switch changed. Call after any
+     * change there. Safe to call often.
+     */
+    fun sync(context: Context) {
+        app = context.applicationContext
+        // The first start makes the key in the Keystore, which is slow for the main thread.
+        if (Prefs(app).companionEnabled) scope.launch { start() } else stop()
+        LinkWatchers.onSwitchesChanged(app)
+    }
+
+    val readyConnections: List<LinkConnection> get() = connections.filter { it.ready && !it.closed }
+
+    val hasReady: Boolean get() = connections.any { it.ready && !it.closed }
+
+    @Synchronized
+    private fun start() {
+        if (server != null) return
+        val socket = runCatching {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(LinkWire.PORT))
+            }
+        }.getOrElse {
+            Log.w(TAG, "Could not listen on ${LinkWire.PORT}", it)
+            return
+        }
+        server = socket
+        mutable.update { it.copy(listening = true) }
+        Thread({ acceptLoop(socket) }, "link-accept").apply { isDaemon = true }.start()
+        register()
+        pinger = timer.scheduleWithFixedDelay(::pingAll, PING_EVERY_S, PING_EVERY_S, TimeUnit.SECONDS)
+    }
+
+    @Synchronized
+    private fun stop() {
+        val socket = server ?: return
+        server = null
+        runCatching { socket.close() }
+        unregister()
+        pinger?.cancel(false)
+        pinger = null
+        connections.forEach { it.close() }
+        closePairing()
+        mutable.update { it.copy(listening = false, connected = emptyMap()) }
+    }
+
+    private fun acceptLoop(socket: ServerSocket) {
+        while (!socket.isClosed) {
+            val client = runCatching { socket.accept() }.getOrNull() ?: break
+            val connection = LinkConnection(app, client)
+            connections += connection
+            Thread({ connection.run() }, "link-${connection.address}").apply { isDaemon = true }.start()
+        }
+    }
+
+    private fun register() {
+        val nsd = app.getSystemService(NsdManager::class.java) ?: return
+        val info = NsdServiceInfo().apply {
+            serviceName = phoneName(app)
+            serviceType = LinkWire.SERVICE_TYPE
+            port = LinkWire.PORT
+            setAttribute("id", LinkKeys.fingerprint(app))
+            setAttribute("name", phoneName(app))
+        }
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(info: NsdServiceInfo) = Unit
+            override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
+                Log.w(TAG, "NSD registration failed: $error")
+            }
+            override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
+            override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) = Unit
+        }
+        runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
+            .onSuccess { nsdListener = listener }
+            .onFailure { Log.w(TAG, "NSD registration failed", it) }
+    }
+
+    private fun unregister() {
+        val listener = nsdListener ?: return
+        nsdListener = null
+        runCatching { app.getSystemService(NsdManager::class.java)?.unregisterService(listener) }
+    }
+
+    private fun pingAll() {
+        val now = System.currentTimeMillis()
+        connections.forEach { connection ->
+            if (now - connection.lastReceivedAt > SILENT_LIMIT_MS) connection.close()
+            else if (connection.ready) connection.send(JSONObject().put("t", "ping"))
+        }
+    }
+
+    // ── pairing ──────────────────────────────────────────────────────────────
+
+    fun isPairingOpen(): Boolean = mutable.value.pairingUntil?.let { it > System.currentTimeMillis() } == true
+
+    /** The Pair a computer screen opened. Closes itself after two minutes. */
+    @Synchronized
+    fun openPairing() {
+        pairingTimeout?.cancel(false)
+        val until = System.currentTimeMillis() + PAIRING_WINDOW_MS
+        mutable.update { it.copy(pairingUntil = until, offer = null) }
+        pairingTimeout = timer.schedule({ closePairing() }, PAIRING_WINDOW_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /** The screen closed, Cancel was tapped or the window ran out. */
+    @Synchronized
+    fun closePairing() {
+        pairingTimeout?.cancel(false)
+        pairingTimeout = null
+        pending?.let { if (!it.ready) it.rejectPairing() }
+        pending = null
+        mutable.update { it.copy(pairingUntil = null, offer = null) }
+    }
+
+    /** One offer at a time; a second computer is turned away until the first is settled. */
+    @Synchronized
+    internal fun offerPairing(connection: LinkConnection): Boolean {
+        if (!isPairingOpen() || pending != null) return false
+        val code = connection.pairingCode ?: return false
+        pending = connection
+        mutable.update { it.copy(offer = LinkPairingOffer(connection.peerName, connection.platform, code)) }
+        return true
+    }
+
+    @Synchronized
+    fun acceptPairing() {
+        val connection = pending ?: return
+        pending = null
+        connection.acceptPairing()
+        pairingTimeout?.cancel(false)
+        mutable.update { it.copy(pairingUntil = null, offer = null) }
+    }
+
+    @Synchronized
+    internal fun onPairingCancelled(connection: LinkConnection) {
+        if (pending !== connection) return
+        pending = null
+        mutable.update { it.copy(offer = null) }
+    }
+
+    /** Forgets [fingerprint]; a connected computer is told and dropped. */
+    fun unpair(context: Context, fingerprint: String) {
+        connections.filter { it.fingerprint == fingerprint }.forEach {
+            it.send(JSONObject().put("t", "unpair"))
+            it.close()
+        }
+        LinkPeers.remove(context, fingerprint)
+    }
+
+    // ── sessions ─────────────────────────────────────────────────────────────
+
+    internal fun onSessionStarted(connection: LinkConnection) {
+        mutable.update { it.copy(connected = it.connected + (connection.fingerprint to connection.path)) }
+        connection.send(
+            JSONObject()
+                .put("t", "hello")
+                .put("v", 1)
+                .put("app", BuildConfig.VERSION_NAME)
+                .put("features", JSONArray(LinkFeatures.current(app))),
+        )
+        connection.send(appearance(app))
+        LinkWatchers.onSessionStarted(app, connection)
+        LinkService.update(app)
+    }
+
+    internal fun onClosed(connection: LinkConnection) {
+        connections.remove(connection)
+        if (pending === connection) onPairingCancelled(connection)
+        val stillThere = connections.filter { it.ready && !it.closed }
+        mutable.update { state -> state.copy(connected = stillThere.associate { it.fingerprint to it.path }) }
+        if (connection.ready) {
+            ScreenMirror.stopFor(app, connection)
+            LinkChats.onSessionEnded(connection.fingerprint)
+            LinkWatchers.onSessionEnded(app, stillThere.isEmpty())
+            LinkService.update(app)
+        }
+    }
+
+    /** Sends [message] to every ready computer. */
+    fun broadcast(message: JSONObject) {
+        val text = message.toString()
+        readyConnections.forEach { it.send(JSONObject(text)) }
+    }
+
+    /** Re-sends hello so computers learn a feature changed (a switch, a permission). */
+    fun featuresChanged() {
+        if (!hasReady) return
+        broadcast(
+            JSONObject()
+                .put("t", "hello")
+                .put("v", 1)
+                .put("app", BuildConfig.VERSION_NAME)
+                .put("features", JSONArray(LinkFeatures.current(app))),
+        )
+    }
+
+    fun appearance(context: Context): JSONObject {
+        val prefs = Prefs(context)
+        // Home, the drawer and Settings always draw dark (FtwTheme(darkTheme = true)),
+        // so the computer matches that with the bright side of the ink.
+        val argb = FtwInk.fromId(prefs.appInk).bright.toArgb()
+        return JSONObject()
+            .put("t", "appearance")
+            .put("theme", "dark")
+            .put("ink", "#%06X".format(argb and 0xFFFFFF))
+            .put("font", FtwFont.fromId(prefs.appFont).id)
+    }
+
+    fun phoneName(context: Context): String {
+        val named = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        } else null
+        return named?.takeIf { it.isNotBlank() } ?: Build.MODEL
+    }
+}

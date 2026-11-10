@@ -47,6 +47,12 @@ object PermissionStatus {
         DND_ACCESS("dnd_access"),
         CALENDAR("calendar"),
         MICROPHONE("microphone"),
+        /** Computers: see, answer and decline calls. */
+        PHONE_CALLS("phone_calls"),
+        /** Computers: recent photos. Android 14+ can limit it to chosen photos. */
+        PHOTOS("photos"),
+        /** Computers: phone files, through CalmOS Link's All files access. */
+        PHONE_FILES("phone_files"),
     }
 
     fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
@@ -67,6 +73,18 @@ object PermissionStatus {
         Capability.DND_ACCESS -> isDndAccessGranted(context)
         Capability.CALENDAR -> isPermissionGranted(context, Manifest.permission.READ_CALENDAR)
         Capability.MICROPHONE -> isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
+        Capability.PHONE_CALLS -> runtimePermissions(capability).all { isPermissionGranted(context, it) }
+        Capability.PHOTOS -> isPhotosGranted(context)
+        Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.granted(context)
+    }
+
+    fun isPhotosGranted(context: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+            isPermissionGranted(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+                isPermissionGranted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+            isPermissionGranted(context, Manifest.permission.READ_MEDIA_IMAGES)
+        else -> isPermissionGranted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
     fun isDndAccessGranted(context: Context): Boolean =
@@ -122,9 +140,11 @@ object PermissionStatus {
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         Capability.DND_ACCESS ->
             Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+        Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.grantIntent()
         Capability.DEFAULT_LAUNCHER, Capability.FINANCE_FOLDER,
         Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE,
-        Capability.POST_NOTIFICATIONS, Capability.CALENDAR, Capability.MICROPHONE -> null
+        Capability.POST_NOTIFICATIONS, Capability.CALENDAR, Capability.MICROPHONE,
+        Capability.PHONE_CALLS, Capability.PHOTOS -> null
     }
 
     /**
@@ -138,6 +158,16 @@ object PermissionStatus {
         Capability.CALL_PHONE -> arrayOf(Manifest.permission.CALL_PHONE)
         Capability.CALENDAR -> arrayOf(Manifest.permission.READ_CALENDAR)
         Capability.MICROPHONE -> arrayOf(Manifest.permission.RECORD_AUDIO)
+        Capability.PHONE_CALLS ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS)
+            else arrayOf(Manifest.permission.READ_PHONE_STATE)
+        Capability.PHOTOS -> when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
         Capability.POST_NOTIFICATIONS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS)

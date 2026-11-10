@@ -1,0 +1,350 @@
+import { connect, type Socket } from 'node:net'
+import { initiate } from '../core/channel'
+import { fingerprint, pairingCode, type KeyPair } from '../core/noise'
+import { Peer, type Wire } from '../core/peer'
+import type { LivePhone } from '../shared/bridge'
+import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
+import { pathOf, PHONE_PORT, type Discovery } from './discovery'
+import type { PairedPhone } from './store'
+
+const DIAL_TIMEOUT_MS = 4000
+const MIN_RETRY_MS = 2000
+const MAX_RETRY_MS = 60_000
+const PAIR_WINDOW_MS = 2 * 60_000
+const MAX_NOTIFICATIONS = 200
+
+export interface Local {
+  key: KeyPair
+  name: string
+  platform: Platform
+  version: string
+}
+
+function dial(host: string, port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host, port })
+    const timer = setTimeout(() => {
+      socket.destroy()
+      reject(new Error('timed out'))
+    }, DIAL_TIMEOUT_MS)
+    socket.once('connect', () => {
+      clearTimeout(timer)
+      socket.setNoDelay(true)
+      socket.setKeepAlive(true, 15_000)
+      resolve(socket)
+    })
+    socket.once('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+  })
+}
+
+function parseJson(bytes: Buffer): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(bytes.toString('utf8'))
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+const handshakePayload = (local: Local, mode: DesktopHandshake['mode']): Buffer =>
+  Buffer.from(JSON.stringify({ name: local.name, platform: local.platform, mode } satisfies DesktopHandshake))
+
+export function emptyLive(phone: PairedPhone): LivePhone {
+  return {
+    id: phone.id,
+    name: phone.name,
+    connected: false,
+    path: phone.lastPath,
+    features: [],
+    appearance: null,
+    device: null,
+    media: null,
+    deep: null,
+    profile: null,
+    call: null,
+    otp: null,
+    notifications: [],
+    sync: {},
+  }
+}
+
+/** Applies a phone event to the live state. Returns false for events that are not state. */
+export function reduceLive(live: LivePhone, message: Wire): boolean {
+  const { t: _t, ...fields } = message
+  switch (message.t) {
+    case 'hello': {
+      const features = Array.isArray(message.features) ? message.features : []
+      live.features = features.filter((f): f is Feature => (FEATURES as readonly string[]).includes(String(f)))
+      return true
+    }
+    case 'appearance':
+      live.appearance = fields as unknown as LivePhone['appearance']
+      return true
+    case 'device.status':
+      live.device = fields as unknown as LivePhone['device']
+      return true
+    case 'media.state':
+      live.media = message.title || message.playing ? (fields as unknown as LivePhone['media']) : null
+      return true
+    case 'deep.state':
+      live.deep = fields as unknown as LivePhone['deep']
+      return true
+    case 'profile.state':
+      live.profile = fields as unknown as LivePhone['profile']
+      return true
+    case 'call.state':
+      live.call = message.state === 'idle' ? null : (fields as unknown as LivePhone['call'])
+      return true
+    case 'otp':
+      live.otp = fields as unknown as LivePhone['otp']
+      return true
+    case 'notif.posted': {
+      const notif = fields as unknown as Notif
+      if (typeof notif.key !== 'string') return true
+      live.notifications = [notif, ...live.notifications.filter((n) => n.key !== notif.key)].slice(0, MAX_NOTIFICATIONS)
+      return true
+    }
+    case 'notif.removed':
+      live.notifications = live.notifications.filter((n) => n.key !== message.key)
+      return true
+    default:
+      return false
+  }
+}
+
+export interface LinkHooks {
+  /** A phone message that is not a reply. Called after state is reduced. */
+  onMessage(link: PhoneLink, message: Wire): void
+  onConnected(link: PhoneLink): void
+  onChange(): void
+  onUnpaired(link: PhoneLink): void
+  onPhoneUpdated(phone: PairedPhone): void
+}
+
+/** Keeps one paired phone connected: dials every known address, backs off, reconnects. */
+export class PhoneLink {
+  peer: Peer | null = null
+  live: LivePhone
+  private retryMs = MIN_RETRY_MS
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private attempting = false
+  private stopped = false
+
+  constructor(
+    public phone: PairedPhone,
+    private readonly local: Local,
+    private readonly discovery: Discovery,
+    private readonly hooks: LinkHooks,
+  ) {
+    this.live = emptyLive(phone)
+  }
+
+  start() {
+    this.schedule(0)
+  }
+
+  /** Network changed or the computer woke: try again now. */
+  kick() {
+    if (this.peer || this.stopped) return
+    this.retryMs = MIN_RETRY_MS
+    this.schedule(0)
+  }
+
+  stop() {
+    this.stopped = true
+    if (this.timer) clearTimeout(this.timer)
+    this.peer?.close()
+  }
+
+  private schedule(delay: number) {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => void this.attempt(), delay)
+  }
+
+  private hosts(): string[] {
+    const lan = this.discovery
+      .lanPhones()
+      .filter((p) => p.fingerprint === this.phone.id)
+      .flatMap((p) => p.addresses)
+    const tail = this.discovery
+      .tailnetPhones()
+      .filter((p) => p.dnsName === this.phone.tailscaleName)
+      .map((p) => p.ip)
+    const all = [...lan, ...this.phone.addresses, ...tail]
+    // Same Wi-Fi first: it is faster and does not need Tailscale up.
+    return [...new Set(all)].sort((a, b) => Number(pathOf(a) === 'tailscale') - Number(pathOf(b) === 'tailscale'))
+  }
+
+  private async attempt() {
+    if (this.attempting || this.peer || this.stopped) return
+    this.attempting = true
+    try {
+      for (const host of this.hosts()) {
+        try {
+          const peer = await this.connectTo(host)
+          this.adopt(peer, host)
+          return
+        } catch {
+          // Try the next address.
+        }
+      }
+      this.schedule(this.retryMs)
+      this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS)
+    } finally {
+      this.attempting = false
+    }
+  }
+
+  private async connectTo(host: string): Promise<Peer> {
+    const socket = await dial(host, PHONE_PORT)
+    const { channel } = await initiate(socket, this.local.key, (_payload, remoteStatic) => {
+      if (fingerprint(remoteStatic) !== this.phone.id || remoteStatic.toString('hex') !== this.phone.publicKey) {
+        throw new Error('a different phone answered')
+      }
+      return handshakePayload(this.local, 'connect')
+    })
+    return new Peer(channel, 'desktop')
+  }
+
+  /** Takes over a connected peer, from a dial or straight from pairing. */
+  adopt(peer: Peer, host: string, early: Wire[] = []) {
+    this.peer = peer
+    this.retryMs = MIN_RETRY_MS
+    const path = pathOf(host)
+    this.phone = {
+      ...this.phone,
+      lastSeen: Date.now(),
+      lastPath: path,
+      addresses: [host, ...this.phone.addresses.filter((a) => a !== host)].slice(0, 6),
+    }
+    this.hooks.onPhoneUpdated(this.phone)
+    this.live = { ...emptyLive(this.phone), sync: this.live.sync, connected: true, path }
+    peer.onMessage = (message) => {
+      if (message.t === 'unpair') {
+        this.hooks.onUnpaired(this)
+        return
+      }
+      if (reduceLive(this.live, message)) this.hooks.onChange()
+      if (message.t === 'hello') this.hooks.onConnected(this)
+      this.hooks.onMessage(this, message)
+    }
+    peer.onClose = () => {
+      this.peer = null
+      this.phone = { ...this.phone, lastSeen: Date.now() }
+      this.hooks.onPhoneUpdated(this.phone)
+      this.live = { ...this.live, connected: false, call: null, media: null }
+      this.hooks.onChange()
+      if (!this.stopped) this.schedule(MIN_RETRY_MS)
+    }
+    peer.send({ t: 'hello', v: 1, app: this.local.version, features: [...FEATURES] })
+    for (const message of early) peer.onMessage(message)
+    this.hooks.onChange()
+  }
+
+  /** Keeps lastSeen fresh while connected. */
+  touch() {
+    if (this.peer) this.phone = { ...this.phone, lastSeen: Date.now() }
+  }
+}
+
+export interface PairTarget {
+  name: string
+  host: string
+  port: number
+  tailscaleName?: string
+}
+
+export interface PairResult {
+  phone: PairedPhone
+  peer: Peer
+  host: string
+  /** Messages that arrived right behind pair.ok, before the link took over. */
+  early: Wire[]
+}
+
+/**
+ * Dials a phone in pair mode. [onCode] fires once both sides can show the
+ * code; the promise settles on pair.ok, pair.no, cancel or the 2-minute limit.
+ */
+export class PairingAttempt {
+  private peer: Peer | null = null
+  private socket: Socket | null = null
+  private cancelled = false
+  private settle: ((error: Error | null) => void) | null = null
+
+  constructor(
+    private readonly local: Local,
+    readonly target: PairTarget,
+  ) {}
+
+  async run(onCode: (code: string, phoneName: string) => void): Promise<PairResult> {
+    const socket = await dial(this.target.host, this.target.port)
+    this.socket = socket
+    if (this.cancelled) {
+      socket.destroy()
+      throw new Error('Cancelled')
+    }
+    let phoneInfo: Record<string, unknown> = {}
+    const { channel } = await initiate(socket, this.local.key, (payload) => {
+      phoneInfo = parseJson(payload)
+      if (phoneInfo.pairing !== true) throw new Error('Open pairing on your phone first, then try again.')
+      return handshakePayload(this.local, 'pair')
+    }).catch((error: Error) => {
+      throw error.message.startsWith('Open pairing') ? error : new Error('Could not reach the phone.')
+    })
+    const peer = new Peer(channel, 'desktop')
+    this.peer = peer
+    const phoneName = typeof phoneInfo.name === 'string' ? phoneInfo.name : this.target.name
+    onCode(pairingCode(channel.result.handshakeHash), phoneName)
+
+    const remoteStatic = channel.result.remoteStatic
+    const early: Wire[] = []
+    let confirmed = false
+    const confirmedName = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => this.cancel('Pairing timed out. Try again.'), PAIR_WINDOW_MS)
+      this.settle = (error) => {
+        clearTimeout(timer)
+        if (error) reject(error)
+      }
+      peer.onMessage = (message) => {
+        if (confirmed) {
+          early.push(message)
+        } else if (message.t === 'pair.ok') {
+          confirmed = true
+          clearTimeout(timer)
+          this.settle = null
+          resolve(typeof message.phoneName === 'string' ? message.phoneName : phoneName)
+        } else if (message.t === 'pair.no') {
+          this.settle?.(new Error('Pairing was cancelled on the phone.'))
+          peer.close()
+        }
+      }
+      peer.onClose = () => this.settle?.(new Error('The phone closed the connection.'))
+    })
+
+    const phone: PairedPhone = {
+      id: fingerprint(remoteStatic),
+      publicKey: remoteStatic.toString('hex'),
+      name: confirmedName,
+      platform: typeof phoneInfo.platform === 'string' ? phoneInfo.platform : 'android',
+      pairedAt: Date.now(),
+      lastSeen: Date.now(),
+      lastPath: pathOf(this.target.host),
+      addresses: [this.target.host],
+      tailscaleName: this.target.tailscaleName,
+    }
+    return { phone, peer, host: this.target.host, early }
+  }
+
+  cancel(reason = 'Cancelled') {
+    this.cancelled = true
+    if (this.peer && !this.peer.closed) this.peer.send({ t: 'pair.no' })
+    this.settle?.(new Error(reason))
+    this.settle = null
+    setTimeout(() => this.peer?.close(), 100)
+    if (!this.peer) this.socket?.destroy()
+  }
+}

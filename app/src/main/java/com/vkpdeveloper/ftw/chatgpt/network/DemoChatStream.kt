@@ -136,6 +136,12 @@ object DemoChatStream {
                 emit(CodexStreamEvent.ToolCall("demo-action", action.first, action.second.toString()))
             }
             last is CodexInputItem.ToolResult && action != null -> write(DemoActions.answer(last.output))
+            // Answers with the name in the persona block, so a test can see which bot the bar was given.
+            last is CodexInputItem.Message && "your name" in ask -> {
+                delay(300)
+                val name = Regex("You are (.+?), the AI assistant").find(request.instructions)?.groupValues?.get(1)
+                write(if (name != null) "I'm $name." else "I have no name in my instructions.")
+            }
             last is CodexInputItem.Message && "titanoboa" in spoken.lowercase() -> {
                 delay(400)
                 write(

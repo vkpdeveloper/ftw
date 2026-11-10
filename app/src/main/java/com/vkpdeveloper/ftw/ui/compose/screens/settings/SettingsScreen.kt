@@ -71,14 +71,23 @@ enum class SettingsPane(val parent: SettingsPane?) {
     OFFERS(MAIN),
     PROFILES(MAIN),
     PROFILE(PROFILES),
+    COMPUTERS(MAIN),
+    PAIR_COMPUTER(COMPUTERS),
 }
 
 /**
- * App lock's page shows only right after a successful prompt, so a Settings
+ * App lock's page shows only right after a successful prompt, and Pair a
+ * computer opens a pairing window only while it shows, so a Settings
  * restored after a recreate or process death opens one level up instead.
  */
 private val PaneSaver = Saver<SettingsPane, SettingsPane>(
-    save = { if (it == SettingsPane.APP_LOCK) SettingsPane.SYSTEM else it },
+    save = {
+        when (it) {
+            SettingsPane.APP_LOCK -> SettingsPane.SYSTEM
+            SettingsPane.PAIR_COMPUTER -> SettingsPane.COMPUTERS
+            else -> it
+        }
+    },
     restore = { it },
 )
 
@@ -276,6 +285,8 @@ fun SettingsScreen(
                         pane = SettingsPane.PROFILE
                     })
                     SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
+                    SettingsPane.COMPUTERS -> ComputersPage(prefs, onEnable = enable, onBack = up, onPair = { pane = SettingsPane.PAIR_COMPUTER })
+                    SettingsPane.PAIR_COMPUTER -> PairComputerPage(onBack = up)
                 }
             }
         }
@@ -333,6 +344,7 @@ private fun SettingsRoot(
             // Read from the controller: a just-finished backup isn't in Prefs yet.
             NavRow("Backup", value = BackupController.menuSubtitle(context)) { onOpen(SettingsPane.BACKUP) }
             NavRow("Offers", value = if (offersOn) "On" else "Off") { onOpen(SettingsPane.OFFERS) }
+            NavRow("Computers", value = computersValue(prefs)) { onOpen(SettingsPane.COMPUTERS) }
             NavRow("System") { onOpen(SettingsPane.SYSTEM) }
         }
         SettingsCard(label = "Labs") {

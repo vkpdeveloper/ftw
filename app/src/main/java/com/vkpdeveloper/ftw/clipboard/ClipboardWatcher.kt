@@ -57,6 +57,8 @@ object ClipboardWatcher {
                 val dao = ClipboardDatabase.getInstance(context).clipboardDao()
                 if (dao.latestText() == text) return@launch
                 dao.insert(ClipboardEntry(text = text, timestamp = System.currentTimeMillis()))
+                // Copied while ftw had focus: connected computers get it too.
+                com.vkpdeveloper.ftw.link.LinkClipboard.onLocalCopy(text)
                 dao.pruneOlderThan(System.currentTimeMillis() - EXPIRY_MS)
                 dao.pruneToCap(MAX_ENTRIES)
             } catch (e: Exception) {

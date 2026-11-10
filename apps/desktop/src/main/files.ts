@@ -1,0 +1,186 @@
+import { app } from 'electron'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, copyFileSync } from 'node:fs'
+import { basename, extname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { Peer } from '../core/peer'
+import type { PhoneItem, Transfer } from '../shared/bridge'
+import type { FileOffer } from '../shared/protocol'
+
+export const MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.csv': 'text/csv',
+  '.json': 'application/json',
+  '.zip': 'application/zip',
+  '.apk': 'application/vnd.android.package-archive',
+}
+
+export const mimeOf = (name: string) => MIME[extname(name).toLowerCase()] ?? 'application/octet-stream'
+
+/** A free name in [dir]: "photo.jpg", then "photo (1).jpg" and so on. */
+export function freePath(dir: string, name: string): string {
+  const safe = basename(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'file'
+  const ext = extname(safe)
+  const stem = safe.slice(0, safe.length - ext.length)
+  let candidate = join(dir, safe)
+  for (let i = 1; existsSync(candidate) || existsSync(`${candidate}.part`); i++) candidate = join(dir, `${stem} (${i})${ext}`)
+  return candidate
+}
+
+/** Writes an announced stream to [target], via a .part file. */
+export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgress: (bytes: number) => void): Promise<boolean> {
+  const part = `${target}.part`
+  const out = createWriteStream(part)
+  let received = 0
+  return new Promise((resolve) => {
+    peer.acceptStream(offer.stream, {
+      data: (chunk) => {
+        received += chunk.length
+        out.write(chunk)
+        onProgress(received)
+      },
+      end: (ok) => {
+        out.end(() => {
+          if (ok) renameSync(part, target)
+          else rmSync(part, { force: true })
+          resolve(ok)
+        })
+      },
+    })
+  })
+}
+
+/** One row in the transfers list, updated as bytes move. */
+export interface Job {
+  readonly id: string
+  /** Total bytes moved so far for the whole job. */
+  progress(done: number): void
+  finish(ok: boolean, done?: number): void
+}
+
+export class Transfers {
+  list: Transfer[] = []
+  onChange: () => void = () => {}
+
+  private add(transfer: Transfer) {
+    this.list = [transfer, ...this.list].slice(0, 20)
+    this.onChange()
+    return transfer.id
+  }
+
+  private patch(id: string, patch: Partial<Transfer>) {
+    this.list = this.list.map((t) => (t.id === id ? { ...t, ...patch } : t))
+    this.onChange()
+  }
+
+  /** A running transfer. Progress is reported every half megabyte so the windows are not flooded. */
+  start(name: string, size: number, direction: Transfer['direction'], path?: string): Job {
+    const id = this.add({ id: randomUUID(), name, size, done: 0, direction, state: 'running', path })
+    let last = 0
+    return {
+      id,
+      progress: (done) => {
+        if (done - last < 512 * 1024 && done < size) return
+        last = done
+        this.patch(id, { done })
+      },
+      finish: (ok, done) => this.patch(id, { done: ok ? size : (done ?? last), state: ok ? 'done' : 'failed' }),
+    }
+  }
+
+  async send(peer: Peer, path: string) {
+    const size = statSync(path).size
+    const name = basename(path)
+    const job = this.start(name, size, 'out', path)
+    const stream = peer.allocStream()
+    peer.send({ t: 'file.offer', stream, name, size, mime: mimeOf(name) })
+    const ok = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), job.progress).catch(() => false)
+    job.finish(ok)
+  }
+
+  async receive(peer: Peer, offer: FileOffer): Promise<string | null> {
+    const dir = app.getPath('downloads')
+    mkdirSync(dir, { recursive: true })
+    const target = freePath(dir, offer.name)
+    const job = this.start(basename(target), offer.size, 'in', target)
+    let got = 0
+    const ok = await receiveTo(peer, offer, target, (bytes) => {
+      got = bytes
+      job.progress(bytes)
+    })
+    job.finish(ok, got)
+    return ok ? target : null
+  }
+
+  /** A photo already in the cache, copied to Downloads. */
+  saveCopy(source: string, name: string): string {
+    const target = freePath(app.getPath('downloads'), name)
+    copyFileSync(source, target)
+    const size = statSync(target).size
+    this.add({ id: randomUUID(), name: basename(target), size, done: size, direction: 'in', state: 'done', path: target })
+    return target
+  }
+}
+
+export const itemKey = (item: PhoneItem) =>
+  item.kind === 'photo' ? `photo:${item.id}` : `file:${item.path}:${item.modified}:${item.size}`
+
+/**
+ * Full-size photos and phone files fetched to show, drag, copy or open,
+ * kept in a temp folder for this run. Each sits in its own folder so it keeps
+ * its exact name when dragged out.
+ */
+export class ItemCache {
+  private readonly dir = join(app.getPath('temp'), `calmos-items-${process.pid}`)
+  private readonly files = new Map<string, string>()
+  private readonly inflight = new Map<string, Promise<string | null>>()
+  private count = 0
+
+  get(item: PhoneItem): string | undefined {
+    return this.files.get(itemKey(item))
+  }
+
+  fetch(peer: Peer, item: PhoneItem): Promise<string | null> {
+    const key = itemKey(item)
+    const cached = this.files.get(key)
+    if (cached) return Promise.resolve(cached)
+    const running = this.inflight.get(key)
+    if (running) return running
+    const job = (async () => {
+      try {
+        const reply =
+          item.kind === 'photo'
+            ? await peer.request('photos.get', { photoId: item.id }, { timeoutMs: 20_000 })
+            : await peer.request('files.get', { path: item.path }, { timeoutMs: 20_000 })
+        const offer = reply as unknown as FileOffer
+        const folder = join(this.dir, String(++this.count))
+        mkdirSync(folder, { recursive: true })
+        const target = freePath(folder, offer.name || item.name)
+        const ok = await receiveTo(peer, offer, target, () => {})
+        if (!ok) return null
+        this.files.set(key, target)
+        return target
+      } catch {
+        return null
+      } finally {
+        this.inflight.delete(key)
+      }
+    })()
+    this.inflight.set(key, job)
+    return job
+  }
+
+  clear() {
+    rmSync(this.dir, { recursive: true, force: true })
+  }
+}

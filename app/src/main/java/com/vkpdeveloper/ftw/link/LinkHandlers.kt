@@ -1,0 +1,166 @@
+package com.vkpdeveloper.ftw.link
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * Every message a computer sends after the session starts, except the
+ * session and stream messages [LinkConnection] handles itself. Requests run
+ * off the reader thread and answer with `ok` or `err`; events get no reply.
+ */
+object LinkHandlers {
+    private const val TAG = "LinkHandlers"
+
+    /** False for a type this phone does not know. */
+    fun handle(context: Context, connection: LinkConnection, type: String, message: JSONObject): Boolean {
+        val app = context.applicationContext
+        // Events
+        when (type) {
+            "notif.dismiss" -> {
+                if (LinkFeatures.notifications(app)) LinkNotifications.dismiss(message.optString("key"))
+                return true
+            }
+            "clip.set" -> {
+                LinkClipboard.set(app, message.optString("text"))
+                return true
+            }
+            "link.open" -> {
+                runCatching { LinkClipboard.openLink(app, message.optString("url")) }
+                return true
+            }
+            "screen.stop" -> {
+                ScreenMirror.stopFor(app, connection)
+                return true
+            }
+        }
+        val id = if (message.has("id")) message.optInt("id") else return type in requests
+        if (type !in requests) {
+            connection.replyError(id, LinkError.unsupported("This phone does not know $type"))
+            return false
+        }
+        // These answer on their own, later.
+        when (type) {
+            "assistant.ask" -> return true.also { LinkChats.ask(app, connection, id, message) }
+            "chats.list" -> return true.also { LinkChats.list(app, connection, id) }
+            "chats.get" -> return true.also { LinkChats.get(app, connection, id, message.optString("chatId")) }
+            "chats.send" -> return true.also { LinkChats.send(app, connection, id, message) }
+        }
+        Link.scope.launch {
+            try {
+                val data = request(app, connection, id, type, message) ?: return@launch
+                connection.reply(id, data)
+            } catch (e: LinkError) {
+                connection.replyError(id, e)
+            } catch (e: SecurityException) {
+                connection.replyError(id, LinkError.denied(e.message ?: "Android said no"))
+            } catch (e: Exception) {
+                Log.w(TAG, "$type failed", e)
+                connection.replyError(id, LinkError.failed(e.message ?: "Something went wrong"))
+            }
+        }
+        return true
+    }
+
+    /** The reply data, or null when the handler replies itself. */
+    private suspend fun request(context: Context, connection: LinkConnection, id: Int, type: String, m: JSONObject): JSONObject? {
+        val ok = JSONObject()
+        return when (type) {
+            "notif.list" -> {
+                requireNotifications(context)
+                LinkNotifications.list(context)
+            }
+            "notif.reply" -> {
+                requireNotifications(context)
+                LinkNotifications.reply(m.optString("key"), m.optString("text"))
+                ok
+            }
+            "notif.action" -> {
+                requireNotifications(context)
+                LinkNotifications.action(m.optString("key"), m.optString("actionId"))
+                ok
+            }
+            "app.icon" -> LinkNotifications.icon(context, m.optString("pkg"))
+
+            "sms.threads" -> LinkSms.threads(context, m.optInt("limit", 50).coerceIn(1, 200))
+            "sms.messages" -> LinkSms.messages(context, m.optLong("threadId"), m.optLong("before", 0), m.optInt("limit", 50).coerceIn(1, 200))
+            "sms.send" -> {
+                LinkSms.send(m.optString("address"), m.optString("body"))
+                ok
+            }
+
+            "call.answer" -> ok.also { LinkCalls.answer(context) }
+            "call.decline" -> ok.also { LinkCalls.decline(context) }
+            "call.dial" -> ok.also { LinkCalls.dial(context, m.optString("number")) }
+            "contacts.search" -> LinkCalls.searchContacts(context, m.optString("q"))
+
+            "photos.recent" -> LinkFiles.recent(context, m.optInt("limit", 50), m.optLong("before").takeIf { it > 0 })
+            "photos.thumb" -> LinkFiles.thumb(context, m.optString("photoId"))
+            "photos.get" -> null.also { LinkFiles.get(context, connection, id, m.optString("photoId")) }
+            "chats.thumb" -> LinkChats.thumb(context, m.optString("attachmentId"))
+            "chats.file" -> null.also { LinkChats.file(context, connection, id, m.optString("attachmentId")) }
+
+            "files.roots" -> LinkPhoneFiles.roots(context)
+            "files.list" -> LinkPhoneFiles.list(context, m.optString("path"))
+            "files.stat" -> LinkPhoneFiles.stat(context, m.optString("path"))
+            "files.get" -> null.also { LinkPhoneFiles.get(context, connection, id, m.optString("path")) }
+            "files.mkdir" -> LinkPhoneFiles.mkdir(context, m.optString("path"), m.optString("name"))
+            "files.rename" -> LinkPhoneFiles.rename(context, m.optString("path"), m.optString("name"))
+            "files.delete" -> {
+                val paths = m.optJSONArray("paths") ?: throw LinkError.failed("Nothing to delete")
+                LinkPhoneFiles.delete(context, (0 until paths.length()).map { paths.optString(it) })
+            }
+
+            "device.status" -> LinkDevice.status(context).apply { remove("t") }
+            "ringer.set" -> ok.also { LinkDevice.setRinger(context, m.optString("mode")) }
+            "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
+            "find.ring" -> ok.also { LinkDevice.ring(context, m.optBoolean("on"), connection.peerName) }
+            "media.control" -> ok.also { LinkMedia.control(context, m.optString("action")) }
+            "apps.list" -> LinkApps.list(context)
+            "app.open" -> ok.also { LinkApps.open(context, m.optString("pkg"), m.optString("shortcutId").ifBlank { null }) }
+            "app.shortcuts" -> LinkApps.shortcuts(context, m.optString("pkg"))
+
+            "deep.state" -> LinkCalm.deepState(context).apply { remove("t") }
+            "deep.start" -> {
+                LinkCalm.deepStart(context, m.optString("goal"), m.optInt("minutes"))
+                LinkCalm.deepState(context).apply { remove("t") }
+            }
+            "deep.end" -> {
+                LinkCalm.deepEnd(context)
+                LinkCalm.deepState(context).apply { remove("t") }
+            }
+            "profile.set" -> {
+                LinkCalm.profileSet(context, m.optString("profileId"))
+                LinkCalm.profileState(context).apply { remove("t") }
+            }
+            "sync.list" -> JSONObject().put("items", LinkCalm.list(context, m.optString("kind")))
+            "sync.upsert" -> JSONObject().put("item", LinkCalm.upsert(context, m.optString("kind"), m.optJSONObject("item") ?: JSONObject()))
+            "sync.delete" -> ok.also {
+                LinkCalm.delete(context, m.optString("kind"), m.optString("itemId"), m.optString("date"))
+            }
+            "screentime.days" -> LinkCalm.screenTime(context, m.optInt("days", 1))
+
+            "screen.start" -> null.also { ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280)) }
+            else -> throw LinkError.unsupported()
+        }
+    }
+
+    private fun requireNotifications(context: Context) {
+        if (!LinkFeatures.notifications(context)) throw LinkError.denied("Notifications are off in Settings > Computers")
+    }
+
+    private val requests = setOf(
+        "notif.list", "notif.reply", "notif.action", "app.icon",
+        "sms.threads", "sms.messages", "sms.send",
+        "call.answer", "call.decline", "call.dial", "contacts.search",
+        "photos.recent", "photos.thumb", "photos.get",
+        "files.roots", "files.list", "files.stat", "files.get", "files.mkdir", "files.rename", "files.delete",
+        "device.status", "ringer.set", "dnd.set", "find.ring", "media.control",
+        "apps.list", "app.open", "app.shortcuts",
+        "deep.state", "deep.start", "deep.end", "profile.set",
+        "sync.list", "sync.upsert", "sync.delete", "screentime.days",
+        "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
+        "screen.start",
+    )
+}

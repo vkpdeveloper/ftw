@@ -27,6 +27,8 @@ class FtwApp : Application() {
         AppIndex.start(this)
         DeepModeManager.restore(this)
         com.vkpdeveloper.ftw.ai.AiSurfaces.start(this)
+        // Computers: listen for paired computers while the switch is on.
+        com.vkpdeveloper.ftw.link.Link.sync(this)
         // Most process starts are background wakes (an SMS, an alarm, the
         // notification listener or accessibility service rebinding), so none
         // of this sits on the main thread before the first frame.

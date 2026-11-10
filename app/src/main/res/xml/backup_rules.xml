@@ -12,6 +12,9 @@
     <exclude domain="file" path="chat_attachments/" />
     <!-- Placed widgets: appWidgetIds only mean something on this device. -->
     <exclude domain="sharedpref" path="widgets_lab.xml" />
+    <!-- Computers: the key only opens on this phone's Keystore, and pairings belong to it. -->
+    <exclude domain="file" path="link/" />
+    <exclude domain="sharedpref" path="link_peers.xml" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

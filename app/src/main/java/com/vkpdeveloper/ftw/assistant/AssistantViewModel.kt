@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.analytics.Analytics
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
@@ -89,6 +90,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             tools::confirm,
             tools::clearPending,
             memoryContext = memories::promptContext,
+            persona = { ChatGptPersona.fromPrefs(Prefs(getApplication())) },
             conversation = conversation,
             execute = { name, args ->
                 requestTools += name
