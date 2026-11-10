@@ -11,6 +11,8 @@ import java.io.InputStream
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** A reply that failed: `{"t":"err","code":...,"msg":...}`. */
@@ -62,6 +64,12 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     private lateinit var receiver: NoiseCipher
     private var remoteStatic: ByteArray? = null
     private val writeLock = Any()
+    /**
+     * Every transport write runs here, in the order it was queued: callers
+     * include the main thread (Pair, Unpair, broadcasts from receivers),
+     * which Android does not let touch a socket, and nonces must go out in order.
+     */
+    private val writer = Executors.newSingleThreadExecutor { Thread(it, "link-write").apply { isDaemon = true } }
     private val output = BufferedOutputStream(socket.getOutputStream())
     @Volatile var lastReceivedAt = System.currentTimeMillis()
         private set
@@ -316,21 +324,31 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
 
     private fun writePlain(plain: ByteArray) {
         if (closed) return
-        if (sender.nonce >= LinkWire.NONCE_LIMIT) {
-            close()
-            return
-        }
         try {
-            LinkWire.writeFrame(output, sender.encrypt(EMPTY, plain))
-        } catch (e: Exception) {
-            close()
+            // No closed check inside: what was queued before close still goes out.
+            writer.execute {
+                if (sender.nonce >= LinkWire.NONCE_LIMIT) {
+                    close()
+                    return@execute
+                }
+                try {
+                    LinkWire.writeFrame(output, sender.encrypt(EMPTY, plain))
+                } catch (e: Exception) {
+                    if (!closed) Log.i(TAG, "Write failed: ${e.javaClass.simpleName}")
+                    close()
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            // Closed meanwhile.
         }
     }
 
     fun close() {
         if (closed) return
         closed = true
-        runCatching { socket.close() }
+        // Lets an unpair or pair.no already queued go out before the socket closes.
+        writer.execute { runCatching { socket.close() } }
+        writer.shutdown()
         sinks.values.forEach { runCatching { it.sink.cancel() } }
         sinks.clear()
         outgoing.values.forEach { stream -> synchronized(stream.lock) { stream.lock.notifyAll() } }
