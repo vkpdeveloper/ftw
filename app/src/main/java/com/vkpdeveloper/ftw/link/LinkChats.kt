@@ -319,7 +319,13 @@ object LinkChats {
     fun send(context: Context, connection: LinkConnection, id: Int, message: JSONObject) {
         init(context)
         // On the reader thread, so the sinks exist before the computer's chunks arrive.
-        val uploads = acceptUploads(connection, message.optJSONArray("attachments"))
+        // A throw here would end the whole connection, so it becomes this request's error.
+        val uploads = try {
+            acceptUploads(connection, message.optJSONArray("attachments"))
+        } catch (e: Exception) {
+            connection.replyError(id, e as? LinkError ?: LinkError.failed("Couldn't take those files. Try again."))
+            return
+        }
         answer(connection, id) {
             try {
                 requireAi()
@@ -358,7 +364,7 @@ object LinkChats {
             val upload = Upload(
                 offer.optString("name").substringAfterLast('/').substringAfterLast('\\').ifBlank { "File" }.take(120),
                 offer.optString("mime"),
-                File.createTempFile("up", null, dir),
+                File.createTempFile("upload", null, dir),
             )
             val output = upload.file.outputStream()
             val digest = MessageDigest.getInstance("SHA-256")
