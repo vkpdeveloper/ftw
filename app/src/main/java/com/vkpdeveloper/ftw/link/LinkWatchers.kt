@@ -58,6 +58,7 @@ object LinkWatchers {
         LinkMedia.stop()
         LinkCalls.stop(app)
         LinkSms.unbind(app)
+        LinkPhoneFiles.unbind(app)
         ScreenMirror.stop(app)
     }
 
@@ -68,6 +69,7 @@ object LinkWatchers {
         if (LinkFeatures.calls(app)) LinkCalls.start(app) else LinkCalls.stop(app)
         // CalmOS Link may have been installed since the session started.
         LinkSms.bind(app)
+        if (LinkPhoneFiles.enabled(app)) LinkPhoneFiles.bind(app) else LinkPhoneFiles.unbind(app)
         Link.featuresChanged()
     }
 
@@ -76,6 +78,7 @@ object LinkWatchers {
         LinkMedia.start(app)
         LinkCalls.start(app)
         LinkSms.bind(app)
+        LinkPhoneFiles.bind(app)
         val scope = Link.scope
         jobs = listOf(
             scope.launch { DeepModeManager.changes.drop(1).collect { Link.broadcast(LinkCalm.deepState(app)) } },

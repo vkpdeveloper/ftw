@@ -186,6 +186,29 @@ The assistant runs on the phone with the phone's tools and login. The desktop ne
 
 Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
 
+### `phonefiles` (needs CalmOS Link with All files access)
+
+A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS Link manage all files. ftw never holds that access: it passes each call to Link's `FilesLinkService` (signature permission `com.vkpdeveloper.ftw.link.permission.FILES_BRIDGE`, so only apps signed with our key can bind it).
+
+Paths are absolute phone paths. Link resolves each one to its canonical form and refuses (`denied`) anything outside a shared storage root (`/storage/emulated/0`, SD cards), so `..`, symlinks out and `/data` all fail. Names in `name` are one segment: no `/`, `.`, `..`, NUL or more than 255 bytes. Hidden files are listed; the desktop hides names that start with a dot.
+
+`entry` is `{name, path, dir, size, modified, mime?}` (`modified` in ms, `size` 0 for folders).
+
+| t | From | Fields |
+|---|---|---|
+| `files.roots` | desktop, request | -> `roots: [{path, name, free, total}]`, internal storage first |
+| `files.list` | desktop, request | `path` -> `path` (canonical), `entries: [entry]` |
+| `files.stat` | desktop, request | `path` -> `entry` |
+| `files.get` | desktop, request | `path` -> `stream`, `name`, `size`, `mime`, then the stream. `failed` for a folder. |
+| `files.put` | desktop, request | `path` (folder), `name`, `size`, `stream` -> `entry`. The desktop sends the request, then streams right away. The phone writes to a free name (`name (1).ext`) and replies after `stream.end` once the SHA-256 matches; on a mismatch or `stream.cancel` it deletes the partial file and replies `failed`. A refusal is `err` plus `stream.cancel`. |
+| `files.mkdir` | desktop, request | `path` (folder), `name` -> `entry`. `busy` if the name is taken. |
+| `files.rename` | desktop, request | `path`, `name` (new name, same folder) -> `entry`. `busy` if the name is taken. |
+| `files.delete` | desktop, request | `paths: string[]` -> `deleted`. Folders go with everything in them. Every path is checked before anything is deleted; roots are refused. |
+
+Errors: `denied` (Phone files off, access not granted, or a path outside shared storage), `not_found`, `busy`, `failed`, `unsupported` (Link missing).
+
+Play: All files access (`MANAGE_EXTERNAL_STORAGE`) lives only in CalmOS Link, so a refusal never blocks ftw. Publishing Link with it needs the Permissions Declaration Form in Play Console (App content > Sensitive app permissions). Pick the "File management" permitted use. Say that Link lets the owner browse, download, add, rename and delete files across the phone's shared storage from their own paired computer. Also say why the Storage Access Framework and MediaStore are not enough: the computer works on whole folders, chosen remotely, so no file picker can be shown on the phone. Link's store listing and description must say this plainly too, and a short video should show a computer doing it. Risk: Play approves this for apps whose core purpose is file management. Link's other job is texts, and Play restated its minimum scope rules on 2026-10-29, so a refusal is likely. If Play refuses, ship Link without the permission (Phone files stays off) or offer the files build outside Play.
+
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `files`, `links`, `photos`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `files`, `links`, `photos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.

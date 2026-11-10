@@ -1,8 +1,9 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
-// CalmOS Link: the only app that holds the SMS permissions, so the launcher
-// never does. The launcher talks to it through SmsLinkService.
+// CalmOS Link: the only app that holds the SMS permissions and All files
+// access, so the launcher never does. The launcher talks to it through
+// SmsLinkService and FilesLinkService.
 
 def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('key.properties')
@@ -65,4 +66,5 @@ android {
 dependencies {
     implementation libs.kotlin.stdlib
     implementation libs.core.ktx
+    testImplementation libs.junit
 }

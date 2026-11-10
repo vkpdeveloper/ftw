@@ -3,7 +3,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync,
 import { basename, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Peer } from '../core/peer'
-import type { Transfer } from '../shared/bridge'
+import type { PhoneItem, Transfer } from '../shared/bridge'
 import type { FileOffer } from '../shared/protocol'
 
 export const MIME: Record<string, string> = {
@@ -24,6 +24,8 @@ export const MIME: Record<string, string> = {
   '.zip': 'application/zip',
   '.apk': 'application/vnd.android.package-archive',
 }
+
+export const mimeOf = (name: string) => MIME[extname(name).toLowerCase()] ?? 'application/octet-stream'
 
 /** A free name in [dir]: "photo.jpg", then "photo (1).jpg" and so on. */
 export function freePath(dir: string, name: string): string {
@@ -58,6 +60,14 @@ export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgre
   })
 }
 
+/** One row in the transfers list, updated as bytes move. */
+export interface Job {
+  readonly id: string
+  /** Total bytes moved so far for the whole job. */
+  progress(done: number): void
+  finish(ok: boolean, done?: number): void
+}
+
 export class Transfers {
   list: Transfer[] = []
   onChange: () => void = () => {}
@@ -73,37 +83,42 @@ export class Transfers {
     this.onChange()
   }
 
+  /** A running transfer. Progress is reported every half megabyte so the windows are not flooded. */
+  start(name: string, size: number, direction: Transfer['direction'], path?: string): Job {
+    const id = this.add({ id: randomUUID(), name, size, done: 0, direction, state: 'running', path })
+    let last = 0
+    return {
+      id,
+      progress: (done) => {
+        if (done - last < 512 * 1024 && done < size) return
+        last = done
+        this.patch(id, { done })
+      },
+      finish: (ok, done) => this.patch(id, { done: ok ? size : (done ?? last), state: ok ? 'done' : 'failed' }),
+    }
+  }
+
   async send(peer: Peer, path: string) {
     const size = statSync(path).size
     const name = basename(path)
-    const id = this.add({ id: randomUUID(), name, size, done: 0, direction: 'out', state: 'running', path })
+    const job = this.start(name, size, 'out', path)
     const stream = peer.allocStream()
-    peer.send({ t: 'file.offer', stream, name, size, mime: MIME[extname(name).toLowerCase()] ?? 'application/octet-stream' })
-    let last = 0
-    const ok = await peer
-      .sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), (sent) => {
-        if (sent - last > 512 * 1024 || sent === size) {
-          last = sent
-          this.patch(id, { done: sent })
-        }
-      })
-      .catch(() => false)
-    this.patch(id, { done: ok ? size : this.list.find((t) => t.id === id)?.done ?? 0, state: ok ? 'done' : 'failed' })
+    peer.send({ t: 'file.offer', stream, name, size, mime: mimeOf(name) })
+    const ok = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), job.progress).catch(() => false)
+    job.finish(ok)
   }
 
   async receive(peer: Peer, offer: FileOffer): Promise<string | null> {
     const dir = app.getPath('downloads')
     mkdirSync(dir, { recursive: true })
     const target = freePath(dir, offer.name)
-    const id = this.add({ id: randomUUID(), name: basename(target), size: offer.size, done: 0, direction: 'in', state: 'running', path: target })
-    let last = 0
+    const job = this.start(basename(target), offer.size, 'in', target)
+    let got = 0
     const ok = await receiveTo(peer, offer, target, (bytes) => {
-      if (bytes - last > 512 * 1024) {
-        last = bytes
-        this.patch(id, { done: bytes })
-      }
+      got = bytes
+      job.progress(bytes)
     })
-    this.patch(id, { done: ok ? offer.size : last, state: ok ? 'done' : 'failed' })
+    job.finish(ok, got)
     return ok ? target : null
   }
 
@@ -117,38 +132,51 @@ export class Transfers {
   }
 }
 
-/** Full-size photos fetched for drag and drop, kept in a temp folder for this run. */
-export class PhotoCache {
-  private readonly dir = join(app.getPath('temp'), `calmos-photos-${process.pid}`)
+export const itemKey = (item: PhoneItem) =>
+  item.kind === 'photo' ? `photo:${item.id}` : `file:${item.path}:${item.modified}:${item.size}`
+
+/**
+ * Full-size photos and phone files fetched to show, drag, copy or open,
+ * kept in a temp folder for this run. Each sits in its own folder so it keeps
+ * its exact name when dragged out.
+ */
+export class ItemCache {
+  private readonly dir = join(app.getPath('temp'), `calmos-items-${process.pid}`)
   private readonly files = new Map<string, string>()
   private readonly inflight = new Map<string, Promise<string | null>>()
+  private count = 0
 
-  get(id: string): string | undefined {
-    return this.files.get(id)
+  get(item: PhoneItem): string | undefined {
+    return this.files.get(itemKey(item))
   }
 
-  fetch(peer: Peer, id: string): Promise<string | null> {
-    const cached = this.files.get(id)
+  fetch(peer: Peer, item: PhoneItem): Promise<string | null> {
+    const key = itemKey(item)
+    const cached = this.files.get(key)
     if (cached) return Promise.resolve(cached)
-    const running = this.inflight.get(id)
+    const running = this.inflight.get(key)
     if (running) return running
     const job = (async () => {
       try {
-        const reply = await peer.request('photos.get', { photoId: id }, { timeoutMs: 20_000 })
+        const reply =
+          item.kind === 'photo'
+            ? await peer.request('photos.get', { photoId: item.id }, { timeoutMs: 20_000 })
+            : await peer.request('files.get', { path: item.path }, { timeoutMs: 20_000 })
         const offer = reply as unknown as FileOffer
-        mkdirSync(this.dir, { recursive: true })
-        const target = freePath(this.dir, offer.name || `${id}.jpg`)
+        const folder = join(this.dir, String(++this.count))
+        mkdirSync(folder, { recursive: true })
+        const target = freePath(folder, offer.name || item.name)
         const ok = await receiveTo(peer, offer, target, () => {})
         if (!ok) return null
-        this.files.set(id, target)
+        this.files.set(key, target)
         return target
       } catch {
         return null
       } finally {
-        this.inflight.delete(id)
+        this.inflight.delete(key)
       }
     })()
-    this.inflight.set(id, job)
+    this.inflight.set(key, job)
     return job
   }
 

@@ -51,6 +51,8 @@ object PermissionStatus {
         PHONE_CALLS("phone_calls"),
         /** Computers: recent photos. Android 14+ can limit it to chosen photos. */
         PHOTOS("photos"),
+        /** Computers: phone files, through CalmOS Link's All files access. */
+        PHONE_FILES("phone_files"),
     }
 
     fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
@@ -73,6 +75,7 @@ object PermissionStatus {
         Capability.MICROPHONE -> isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
         Capability.PHONE_CALLS -> runtimePermissions(capability).all { isPermissionGranted(context, it) }
         Capability.PHOTOS -> isPhotosGranted(context)
+        Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.granted(context)
     }
 
     fun isPhotosGranted(context: Context): Boolean = when {
@@ -137,6 +140,7 @@ object PermissionStatus {
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         Capability.DND_ACCESS ->
             Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+        Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.grantIntent()
         Capability.DEFAULT_LAUNCHER, Capability.FINANCE_FOLDER,
         Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE,
         Capability.POST_NOTIFICATIONS, Capability.CALENDAR, Capability.MICROPHONE,

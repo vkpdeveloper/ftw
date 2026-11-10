@@ -94,6 +94,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
                 read = { prefs.companionPhotos },
                 write = { prefs.companionPhotos = it },
             )
+            PhoneFilesRow(prefs, onEnable)
             FeatureSwitch(
                 title = "Screen time",
                 capability = Capability.USAGE_STATS,
@@ -164,6 +165,26 @@ private fun FeatureSwitch(
             }
         }
     }
+}
+
+/** Phone files: All files access belongs to CalmOS Link, so this needs Link and its grant. */
+@Composable
+private fun PhoneFilesRow(prefs: Prefs, onEnable: EnableCapability) {
+    val context = LocalContext.current
+    var installed by remember { mutableStateOf(LinkSms.installed(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = LinkSms.installed(context) }
+    if (!installed) {
+        ValueRow("Phone files", "Needs CalmOS Link")
+        return
+    }
+    FeatureSwitch(
+        title = "Phone files",
+        capability = Capability.PHONE_FILES,
+        why = "To browse, download and add files on your phone from your computer. CalmOS Link holds this access, not ftw.",
+        onEnable = onEnable,
+        read = { prefs.companionFiles },
+        write = { prefs.companionFiles = it },
+    )
 }
 
 /** Texts live in the separate CalmOS Link app, which holds the SMS permissions. */

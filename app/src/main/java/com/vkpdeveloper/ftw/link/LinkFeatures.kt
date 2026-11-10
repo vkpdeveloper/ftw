@@ -25,6 +25,7 @@ object LinkFeatures {
             add("files")
             add("links")
             if (photos(context)) add("photos")
+            if (LinkPhoneFiles.enabled(context)) add("phonefiles")
             add("device")
             if (listener) add("media")
             add("apps")

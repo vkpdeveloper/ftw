@@ -2,12 +2,15 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  ClipboardItem,
   ipcMain,
   Menu,
   nativeImage,
   nativeTheme,
+  net,
   Notification,
   powerMonitor,
+  protocol,
   shell,
   Tray,
   type IpcMainInvokeEvent,
@@ -15,7 +18,9 @@ import {
 import { execFileSync } from 'node:child_process'
 import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { hostname, networkInterfaces } from 'node:os'
+import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { Discovery } from './discovery'
@@ -25,10 +30,12 @@ import { DesktopDeep } from './deep'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
-import { MIME, PhotoCache, Transfers, receiveTo } from './files'
+import { MIME, ItemCache, Transfers, receiveTo } from './files'
+import { downloadEntries, uploadPaths } from './phonefiles'
 import { PeerError, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
-import type { Actions, Pairing, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import type { Actions, Pairing, PhoneItem, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import { ITEM_SCHEME, itemFromUrl } from '../shared/items'
 import type { ChatStep, ChatUpload, FileOffer, Notif, Otp, Platform, RequestParams, RequestType, SyncItem, SyncKind } from '../shared/protocol'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
@@ -44,6 +51,9 @@ if (process.env.CALMOS_USER_DATA) app.setPath('userData', process.env.CALMOS_USE
 else if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'CalmOS Dev'))
 enableWaylandShortcuts()
 if (!app.requestSingleInstanceLock()) app.exit(0)
+app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
+// Full-size phone photos and files load from calmfile:// (see shared/items.ts).
+protocol.registerSchemesAsPrivileged([{ scheme: ITEM_SCHEME, privileges: { standard: true, secure: true, stream: true } }])
 if (process.platform === 'win32') app.setAppUserModelId('com.vkpdeveloper.calmos')
 
 const startHidden = process.argv.includes('--hidden')
@@ -67,7 +77,7 @@ let phones: PairedPhone[] = []
 const links = new Map<string, PhoneLink>()
 const discovery = new Discovery()
 const transfers = new Transfers()
-const photos = new PhotoCache()
+const items = new ItemCache()
 const tracker = new ActivityTracker()
 let local: Local | null = null
 let pairing: Pairing | null = null
@@ -455,7 +465,22 @@ function removePhone(id: string) {
 // ---- actions -------------------------------------------------------------
 
 const requestTimeout = (t: string) =>
-  t === 'assistant.ask' || t === 'chats.send' ? 120_000 : t === 'screen.start' ? 90_000 : 20_000
+  t === 'assistant.ask' || t === 'chats.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
+
+/** The item fetched to disk from the focused phone, or null when it is away or the fetch failed. */
+async function fetchItem(item: PhoneItem): Promise<string | null> {
+  const cached = items.get(item)
+  if (cached) return cached
+  const peer = focused()?.peer
+  return peer ? items.fetch(peer, item) : null
+}
+
+async function serveItem(request: Request): Promise<Response> {
+  const item = itemFromUrl(request.url)
+  const file = item ? await fetchItem(item) : null
+  if (!file) return new Response('Not there', { status: 404 })
+  return net.fetch(pathToFileURL(file).toString())
+}
 
 function sendFromWindow(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender)
@@ -604,24 +629,55 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async openDownload(path) {
     shell.showItemInFolder(path)
   },
-  async photoPrefetch(id) {
-    const peer = focused()?.peer
-    if (!peer) return false
-    return (await photos.fetch(peer, id)) !== null
+  async itemPrefetch(item) {
+    return (await fetchItem(item)) !== null
   },
-  async photoDrag(id) {
-    const file = photos.get(id)
-    if (!file) return
-    const icon = nativeImage.createFromPath(file).resize({ width: 96 })
-    event.sender.startDrag({ file, icon: icon.isEmpty() ? nativeImage.createFromPath(appIcon).resize({ width: 64 }) : icon })
+  async itemDrag(list) {
+    const files = list.map((item) => items.get(item)).filter((f): f is string => !!f)
+    if (!files.length) return
+    const icon = nativeImage.createFromPath(files[0]).resize({ width: 96 })
+    event.sender.startDrag({ file: files[0], files, icon: icon.isEmpty() ? nativeImage.createFromPath(appIcon).resize({ width: 64 }) : icon })
   },
-  async photoSave(id) {
+  async itemSave(item) {
+    const file = await fetchItem(item)
+    if (!file) return false
+    const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? item.name)
+    showNotice(`${item.kind === 'photo' ? 'Photo' : 'File'} saved`, 'In Downloads', () => shell.showItemInFolder(saved))
+    return true
+  },
+  async itemCopyImage(item) {
+    const file = await fetchItem(item)
+    const image = file ? nativeImage.createFromPath(file) : null
+    if (!image || image.isEmpty()) return false
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
+    return true
+  },
+  async itemOpen(item) {
+    const file = await fetchItem(item)
+    if (!file) return false
+    return (await shell.openPath(file)) === ''
+  },
+  async itemText(item) {
+    const file = await fetchItem(item)
+    if (!file) return null
+    const limit = 256 * 1024
+    const bytes = await readFile(file)
+    return { text: bytes.subarray(0, limit).toString('utf8'), cut: bytes.length > limit }
+  },
+  async filesDownload(entries) {
     const peer = focused()?.peer
-    if (!peer) return
-    const file = await photos.fetch(peer, id)
-    if (!file) return
-    const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? `${id}.jpg`)
-    showNotice('Photo saved', 'In Downloads', () => shell.showItemInFolder(saved))
+    if (!peer) return 0
+    const saved = await downloadEntries(peer, entries, transfers)
+    if (saved) {
+      const first = transfers.list.find((t) => t.direction === 'in' && t.state === 'done')?.path
+      showNotice(saved === 1 ? `Saved ${entries[0]?.name ?? 'file'}` : `Saved ${saved} items`, 'In Downloads', () => first && shell.showItemInFolder(first))
+    }
+    return saved
+  },
+  async filesUpload(folder, paths) {
+    const peer = focused()?.peer
+    if (!peer) return 0
+    return uploadPaths(peer, folder, paths, transfers)
   },
   async chatSend({ chatId, text, paths }, tag) {
     const peer = focused()?.peer
@@ -800,7 +856,7 @@ app.on('will-quit', () => {
   tracker.stop()
   deep.stop()
   discovery.stop()
-  photos.clear()
+  items.clear()
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
 })
@@ -816,6 +872,7 @@ void app.whenReady().then(async () => {
   notes.tray = await trayNote()
   notes.shortcut = registerShortcut(settings.shortcut, toggleBar)
 
+  protocol.handle(ITEM_SCHEME, serveItem)
   discovery.onChange = changed
   discovery.start()
   if (local) for (const phone of phones) addLink(phone).start()

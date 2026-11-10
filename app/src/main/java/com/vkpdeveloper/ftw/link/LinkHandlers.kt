@@ -101,6 +101,17 @@ object LinkHandlers {
             "chats.thumb" -> LinkChats.thumb(context, m.optString("attachmentId"))
             "chats.file" -> null.also { LinkChats.file(context, connection, id, m.optString("attachmentId")) }
 
+            "files.roots" -> LinkPhoneFiles.roots(context)
+            "files.list" -> LinkPhoneFiles.list(context, m.optString("path"))
+            "files.stat" -> LinkPhoneFiles.stat(context, m.optString("path"))
+            "files.get" -> null.also { LinkPhoneFiles.get(context, connection, id, m.optString("path")) }
+            "files.mkdir" -> LinkPhoneFiles.mkdir(context, m.optString("path"), m.optString("name"))
+            "files.rename" -> LinkPhoneFiles.rename(context, m.optString("path"), m.optString("name"))
+            "files.delete" -> {
+                val paths = m.optJSONArray("paths") ?: throw LinkError.failed("Nothing to delete")
+                LinkPhoneFiles.delete(context, (0 until paths.length()).map { paths.optString(it) })
+            }
+
             "device.status" -> LinkDevice.status(context).apply { remove("t") }
             "ringer.set" -> ok.also { LinkDevice.setRinger(context, m.optString("mode")) }
             "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
@@ -144,6 +155,7 @@ object LinkHandlers {
         "sms.threads", "sms.messages", "sms.send",
         "call.answer", "call.decline", "call.dial", "contacts.search",
         "photos.recent", "photos.thumb", "photos.get",
+        "files.roots", "files.list", "files.stat", "files.get", "files.mkdir", "files.rename", "files.delete",
         "device.status", "ringer.set", "dnd.set", "find.ring", "media.control",
         "apps.list", "app.open", "app.shortcuts",
         "deep.state", "deep.start", "deep.end", "profile.set",

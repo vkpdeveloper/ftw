@@ -80,6 +80,13 @@
         android:label="Read and send text messages through CalmOS Link"
         android:protectionLevel="signature" />
     <uses-permission android:name="${linkPackage}.permission.SMS_BRIDGE" />
+    <!-- Computers: phone files go through CalmOS Link, which holds All files
+         access, behind the same kind of signature permission. -->
+    <permission
+        android:name="${linkPackage}.permission.FILES_BRIDGE"
+        android:label="Browse and change files through CalmOS Link"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${linkPackage}.permission.FILES_BRIDGE" />
     <queries>
         <package android:name="${linkPackage}" />
         <intent>

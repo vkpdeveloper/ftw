@@ -556,6 +556,7 @@ data class CompanionConfig(
     val calls: Boolean = false,
     val photos: Boolean = false,
     val screenTime: Boolean = false,
+    val files: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -563,6 +564,7 @@ data class CompanionConfig(
         .put("calls", calls)
         .put("photos", photos)
         .put("screenTime", screenTime)
+        .put("files", files)
 
     companion object {
         fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
@@ -571,6 +573,7 @@ data class CompanionConfig(
             calls = json.optBoolean("calls", false),
             photos = json.optBoolean("photos", false),
             screenTime = json.optBoolean("screenTime", false),
+            files = json.optBoolean("files", false),
         )
     }
 }
