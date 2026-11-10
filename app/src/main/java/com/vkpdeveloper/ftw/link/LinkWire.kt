@@ -17,6 +17,8 @@ object LinkWire {
 
     const val KIND_JSON: Byte = 0x01
     const val KIND_STREAM: Byte = 0x02
+    /** Part of a JSON message too big for one transport message; the next [KIND_JSON] carries the end. */
+    const val KIND_JSON_PART: Byte = 0x03
 
     /** Close and reconnect before the nonce gets anywhere near its end. */
     const val NONCE_LIMIT = 1L shl 62
