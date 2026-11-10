@@ -1,4 +1,5 @@
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
+import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import { shortcutKeys } from '../lib/shortcut'
@@ -260,12 +261,7 @@ export function Rise({ index = 0, children, className = '' }: { index?: number; 
 
 /** Bottom sheet like the phone's FtwSheet: rounded top, slides up, dimmed backdrop. */
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  useHotkey('Escape', onClose, { enabled: open })
   return (
     <AnimatePresence>
       {open ? (
