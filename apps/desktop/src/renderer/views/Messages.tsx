@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SmsThread } from '../../shared/protocol'
 import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot } from '../lib/calm'
-import { Empty, Group, PillField, RoundButton, Rise, Row, softSpring, useToast } from '../ui/kit'
+import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, Skeleton, softSpring, useToast } from '../ui/kit'
 
 type Open = { threadId: string; address: string; name?: string } | { threadId: null; address: string; name?: string }
 
@@ -33,7 +33,9 @@ export function Messages() {
     setSentTo(null)
   }, [threads, sentTo])
 
-  if (!phone?.connected) return <Shell><Empty title="Your phone is away" body="Texts show here when it is back." /></Shell>
+  const away = !phone?.connected
+  // Away, the last copy of the texts still shows, read only.
+  if (away && threads.state !== 'ready') return <Shell><Empty title="Your phone is away" body="Texts show here when it is back." /></Shell>
   if (threads.state === 'error' && threads.code === 'unsupported') {
     return (
       <Shell>
@@ -63,11 +65,18 @@ export function Messages() {
           <h1 className="display text-[30px] leading-tight">Messages</h1>
           <RoundButton icon={PencilEdit02Icon} label="New text" size={36} onClick={() => setOpen({ threadId: null, address: '' })} />
         </div>
+        {away ? (
+          <div className="px-2">
+            <AwayNote name={phone?.name ?? 'Your phone'} />
+          </div>
+        ) : null}
         <div className="px-1 pb-2">
           <PillField icon={Search01Icon} value={query} onChange={setQuery} placeholder="Search" />
         </div>
         <div className="scroll min-h-0 flex-1 px-1">
-          {threads.state === 'loading' ? null : !shown.length ? (
+          {threads.state === 'loading' ? (
+            <Skeleton count={8} />
+          ) : !shown.length ? (
             <Empty title={q ? 'No matches' : 'No texts yet'} />
           ) : (
             shown.map((thread, index) => (
@@ -193,6 +202,7 @@ function Conversation({
       </div>
       <div className="scroll min-h-0 flex-1 rounded-[20px] bg-ink/[0.04] px-3 py-3">
         {messages.state === 'error' ? <Empty title="Could not load this conversation" body={messages.message} /> : null}
+        {open.threadId && messages.state === 'loading' && !waiting.length ? <Skeleton count={5} /> : null}
         {choosing && denied ? <Empty title="Contacts are not shared" body="Allow contacts for CalmOS on the phone to search them here." /> : null}
         {choosing && contacts?.length ? (
           <Group>

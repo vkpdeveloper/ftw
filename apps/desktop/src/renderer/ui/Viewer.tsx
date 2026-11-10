@@ -14,8 +14,8 @@ export interface ViewerEntry {
   preview: Preview
   /** One line under the name: when, how big. */
   detail: string
-  /** A small picture to show while the full one streams in. */
-  thumb?: Promise<string | null>
+  /** URL of a small picture to show while the full one streams in. */
+  thumb?: string
 }
 
 /**
@@ -140,21 +140,13 @@ function Loading({ shown, label = 'Loading' }: { shown: boolean; label?: string 
 const MAX_ZOOM = 6
 
 function ZoomImage({ entry }: { entry: ViewerEntry }) {
-  const [thumb, setThumb] = useState<string | null>(null)
+  const thumb = entry.thumb
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
   const box = useRef<HTMLDivElement>(null)
   const pan = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const toast = useToast()
-
-  useEffect(() => {
-    let alive = true
-    void entry.thumb?.then((src) => alive && setThumb(src))
-    return () => {
-      alive = false
-    }
-  }, [entry.thumb])
 
   /** The pointer's offset from the middle of the stage. */
   const offset = (clientX: number, clientY: number) => {

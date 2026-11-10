@@ -1,14 +1,10 @@
 import { MotionConfig } from 'motion/react'
-import { StrictMode, type ReactNode } from 'react'
+import { StrictMode, type ComponentType, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
-import { calm, useSnapshot } from './lib/calm'
+import type { CalmBridge } from '../shared/bridge'
+import { cache, calm, useSnapshot } from './lib/calm'
 import { useLook } from './lib/look'
-import { App } from './App'
-import { Banners } from './windows/Banners'
-import { Bar } from './windows/Bar'
-import { CallPopup } from './windows/CallPopup'
-import { Mirror } from './windows/Mirror'
 
 function Root({ children }: { children: ReactNode }) {
   const appearance = useSnapshot().phone?.appearance
@@ -17,15 +13,26 @@ function Root({ children }: { children: ReactNode }) {
   return <MotionConfig reducedMotion="user">{children}</MotionConfig>
 }
 
-const screens = { main: App, bar: Bar, call: CallPopup, mirror: Mirror, banner: Banners }
-const Screen = screens[calm.windowKind]
+// Each window loads only its own code: the banner, bar and call windows stay small.
+const screens: Record<CalmBridge['windowKind'], () => Promise<ComponentType>> = {
+  main: () => import('./App').then((m) => m.App),
+  bar: () => import('./windows/Bar').then((m) => m.Bar),
+  call: () => import('./windows/CallPopup').then((m) => m.CallPopup),
+  mirror: () => import('./windows/Mirror').then((m) => m.Mirror),
+  banner: () => import('./windows/Banners').then((m) => m.Banners),
+}
 if (calm.windowKind === 'bar' || calm.windowKind === 'call' || calm.windowKind === 'banner') document.body.classList.add('transparent')
 document.documentElement.dataset.os = navigator.userAgent.includes('Mac') ? 'mac' : 'other'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Root>
-      <Screen />
-    </Root>
-  </StrictMode>,
-)
+// The main window starts on what was kept from the phone last time, so its first frame already has content.
+const seeded = calm.windowKind === 'main' ? calm.invoke('cachedAnswers').then((answers) => cache.seed(answers), () => {}) : null
+
+void Promise.all([screens[calm.windowKind](), seeded]).then(([Screen]) => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Root>
+        <Screen />
+      </Root>
+    </StrictMode>,
+  )
+})

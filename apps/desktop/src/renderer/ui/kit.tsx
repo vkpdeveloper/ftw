@@ -2,6 +2,8 @@ import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
+import type { ImageKind } from '../../shared/items'
+import { useImageUrl, useSnapshot } from '../lib/calm'
 import { shortcutKeys } from '../lib/shortcut'
 
 export const spring = { type: 'spring', stiffness: 520, damping: 38, mass: 0.9 } as const
@@ -241,6 +243,76 @@ export function Empty({ title, body, action }: { title: string; body?: string; a
       {action ? <div className="pt-3">{action}</div> : null}
     </motion.div>
   )
+}
+
+/**
+ * A phone thumbnail or app icon on a plain tile. It loads only when scrolled
+ * near, decodes off the main thread and fades in once; the tile stays when
+ * the phone has none.
+ */
+export function PhoneImage({ kind, id, className = '' }: { kind: ImageKind; id: string; className?: string }) {
+  const url = useImageUrl(kind, id)
+  // One not kept yet fails while the phone is away; a new URL once it is back asks again.
+  const connected = useSnapshot().phone?.connected
+  const src = url && (connected ? url : `${url}?away`)
+  const [shown, setShown] = useState<{ src: string; fade: boolean } | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  // Images already on disk land within a frame or two: show them at once, since fading
+  // a whole grid in together costs a compositor layer per image. Slower ones fade in.
+  const [mountedAt] = useState(() => performance.now())
+  const fade = shown?.src === src ? (shown.fade ? 'opacity-100 transition-opacity duration-200' : '') : 'opacity-0'
+  return (
+    <div className={`overflow-hidden bg-surface ${className}`}>
+      {src && failed !== src ? (
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setShown({ src, fade: performance.now() - mountedAt > 100 })}
+          onError={() => setFailed(src)}
+          className={`h-full w-full object-cover ${fade}`}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Still placeholders in the shape of what is loading. They appear after a
+ * short wait, so a quick answer never flashes them, and never animate after that.
+ */
+export function Skeleton({ kind = 'rows', count = 6 }: { kind?: 'rows' | 'tiles'; count?: number }) {
+  const cells = Array.from({ length: count }, (_, i) => i)
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.15, duration: 0.25 }} aria-busy="true" aria-label="Loading">
+      {kind === 'tiles' ? (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 pt-2">
+          {cells.map((i) => (
+            <div key={i} className="aspect-square rounded-[14px] bg-surface" />
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1 pt-2">
+          {cells.map((i) => (
+            <div key={i} className="flex h-[56px] items-center gap-3 px-2">
+              <div className="h-8 w-8 shrink-0 rounded-[9px] bg-surface" />
+              <div className="flex flex-1 flex-col gap-2">
+                <div className="h-3 rounded-full bg-surface" style={{ width: `${45 + ((i * 17) % 35)}%` }} />
+                <div className="h-2.5 w-1/4 rounded-full bg-surface opacity-70" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </motion.div>
+  )
+}
+
+/** One quiet line over a screen showing the last copy while the phone is away. */
+export function AwayNote({ name }: { name: string }) {
+  return <div className="pb-2 text-[13px] text-ink/45">{name} is away. This is the last copy, read only.</div>
 }
 
 /** List items rise in, a little staggered, then stay put. */

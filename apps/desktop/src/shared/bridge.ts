@@ -135,6 +135,16 @@ export interface CallAudioStatus {
   configured: boolean
 }
 
+/** A phone answer kept on disk from an earlier run; see main/cache.ts. */
+export interface CachedAnswer {
+  phoneId: string
+  t: RequestType
+  params: unknown
+  data: unknown
+  /** When the phone gave it. */
+  at: number
+}
+
 /** Something on the phone the viewer can show, save, copy, drag or open. */
 export type PhoneItem = { kind: 'photo'; id: string; name: string } | ({ kind: 'file' } & PhoneEntry)
 
@@ -194,7 +204,11 @@ export interface Actions {
   desktopApps(): Promise<string[]>
   callAudioStatus(): Promise<CallAudioStatus>
   callAudioSetup(): Promise<CallAudioStatus>
-  appIcon(pkg: string): Promise<string | null>
+  /** Phone answers kept from earlier runs, for the main window to open with. */
+  cachedAnswers(): Promise<CachedAnswer[]>
+  /** Bytes kept from the phone on disk: answers, thumbnails and icons. */
+  cacheSize(): Promise<number>
+  cacheClear(): Promise<void>
   closeWindow(): Promise<void>
   resizeMirror(width: number, height: number): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */

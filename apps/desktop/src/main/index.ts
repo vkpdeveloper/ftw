@@ -12,6 +12,7 @@ import {
   Notification,
   powerMonitor,
   protocol,
+  session,
   shell,
   Tray,
   type IpcMainInvokeEvent,
@@ -35,10 +36,11 @@ import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createM
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { downloadEntries, uploadPaths } from './phonefiles'
+import { DiskCache } from './cache'
 import { PeerError, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
 import type { Actions, Pairing, PhoneItem, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
-import { ITEM_SCHEME, itemFromUrl } from '../shared/items'
+import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
 import type { ChatStep, ChatUpload, FileOffer, Notif, Otp, Platform, RequestParams, RequestType, SyncItem, SyncKind } from '../shared/protocol'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
@@ -55,8 +57,11 @@ else if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), '
 enableWaylandShortcuts()
 if (!app.requestSingleInstanceLock()) app.exit(0)
 app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
-// Full-size phone photos and files load from calmfile:// (see shared/items.ts).
-protocol.registerSchemesAsPrivileged([{ scheme: ITEM_SCHEME, privileges: { standard: true, secure: true, stream: true } }])
+// Full-size phone photos and files load from calmfile://, thumbnails and icons from calmimg:// (see shared/items.ts).
+protocol.registerSchemesAsPrivileged([
+  { scheme: ITEM_SCHEME, privileges: { standard: true, secure: true, stream: true } },
+  { scheme: IMAGE_SCHEME, privileges: { standard: true, secure: true } },
+])
 if (process.platform === 'win32') app.setAppUserModelId('com.vkpdeveloper.calmos')
 
 const startHidden = process.argv.includes('--hidden')
@@ -81,6 +86,7 @@ const links = new Map<string, PhoneLink>()
 const discovery = new Discovery()
 const transfers = new Transfers()
 const items = new ItemCache()
+const diskCache = new DiskCache()
 const tracker = new ActivityTracker()
 let local: Local | null = null
 let pairing: Pairing | null = null
@@ -233,19 +239,44 @@ const banners = new Banners()
 let heldBack = 0
 const iconCache = new Map<string, string | null>()
 
+/** A phone app's icon as base64, for banners. */
 async function appIconData(pkg: string): Promise<string | null> {
   if (iconCache.has(pkg)) return iconCache.get(pkg) ?? null
-  const peer = focused()?.peer
-  if (!peer) return null
-  try {
-    const reply = await peer.request('app.icon', { pkg }, { timeoutMs: 4000 })
-    const data = typeof reply.data === 'string' ? reply.data : null
-    iconCache.set(pkg, data)
-    return data
-  } catch {
-    iconCache.set(pkg, null)
-    return null
-  }
+  const link = focused()
+  if (!link) return null
+  const bytes = await phoneImage(link.phone.id, 'icon', pkg)
+  const data = bytes ? bytes.toString('base64') : null
+  // A miss while the phone is away is asked again later.
+  if (data || link.peer) iconCache.set(pkg, data)
+  return data
+}
+
+const IMAGE_REQUESTS = {
+  photo: (id: string) => ['photos.thumb', { photoId: id }],
+  chat: (id: string) => ['chats.thumb', { attachmentId: id }],
+  icon: (id: string) => ['app.icon', { pkg: id }],
+} as const satisfies Record<ImageKind, (id: string) => [RequestType, object]>
+
+/** A thumbnail or icon from the disk cache, else from the phone when it is connected. */
+function phoneImage(phoneId: string, kind: ImageKind, id: string): Promise<Buffer | null> {
+  return diskCache.image(phoneId, kind, id, async () => {
+    const peer = links.get(phoneId)?.peer
+    if (!peer) return null
+    const [t, params] = IMAGE_REQUESTS[kind](id)
+    const reply = await peer.request(t, params, { timeoutMs: kind === 'icon' ? 4000 : 20_000 })
+    return typeof reply.data === 'string' ? Buffer.from(reply.data, 'base64') : null
+  })
+}
+
+const imageType = (bytes: Buffer) =>
+  bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : bytes.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : 'application/octet-stream'
+
+async function serveImage(request: Request): Promise<Response> {
+  const image = imageFromUrl(request.url)
+  const bytes = image ? await phoneImage(image.phoneId, image.kind, image.id) : null
+  if (!bytes) return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
+  // The same id always means the same picture, so the window may keep it for the run.
+  return new Response(new Uint8Array(bytes), { headers: { 'content-type': imageType(bytes), 'cache-control': 'max-age=31536000, immutable' } })
 }
 
 function showNotice(title: string, body: string, onClick?: () => void) {
@@ -361,13 +392,22 @@ function handleOtp(otp: Otp) {
 function startClipboardWatch() {
   void clipboard.readText().then((text) => (lastClip = text))
   let reading = false
+  let wasOn = settings.clipboardSync
   clipTimer = setInterval(async () => {
-    if (reading) return
+    // With sync off there is nothing to watch; turning it on takes what is
+    // on the clipboard then as the starting point, not as a new copy.
+    const on = settings.clipboardSync && links.size > 0
+    if (!on || reading) {
+      wasOn = on && wasOn
+      return
+    }
     reading = true
     const text = await clipboard.readText().finally(() => (reading = false))
+    const fresh = wasOn
+    wasOn = true
     if (text === lastClip) return
     lastClip = text
-    if (!settings.clipboardSync || !text || text.length > 1_000_000) return
+    if (!fresh || !text || text.length > 1_000_000) return
     for (const link of links.values()) if (link.live.features.includes('clipboard')) link.peer?.send({ t: 'clip.set', text })
   }, 1000)
 }
@@ -508,6 +548,7 @@ function removePhone(id: string) {
   phones = phones.filter((p) => p.id !== id)
   delete syncCache[id]
   writeJson('sync-cache.json', syncCache)
+  diskCache.dropPhone(id)
   persistPhones()
   changed()
 }
@@ -590,6 +631,7 @@ async function requestFor<K extends RequestType>(
       onProgress: tag ? (message) => pushProgress(message, tag, sendFromWindow(event)) : undefined,
     })
     const { t: _t, re: _re, ...data } = reply
+    diskCache.keepAnswer(link.phone.id, t, params, data)
     if (t === 'screen.start' && typeof data.stream === 'number') {
       const win = sendFromWindow(event)
       mirrorStream = data.stream
@@ -872,8 +914,16 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   callAudioStatus,
   callAudioSetup,
-  async appIcon(pkg) {
-    return appIconData(pkg)
+  async cachedAnswers() {
+    return diskCache.allAnswers(phones.map((p) => p.id))
+  },
+  async cacheSize() {
+    return diskCache.size()
+  },
+  async cacheClear() {
+    diskCache.clear()
+    iconCache.clear()
+    await session.defaultSession.clearCache()
   },
   async closeWindow() {
     sendFromWindow(event)?.close()
@@ -979,6 +1029,7 @@ app.on('will-quit', () => {
   deep.stop()
   discovery.stop()
   items.clear()
+  diskCache.flush()
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
 })
@@ -995,6 +1046,7 @@ void app.whenReady().then(async () => {
   notes.shortcut = registerShortcut(settings.shortcut, toggleBar)
 
   protocol.handle(ITEM_SCHEME, serveItem)
+  protocol.handle(IMAGE_SCHEME, serveImage)
   discovery.onChange = changed
   discovery.start()
   if (local) for (const phone of phones) addLink(phone).start()

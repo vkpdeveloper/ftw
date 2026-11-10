@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import type { CallAudioStatus, Candidate, Snapshot } from '../../shared/bridge'
 import { calm, timeAgo, useNow, useSnapshot } from '../lib/calm'
-import { pathLabel } from '../lib/format'
+import { bytesLabel, pathLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
 import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
 
@@ -21,6 +21,7 @@ export function Settings() {
       <DeepSection snap={snap} />
       <General snap={snap} />
       <CallAudio />
+      <Cache />
       <Group label="About">
         <Row title="Version" trailing={<span className="text-ink/60">{snap.version}</span>} />
         <Row title="This computer" sub={snap.fingerprint ? `Key ${snap.fingerprint.match(/.{1,4}/g)?.join(' ')}` : undefined} trailing={<span className="text-ink/60">{snap.desktopName}</span>} />
@@ -328,6 +329,39 @@ function General({ snap }: { snap: Snapshot }) {
       />
       {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}
       {notes.activity ? <Row title="Screen time" sub={notes.activity} dim /> : null}
+    </Group>
+  )
+}
+
+/** What is kept on disk from the phone (see main/cache.ts), and a way to drop it. */
+function Cache() {
+  const toast = useToast()
+  const [size, setSize] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void calm.invoke('cacheSize').then(setSize)
+  }, [])
+  const clear = async () => {
+    setBusy(true)
+    await calm.invoke('cacheClear')
+    setSize(await calm.invoke('cacheSize'))
+    setBusy(false)
+    toast('Cache cleared')
+  }
+  return (
+    <Group label="Cache">
+      <Row
+        title="Photos, files and lists from the phone"
+        sub="Kept so screens open right away"
+        trailing={
+          <div className="flex items-center gap-3">
+            <span className="text-ink/60">{size === null ? '' : bytesLabel(size)}</span>
+            <Pill disabled={busy || !size} onClick={() => void clear()}>
+              Clear
+            </Pill>
+          </div>
+        }
+      />
     </Group>
   )
 }

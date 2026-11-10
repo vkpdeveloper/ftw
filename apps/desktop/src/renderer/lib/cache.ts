@@ -1,6 +1,7 @@
-// Stale-while-revalidate cache for phone requests. Memory only: texts, chats
-// and files are private and never go to disk from here.
-import type { RequestOutcome } from '../../shared/bridge'
+// Stale-while-revalidate cache for phone requests. The main process keeps the
+// list answers on disk (main/cache.ts) and seeds this cache with them at
+// start, so screens open on the last copy while a fresh one loads.
+import type { CachedAnswer, RequestOutcome } from '../../shared/bridge'
 import type { RequestParams, RequestResult, RequestType } from '../../shared/protocol'
 
 export type Load<T> = { state: 'loading' } | { state: 'ready'; data: T } | { state: 'error'; code: string; message: string }
@@ -87,6 +88,16 @@ export class RequestCache {
     this.entries.set(key, entry)
     entry.version++
     this.settle(key, entry, update(entry.data as RequestResult<K> | undefined), undefined)
+  }
+
+  /** Answers kept from an earlier run: shown right away, and out of date so the phone is asked again. */
+  seed(answers: CachedAnswer[]) {
+    for (const a of answers) {
+      const key = this.key(a.phoneId, a.t, a.params as never)
+      if (this.entries.has(key)) continue
+      this.entries.set(key, { phoneId: a.phoneId, t: a.t, params: a.params, data: a.data, load: { state: 'ready', data: a.data }, at: 0, inflight: false, again: false, version: 0 })
+      this.emit(key)
+    }
   }
 
   /** Drops everything from phones no longer paired. */

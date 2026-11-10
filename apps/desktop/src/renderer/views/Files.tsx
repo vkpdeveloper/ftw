@@ -29,7 +29,7 @@ import { calm, request, RequestError, useHasFeature, useRequest, useSnapshot, ty
 import { bytesLabel } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/ContextMenu'
 import { OpenWithMenu, useCanCopyFiles, useItemActions } from '../ui/ItemMenu'
-import { Empty, Icon, Pill, PillField, RoundButton, Sheet, SolidButton, GhostButton, useToast } from '../ui/kit'
+import { Empty, Icon, Pill, PillField, RoundButton, Sheet, Skeleton, SolidButton, GhostButton, useToast } from '../ui/kit'
 import { Viewer, type ViewerEntry } from '../ui/Viewer'
 
 type SortKey = 'name' | 'modified' | 'size'
@@ -87,7 +87,7 @@ export function Files() {
   if (!phone?.connected) return <Shell><Empty title="Your phone is away" /></Shell>
   if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="In ftw, open Settings > Computers > Phone files." /></Shell>
   if (roots.state === 'error') return <Shell><Empty title={roots.code === 'denied' ? 'Turn on Phone files on your phone' : 'Could not open phone files'} body={roots.message} /></Shell>
-  if (roots.state === 'loading') return <Shell />
+  if (roots.state === 'loading') return <Shell><Skeleton count={8} /></Shell>
   return <Browser roots={roots.data.roots} />
 }
 
@@ -399,6 +399,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
         <ContextMenu>
           <ContextMenuTrigger asChild onContextMenu={onContextMenu}>
             <div className={`scroll min-h-0 flex-1 pb-32 transition-opacity ${stale ? 'opacity-50' : ''}`} onClick={(e) => e.target === e.currentTarget && setSelected(new Set())}>
+              {load.state === 'loading' ? <Skeleton count={8} /> : null}
               {load.state === 'error' && !stale ? (
                 <Empty title={load.code === 'not_found' ? 'This folder is gone' : 'Could not open this folder'} body={load.message} action={<Pill onClick={() => go(roots[0].path)}>Go to {roots[0].name}</Pill>} />
               ) : null}
@@ -522,7 +523,7 @@ function FileRow({
     <div
       id={`row-${entry.path}`}
       data-path={entry.path}
-      className={`grid h-10 cursor-default grid-cols-[minmax(0,1fr)_180px_90px] items-center gap-3 rounded-[12px] px-3 text-[13.5px] ${selected ? 'bg-ink/[0.1]' : 'hover:bg-ink/[0.04]'}`}
+      className={`file-row grid h-10 cursor-default grid-cols-[minmax(0,1fr)_180px_90px] items-center gap-3 rounded-[12px] px-3 text-[13.5px] ${selected ? 'bg-ink/[0.1]' : 'hover:bg-ink/[0.04]'}`}
       onClick={onClick}
       onDoubleClick={onOpen}
       onMouseEnter={onHover}

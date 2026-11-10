@@ -218,3 +218,13 @@
 .md th {
   font-weight: 700;
 }
+
+/* Photo tiles and file rows off screen skip layout and paint until scrolled near. */
+.tile {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 150px;
+}
+.file-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}
