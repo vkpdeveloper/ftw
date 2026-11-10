@@ -1,6 +1,6 @@
 import { Download04Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence } from 'motion/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PhoneItem } from '../../shared/bridge'
 import { previewOf } from '../../shared/items'
 import type { Photo } from '../../shared/protocol'
@@ -31,7 +31,11 @@ export function Photos() {
   const has = useHasFeature('photos')
   const [limit, setLimit] = useState(60)
   const [open, setOpen] = useState<number | null>(null)
-  const [photos] = useRequest('photos.recent', has ? { limit } : null)
+  const [fresh] = useRequest('photos.recent', has ? { limit } : null)
+  // "Show more" asks again with a bigger limit; the shorter list stays up until that answers.
+  const last = useRef({ phoneId: phone?.id, load: fresh })
+  if (fresh.state !== 'loading' || last.current.phoneId !== phone?.id) last.current = { phoneId: phone?.id, load: fresh }
+  const photos = last.current.load
   const list = photos.state === 'ready' ? photos.data.photos : []
   const entries = useMemo<ViewerEntry[]>(
     () =>

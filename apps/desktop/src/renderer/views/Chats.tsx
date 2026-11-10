@@ -2,7 +2,7 @@ import { ArrowLeft01Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import { motion } from 'motion/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ChatMessage } from '../../shared/protocol'
-import { calm, clock, RequestError, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { cache, calm, clock, RequestError, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
 import { useAssistantStream, type LiveItem } from '../lib/stream'
 import { chatRows, Composer, draftAttachment, flyUp, MessageAttachments, primeThumb, riseIn, toDrafts, WorkBlock, type ChatRow, type Draft } from '../ui/ChatParts'
 import { Empty, Icon, Pill, RoundButton, Rise } from '../ui/kit'
@@ -74,10 +74,12 @@ export function Chats() {
   )
 }
 
-/** The turn being answered: the sent message, its files and what has streamed so far. */
+/** The turn being answered: the sent message, its files and the chat as it was before it. */
 interface Pending {
   message: Extract<ChatMessage, { role: 'user' }>
   drafts: Draft[]
+  // Held while the turn runs, so a refresh that already holds part of the turn cannot show it twice.
+  before: ChatMessage[]
 }
 
 function liveMessages(items: LiveItem[]): ChatMessage[] {
@@ -88,10 +90,8 @@ function liveMessages(items: LiveItem[]): ChatMessage[] {
 }
 
 function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null; bot: string; onBack: () => void; onSaved: (chatId: string) => void }) {
-  // The chat this view opened on; a new chat that gets its id keeps what it already shows.
-  const [openedOn] = useState(chatId)
-  const [history] = useRequest('chats.get', openedOn ? { chatId: openedOn } : null)
-  const [done, setDone] = useState<ChatMessage[]>([])
+  const phoneId = useSnapshot().phone?.id
+  const [history] = useRequest('chats.get', chatId ? { chatId } : null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [text, setText] = useState('')
   const [drafts, setDrafts] = useState<Draft[]>([])
@@ -101,11 +101,11 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
   const scroller = useRef<HTMLDivElement>(null)
   const seen = useRef<Set<string> | null>(null)
 
-  const saved = [...(history.state === 'ready' ? history.data.messages : []), ...done]
+  const saved = pending?.before ?? (history.state === 'ready' ? history.data.messages : [])
   const messages = pending ? [...saved, pending.message, ...liveMessages(stream.items)] : saved
   const rows = chatRows(messages, pending ? saved.length + 1 : null, stream.busy)
   // Rows already there when the chat opened do not animate in.
-  if (seen.current === null && (history.state === 'ready' || !openedOn)) seen.current = new Set(rows.map((r) => r.key))
+  if (seen.current === null && (history.state === 'ready' || !chatId)) seen.current = new Set(rows.map((r) => r.key))
 
   useLayoutEffect(() => {
     const el = scroller.current
@@ -116,7 +116,7 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
     const value = turn?.message.text ?? text.trim()
     const files = turn?.drafts ?? drafts
     if ((!value && !files.length) || stream.busy) return
-    const next: Pending = turn ?? { message: { role: 'user', text: value, time: Date.now() }, drafts: files }
+    const next: Pending = turn ?? { message: { role: 'user', text: value, time: Date.now() }, drafts: files, before: saved }
     setPending(next)
     setText('')
     setDrafts([])
@@ -132,13 +132,14 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
     const sentPhotos = turnMessages[0]?.role === 'user' ? (turnMessages[0].attachments ?? []).filter((a) => a.kind === 'image') : []
     const previews = files.filter((f) => f.preview)
     sentPhotos.forEach((photo, i) => previews[i]?.preview && primeThumb(photo.id, previews[i].preview!))
-    setDone((d) => [...d, ...turnMessages])
+    // The finished turn goes straight into the cached chat, under its id, so a new chat keeps what it shows.
+    if (phoneId) cache.write(phoneId, 'chats.get', { chatId: result.chatId }, () => ({ messages: [...next.before, ...turnMessages] }))
     setPending(null)
     stream.reset()
     onSaved(result.chatId)
   }
 
-  const empty = !messages.length && (history.state === 'ready' || !openedOn)
+  const empty = !messages.length && (history.state === 'ready' || !chatId)
   const composer = (
     <Composer
       value={text}

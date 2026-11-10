@@ -2,10 +2,18 @@ import { ArrowUp02Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-f
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SmsThread } from '../../shared/protocol'
-import { clock, request, RequestError, useContactSearch, usePush, useRequest, useSnapshot } from '../lib/calm'
+import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot } from '../lib/calm'
 import { Empty, Group, PillField, RoundButton, Rise, Row, softSpring, useToast } from '../ui/kit'
 
 type Open = { threadId: string; address: string; name?: string } | { threadId: null; address: string; name?: string }
+
+/**
+ * The phone takes a text at once but stores it a moment later, and says nothing
+ * when it does. Ask again a few times after a send so the thread and the
+ * conversation catch up.
+ */
+const FOLLOW_UPS_MS = [0, 1500, 4000, 10000]
+const followUp = (reload: () => void) => FOLLOW_UPS_MS.forEach((ms) => setTimeout(reload, ms))
 
 /** Phones format the same number many ways (+91 98000 00011, 9800000011), so compare the last 10 digits. */
 const sameNumber = (a: string, b: string) => a.replace(/\D/g, '').slice(-10) === b.replace(/\D/g, '').slice(-10)
@@ -15,14 +23,8 @@ export function Messages() {
   const [threads, reload] = useRequest('sms.threads', { limit: 60 })
   const [open, setOpen] = useState<Open | null>(null)
   const [query, setQuery] = useState('')
-  const [tick, setTick] = useState(0)
   // The first text to a new number creates its thread on the phone; open it once the list has it.
   const [sentTo, setSentTo] = useState<string | null>(null)
-  usePush((event) => {
-    if (event.type !== 'sms') return
-    reload()
-    setTick((n) => n + 1)
-  })
   useEffect(() => {
     if (!sentTo || threads.state !== 'ready') return
     const thread = threads.data.threads.find((t) => sameNumber(t.address, sentTo))
@@ -50,7 +52,7 @@ export function Messages() {
   // A picked contact opens their existing conversation when there is one.
   const pick = (name: string, number: string) => setOpen(list.find((t) => sameNumber(t.address, number)) ?? { threadId: null, address: number, name })
   const sent = (address: string) => {
-    reload()
+    followUp(reload)
     if (!open?.threadId) setSentTo(address)
   }
 
@@ -78,14 +80,7 @@ export function Messages() {
       </aside>
       <section className={`min-h-0 min-w-0 flex-1 md:pl-4 ${open ? 'flex' : 'hidden md:flex'} flex-col`}>
         {open ? (
-          <Conversation
-            key={open.threadId ?? `new:${open.address}`}
-            open={open}
-            tick={tick}
-            onBack={() => setOpen(null)}
-            onSent={sent}
-            onPick={pick}
-          />
+          <Conversation key={open.threadId ?? `new:${open.address}`} open={open} onBack={() => setOpen(null)} onSent={sent} onPick={pick} />
         ) : (
           <div className="grid flex-1 place-items-center text-[14px] text-ink/40">Pick a conversation</div>
         )}
@@ -124,13 +119,11 @@ function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boo
 
 function Conversation({
   open,
-  tick,
   onBack,
   onSent,
   onPick,
 }: {
   open: Open
-  tick: number
   onBack: () => void
   onSent: (address: string) => void
   onPick: (name: string, number: string) => void
@@ -139,11 +132,15 @@ function Conversation({
   const [address, setAddress] = useState(open.address)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
-  const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null, [tick])
+  // Sent texts the phone has not stored yet, shown faded until it has.
+  const [outbox, setOutbox] = useState<{ id: string; body: string; time: number }[]>([])
+  const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null)
   const end = useRef<HTMLDivElement>(null)
   const choosing = !open.threadId && !open.name
   const { contacts, denied } = useContactSearch(address, choosing)
-  const list = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
+  const stored = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
+  const waiting = outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000))
+  const list = [...stored.map((m) => ({ ...m, pending: false })), ...waiting.map((o) => ({ ...o, out: true, pending: true }))]
 
   useLayoutEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
@@ -157,7 +154,8 @@ function Conversation({
     try {
       await request('sms.send', { address: to, body })
       setText('')
-      reload()
+      setOutbox((o) => [...o, { id: crypto.randomUUID(), body, time: Date.now() }])
+      followUp(reload)
       onSent(to)
     } catch (error) {
       toast(
@@ -216,8 +214,8 @@ function Conversation({
               className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong'}`}
-                title={new Date(m.time).toLocaleString()}
+                className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong'} ${m.pending ? 'opacity-50' : ''}`}
+                title={m.pending ? 'Sending' : new Date(m.time).toLocaleString()}
               >
                 {m.body}
               </div>

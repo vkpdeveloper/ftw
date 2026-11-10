@@ -21,7 +21,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence } from 'motion/react'
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import type { PhoneItem } from '../../shared/bridge'
 import { previewOf } from '../../shared/items'
 import type { PhoneEntry, StorageRoot } from '../../shared/protocol'
@@ -98,22 +98,13 @@ function Shell({ children }: { children?: React.ReactNode }) {
   )
 }
 
+/** The folder's listing; while a folder with nothing cached loads, the last listing stays up, dimmed. */
 function useListing(path: string) {
-  const connected = useSnapshot().phone?.connected ?? false
-  const [state, setState] = useState<{ asked: string; load: Load<Listing> }>({ asked: path, load: { state: 'loading' } })
-  const [tick, setTick] = useState(0)
-  useEffect(() => {
-    if (!connected) return
-    let alive = true
-    request('files.list', { path })
-      .then((data) => alive && setState({ asked: path, load: { state: 'ready', data } }))
-      .catch((error: RequestError) => alive && setState({ asked: path, load: { state: 'error', code: error.code, message: error.message } }))
-    return () => {
-      alive = false
-    }
-  }, [path, tick, connected])
-  const reload = useCallback(() => setTick((n) => n + 1), [])
-  return { load: state.load, stale: state.asked !== path, reload }
+  const [load, reload] = useRequest('files.list', { path })
+  const last = useRef<Load<Listing>>(load)
+  const stale = load.state === 'loading'
+  if (!stale) last.current = load
+  return { load: stale ? last.current : load, stale, reload }
 }
 
 function Browser({ roots }: { roots: StorageRoot[] }) {

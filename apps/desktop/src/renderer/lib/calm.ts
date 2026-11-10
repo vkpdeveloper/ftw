@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CalmBridge, PushEvent, RequestOutcome, Snapshot } from '../../shared/bridge'
 import type { Contact, Feature, RequestParams, RequestResult, RequestType } from '../../shared/protocol'
+import { LOADING, RequestCache, type Load } from './cache'
+
+export type { Load }
 
 declare global {
   interface Window {
@@ -10,11 +13,46 @@ declare global {
 
 export const calm = window.calm
 
+/** Phone answers by phone, request and params; see cache.ts. */
+export const cache = new RequestCache((t, params) => calm.invoke('request', t, params as never))
+
+/** Lists most views open with, fetched shortly after the phone connects. Params match the views. */
+const WARM: { feature: Feature; warm: (phoneId: string) => void }[] = [
+  { feature: 'apps', warm: (id) => cache.revalidate(id, 'apps.list', {}) },
+  { feature: 'chats', warm: (id) => cache.revalidate(id, 'chats.list', {}) },
+  { feature: 'sms', warm: (id) => cache.revalidate(id, 'sms.threads', { limit: 60 }) },
+  { feature: 'photos', warm: (id) => cache.revalidate(id, 'photos.recent', { limit: 60 }) },
+  { feature: 'phonefiles', warm: (id) => cache.revalidate(id, 'files.roots', {}) },
+]
+// After main's own burst of requests on connect.
+const WARM_DELAY_MS = 1500
+
 let current: Snapshot | null = null
 const listeners = new Set<() => void>()
 calm.onState((snapshot) => {
+  const before = current?.phone
   current = snapshot
+  cache.retain(new Set(snapshot.phones.map((p) => p.id)))
+  const phone = snapshot.phone
+  if (calm.windowKind === 'main' && phone?.connected && !(before?.id === phone.id && before.connected)) {
+    setTimeout(() => {
+      const now = current?.phone
+      if (now?.id !== phone.id || !now.connected) return
+      for (const item of WARM) if (now.features.includes(item.feature)) item.warm(now.id)
+    }, WARM_DELAY_MS)
+  }
   for (const listener of listeners) listener()
+})
+
+/** Refreshes cached answers on screen, only while the phone that gave them is connected. */
+function refreshShown(types?: RequestType[], force = false) {
+  const phone = current?.phone
+  if (phone?.connected) cache.refresh(phone.id, types, force)
+}
+window.addEventListener('focus', () => refreshShown())
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshShown())
+calm.onPush((event) => {
+  if (event.type === 'sms') refreshShown(['sms.threads', 'sms.messages'], true)
 })
 
 export function useSnapshot(): Snapshot {
@@ -51,30 +89,31 @@ export async function request<K extends RequestType>(t: K, params: RequestParams
   return outcome.data
 }
 
-export type Load<T> = { state: 'loading' } | { state: 'ready'; data: T } | { state: 'error'; code: string; message: string }
-
-/** Loads a request when the phone is connected, and again when [deps] change. */
-export function useRequest<K extends RequestType>(
-  t: K,
-  params: RequestParams<K> | null,
-  deps: unknown[] = [],
-): [Load<RequestResult<K>>, () => void] {
-  const connected = useSnapshot().phone?.connected ?? false
-  const [load, setLoad] = useState<Load<RequestResult<K>>>({ state: 'loading' })
-  const [tick, setTick] = useState(0)
-  const key = JSON.stringify(params)
+/**
+ * A phone request's answer, cached per phone. Shows the last answer right
+ * away and fetches a fresh one when the view mounts, the phone reconnects or
+ * the window comes back. [reload] fetches again even if the answer is fresh.
+ */
+export function useRequest<K extends RequestType>(t: K, params: RequestParams<K> | null): [Load<RequestResult<K>>, () => void] {
+  const phone = useSnapshot().phone
+  const phoneId = phone?.id ?? null
+  const connected = phone?.connected ?? false
+  const key = phoneId && params !== null ? cache.key(phoneId, t, params) : null
+  const paramsRef = useRef(params)
+  paramsRef.current = params
+  const subscribe = useCallback((listener: () => void) => (key ? cache.subscribe(key, listener) : () => {}), [key])
+  const load = useSyncExternalStore(subscribe, () => (key ? cache.load<K>(key) : LOADING))
+  const ask = useCallback(
+    (force: boolean) => {
+      const asked = paramsRef.current
+      if (phoneId && asked !== null && current?.phone?.id === phoneId && current.phone.connected) cache.revalidate(phoneId, t, asked, force)
+    },
+    [phoneId, t],
+  )
   useEffect(() => {
-    if (!connected || params === null) return
-    let alive = true
-    request(t, params)
-      .then((data) => alive && setLoad({ state: 'ready', data }))
-      .catch((error: RequestError) => alive && setLoad({ state: 'error', code: error.code, message: error.message }))
-    return () => {
-      alive = false
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, key, connected, tick, ...deps])
-  const reload = useCallback(() => setTick((n) => n + 1), [])
+    if (connected && key) ask(false)
+  }, [key, connected, ask])
+  const reload = useCallback(() => ask(true), [ask])
   return [load, reload]
 }
 
