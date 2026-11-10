@@ -210,7 +210,18 @@ class TasksRepository(context: Context) {
             .filter { TaskDay.daysBetween(it, today) <= rolloverLookbackDays }
             .sorted()
         if (earlier.isEmpty()) return
+        // The outcome depends only on these files, so while none of them has
+        // changed since the last pass (a stat each), skip reading them all again.
+        val fingerprint = (earlier + today).map { date ->
+            TasksStore.file(appContext, date).let { "$date:${it.lastModified()}:${it.length()}" }
+        }
+        if (lastRollover == fingerprint) return
+        rollOver(today, earlier)
+        // Taken before the pass: a move rewrites the files, which only costs one more empty pass.
+        lastRollover = fingerprint
+    }
 
+    private fun rollOver(today: String, earlier: List<String>) {
         val todayTasks = TasksStore.read(appContext, today).toMutableList()
         var nextOrder = (todayTasks.maxOfOrNull { it.order } ?: -1) + 1
         var movedAny = false
@@ -280,6 +291,10 @@ class TasksRepository(context: Context) {
         const val MAX_TASKS_PER_DAY = 8
 
         private val mutableChanges = MutableStateFlow(0L)
+
+        /** The files the last rollover pass looked at, with their sizes and times. */
+        @Volatile
+        private var lastRollover: List<String>? = null
 
         /** Emits on every task mutation, app-wide. */
         val changes: StateFlow<Long> = mutableChanges
