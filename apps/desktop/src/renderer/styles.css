@@ -1,0 +1,117 @@
+@import 'tailwindcss';
+
+/* The phone app's own font files, so both screens use the same face. */
+@font-face { font-family: 'Geist'; src: url('../../../../app/src/main/res/font/geist.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Geist Serif'; src: url('../../../../app/src/main/res/font/geist_serif.ttf'); font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('../../../../app/src/main/res/font/geist_mono.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Geist Pixel'; src: url('../../../../app/src/main/res/font/geist_pixel.ttf'); font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('../../../../app/src/main/res/font/inter.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Figtree'; src: url('../../../../app/src/main/res/font/figtree.ttf'); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: 'Google Sans Flex'; src: url('../../../../app/src/main/res/font/google_sans_flex.ttf'); font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: 'Outfit'; src: url('../../../../app/src/main/res/font/outfit.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Nunito'; src: url('../../../../app/src/main/res/font/nunito.ttf'); font-weight: 200 1000; font-display: swap; }
+@font-face { font-family: 'Fraunces'; src: url('../../../../app/src/main/res/font/fraunces.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('../../../../app/src/main/res/font/jetbrains_mono.ttf'); font-weight: 100 800; font-display: swap; }
+
+/* Pure black or white, one ink for text. Ink and font follow the phone once paired. */
+:root {
+  --bg: #000;
+  --ink: #fff;
+  --surface: rgb(255 255 255 / 0.11);
+  --surface-strong: rgb(255 255 255 / 0.16);
+  --font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Cantarell', 'Ubuntu', sans-serif;
+  --display-weight: 300;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --bg: #fff;
+    --ink: #000;
+    --surface: rgb(0 0 0 / 0.07);
+    --surface-strong: rgb(0 0 0 / 0.1);
+    color-scheme: light;
+  }
+}
+:root[data-theme='dark'] {
+  --bg: #000;
+  --surface: rgb(255 255 255 / 0.11);
+  --surface-strong: rgb(255 255 255 / 0.16);
+  color-scheme: dark;
+}
+:root[data-theme='light'] {
+  --bg: #fff;
+  --surface: rgb(0 0 0 / 0.07);
+  --surface-strong: rgb(0 0 0 / 0.1);
+  color-scheme: light;
+}
+
+@theme {
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-surface: var(--surface);
+  --color-surface-strong: var(--surface-strong);
+  --font-sans: var(--font);
+}
+
+/* Element defaults sit in the base layer so utilities such as text-bg win. */
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 15px;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+  body.transparent {
+    background: transparent;
+  }
+  input,
+  textarea,
+  button {
+    font: inherit;
+    color: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--ink) 55%, transparent);
+    outline-offset: 2px;
+  }
+  /* Text fields sit inside pills and show a caret, so a ring would only box the text. */
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: color-mix(in srgb, var(--ink) 45%, transparent);
+  }
+}
+/* The dock floats over scrolling content, so its surface is laid on the page colour. */
+.dock-surface {
+  background: linear-gradient(var(--surface), var(--surface)) var(--bg);
+}
+.selectable {
+  user-select: text;
+}
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+.display {
+  font-weight: var(--display-weight);
+  letter-spacing: -0.02em;
+}
+.scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent;
+}

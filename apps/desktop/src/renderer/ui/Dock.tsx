@@ -1,0 +1,99 @@
+import {
+  BubbleChatIcon,
+  Call02Icon,
+  Clock01Icon,
+  DashboardSquare01Icon,
+  Image01Icon,
+  InboxIcon,
+  Message01Icon,
+  Plant01Icon,
+  AiBrain01Icon,
+  Settings02Icon,
+  TaskDone01Icon,
+} from '@hugeicons/core-free-icons'
+import type { IconSvgElement } from '@hugeicons/react'
+import { motion } from 'motion/react'
+import { useState } from 'react'
+import type { View } from '../../shared/bridge'
+import { calm, useSnapshot } from '../lib/calm'
+import { shortcutLabel } from '../lib/format'
+import { Icon, spring } from './kit'
+
+export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
+  { view: 'home', icon: Plant01Icon, label: 'Essentials' },
+  { view: 'notifications', icon: InboxIcon, label: 'Notifications' },
+  { view: 'messages', icon: Message01Icon, label: 'Messages' },
+  { view: 'calls', icon: Call02Icon, label: 'Calls' },
+  { view: 'photos', icon: Image01Icon, label: 'Photos' },
+  { view: 'apps', icon: DashboardSquare01Icon, label: 'Phone apps' },
+  { view: 'lists', icon: TaskDone01Icon, label: 'Tasks and lists' },
+  { view: 'chats', icon: BubbleChatIcon, label: 'Chats' },
+  { view: 'time', icon: Clock01Icon, label: 'Screen time' },
+  { view: 'settings', icon: Settings02Icon, label: 'Settings' },
+]
+
+/**
+ * The phone's dock, laid flat: an Ask pill (opens the assistant bar) and a
+ * pill of view buttons whose selection bubble springs between them.
+ */
+export function Dock({ current, onSelect }: { current: View; onSelect: (view: View) => void }) {
+  const snap = useSnapshot()
+  const [hover, setHover] = useState<View | null>(null)
+  const canAsk = !!snap.phone?.connected
+  const unread = snap.phone?.notifications.length ?? 0
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8">
+      <div className="pointer-events-auto flex items-center gap-2.5">
+        <button
+          onClick={() => void calm.invoke('openBar')}
+          disabled={!canAsk}
+          className="dock-surface flex h-[52px] shrink-0 items-center gap-2.5 rounded-full pl-5 pr-4 text-left transition-opacity hover:opacity-90 disabled:opacity-50 max-[920px]:hidden"
+        >
+          <Icon icon={AiBrain01Icon} size={20} className="text-ink/60" />
+          <span className="whitespace-nowrap text-[14px] text-ink/55">Ask your phone</span>
+          <span className="whitespace-nowrap pl-3 text-[11px] text-ink/35">{shortcutLabel(snap.settings.shortcut, snap.os)}</span>
+        </button>
+        <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Views">
+          {VIEWS.map((item) => {
+            const selected = item.view === current
+            return (
+              <button
+                key={item.view}
+                role="tab"
+                aria-selected={selected}
+                aria-label={item.label}
+                onClick={() => onSelect(item.view)}
+                onMouseEnter={() => setHover(item.view)}
+                onMouseLeave={() => setHover((h) => (h === item.view ? null : h))}
+                className="relative grid h-11 w-11 place-items-center rounded-full"
+              >
+                {selected ? <motion.span layoutId="dock-bubble" className="absolute inset-0 rounded-full bg-surface-strong" transition={spring} /> : null}
+                <motion.span
+                  className="relative"
+                  animate={{ opacity: selected ? 1 : 0.6, scale: selected ? 1 : 0.94 }}
+                  whileTap={{ scale: 0.86 }}
+                  transition={spring}
+                >
+                  <Icon icon={item.icon} size={21} />
+                </motion.span>
+                {item.view === 'notifications' && unread > 0 ? (
+                  <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-ink" />
+                ) : null}
+                {hover === item.view ? (
+                  <motion.span
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.12 }}
+                    className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white"
+                  >
+                    {item.label}
+                  </motion.span>
+                ) : null}
+              </button>
+            )
+          })}
+        </nav>
+      </div>
+    </div>
+  )
+}

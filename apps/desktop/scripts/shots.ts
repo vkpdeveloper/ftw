@@ -1,0 +1,233 @@
+// Drives the built app against the fake phone: pairs, opens every screen and
+// takes screenshots in dark and light at a normal and a small window size.
+//
+//   bunx electron-vite build && bun scripts/shots.ts [outDir]
+//   CALMOS_APP=release/mac-arm64/CalmOS.app/Contents/MacOS/CalmOS bun scripts/shots.ts
+//
+// CALMOS_APP runs a packaged build instead of out/. CALMOS_APP_ARGS adds
+// Electron flags (e.g. --ozone-platform=headless on a Linux box with no
+// display). CALMOS_SHOTS_MDNS=1 makes the app find the fake phone by mDNS
+// alone instead of the CALMOS_EXTRA_PHONES shortcut.
+//
+// Uses throwaway profiles for both sides, so it never touches a real pairing.
+import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
+
+const out = process.argv[2] ?? join(process.env.TMPDIR ?? tmpdir(), 'calmos-shots')
+mkdirSync(out, { recursive: true })
+const scratch = mkdtempSync(join(tmpdir(), 'calmos-run-'))
+const electronPath = createRequire(import.meta.url)('electron') as string
+const root = join(import.meta.dir, '..')
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const step = (text: string) => console.log(`- ${text}`)
+
+// Its own port: 47811 on localhost may already be an emulator's adb forward.
+const PORT = 47911
+const phone = spawn('bun', ['scripts/fake-phone.ts', '--port', String(PORT), '--dir', join(scratch, 'phone'), '--name', 'Fake Pixel'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] })
+let phoneLog = ''
+phone.stdout.on('data', (d: Buffer) => {
+  phoneLog += d.toString()
+  process.stdout.write(`  phone: ${d}`)
+})
+const say = (line: string) => phone.stdin.write(`${line}\n`)
+
+async function waitForLog(text: string, ms = 20_000) {
+  const until = Date.now() + ms
+  while (!phoneLog.includes(text)) {
+    if (Date.now() > until) throw new Error(`fake phone never said "${text}"`)
+    await sleep(100)
+  }
+}
+
+// Tiling window managers (yabai, i3) ignore setContentSize, so the page
+// viewport is emulated as well to get exact sizes.
+async function mainSize(app: ElectronApplication, page: Page, width: number, height: number) {
+  await app.evaluate(({ BrowserWindow }, [w, h]) => {
+    const main = BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id)[0]
+    main.setContentSize(w, h)
+  }, [width, height] as const)
+  await page.setViewportSize({ width, height })
+  await sleep(450)
+}
+
+async function viewport(page: Page) {
+  return String(await page.evaluate('`${innerWidth}x${innerHeight}`'))
+}
+
+async function go(page: Page, label: string) {
+  await page.getByRole('tab', { name: label, exact: true }).click()
+  await page.mouse.move(5, 300)
+  await sleep(900)
+}
+
+async function shot(page: Page, name: string) {
+  await page.screenshot({ path: join(out, `${name}.png`) })
+}
+
+const VIEWS: [string, string][] = [
+  ['Essentials', 'home'],
+  ['Notifications', 'notifications'],
+  ['Messages', 'messages'],
+  ['Calls', 'calls'],
+  ['Photos', 'photos'],
+  ['Phone apps', 'apps'],
+  ['Tasks and lists', 'lists'],
+  ['Chats', 'chats'],
+  ['Screen time', 'time'],
+  ['Settings', 'settings'],
+]
+
+let failurePage: Page | null = null
+
+async function run() {
+  await waitForLog('listening on')
+  const app = await _electron.launch({
+    executablePath: process.env.CALMOS_APP ?? electronPath,
+    args: [...(process.env.CALMOS_APP ? [] : [join(root, 'out/main/index.js')]), ...(process.env.CALMOS_APP_ARGS?.split(' ') ?? [])],
+    env: {
+      ...process.env,
+      CALMOS_USER_DATA: join(scratch, 'desktop'),
+      ...(process.env.CALMOS_SHOTS_MDNS ? {} : { CALMOS_EXTRA_PHONES: `Fake Pixel@127.0.0.1:${PORT}` }),
+    } as Record<string, string>,
+  })
+  const page = await app.firstWindow()
+  failurePage = page
+  app.process().stdout?.on('data', (d: Buffer) => process.stdout.write(`  app: ${d}`))
+  app.process().stderr?.on('data', (d: Buffer) => process.stdout.write(`  app: ${d}`))
+  await page.waitForLoadState('domcontentloaded')
+  await mainSize(app, page, 1080, 740)
+  await page.emulateMedia({ colorScheme: 'dark' })
+
+  step(`viewport ${await viewport(page)}`)
+  step('unpaired screens')
+  await sleep(800)
+  await shot(page, 'unpaired-home-dark')
+  await go(page, 'Settings')
+  await shot(page, 'unpaired-settings-dark')
+
+  step('pair')
+  await page.getByRole('button', { name: 'Add a phone' }).click()
+  await page.getByText('Fake Pixel', { exact: true }).first().waitFor({ timeout: 20_000 })
+  await sleep(500)
+  await shot(page, 'pair-candidates-dark')
+  await page.getByText('Fake Pixel', { exact: true }).first().click()
+  await page.getByText(/^\d{3} \d{3}$/).waitFor({ timeout: 10_000 })
+  await shot(page, 'pair-code-dark')
+  const shownCode = (await page.getByText(/^\d{3} \d{3}$/).textContent())?.replace(' ', '')
+  await waitForLog('paired with')
+  const phoneCode = /code (\d{6})/.exec(phoneLog)?.[1]
+  if (shownCode !== phoneCode) throw new Error(`codes differ: desktop ${shownCode}, phone ${phoneCode}`)
+  step(`codes match: ${shownCode}`)
+  await waitForLog('connected:')
+  await sleep(1500)
+
+  for (const theme of ['dark', 'light'] as const) {
+    say(`theme ${theme}`)
+    await sleep(600)
+    for (const [width, height, size] of [[1080, 740, 'normal'], [720, 520, 'small']] as const) {
+      await mainSize(app, page, width, height)
+      step(`${theme} ${size}: viewport ${await viewport(page)}`)
+      for (const [label, name] of VIEWS) {
+        await go(page, label)
+        if (name === 'messages') {
+          await page.getByText('Mom', { exact: true }).first().click().catch(() => {})
+          await sleep(700)
+        }
+        if (name === 'chats') {
+          await page.getByText('Weekend trip ideas').first().click().catch(() => {})
+          await sleep(700)
+        }
+        await shot(page, `${name}-${theme}-${size}`)
+      }
+    }
+  }
+
+  step('live events')
+  await mainSize(app, page, 1080, 740)
+  say('theme dark')
+  await go(page, 'Essentials')
+  say('deep on')
+  say('otp')
+  await sleep(1200)
+  await shot(page, 'home-deep-otp-dark')
+  await go(page, 'Tasks and lists')
+  await page.getByPlaceholder('Add a task').fill('Call the bank')
+  await page.keyboard.press('Enter')
+  await sleep(900)
+  await shot(page, 'lists-added-dark')
+  await go(page, 'Chats')
+  await page.getByRole('button', { name: 'New chat' }).click()
+  await page.getByPlaceholder('Message').fill('What is the weather?')
+  await page.keyboard.press('Enter')
+  await sleep(500)
+  await shot(page, 'chats-streaming-dark')
+  await sleep(4000)
+  await shot(page, 'chats-answered-dark')
+
+  step('call pop-up')
+  say('call')
+  const call = await app.waitForEvent('window', { timeout: 10_000 })
+  await call.waitForLoadState('domcontentloaded')
+  await sleep(900)
+  await call.screenshot({ path: join(out, 'call-popup-dark.png') })
+  await call.getByRole('button', { name: 'Decline' }).click()
+  await waitForLog('call: idle')
+
+  step('assistant bar')
+  await page.evaluate("window.calm.invoke('openBar')")
+  const bar = await app.waitForEvent('window', { timeout: 10_000 })
+  await bar.waitForLoadState('domcontentloaded')
+  await sleep(700)
+  await bar.locator('input').fill('Book a ride home')
+  await bar.keyboard.press('Enter')
+  await sleep(1500)
+  await bar.screenshot({ path: join(out, 'bar-choices-dark.png') })
+  await bar.getByText('Uber', { exact: true }).click()
+  await sleep(4000)
+  await bar.screenshot({ path: join(out, 'bar-answer-dark.png') })
+
+  step('phone screen')
+  await page.evaluate("window.calm.invoke('openMirror')")
+  const mirror = await app.waitForEvent('window', { timeout: 10_000 })
+  await mirror.waitForLoadState('domcontentloaded')
+  await sleep(4500)
+  await mirror.screenshot({ path: join(out, 'mirror.png') })
+  // Counts lit pixels on the mirror canvas (sampled), to prove frames were decoded and drawn.
+  const painted = Number(
+    await mirror.evaluate(`(() => {
+      const canvas = document.querySelector('canvas')
+      if (!canvas || !canvas.width) return 0
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+      let lit = 0
+      for (let i = 0; i < data.length; i += 4 * 97) if (data[i] + data[i + 1] + data[i + 2] > 30) lit++
+      return lit
+    })()`),
+  )
+  step(`mirror painted pixels sampled: ${painted}`)
+  if (!painted) throw new Error('the mirror window drew nothing')
+
+  step('unpair')
+  await go(page, 'Settings')
+  await page.getByRole('button', { name: 'Unpair' }).first().click()
+  await page.getByRole('button', { name: 'Unpair' }).last().click()
+  await waitForLog('unpaired')
+
+  await app.close()
+}
+
+run()
+  .then(() => {
+    console.log(`screenshots in ${out}`)
+    phone.kill('SIGTERM')
+    process.exit(0)
+  })
+  .catch(async (error: unknown) => {
+    console.error(error)
+    await failurePage?.screenshot({ path: join(out, 'failure.png') }).catch(() => {})
+    phone.kill('SIGTERM')
+    process.exit(1)
+  })

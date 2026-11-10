@@ -1,0 +1,149 @@
+import { AnimatePresence, motion } from 'motion/react'
+import { useEffect, useState, type DragEvent } from 'react'
+import type { View } from '../shared/bridge'
+import { calm, usePush, useSnapshot, useNow } from './lib/calm'
+import { pathLabel } from './lib/format'
+import { NavContext } from './lib/nav'
+import { Dock } from './ui/Dock'
+import { softSpring, ToastHost, useToast } from './ui/kit'
+import { Home } from './views/Home'
+import { Notifications } from './views/Notifications'
+import { Messages } from './views/Messages'
+import { Calls } from './views/Calls'
+import { Photos } from './views/Photos'
+import { Apps } from './views/Apps'
+import { Lists } from './views/Lists'
+import { Chats } from './views/Chats'
+import { Time } from './views/Time'
+import { Settings } from './views/Settings'
+
+const SCREENS: Record<View, () => React.JSX.Element> = {
+  home: Home,
+  notifications: Notifications,
+  messages: Messages,
+  calls: Calls,
+  photos: Photos,
+  apps: Apps,
+  lists: Lists,
+  chats: Chats,
+  time: Time,
+  settings: Settings,
+}
+
+const startView = (new URLSearchParams(location.search).get('view') as View | null) ?? 'home'
+
+export function App() {
+  return (
+    <ToastHost>
+      <Shell />
+    </ToastHost>
+  )
+}
+
+function Shell() {
+  const [view, setView] = useState<View>(startView)
+  const [dropping, setDropping] = useState(false)
+  const snap = useSnapshot()
+  const toast = useToast()
+  usePush((event) => {
+    if (event.type === 'navigate') setView(event.view)
+    if (event.type === 'otp') toast(`${event.code} copied, from ${event.appName}`)
+  })
+  // Leaving a phone-only view when there is no phone yet goes to Settings to pair.
+  useEffect(() => {
+    if (!snap.phones.length && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')
+  }, [snap.phones.length, view])
+
+  const Screen = SCREENS[view]
+  const canDrop = !!snap.phone?.connected && snap.phone.features.includes('files')
+
+  const onDrop = (event: DragEvent) => {
+    event.preventDefault()
+    setDropping(false)
+    if (!canDrop) return
+    const paths = [...event.dataTransfer.files].map((f) => calm.pathForFile(f)).filter(Boolean)
+    if (!paths.length) return
+    void calm.invoke('sendFiles', paths)
+    toast(paths.length === 1 ? 'Sending 1 file' : `Sending ${paths.length} files`)
+  }
+
+  return (
+    <NavContext.Provider value={setView}>
+    <div
+      className="flex h-full flex-col"
+      onDragOver={(e) => {
+        if (![...e.dataTransfer.types].includes('Files')) return
+        e.preventDefault()
+        setDropping(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target || !e.relatedTarget) setDropping(false)
+      }}
+      onDrop={onDrop}
+    >
+      <Header />
+      <main className="relative min-h-0 flex-1">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={view}
+            className="absolute inset-0"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, transition: { duration: 0.08 } }}
+            transition={softSpring}
+          >
+            <Screen />
+          </motion.div>
+        </AnimatePresence>
+      </main>
+      <Dock current={view} onSelect={setView} />
+      <AnimatePresence>
+        {dropping ? (
+          <motion.div
+            className="pointer-events-none fixed inset-3 z-50 grid place-items-center rounded-[28px] border-2 border-dashed border-ink/40 bg-bg/85"
+            initial={{ opacity: 0, scale: 0.985 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+          >
+            <div className="display text-[26px]">{canDrop ? `Drop to send to ${snap.phone?.name}` : 'Connect your phone to send files'}</div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </div>
+    </NavContext.Provider>
+  )
+}
+
+/** Title bar row: drag area on macOS, phone status and the deep mode line. */
+function Header() {
+  const snap = useSnapshot()
+  const now = useNow(15_000)
+  const phone = snap.phone
+  const deep = phone?.deep?.active ? phone.deep : null
+  const left = deep?.endsAt ? Math.max(0, Math.ceil((deep.endsAt - now) / 60_000)) : null
+  const mac = snap.os === 'darwin'
+  return (
+    <header className={`drag flex shrink-0 items-center gap-3 pr-5 text-[12.5px] text-ink/55 ${mac ? 'h-[52px] pl-[88px]' : 'h-11 pl-6'}`}>
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {deep ? (
+          <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="truncate text-ink/80">
+            Deep mode{deep.goal ? `: ${deep.goal}` : ''}
+            {left !== null ? `, ${left} min left` : ''}
+          </motion.span>
+        ) : null}
+      </div>
+      {phone ? (
+        <div className="flex shrink-0 items-center gap-2">
+          <span className={`h-1.5 w-1.5 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/30'}`} />
+          <span className="truncate">
+            {phone.name}
+            {phone.connected ? `, ${pathLabel(phone.path)}` : ', away'}
+            {phone.connected && phone.device ? `, ${phone.device.battery}%${phone.device.charging ? ' charging' : ''}` : ''}
+          </span>
+          {phone.profile ? <span className="text-ink/40">· {phone.profile.name}</span> : null}
+        </div>
+      ) : null}
+    </header>
+  )
+}

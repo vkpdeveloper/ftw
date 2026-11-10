@@ -1,0 +1,63 @@
+import { app } from 'electron'
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { PathKind, Settings } from '../shared/bridge'
+
+const dir = () => app.getPath('userData')
+
+export function readJson<T>(name: string, fallback: T): T {
+  try {
+    return { ...fallback, ...JSON.parse(readFileSync(join(dir(), name), 'utf8')) }
+  } catch {
+    return fallback
+  }
+}
+
+/** Write through a temp file so a crash never leaves half a file behind. */
+export function writeJson(name: string, value: unknown) {
+  mkdirSync(dir(), { recursive: true })
+  const path = join(dir(), name)
+  writeFileSync(`${path}.tmp`, JSON.stringify(value, null, 1))
+  renameSync(`${path}.tmp`, path)
+}
+
+export interface PairedPhone {
+  id: string
+  publicKey: string
+  name: string
+  platform: string
+  pairedAt: number
+  lastSeen: number | null
+  lastPath: PathKind | null
+  /** Every host that completed a handshake, most recent first. */
+  addresses: string[]
+  tailscaleName?: string
+}
+
+interface PhonesFile {
+  phones: PairedPhone[]
+}
+
+export const phonesStore = {
+  load: () => readJson<PhonesFile>('phones.json', { phones: [] }).phones,
+  save: (phones: PairedPhone[]) => writeJson('phones.json', { phones }),
+}
+
+export const defaultSettings = (): Settings => ({
+  clipboardSync: true,
+  startAtLogin: false,
+  shortcut: 'CommandOrControl+Shift+Space',
+  blockedApps: [],
+  blockedSites: [],
+  extensionToken: randomBytes(16).toString('hex'),
+})
+
+export const settingsStore = {
+  load: () => {
+    const settings = readJson<Settings>('settings.json', defaultSettings())
+    writeJson('settings.json', settings)
+    return settings
+  },
+  save: (settings: Settings) => writeJson('settings.json', settings),
+}

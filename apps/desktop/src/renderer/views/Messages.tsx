@@ -1,0 +1,192 @@
+import { ArrowUp02Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-free-icons'
+import { AnimatePresence, motion } from 'motion/react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { SmsThread } from '../../shared/protocol'
+import { clock, request, RequestError, usePush, useRequest, useSnapshot } from '../lib/calm'
+import { Empty, PillField, RoundButton, Rise, softSpring, useToast } from '../ui/kit'
+
+type Open = { threadId: string; address: string; name?: string } | { threadId: null; address: string; name?: string }
+
+export function Messages() {
+  const phone = useSnapshot().phone
+  const [threads, reload] = useRequest('sms.threads', { limit: 60 })
+  const [open, setOpen] = useState<Open | null>(null)
+  const [query, setQuery] = useState('')
+  const [tick, setTick] = useState(0)
+  usePush((event) => {
+    if (event.type !== 'sms') return
+    reload()
+    setTick((n) => n + 1)
+  })
+
+  if (!phone?.connected) return <Shell><Empty title="Your phone is away" body="Texts show here when it is back." /></Shell>
+  if (threads.state === 'error' && threads.code === 'unsupported') {
+    return (
+      <Shell>
+        <Empty
+          title="Texts need the CalmOS Link app"
+          body="Android only lets a texting app read and send SMS. Install CalmOS Link on the phone, then come back here."
+        />
+      </Shell>
+    )
+  }
+  if (threads.state === 'error') return <Shell><Empty title="Could not load texts" body={threads.message} /></Shell>
+
+  const list = threads.state === 'ready' ? threads.data.threads : []
+  const q = query.trim().toLowerCase()
+  const shown = q ? list.filter((t) => `${t.name ?? ''} ${t.address} ${t.snippet}`.toLowerCase().includes(q)) : list
+
+  return (
+    <div className="flex h-full gap-0 px-4 pb-24">
+      <aside className={`flex min-h-0 w-full flex-col md:w-[300px] md:shrink-0 ${open ? 'hidden md:flex' : ''}`}>
+        <div className="flex items-end justify-between px-2 pb-3 pt-1">
+          <h1 className="display text-[30px] leading-tight">Messages</h1>
+          <RoundButton icon={PencilEdit02Icon} label="New text" size={36} onClick={() => setOpen({ threadId: null, address: '' })} />
+        </div>
+        <div className="px-1 pb-2">
+          <PillField icon={Search01Icon} value={query} onChange={setQuery} placeholder="Search" />
+        </div>
+        <div className="scroll min-h-0 flex-1 px-1">
+          {threads.state === 'loading' ? null : !shown.length ? (
+            <Empty title={q ? 'No matches' : 'No texts yet'} />
+          ) : (
+            shown.map((thread, index) => (
+              <Rise key={thread.threadId} index={index}>
+                <ThreadRow thread={thread} active={open?.threadId === thread.threadId} onClick={() => setOpen(thread)} />
+              </Rise>
+            ))
+          )}
+        </div>
+      </aside>
+      <section className={`min-h-0 min-w-0 flex-1 md:pl-4 ${open ? 'flex' : 'hidden md:flex'} flex-col`}>
+        {open ? (
+          <Conversation key={open.threadId ?? 'new'} open={open} tick={tick} onBack={() => setOpen(null)} onSent={reload} />
+        ) : (
+          <div className="grid flex-1 place-items-center text-[14px] text-ink/40">Pick a conversation</div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="scroll h-full px-6 pb-32 pt-2">
+      <div className="mx-auto max-w-2xl">
+        <h1 className="display pb-3 pt-1 text-[30px] leading-tight">Messages</h1>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex w-full items-start gap-3 rounded-[16px] px-3 py-2.5 text-left transition-colors ${active ? 'bg-surface-strong' : 'hover:bg-ink/[0.05]'}`}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className={`truncate text-[14.5px] ${thread.unread ? 'font-semibold' : ''}`}>{thread.name || thread.address}</span>
+          <span className="ml-auto shrink-0 text-[12px] text-ink/40">{clock(thread.time)}</span>
+        </div>
+        <div className={`truncate text-[13px] ${thread.unread ? 'text-ink/80' : 'text-ink/45'}`}>{thread.snippet}</div>
+      </div>
+    </button>
+  )
+}
+
+function Conversation({ open, tick, onBack, onSent }: { open: Open; tick: number; onBack: () => void; onSent: () => void }) {
+  const toast = useToast()
+  const [address, setAddress] = useState(open.address)
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null, [tick])
+  const end = useRef<HTMLDivElement>(null)
+  const list = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
+
+  useLayoutEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' })
+  }, [list.length])
+
+  const send = async () => {
+    const body = text.trim()
+    const to = address.trim()
+    if (!body || !to) return
+    setSending(true)
+    try {
+      await request('sms.send', { address: to, body })
+      setText('')
+      reload()
+      onSent()
+    } catch (error) {
+      toast(
+        error instanceof RequestError && error.code === 'unsupported'
+          ? 'Sending texts needs the CalmOS Link app on the phone'
+          : error instanceof RequestError
+            ? error.message
+            : 'The phone did not respond',
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 px-1 pb-3 pt-2">
+        <button onClick={onBack} className="rounded-full px-2 py-1 text-[13px] text-ink/60 hover:text-ink md:hidden">
+          Back
+        </button>
+        {open.threadId ? (
+          <div className="min-w-0">
+            <div className="truncate text-[17px]">{open.name || open.address}</div>
+            {open.name ? <div className="truncate text-[12.5px] text-ink/45">{open.address}</div> : null}
+          </div>
+        ) : (
+          <input
+            autoFocus
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder="Phone number"
+            className="selectable h-10 min-w-0 flex-1 rounded-full bg-surface px-4 text-[14.5px] outline-none focus:bg-surface-strong"
+          />
+        )}
+      </div>
+      <div className="scroll min-h-0 flex-1 rounded-[20px] bg-ink/[0.04] px-3 py-3">
+        {messages.state === 'error' ? <Empty title="Could not load this conversation" body={messages.message} /> : null}
+        <AnimatePresence initial={false}>
+          {list.map((m) => (
+            <motion.div
+              key={m.id}
+              layout="position"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={softSpring}
+              className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}
+            >
+              <div
+                className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong'}`}
+                title={new Date(m.time).toLocaleString()}
+              >
+                {m.body}
+              </div>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+        <div ref={end} />
+      </div>
+      <div className="pt-3">
+        <PillField
+          value={text}
+          onChange={setText}
+          onSubmit={() => void send()}
+          disabled={sending}
+          placeholder="Text message"
+          trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void send()} />}
+        />
+      </div>
+    </div>
+  )
+}

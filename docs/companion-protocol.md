@@ -27,7 +27,7 @@ Every connection runs **`Noise_XX_25519_AESGCM_SHA256`** exactly as in the Noise
   - msg 3 (desktop -> phone): `{"name":"Vaibhav's MacBook","platform":"macos|linux|windows","mode":"pair"|"connect"}`.
 - After the handshake:
   - `mode:"connect"`: the phone closes the socket unless the desktop's static key is paired. The desktop closes unless the phone's static key matches the one it paired with.
-  - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. The same connection then goes straight on to `hello`, as a `connect` would; there is no reconnect. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
+  - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. The same connection then goes straight on to `hello`, as a `connect` would. If either side closes it instead, the desktop reconnects with `mode:"connect"`. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
 - Transport messages: Noise's own nonce counter, AES-GCM nonce = 4 zero bytes + 8-byte big-endian counter (as the spec says). No rekey in v1. Close and reconnect if the counter would pass 2^63.
 
 ### Plaintext inside a transport message
@@ -36,7 +36,7 @@ First byte is the kind:
 
 - `0x01` JSON message: the rest is one UTF-8 JSON object (see below).
 - `0x02` stream chunk: 4-byte big-endian stream id, then raw bytes (at most 60 000 bytes per chunk).
-- `0x03` JSON part: the start of a JSON message too big for one transport message. The receiver appends the bytes and keeps going; the next `0x01` carries the rest and ends the message. A full message is at most 16 MB.
+- `0x03` JSON part: a JSON message too long for one transport message (65 519 bytes of plaintext) is split across `0x03` messages, and the last piece is sent as a normal `0x01`. The receiver joins the pieces in order. A full message is at most 16 MB. Lists such as `notif.list` or `sms.messages` can need this.
 
 Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged.
 
@@ -142,7 +142,7 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 The phone is the only source of truth for tasks, spends, habits and notes; the desktop keeps a read cache for when the phone is away and does not edit offline. A kind the phone does not have replies `unsupported`. Item shapes:
 
 - `tasks`: `{id, text, done, createdAt, completedAt, order, rolledFrom, rolledTo, time?, profile?, date}`. `date` is the day the task sits on (`YYYY-MM-DD`). Upsert reads `text`, `date?` (default today), `time?` (`HH:MM`) and `done?`.
-- `habits`: the phone's habit definition (`id`, `name`, `startDate`, `order`, and the rest) plus `doneToday`, `canTapToday`, `doneDays`, `elapsedDays`. Upsert reads `name` and `doneToday?`. New habits past the phone's limit reply `busy`.
+- `habits`: the phone's habit definition (`id`, `name`, `startDate`, `enabled`, `order`, `daysOfWeek`, and the rest) plus `doneToday`, `canTapToday`, `doneDays`, `elapsedDays`. Upsert with `id` reads `doneToday?` and `name?`; `name` without `id` adds a habit, and past the phone's limit it replies `busy`.
 - `spends`: `{id, amount, currency, category, merchant, remark, day: "YYYY-MM-DD", time}`, the last 30 days. Upsert adds one from `amount`, `note?`, `category?` (default `Other`); editing and `sync.delete` reply `unsupported`.
 - `notes`: `{id, text, updated}`. `id` is the file name.
 
@@ -152,7 +152,7 @@ Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirr
 
 | t | From | Fields |
 |---|---|---|
-| `assistant.ask` | desktop, request | `text`, `choice?` -> streams `assistant.delta`, then the final `ok` with `text`, `failed: bool`, `choices?: [{id, label, detail}]`, `sources?: string[]` |
+| `assistant.ask` | desktop, request | `text` or `choice` -> streams `assistant.delta`, then the final `ok` with `text`, `failed: bool`, `choices?: [{id, label, detail}]`, `sources?: string[]` |
 | `assistant.delta` | phone | `re`, `text` (appended) |
 | `chats.list` | desktop, request | -> `chats: [{id, title, updated}]` |
 | `chats.get` | desktop, request | `chatId` -> `chatId`, `title`, `messages: [{role: "user"\|"assistant", text, time}]` |
