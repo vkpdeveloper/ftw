@@ -144,24 +144,58 @@ const contacts = [
   { name: 'Riya', numbers: ['+91 98000 00013'] },
 ]
 
+/** ISO day [n] days from today, in local time like the phone's task days. */
+const dayFrom = (n: number) => {
+  const d = new Date(now + n * 86_400_000)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const task = (id: string, text: string, day: number, order: number, extra: Partial<SyncItem> = {}): SyncItem => ({
+  id, text, done: false, createdAt: minutes(300 - order), completedAt: null, order, rolledFrom: null, rolledTo: null, date: dayFrom(day), ...extra,
+})
+const spend = (id: string, amount: number, category: string, merchant: string, remark: string, day: number, hour = 13): SyncItem => ({
+  id, amount, currency: 'INR', category, merchant, remark, day: dayFrom(-day), time: now - day * 86_400_000 - (13 - hour) * 3_600_000,
+})
+/** Phone weekdays: Monday = 1 … Sunday = 7. */
+const isoWeekday = ((new Date(now).getDay() + 6) % 7) + 1
+
 const sync: Record<SyncKind, SyncItem[]> = {
   tasks: [
-    { id: 'k1', text: 'Send the invoice', done: false, createdAt: minutes(300), completedAt: null, order: 0, time: '11:00', date: today() },
-    { id: 'k2', text: 'Book train tickets', done: false, createdAt: minutes(200), completedAt: null, order: 1, date: today() },
-    { id: 'k3', text: 'Water the plants', done: true, createdAt: minutes(500), completedAt: minutes(30), order: 2, date: today() },
+    task('k1', 'Send the invoice', 0, 0, { time: '11:00' }),
+    task('k2', 'Book train tickets', 0, 1),
+    task('k3', 'Water the plants', 0, 2, { done: true, completedAt: minutes(30) }),
+    task('k4', 'Reply to the landlord about the lease renewal and ask whether the parking spot is still included', 0, 3),
+    task('k5', 'Pick up dry cleaning', 0, 4, { done: true, completedAt: minutes(90) }),
+    task('k6', 'Call mom', 1, 0, { time: '21:00' }),
+    task('k7', 'Dentist', 3, 0, { time: '16:00' }),
+    task('k8', 'Pay credit card bill', 3, 1),
+    task('k9', 'Plan the weekend trip', 6, 0),
   ],
   spends: [
-    { id: 's1', amount: 450, currency: 'INR', category: 'Food', merchant: 'Blue Tokai', remark: 'Coffee', day: today(), time: minutes(95) },
-    { id: 's2', amount: 1299, currency: 'INR', category: 'Shopping', merchant: 'Amazon', remark: '', day: today(), time: minutes(240) },
-    { id: 's3', amount: 220, currency: 'INR', category: 'Travel', merchant: 'Uber', remark: 'Ride home', day: new Date(now - 86_400_000).toISOString().slice(0, 10), time: minutes(60 * 20) },
+    spend('s1', 450, 'Food', 'Blue Tokai', 'Coffee', 0, 9),
+    spend('s2', 1299, 'Shopping', 'Amazon', '', 0, 12),
+    spend('s3', 220, 'Travel', 'Uber', 'Ride home', 1, 20),
+    spend('s4', 860, 'Food', 'Swiggy', 'Dinner', 2, 21),
+    spend('s5', 2400, 'Bills', 'Airtel', 'Broadband', 4),
+    spend('s6', 180, 'Travel', 'Namma Metro', '', 6, 9),
+    spend('s7', 3200, 'Groceries', 'BigBasket', '', 8),
+    spend('s8', 540, 'Food', 'Blue Tokai', '', 9, 10),
+    spend('s9', 1500, 'Health', 'Apollo Pharmacy', '', 12),
+    spend('s10', 999, 'Shopping', '', 'Gift', 15),
+    spend('s11', 7600, 'Bills', 'BESCOM', 'Electricity', 18),
+    spend('s12', 650, 'Food', 'Swiggy', '', 22, 20),
+    spend('s13', 300, 'Travel', 'Uber', '', 27),
   ],
   habits: [
     { id: 'h1', name: 'Read 20 pages', startDate: '2026-10-01', enabled: true, order: 0, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], doneToday: false, canTapToday: true, doneDays: 28, elapsedDays: 40 },
-    { id: 'h2', name: 'Walk', startDate: '2026-10-10', enabled: true, order: 1, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], doneToday: true, canTapToday: true, doneDays: 25, elapsedDays: 31 },
+    { id: 'h2', name: 'Walk', startDate: '2026-10-10', enabled: true, order: 1, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], doneToday: true, canTapToday: false, doneDays: 25, elapsedDays: 31 },
+    { id: 'h3', name: 'No phone after 10', startDate: '2026-10-20', enabled: true, order: 2, daysOfWeek: [isoWeekday], doneToday: false, canTapToday: true, doneDays: 3, elapsedDays: 3 },
+    { id: 'h4', name: 'Stretch', startDate: '2026-10-05', enabled: true, order: 3, daysOfWeek: [1, 2, 3, 4, 5].filter((d) => d !== isoWeekday), doneToday: false, canTapToday: false, doneDays: 12, elapsedDays: 18 },
+    { id: 'h5', name: 'Journal', startDate: '2026-09-01', enabled: false, order: 4, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], doneToday: false, canTapToday: false, doneDays: 9, elapsedDays: 30 },
   ],
   notes: [
-    { id: 'o1', text: 'Wi-Fi at the studio: calm-guest', updated: minutes(60 * 30) },
-    { id: 'o2', text: 'Gift ideas: a plant, a good pen, the blue notebook', updated: minutes(60 * 3) },
+    { id: '2026-11-08-201500.md', text: 'Wi-Fi at the studio: calm-guest', updated: minutes(60 * 30) },
+    { id: '2026-11-10-091000.md', text: 'Gift ideas: a plant, a good pen, the blue notebook', updated: minutes(60 * 3) },
+    { id: '2026-11-05-180000.md', text: 'Books to read\n- The Overstory\n- Piranesi\n- Four Thousand Weeks', updated: minutes(60 * 24 * 5) },
   ],
 }
 
@@ -711,8 +745,15 @@ function syncUpsert(kind: SyncKind, item: Partial<SyncItem>, ok: (d?: object) =>
   if (!sync[kind]) return err('unsupported', 'Unknown list')
   let saved: SyncItem
   if (!item.id) {
+    // Like the phone's TasksRepository: a day holds at most 8 tasks.
+    if (kind === 'tasks' && sync.tasks.filter((t) => t.date === (item.date ?? dayFrom(0))).length >= 8) return err('busy', 'That day is full')
     const fresh: Record<SyncKind, () => SyncItem> = {
-      tasks: () => ({ id: randomUUID(), text: String(item.text ?? ''), done: false, createdAt: Date.now(), completedAt: null, order: sync.tasks.length, date: today() }),
+      tasks: () => {
+        const date = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : dayFrom(0)
+        const time = typeof item.time === 'string' && /^\d{2}:\d{2}$/.test(item.time) ? item.time : undefined
+        const order = Math.max(-1, ...sync.tasks.filter((t) => t.date === date).map((t) => Number(t.order))) + 1
+        return { id: randomUUID(), text: String(item.text ?? ''), done: false, createdAt: Date.now(), completedAt: null, order, date, ...(time ? { time } : {}) }
+      },
       spends: () => ({ id: randomUUID(), amount: Number(item.amount), currency: 'INR', category: String(item.category ?? 'Other'), merchant: '', remark: String(item.note ?? ''), day: today(), time: Date.now() }),
       habits: () => ({ id: randomUUID(), name: String(item.name ?? ''), startDate: today(), enabled: true, order: sync.habits.length, daysOfWeek: [1, 2, 3, 4, 5, 6, 7], doneToday: false, canTapToday: true, doneDays: 0, elapsedDays: 0 }),
       notes: () => ({ id: randomUUID(), text: String(item.text ?? ''), updated: Date.now() }),
@@ -725,6 +766,7 @@ function syncUpsert(kind: SyncKind, item: Partial<SyncItem>, ok: (d?: object) =>
     saved = { ...old, ...item, id: old.id }
     if (kind === 'tasks') saved.completedAt = saved.done ? Date.now() : null
     if (kind === 'notes') saved.updated = Date.now()
+    if (kind === 'habits' && 'doneToday' in item) saved.canTapToday = !saved.doneToday
     sync[kind] = sync[kind].map((i) => (i.id === old.id ? saved : i))
   }
   ok({ item: saved })
