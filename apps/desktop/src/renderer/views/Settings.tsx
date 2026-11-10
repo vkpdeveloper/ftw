@@ -315,15 +315,15 @@ function General({ snap }: { snap: Snapshot }) {
         title="Ask your phone"
         sub={notes.shortcut ?? (recorder.isRecording ? 'Press the new keys, or Esc' : undefined)}
         trailing={
-          <Pill active={recorder.isRecording} onClick={recorder.isRecording ? recorder.cancelRecording : recorder.startRecording}>
-            {recorder.isRecording ? (
-              'Press keys'
-            ) : (
-              <span className="-mx-2">
-                <Keys accelerator={settings.shortcut} />
-              </span>
-            )}
-          </Pill>
+          recorder.isRecording ? (
+            <Pill active onClick={recorder.cancelRecording}>
+              Press keys
+            </Pill>
+          ) : (
+            <button onClick={recorder.startRecording} aria-label="Change shortcut" className="rounded-[8px] p-1 transition-opacity hover:opacity-70">
+              <Keys accelerator={settings.shortcut} />
+            </button>
+          )
         }
       />
       {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}
