@@ -7,6 +7,7 @@ import java.nio.ByteOrder
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
@@ -69,6 +70,7 @@ class NeuralRanker(private val weightsFile: File) {
     // ── Inference ─────────────────────────────────────────────────────────
 
     /** Score a single feature vector. Uses fused BatchNorm at inference time. */
+    @Synchronized
     fun score(features: FloatArray): Float {
         // Layer 1 with fused BN
         val h1 = FloatArray(16) { j ->
@@ -108,6 +110,7 @@ class NeuralRanker(private val weightsFile: File) {
      * [unchosenFeatures] are all other visible items.
      * 3–5 gradient steps per call.
      */
+    @Synchronized
     fun train(chosenFeatures: FloatArray, unchosenFeatures: List<FloatArray>, steps: Int = 4) {
         if (unchosenFeatures.isEmpty()) return
         val margin = 1f
@@ -147,7 +150,7 @@ class NeuralRanker(private val weightsFile: File) {
             var v = b1[j]; for (k in 0 until 8) v += w1[j][k] * x[k]; v
         }
         val normed = batchNorm(raw, bn1Mean, bn1Var, bn1Gamma, bn1Beta, updateRunningStats)
-        val act = normed.map { if (it < 0f) it * LEAKY_SLOPE else it }.toFloatArray()
+        val act = FloatArray(normed.size) { if (normed[it] < 0f) normed[it] * LEAKY_SLOPE else normed[it] }
         return LayerOut(raw, normed, act)
     }
 
@@ -156,7 +159,7 @@ class NeuralRanker(private val weightsFile: File) {
             var v = b2[j]; for (k in 0 until 16) v += w2[j][k] * x[k]; v
         }
         val normed = batchNorm(raw, bn2Mean, bn2Var, bn2Gamma, bn2Beta, updateRunningStats)
-        val act = normed.map { if (it < 0f) it * LEAKY_SLOPE else it }.toFloatArray()
+        val act = FloatArray(normed.size) { if (normed[it] < 0f) normed[it] * LEAKY_SLOPE else normed[it] }
         return LayerOut(raw, normed, act)
     }
 
@@ -193,8 +196,8 @@ class NeuralRanker(private val weightsFile: File) {
         dScore: Float, lr: Float, wd: Float
     ) {
         adamStep++
-        val bc1 = 1f - 0.9f.pow(adamStep)
-        val bc2 = 1f - 0.999f.pow(adamStep)
+        val bc1 = biasCorrection(0.9f, adamStep)
+        val bc2 = biasCorrection(0.999f, adamStep)
 
         // Layer 3 gradients
         val dW3 = FloatArray(8) { j -> dScore * h2Act[j] }
@@ -280,20 +283,15 @@ class NeuralRanker(private val weightsFile: File) {
         return Triple(newM, newV, step)
     }
 
-    private fun Float.pow(n: Int): Float {
-        var result = 1f
-        repeat(n) { result *= this }
-        return result
-    }
-
     // ── Weight persistence ────────────────────────────────────────────────
 
     private fun saveWeights() {
         try {
-            val floats = collectFloats()
-            val buf = ByteBuffer.allocate(floats.size * 4 + 4).order(ByteOrder.LITTLE_ENDIAN)
+            val params = paramArrays()
+            val buf = ByteBuffer.allocate(4 + (params.sumOf { it.size } + 1) * 4).order(ByteOrder.LITTLE_ENDIAN)
             buf.putInt(adamStep)
-            floats.forEach { buf.putFloat(it) }
+            for (array in params) for (v in array) buf.putFloat(v)
+            buf.putFloat(b3)
             weightsFile.writeBytes(buf.array())
         } catch (e: Exception) {
             Log.e("NeuralRanker", "Failed to save weights", e)
@@ -303,49 +301,22 @@ class NeuralRanker(private val weightsFile: File) {
     private fun loadWeights() {
         try {
             val bytes = weightsFile.readBytes()
+            val params = paramArrays()
+            // A short file leaves the fresh weights untouched rather than half-loaded.
+            if (bytes.size < 4 + (params.sumOf { it.size } + 1) * 4) error("weights file too short: ${bytes.size}")
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             adamStep = buf.int
-            val floats = collectFloats()   // re-use length
-            val loaded = FloatArray(floats.size) { buf.float }
-            applyFloats(loaded)
+            for (array in params) for (i in array.indices) array[i] = buf.float
+            b3 = buf.float
         } catch (e: Exception) {
             Log.e("NeuralRanker", "Failed to load weights, starting fresh", e)
         }
     }
 
-    /** Collect all learnable params into a flat array (same order every call). */
-    private fun collectFloats(): FloatArray {
-        val list = mutableListOf<Float>()
-        w1.forEach { it.forEach { v -> list += v } }
-        b1.forEach { list += it }
-        bn1Gamma.forEach { list += it }; bn1Beta.forEach { list += it }
-        bn1Mean.forEach { list += it };  bn1Var.forEach  { list += it }
-        w2.forEach { it.forEach { v -> list += v } }
-        b2.forEach { list += it }
-        bn2Gamma.forEach { list += it }; bn2Beta.forEach { list += it }
-        bn2Mean.forEach { list += it };  bn2Var.forEach  { list += it }
-        w3.forEach { list += it }
-        list += b3
-        return list.toFloatArray()
-    }
-
-    private fun applyFloats(f: FloatArray) {
-        var i = 0
-        for (r in w1.indices) for (c in w1[r].indices) w1[r][c] = f[i++]
-        for (j in b1.indices) b1[j] = f[i++]
-        for (j in bn1Gamma.indices) bn1Gamma[j] = f[i++]
-        for (j in bn1Beta.indices)  bn1Beta[j]  = f[i++]
-        for (j in bn1Mean.indices)  bn1Mean[j]  = f[i++]
-        for (j in bn1Var.indices)   bn1Var[j]   = f[i++]
-        for (r in w2.indices) for (c in w2[r].indices) w2[r][c] = f[i++]
-        for (j in b2.indices) b2[j] = f[i++]
-        for (j in bn2Gamma.indices) bn2Gamma[j] = f[i++]
-        for (j in bn2Beta.indices)  bn2Beta[j]  = f[i++]
-        for (j in bn2Mean.indices)  bn2Mean[j]  = f[i++]
-        for (j in bn2Var.indices)   bn2Var[j]   = f[i++]
-        for (j in w3.indices) w3[j] = f[i++]
-        b3 = f[i]
-    }
+    /** Every learnable array in file order; [b3] follows them. */
+    private fun paramArrays(): List<FloatArray> =
+        w1.toList() + listOf(b1, bn1Gamma, bn1Beta, bn1Mean, bn1Var) +
+            w2.toList() + listOf(b2, bn2Gamma, bn2Beta, bn2Mean, bn2Var, w3)
 
     // ── Init helper ───────────────────────────────────────────────────────
 
@@ -353,5 +324,10 @@ class NeuralRanker(private val weightsFile: File) {
     private fun fanIn(n: Int): Float {
         val std = sqrt(2f / n)
         return (Math.random().toFloat() * 2 - 1) * std
+    }
+
+    companion object {
+        /** Adam's `1 - beta^t`. Closed form: the step count only grows, so a loop here made training quadratic. */
+        internal fun biasCorrection(beta: Float, step: Int): Float = 1f - beta.pow(step)
     }
 }

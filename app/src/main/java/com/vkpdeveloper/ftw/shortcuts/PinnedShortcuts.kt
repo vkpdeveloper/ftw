@@ -12,8 +12,16 @@ import androidx.annotation.RequiresApi
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.showToast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
 
 /** A shortcut another app pinned to FTW ("Add to home screen", an installed site). */
 data class PinnedShortcut(
@@ -44,8 +52,17 @@ object PinnedShortcuts {
     @Volatile
     private var watching = false
 
-    /** Starts watching for changes once, and reads the list if it hasn't been read yet. */
-    fun ensureLoaded(context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingRead = AtomicReference<Job?>(null)
+
+    /** Callbacks come in bursts (an app often republishes its shortcuts several times in a row). */
+    private const val WATCH_DEBOUNCE_MS = 500L
+
+    /**
+     * Starts watching for changes once, and reads the list if it hasn't been
+     * read yet, or always with [refresh].
+     */
+    fun ensureLoaded(context: Context, refresh: Boolean = false) {
         val app = context.applicationContext
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
         if (!watching) {
@@ -56,11 +73,21 @@ object PinnedShortcuts {
                 }
             }
         }
-        if (state.value == null) reload(app)
+        if (refresh || state.value == null) reload(app)
     }
 
-    fun reload(context: Context) {
-        read(context.applicationContext)?.let { state.value = it }
+    /** Re-reads the list off the main thread; [shortcuts] updates when it lands. */
+    fun reload(context: Context) = scheduleRead(context.applicationContext, delayMs = 0L)
+
+    /** The newest request wins, so a slow read never overwrites a newer one. */
+    private fun scheduleRead(context: Context, delayMs: Long) {
+        val job = scope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            val list = read(context) ?: return@launch
+            ensureActive()
+            state.value = list
+        }
+        pendingRead.getAndSet(job)?.cancel()
     }
 
     fun find(key: String, user: String): PinnedShortcut? =
@@ -134,10 +161,11 @@ object PinnedShortcuts {
 
     @RequiresApi(Build.VERSION_CODES.N_MR1)
     private class Watcher(private val context: Context) : LauncherApps.Callback() {
-        override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) = reload(context)
-        override fun onPackageRemoved(packageName: String, user: UserHandle) = reload(context)
-        override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = reload(context)
-        override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = reload(context)
+        private fun changed() = scheduleRead(context, WATCH_DEBOUNCE_MS)
+        override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) = changed()
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = changed()
+        override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = changed()
+        override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = changed()
         override fun onPackageAdded(packageName: String, user: UserHandle) = Unit
         override fun onPackageChanged(packageName: String, user: UserHandle) = Unit
     }

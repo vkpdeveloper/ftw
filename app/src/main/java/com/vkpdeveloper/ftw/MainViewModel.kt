@@ -190,9 +190,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-        val activityInfo = launcher.getActivityList(packageName, userHandle)
 
         val component = if (activityClassName.isNullOrBlank()) {
+            // Only look the activity up when we don't already know it: it's an IPC on the tap path.
+            val activityInfo = launcher.getActivityList(packageName, userHandle)
             when (activityInfo.size) {
                 0 -> {
                     appContext.showToast(appContext.getString(R.string.app_not_found))
@@ -330,9 +331,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return targetTime.timeInMillis - now.timeInMillis
     }
 
+    /**
+     * Safety net only: every logged spend already syncs its week, and the
+     * Spending page syncs when opened, so once a day is enough. UPDATE moves
+     * existing installs off the old 6 h interval without resetting its timing.
+     */
     fun setSpentsSyncWorker() {
         val workRequest = PeriodicWorkRequestBuilder<SpentsSyncWorker>(
-            6, java.util.concurrent.TimeUnit.HOURS
+            24, java.util.concurrent.TimeUnit.HOURS
         )
             .setBackoffCriteria(BackoffPolicy.LINEAR, 15, java.util.concurrent.TimeUnit.MINUTES)
             .build()
@@ -340,7 +346,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .getInstance(appContext)
             .enqueueUniquePeriodicWork(
                 Constants.SPENTS_SYNC_WORKER_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 workRequest
             )
     }

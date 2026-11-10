@@ -12,10 +12,15 @@ import android.os.UserManager
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.Collator
 import java.text.CollationKey
 import java.util.concurrent.CopyOnWriteArrayList
@@ -23,12 +28,14 @@ import java.util.concurrent.atomic.AtomicReference
 
 data class IndexedApp(
     val model: AppModel,
-    val normalizedLabel: String,
-    val compactLabel: String,
-    val acronym: String,
+    val label: SearchMatcher.Prepared,
     /** User-defined search aliases, stored compacted (lowercased, no separators). */
     val aliasesCompact: List<String> = emptyList(),
-)
+) {
+    val normalizedLabel: String get() = label.normalized
+    val compactLabel: String get() = label.compact
+    val acronym: String get() = label.acronym
+}
 
 private data class DerivedAppsKey(
     val renamesVersion: Long,
@@ -44,6 +51,14 @@ object AppIndex {
     private val renameVersion = AtomicReference(0L)
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
+    /** One build at a time; cold-start callers wait for it instead of each building their own. */
+    private val buildLock = Mutex()
+    private val pendingRebuild = AtomicReference<Job?>(null)
+    private val swapLock = Any()
+
+    @Volatile
+    private var built = false
+
     @Volatile
     private var packageReceiverRegistered = false
 
@@ -53,8 +68,7 @@ object AppIndex {
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val appContext = context?.applicationContext ?: return
-            invalidateRaw(appContext)
-            warmUp(appContext)
+            scheduleRebuild(appContext)
         }
     }
 
@@ -68,13 +82,29 @@ object AppIndex {
     }
 
     fun warmUp(context: Context) {
-        scope.launch { rebuildRawIndex(context.applicationContext) }
+        val appContext = context.applicationContext
+        scope.launch { buildLock.withLock { rebuildRawIndex(appContext) } }
     }
+
+    /**
+     * Package broadcasts arrive in bursts (a Play update sends several per
+     * app, a batch of updates dozens), so they share one rebuild. The old
+     * index stays readable until the new one replaces it.
+     */
+    private fun scheduleRebuild(context: Context) {
+        val job = scope.launch {
+            delay(PACKAGE_REBUILD_DEBOUNCE_MS)
+            buildLock.withLock { rebuildRawIndex(context) }
+        }
+        pendingRebuild.getAndSet(job)?.cancel()
+    }
+
+    private const val PACKAGE_REBUILD_DEBOUNCE_MS = 800L
 
     suspend fun apps(context: Context): MutableList<AppModel> {
         val appContext = context.applicationContext
-        if (rawApps.get().isEmpty()) {
-            rebuildRawIndex(appContext)
+        if (!built) {
+            buildLock.withLock { if (!built) rebuildRawIndex(appContext) }
         }
         val key = DerivedAppsKey(
             renamesVersion = renameVersion.get(),
@@ -103,14 +133,6 @@ object AppIndex {
         listeners.remove(listener)
     }
 
-    private fun invalidateRaw(context: Context) {
-        rawApps.set(emptyList())
-        rawAppsByKey.set(emptyMap())
-        rawVersion.updateAndGet { it + 1L }
-        invalidateDerived()
-        PerfLog.log("apps.invalidate.raw", rawVersion.get())
-    }
-
     private fun registerPackageReceiver(context: Context) {
         if (packageReceiverRegistered) return
         val filter = IntentFilter().apply {
@@ -134,7 +156,7 @@ object AppIndex {
         val sharedPreferences = context.getSharedPreferences("com.vkpdeveloper.ftw", 0)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null) return@OnSharedPreferenceChangeListener
-            if (key.contains('.')) {
+            if (key.contains('.') && !Prefs.isUsageCounterKey(key)) {
                 renameVersion.updateAndGet { it + 1L }
                 invalidateDerived()
             }
@@ -152,16 +174,17 @@ object AppIndex {
         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
         val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
         val collator = Collator.getInstance()
-        val renames = currentRenameMap(context)
-        val built = PerfLog.measure("apps.index.build") {
+        val renames = renameLookup(context)
+        val indexed = PerfLog.measure("apps.index.build") {
             val allApps = mutableListOf<AppModel>()
             for (profile in userManager.userProfiles) {
                 for (app in launcherApps.getActivityList(null, profile)) {
                     if (app.applicationInfo.packageName == BuildConfig.APPLICATION_ID) continue
-                    val baseLabel = renames[app.applicationInfo.packageName].orEmpty().ifBlank { app.label.toString() }
+                    val systemLabel = app.label.toString()
+                    val baseLabel = renames(app.applicationInfo.packageName).ifBlank { systemLabel }
                     allApps += AppModel(
                         appLabel = baseLabel,
-                        key = collator.getCollationKey(app.label.toString()),
+                        key = collator.getCollationKey(systemLabel),
                         appPackage = app.applicationInfo.packageName,
                         activityClassName = app.componentName.className,
                         isNew = (System.currentTimeMillis() - app.firstInstallTime) < Constants.ONE_HOUR_IN_MILLIS,
@@ -171,23 +194,23 @@ object AppIndex {
             }
             dedupeSettingsActivities(allApps)
                 .sorted()
-                .map { model ->
-                    IndexedApp(
-                        model = model,
-                        normalizedLabel = SearchMatcher.normalize(model.appLabel),
-                        compactLabel = SearchMatcher.compact(model.appLabel),
-                        acronym = SearchMatcher.acronym(model.appLabel),
-                        aliasesCompact = compactAliasesFor(model.appPackage),
-                    )
-                }
+                .map { model -> IndexedApp(model = model, label = SearchMatcher.Prepared(model.appLabel)) }
         }
-        rawApps.set(built)
-        rawAppsByKey.set(
-            built.associateBy { indexKey(it.model.appPackage, it.model.user.toString(), it.model.activityClassName) }
-        )
+        // Aliases are read inside the swap so an alias edited mid-build is never lost.
+        synchronized(swapLock) {
+            publish(indexed.map { it.copy(aliasesCompact = compactAliasesFor(it.model.appPackage)) })
+        }
+        built = true
         rawVersion.updateAndGet { it + 1L }
         derivedCache.set(emptyMap())
         listeners.forEach { runCatching { it.invoke() } }
+    }
+
+    private fun publish(apps: List<IndexedApp>) {
+        rawApps.set(apps)
+        rawAppsByKey.set(
+            apps.associateBy { indexKey(it.model.appPackage, it.model.user.toString(), it.model.activityClassName) }
+        )
     }
 
     private fun indexKey(appPackage: String, user: String, activityClassName: String?): String =
@@ -201,16 +224,21 @@ object AppIndex {
         rawAppsByKey.get()[indexKey(model.appPackage, model.user.toString(), model.activityClassName)]
             ?: IndexedApp(
                 model = model,
-                normalizedLabel = SearchMatcher.normalize(model.appLabel),
-                compactLabel = SearchMatcher.compact(model.appLabel),
-                acronym = SearchMatcher.acronym(model.appLabel),
+                label = SearchMatcher.Prepared(model.appLabel),
                 aliasesCompact = compactAliasesFor(model.appPackage),
             )
 
-    fun matchScore(indexedApp: IndexedApp, query: String): Int {
-        val normalizedQuery = SearchMatcher.normalize(query)
+    /** Whole index keyed for [indexedAppFor]-style lookups; one map read per filter pass instead of per app. */
+    fun indexByKey(): Map<String, IndexedApp> = rawAppsByKey.get()
+
+    fun keyOf(model: AppModel): String = indexKey(model.appPackage, model.user.toString(), model.activityClassName)
+
+    fun matchScore(indexedApp: IndexedApp, query: String): Int = matchScore(indexedApp, SearchMatcher.Prepared(query))
+
+    fun matchScore(indexedApp: IndexedApp, query: SearchMatcher.Prepared): Int {
+        val normalizedQuery = query.normalized
         if (normalizedQuery.isBlank()) return 0
-        val compactQuery = SearchMatcher.compact(query)
+        val compactQuery = query.compact
         return when {
             indexedApp.normalizedLabel == normalizedQuery || indexedApp.compactLabel == compactQuery -> 100
             // Exact alias match ranks with an exact label match so an alias can
@@ -233,21 +261,29 @@ object AppIndex {
             .map { SearchMatcher.compact(it) }
             .filter { it.isNotBlank() }
 
-    /** Rebuild the raw index after the alias map changes. */
-    fun onAliasesChanged(context: Context) {
-        invalidateRaw(context.applicationContext)
-        warmUp(context.applicationContext)
+    /**
+     * Aliases only touch [IndexedApp.aliasesCompact], so refresh them in place:
+     * no package query, and search never sees an empty index meanwhile.
+     */
+    fun onAliasesChanged(@Suppress("UNUSED_PARAMETER") context: Context) {
+        synchronized(swapLock) {
+            publish(rawApps.get().map { it.copy(aliasesCompact = compactAliasesFor(it.model.appPackage)) })
+        }
     }
 
-    private fun currentRenameMap(context: Context): Map<String, String> {
+    /**
+     * Rename labels live under the package name as key. Looked up per package
+     * rather than copying every pref (thousands of usage counters) per build.
+     */
+    private fun renameLookup(context: Context): (String) -> String {
         val sp = context.applicationContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
-        return sp.all.asSequence()
-            .mapNotNull { (key, value) ->
-                val label = value as? String ?: return@mapNotNull null
-                if (!key.contains('.') || label.isBlank()) return@mapNotNull null
-                key to label
+        val seen = HashMap<String, String>()
+        return { pkg ->
+            seen.getOrPut(pkg) {
+                // A non-string value under a package-named key is not a rename.
+                runCatching { sp.getString(pkg, null) }.getOrNull().orEmpty()
             }
-            .toMap()
+        }
     }
 
     private fun dedupeSettingsActivities(apps: List<AppModel>): List<AppModel> {

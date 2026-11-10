@@ -32,9 +32,12 @@ import com.vkpdeveloper.ftw.ranker.NeuralRanker
 import com.vkpdeveloper.ftw.ranker.SmartType
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.exp
 
 class AppDrawerState(
@@ -45,7 +48,21 @@ class AppDrawerState(
     private val myUserHandle: UserHandle = Process.myUserHandle()
 
     var appsList: MutableList<AppModel> = mutableListOf()
-    private var allContacts: List<SearchResult.Contact> = emptyList()
+    private var allContacts: List<IndexedContact> = emptyList()
+
+    /** A contact with its name and number normalized once, not per keystroke. */
+    private class IndexedContact(val contact: SearchResult.Contact) {
+        val name = SearchMatcher.Prepared(contact.name)
+        val phoneDigits = dialableChars(contact.phoneNumber)
+    }
+
+    // Usage numbers for ranking, read from Prefs once per drawer session
+    // rather than per item per keystroke. A launch closes the drawer, so they
+    // don't go stale while it is open.
+    private val openCounts = ConcurrentHashMap<String, Int>()
+    private val timeAffinity = ConcurrentHashMap<String, Float>()
+    @Volatile private var timeAffinityBucket = -1
+    @Volatile private var cachedMaxOpenCount: Int? = null
 
     /** Saved links, listed and searched alongside apps in the launch drawer. */
     var links: List<SavedLink> = emptyList()
@@ -82,10 +99,26 @@ class AppDrawerState(
 
     fun setAppList(apps: MutableList<AppModel>) {
         this.appsList = apps
+        cachedMaxOpenCount = null
     }
 
     fun setContacts(contacts: List<SearchResult.Contact>) {
-        this.allContacts = contacts
+        this.allContacts = contacts.map(::IndexedContact)
+    }
+
+    fun openCount(key: String): Int = openCounts.getOrPut(key) { prefs.getAppOpenCount(key) }
+
+    /** Most opens of any listed app, at least 1 for an empty list. */
+    val maxOpenCount: Int
+        get() = cachedMaxOpenCount
+            ?: (appsList.maxOfOrNull { openCount(it.appPackage) } ?: 1).also { cachedMaxOpenCount = it }
+
+    private fun timeBucketAffinity(packageName: String, bucket: Int): Float {
+        if (timeAffinityBucket != bucket) {
+            timeAffinity.clear()
+            timeAffinityBucket = bucket
+        }
+        return timeAffinity.getOrPut(packageName) { prefs.getTimeBucketAffinity(packageName, bucket) }
     }
 
     val currentResults: List<SearchResult> get() = _searchResults.value
@@ -142,8 +175,12 @@ class AppDrawerState(
         return true
     }
 
-    private fun performFiltering(rawQuery: String): List<SearchResult> {
+    /** A result headed for ranking, with its text-match score already worked out. */
+    private class Rankable(val result: SearchResult, val lexicalScore: Int, val sortKey: String)
+
+    private suspend fun performFiltering(rawQuery: String): List<SearchResult> {
         val query = rawQuery.trimStart()
+        val preparedQuery = SearchMatcher.Prepared(query)
 
         if (clipboardMode) {
             val q = query.lowercase()
@@ -165,45 +202,67 @@ class AppDrawerState(
             return results
         }
 
-        val appResults = mutableListOf<SearchResult.App>()
-        val contactResults = mutableListOf<SearchResult.Contact>()
+        val blank = query.isBlank()
+        val appResults = mutableListOf<Rankable>()
+        val contactResults = mutableListOf<Rankable>()
         val smartResults = mutableListOf<SearchResult>()
         val settingsResults = mutableListOf<SearchResult>()
         val systemCommandResults = mutableListOf<SearchResult.SystemCommand>()
         val appActionResults = mutableListOf<SearchResult.AppAction>()
 
+        val index = AppIndex.indexByKey()
         appsList.forEach { app ->
-            if (shouldHideAppFromLauncherSearch(app)) return@forEach
-            val indexedApp = indexedAppFor(app)
-            if (query.isBlank() || AppIndex.matchScore(indexedApp, query) > 0) {
+            val indexedApp = index[AppIndex.keyOf(app)] ?: AppIndex.indexedAppFor(app)
+            // The index may hold a newer label than this list; rank on the list's, as shown.
+            val label = if (indexedApp.model.appLabel == app.appLabel) indexedApp.label else SearchMatcher.Prepared(app.appLabel)
+            if (shouldHideAppFromLauncherSearch(app, label.normalized)) return@forEach
+            if (blank || AppIndex.matchScore(indexedApp, preparedQuery) > 0) {
                 appResults.add(
-                    SearchResult.App(
-                        appLabel = app.appLabel,
-                        appPackage = app.appPackage,
-                        activityClassName = app.activityClassName,
-                        icon = null,
-                        user = app.user
+                    Rankable(
+                        SearchResult.App(
+                            appLabel = app.appLabel,
+                            appPackage = app.appPackage,
+                            activityClassName = app.activityClassName,
+                            icon = null,
+                            user = app.user
+                        ),
+                        lexicalScore = if (blank) 0 else SearchMatcher.matchScore(preparedQuery, label),
+                        sortKey = label.normalized,
                     )
                 )
             }
         }
+        currentCoroutineContext().ensureActive()
 
         val linkResults = if (flag == Constants.FLAG_LAUNCH_APP) {
-            links.filter { query.isBlank() || linkMatchScore(it, query) > 0 }.map { SearchResult.Link(it) }
+            links.mapNotNull { link ->
+                val score = if (blank) 0 else linkMatchScore(link, preparedQuery)
+                if (blank || score > 0) rankable(SearchResult.Link(link), score) else null
+            }
         } else emptyList()
         val shortcutResults = if (flag == Constants.FLAG_LAUNCH_APP) {
-            shortcuts.filter { query.isBlank() || SearchMatcher.matchScore(query, it.label) > 0 }.map { SearchResult.Shortcut(it) }
+            shortcuts.mapNotNull { shortcut ->
+                val score = if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(shortcut.label))
+                if (blank || score > 0) rankable(SearchResult.Shortcut(shortcut), score) else null
+            }
         } else emptyList()
 
-        if (query.isNotBlank()) {
-            if (hasContactsPermission()) {
-                val contactQuery = stripContactVerb(query) ?: query
+        if (!blank) {
+            if (allContacts.isNotEmpty() && hasContactsPermission()) {
+                val strippedQuery = stripContactVerb(query)
+                val contactQuery = strippedQuery?.let { SearchMatcher.Prepared(it) } ?: preparedQuery
+                val contactQueryDigits = dialableChars(strippedQuery ?: query)
+                val queryDigits = dialableChars(query)
                 allContacts.forEach { contact ->
-                    if (contactMatchScore(contact, contactQuery) > 0) {
-                        contactResults.add(contact)
+                    if (contactMatchScore(contact, contactQuery, contactQueryDigits) > 0) {
+                        // Ranked on the whole query, verb included, as before.
+                        val score = if (strippedQuery == null) contactMatchScore(contact, contactQuery, contactQueryDigits)
+                        else contactMatchScore(contact, preparedQuery, queryDigits)
+                        contactResults.add(Rankable(contact.contact, score, contact.name.normalized))
                     }
                 }
             }
+            currentCoroutineContext().ensureActive()
 
             val filteredSettings = SettingsHelper.searchSettings(context, query)
             settingsResults.addAll(filteredSettings.take(3).map { settingsItem ->
@@ -243,27 +302,20 @@ class AppDrawerState(
                 appActionResults.addAll(AppActionHelper.search(context, query, installed))
             }
         }
+        currentCoroutineContext().ensureActive()
 
-        val allRankable = mutableListOf<SearchResult>()
-        allRankable.addAll(appActionResults)
-        allRankable.addAll(systemCommandResults)
-        allRankable.addAll(appResults)
-        allRankable.addAll(linkResults)
-        allRankable.addAll(shortcutResults)
-        allRankable.addAll(contactResults)
-        allRankable.addAll(settingsResults)
-
-        val ranked = rankResults(allRankable, query) { sr ->
-            when (sr) {
-                is SearchResult.App -> appMatchScore(sr.appLabel, query)
-                is SearchResult.Link -> linkMatchScore(sr.link, query)
-                is SearchResult.Shortcut -> SearchMatcher.matchScore(query, sr.shortcut.label)
-                is SearchResult.Contact -> contactMatchScore(sr, query)
-                is SearchResult.Settings -> SearchMatcher.matchScore(query, sr.settingsLabel)
-                is SearchResult.SystemCommand -> SearchMatcher.matchScore(query, sr.title)
-                is SearchResult.AppAction -> SearchMatcher.matchScore(query, sr.title)
-                else -> 0
-            }
+        // A smart answer (calculator, currency, ...) replaces the ranked list,
+        // so ranking is skipped outright when one matched.
+        val ranked = if (smartResults.isNotEmpty()) emptyList() else {
+            val allRankable = mutableListOf<Rankable>()
+            appActionResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.title))) }
+            systemCommandResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.title))) }
+            allRankable.addAll(appResults)
+            allRankable.addAll(linkResults)
+            allRankable.addAll(shortcutResults)
+            allRankable.addAll(contactResults)
+            settingsResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.label))) }
+            rankResults(allRankable, query)
         }
 
         val clipboardEntryHit = flag == Constants.FLAG_LAUNCH_APP &&
@@ -328,28 +380,29 @@ class AppDrawerState(
         return results
     }
 
-    private fun rankResults(
-        items: List<SearchResult>,
-        query: String,
-        lexicalScoreProvider: (SearchResult) -> Int
-    ): List<SearchResult> {
+    private fun rankable(result: SearchResult, lexicalScore: Int) =
+        Rankable(result, lexicalScore, SearchMatcher.normalize(result.label))
+
+    private fun rankResults(items: List<Rankable>, query: String): List<SearchResult> {
         if (items.isEmpty()) return emptyList()
 
-        val ranker = neuralRanker
+        // The model only counts from 20 selections on (see behavioralScore).
+        val ranker = neuralRanker?.takeIf { selectionCount >= 20 }
         val factory = featureExtractorFactory
-        val maxCount = appsList.maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
+        val maxCount = maxOpenCount
         val extractor = if (ranker != null && factory != null) factory() else null
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
 
-        val scored = items.map { sr ->
-            val lexicalScore = if (query.isBlank()) 0 else lexicalScoreProvider(sr)
+        val scored = items.map { item ->
+            val sr = item.result
+            val lexicalScore = item.lexicalScore
             val frecency = when (sr) {
-                is SearchResult.App -> prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
-                is SearchResult.Link -> prefs.getAppOpenCount(LinkController.essentialKey(sr.link.id)).toFloat() / maxCount.coerceAtLeast(1)
-                is SearchResult.Shortcut -> prefs.getAppOpenCount(sr.shortcut.key).toFloat() / maxCount.coerceAtLeast(1)
+                is SearchResult.App -> openCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
+                is SearchResult.Link -> openCount(LinkController.essentialKey(sr.link.id)).toFloat() / maxCount.coerceAtLeast(1)
+                is SearchResult.Shortcut -> openCount(sr.shortcut.key).toFloat() / maxCount.coerceAtLeast(1)
                 else -> 0f
             }
-            val di = toDrawerItem(sr)
+            val di = if (extractor != null) toDrawerItem(sr) else null
             val modelScore = if (ranker != null && extractor != null && di != null) {
                 try {
                     sigmoid(ranker.score(extractor.extract(di, query)))
@@ -367,7 +420,7 @@ class AppDrawerState(
             // Context boost: time-of-day affinity from stored per-bucket counts
             val contextBoost = if (sr is SearchResult.App) {
                 val bucket = hour / 6 // 0=night, 1=morning, 2=afternoon, 3=evening
-                prefs.getTimeBucketAffinity(sr.appPackage, bucket)
+                timeBucketAffinity(sr.appPackage, bucket)
             } else 0f
 
             // Work-profile apps and shortcuts sit just below personal ones and links on ties.
@@ -376,13 +429,13 @@ class AppDrawerState(
                 sr is SearchResult.Link
             val finalScore = lexicalScore * 100f + behavioralScore * 10f + contextBoost * 2f +
                 if (personal) 0.1f else 0f
-            Pair(sr, finalScore)
+            Pair(item, finalScore)
         }
 
         return scored.sortedWith(
-            compareByDescending<Pair<SearchResult, Float>> { it.second }
-                .thenBy { SearchMatcher.normalize(it.first.label) }
-        ).map { it.first }
+            compareByDescending<Pair<Rankable, Float>> { it.second }
+                .thenBy { it.first.sortKey }
+        ).map { it.first.result }
     }
 
     private fun matchesClipboardTrigger(query: String): Boolean {
@@ -445,41 +498,33 @@ class AppDrawerState(
      * A link matches by name, by domain ("github", "github.com"), or, for
      * longer queries, by any part of its address.
      */
-    private fun linkMatchScore(link: SavedLink, query: String): Int {
-        val compactQuery = SearchMatcher.compact(query)
+    private fun linkMatchScore(link: SavedLink, query: SearchMatcher.Prepared): Int {
+        val compactQuery = query.compact
         val inAddress = compactQuery.length >= 4 &&
             SearchMatcher.compact(link.url.substringAfter("://")).contains(compactQuery)
         return maxOf(
-            SearchMatcher.matchScore(query, link.name),
-            SearchMatcher.matchScore(query, LinkUrls.host(link.url)),
+            SearchMatcher.matchScore(query, SearchMatcher.Prepared(link.name)),
+            SearchMatcher.matchScore(query, SearchMatcher.Prepared(LinkUrls.host(link.url))),
             if (inAddress) 72 else 0,
         )
     }
 
-    private fun appMatchScore(appLabel: String, query: String): Int =
-        SearchMatcher.matchScore(query, appLabel)
-
-    private fun indexedAppFor(app: AppModel) = AppIndex.indexedAppFor(app)
-
-    private fun shouldHideAppFromLauncherSearch(app: AppModel): Boolean {
+    private fun shouldHideAppFromLauncherSearch(app: AppModel, normalizedLabel: String): Boolean {
         if (flag != Constants.FLAG_LAUNCH_APP) return false
-        val normalizedLabel = SearchMatcher.normalize(app.appLabel)
         if (normalizedLabel != "settings" && normalizedLabel != "system settings") return false
         val normalizedPackage = app.appPackage.lowercase()
         val normalizedActivity = app.activityClassName?.lowercase().orEmpty()
         return normalizedPackage.contains("settings") || normalizedActivity.contains("settings")
     }
 
-    private fun contactMatchScore(contact: SearchResult.Contact, query: String): Int =
+    private fun contactMatchScore(contact: IndexedContact, query: SearchMatcher.Prepared, queryDigits: String): Int =
         maxOf(
             SearchMatcher.matchScore(query, contact.name),
-            phoneMatchScore(contact.phoneNumber, query)
+            phoneMatchScore(contact.phoneDigits, queryDigits)
         )
 
-    private fun phoneMatchScore(phoneNumber: String, query: String): Int {
-        val normalizedQuery = query.filter { it.isDigit() || it == '+' }
+    private fun phoneMatchScore(normalizedPhoneNumber: String, normalizedQuery: String): Int {
         if (normalizedQuery.isBlank()) return 0
-        val normalizedPhoneNumber = phoneNumber.filter { it.isDigit() || it == '+' }
         return when {
             normalizedPhoneNumber == normalizedQuery -> 100
             normalizedPhoneNumber.startsWith(normalizedQuery) -> 95
@@ -503,6 +548,8 @@ class AppDrawerState(
     private fun sigmoid(value: Float): Float =
         (1f / (1f + exp(-value.toDouble()))).toFloat()
 }
+
+private fun dialableChars(value: String): String = value.filter { it.isDigit() || it == '+' }
 
 /**
  * Prefix-matches "new chat", so "ne", "new", "new c" surface the chat row.

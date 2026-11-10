@@ -353,8 +353,9 @@ object AppConfigStore {
             if (key == null) return@OnSharedPreferenceChangeListener
             // Tracked schema key, or a rename event (rename stores label under
             // the package name as key — package names always contain a dot,
-            // none of our schema keys do).
-            if (key !in TRACKED_KEYS && !key.contains('.')) return@OnSharedPreferenceChangeListener
+            // none of our schema keys do). Launch counters carry the package
+            // name too but never reach config.json.
+            if (key !in TRACKED_KEYS && (!key.contains('.') || Prefs.isUsageCounterKey(key))) return@OnSharedPreferenceChangeListener
             scheduleMirror(appContext)
         }
         listener = handler

@@ -97,6 +97,8 @@ class PausedAppsStore(context: Context) {
     /** Applies every loosening change whose wait has passed. Cheap; call before reads. */
     fun applyDueChanges(now: Long = System.currentTimeMillis()) {
         val wait = waitMillis
+        // Runs on every app launch: skip opening an editor when nothing is due.
+        if (!hasDueChange(now, wait)) return
         prefs.edit {
             val pendingWaitAt = prefs.getLong(KEY_PENDING_WAIT_AT, 0L)
             if (pendingWaitAt > 0L && now >= pendingWaitAt + wait) {
@@ -118,6 +120,13 @@ class PausedAppsStore(context: Context) {
             }
             if (remaining.size != packages.size) putStringSet(KEY_PACKAGES, remaining)
         }
+    }
+
+    private fun hasDueChange(now: Long, wait: Long): Boolean {
+        fun due(at: Long) = at > 0L && now >= at + wait
+        return due(prefs.getLong(KEY_PENDING_WAIT_AT, 0L)) ||
+            due(prefs.getLong(KEY_PENDING_OPEN_AT, 0L)) ||
+            packages.any { due(prefs.getLong(unpauseKey(it), 0L)) }
     }
 
     fun requestedAt(packageName: String): Long? =

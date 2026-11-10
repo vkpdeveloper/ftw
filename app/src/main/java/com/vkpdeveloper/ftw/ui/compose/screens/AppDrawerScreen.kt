@@ -53,7 +53,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -187,6 +186,16 @@ fun AppDrawerScreen(
     chat: (@Composable () -> Unit)?,
 ) {
     val results by state.searchResults.collectAsState()
+    // Final safety net: drop any item whose composite LazyColumn key has
+    // already been seen. The individual sources (apps, shortcuts, deeplinks,
+    // system commands, ...) build their own ids, but the drawer merges them
+    // all and a single collision would crash the whole screen on draw.
+    // Cheaper to filter here than to chase every upstream producer. Keys are
+    // built once per result list, not again on every layout pass.
+    val keyedResults = remember(results) {
+        val seenKeys = HashSet<Any>(results.size)
+        results.mapNotNull { item -> itemKey(item).takeIf(seenKeys::add)?.let { it to item } }
+    }
     val aiPromptReady by state.aiPromptReady.collectAsState()
     // Set the moment a message goes to the AI. The field empties at once, so
     // the text reads as leaving the bar for its bubble, and the button holds
@@ -388,20 +397,13 @@ fun AppDrawerScreen(
                             .fillMaxSize()
                             .nestedScroll(nestedScrollConnection),
                     ) {
-                        // Final safety net: drop any item whose composite LazyColumn
-                        // key has already been seen. The individual sources (apps,
-                        // shortcuts, deeplinks, system commands, ...) build their
-                        // own ids, but the drawer merges them all and a single
-                        // collision would crash the whole screen on draw. Cheaper
-                        // to filter here than to chase every upstream producer.
-                        val seenKeys = HashSet<Any>(results.size)
-                        val uniqueResults = results.filterIndexed { i, item ->
-                            seenKeys.add(itemKey(item, i))
-                        }
-                        itemsIndexed(
-                            items = uniqueResults,
-                            key = { index, item -> itemKey(item, index) },
-                        ) { index, item ->
+                        items(
+                            count = keyedResults.size,
+                            key = { keyedResults[it].first },
+                            // Row layouts differ by result type; reuse only like with like.
+                            contentType = { keyedResults[it].second.javaClass },
+                        ) { index ->
+                            val item = keyedResults[index].second
                             Box(
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = null,
@@ -880,7 +882,7 @@ private fun ResultRow(
     }
 }
 
-private fun itemKey(item: SearchResult, index: Int): Any = when (item) {
+private fun itemKey(item: SearchResult): Any = when (item) {
     is SearchResult.App -> "app:${item.appPackage}|${item.user}"
     is SearchResult.Contact -> "contact:${item.phoneNumber}"
     is SearchResult.Link -> "link:${item.link.id}"

@@ -742,10 +742,10 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putString(LAST_MONTHLY_SPEND_REPORT_MONTH, value).apply() }
 
     fun getAppOpenCount(packageName: String): Int =
-        prefs.getInt("open_count_$packageName", 0)
+        prefs.getInt("$OPEN_COUNT_PREFIX$packageName", 0)
 
     fun incrementAppOpenCount(packageName: String) =
-        prefs.edit { putInt("open_count_$packageName", getAppOpenCount(packageName) + 1) }
+        prefs.edit { putInt("$OPEN_COUNT_PREFIX$packageName", getAppOpenCount(packageName) + 1) }
 
     fun getTimeBucketAffinity(packageName: String, bucket: Int): Float {
         val count = getTimeBucketOpenCount(packageName, bucket)
@@ -756,10 +756,10 @@ class Prefs(context: Context) {
 
     /** Raw opens of [packageName] recorded in the six-hour [bucket] (0 = 00:00–05:59). */
     fun getTimeBucketOpenCount(packageName: String, bucket: Int): Int =
-        prefs.getInt("tb_${bucket}_$packageName", 0)
+        prefs.getInt("$TIME_BUCKET_PREFIX${bucket}_$packageName", 0)
 
     fun recordTimeBucketOpen(packageName: String, bucket: Int) =
-        prefs.edit { putInt("tb_${bucket}_$packageName", prefs.getInt("tb_${bucket}_$packageName", 0) + 1) }
+        prefs.edit { putInt("$TIME_BUCKET_PREFIX${bucket}_$packageName", prefs.getInt("$TIME_BUCKET_PREFIX${bucket}_$packageName", 0) + 1) }
 
     var budgetIncome: Double
         get() = java.lang.Double.longBitsToDouble(prefs.getLong(BUDGET_INCOME, 0L))
@@ -1157,5 +1157,16 @@ class Prefs(context: Context) {
         const val COMPANION_PHOTOS = "COMPANION_PHOTOS"
         const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
         const val COMPANION_FILES = "COMPANION_FILES"
+
+        private const val OPEN_COUNT_PREFIX = "open_count_"
+        private const val TIME_BUCKET_PREFIX = "tb_"
+
+        /**
+         * Per-app usage counters, written on every launch. Their keys hold the
+         * package name, so they contain a dot like rename keys do; listeners
+         * that react to dotted keys must skip these.
+         */
+        fun isUsageCounterKey(key: String): Boolean =
+            key.startsWith(OPEN_COUNT_PREFIX) || key.startsWith(TIME_BUCKET_PREFIX)
     }
 }

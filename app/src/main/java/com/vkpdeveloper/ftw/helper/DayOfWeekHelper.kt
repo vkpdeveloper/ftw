@@ -22,6 +22,7 @@ object DayOfWeekHelper {
         "dec" to 11, "december" to 11,
     )
 
+    private val whitespaceRegex = Regex("\\s+")
     private val dayFormat = SimpleDateFormat("EEEE", Locale.getDefault())
     private val fullFormat = SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault())
 
@@ -45,7 +46,7 @@ object DayOfWeekHelper {
 
     fun evaluate(rawQuery: String): SearchResult.DateMath? {
         if (rawQuery.isBlank()) return null
-        val q = rawQuery.trim().lowercase().replace(Regex("\\s+"), " ")
+        val q = rawQuery.trim().lowercase().replace(whitespaceRegex, " ")
         val cal = parse(q) ?: return null
         val dayName = dayFormat.format(cal.time)
         val fullDate = fullFormat.format(cal.time)

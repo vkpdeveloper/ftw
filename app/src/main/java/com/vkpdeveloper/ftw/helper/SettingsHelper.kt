@@ -14,8 +14,8 @@ object SettingsHelper {
      */
     const val ACTION_OPEN_APP_LOCK = "com.vkpdeveloper.ftw.action.OPEN_APP_LOCK"
 
-    private var cachedSettings: List<SettingsItem>? = null
-    private var trie: SettingsTrie? = null
+    @Volatile private var cachedSettings: List<SettingsItem>? = null
+    @Volatile private var trie: SettingsTrie? = null
 
     private class SettingsTrie {
         private class Node {
@@ -261,32 +261,43 @@ object SettingsHelper {
         return coreSettings
     }
 
+    /**
+     * Resolving ~40 settings intents is one binder call each, so the drawer
+     * runs this on IO when it opens rather than on the first keystroke.
+     */
+    fun prewarm(context: Context) {
+        val all = getSettings(context)
+        trieFor(all)
+    }
+
     fun getSettings(context: Context): List<SettingsItem> {
         cachedSettings?.let { return it }
-
-        val resolvedSettings = (ftwSettings() + predefinedSettings(context).filter { isIntentResolvable(context, it.intent) })
-            .distinctBy { SearchMatcher.normalize(it.label) }
-
-        cachedSettings = resolvedSettings
-        return resolvedSettings
+        return synchronized(this) {
+            cachedSettings ?: (ftwSettings() + predefinedSettings(context).filter { isIntentResolvable(context, it.intent) })
+                .distinctBy { SearchMatcher.normalize(it.label) }
+                .also { cachedSettings = it }
+        }
     }
+
+    private fun trieFor(settings: List<SettingsItem>): SettingsTrie =
+        trie ?: synchronized(this) { trie ?: buildTrie(settings).also { trie = it } }
 
     fun searchSettings(context: Context, query: String): List<SettingsItem> {
         val allSettings = getSettings(context)
-        if (trie == null) trie = buildTrie(allSettings)
+        val trie = trieFor(allSettings)
 
         if (query.isBlank()) {
             return allSettings.take(10)
         }
 
-        val normalized = SearchMatcher.normalize(query)
-        val trieHits = trie!!.search(normalized)
+        val prepared = SearchMatcher.Prepared(query)
+        val trieHits = trie.search(prepared.normalized)
         if (trieHits.isEmpty()) return emptyList()
 
         return trieHits.map { item ->
-            val labelScore = SearchMatcher.matchScore(query, item.label)
+            val labelScore = SearchMatcher.matchScore(prepared, SearchMatcher.Prepared(item.label))
             val keywordScore = item.keywords.maxOfOrNull { keyword ->
-                SearchMatcher.matchScore(query, keyword)
+                SearchMatcher.matchScore(prepared, SearchMatcher.Prepared(keyword))
             } ?: 0
             item to maxOf(labelScore, keywordScore)
         }.filter { it.second > 0 }
@@ -308,7 +319,7 @@ object SettingsHelper {
         }
     }
 
-    fun clearCache() {
+    fun clearCache() = synchronized(this) {
         cachedSettings = null
         trie = null
     }
