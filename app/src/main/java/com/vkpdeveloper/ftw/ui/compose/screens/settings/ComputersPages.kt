@@ -1,0 +1,247 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.settings
+
+import android.text.format.DateUtils
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.link.Link
+import com.vkpdeveloper.ftw.link.LinkPeer
+import com.vkpdeveloper.ftw.link.LinkPeers
+import com.vkpdeveloper.ftw.link.LinkSms
+import com.vkpdeveloper.ftw.link.LinkWire
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import kotlinx.coroutines.delay
+
+/** The value on the Settings row: Off, On, or who is connected. */
+fun computersValue(prefs: Prefs): String = when {
+    !prefs.companionEnabled -> "Off"
+    Link.hasReady -> "Connected"
+    else -> "On"
+}
+
+/** Settings > Computers: the switch, paired computers, and what they may use. */
+@Composable
+fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, onPair: () -> Unit) {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(prefs.companionEnabled) }
+    LinkPeers.ensureLoaded(context)
+    val peers by LinkPeers.peers.collectAsStateWithLifecycle()
+    val state by Link.state.collectAsStateWithLifecycle()
+
+    SettingsPage(title = "Computers", onBack = onBack) {
+        SettingsCard {
+            SwitchRow("Connect to computers", enabled) { on ->
+                prefs.companionEnabled = on
+                enabled = on
+                Link.sync(context)
+            }
+        }
+        if (!enabled) return@SettingsPage
+        SettingsCard(label = "Paired") {
+            peers.forEach { peer ->
+                PeerRow(peer, state.connected[peer.fingerprint]) { Link.unpair(context, peer.fingerprint) }
+            }
+            AddRow("Pair a computer", onPair)
+        }
+        SettingsCard(label = "Your computer can use") {
+            FeatureSwitch(
+                title = "Notifications",
+                capability = Capability.NOTIFICATION_LISTENER,
+                why = "To show your phone's notifications on your computer, ftw needs to see them as they arrive.",
+                onEnable = onEnable,
+                read = { prefs.companionNotifications },
+                write = { prefs.companionNotifications = it },
+            )
+            FeatureSwitch(
+                title = "Calls",
+                capability = Capability.PHONE_CALLS,
+                why = "To show who is calling and answer from your computer.",
+                onEnable = onEnable,
+                read = { prefs.companionCalls },
+                write = { prefs.companionCalls = it },
+            )
+            FeatureSwitch(
+                title = "Photos",
+                capability = Capability.PHOTOS,
+                why = "To browse your recent photos from your computer.",
+                onEnable = onEnable,
+                read = { prefs.companionPhotos },
+                write = { prefs.companionPhotos = it },
+            )
+            FeatureSwitch(
+                title = "Screen time",
+                capability = Capability.USAGE_STATS,
+                why = "To show your screen time on your computer.",
+                onEnable = onEnable,
+                read = { prefs.companionScreenTime },
+                write = { prefs.companionScreenTime = it },
+            )
+            TextMessagesRow()
+        }
+    }
+}
+
+@Composable
+private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) {
+    val where = when {
+        path != null -> "Connected now via ${path.label}"
+        else -> "Last seen " + DateUtils.getRelativeTimeSpanString(
+            peer.lastSeen.takeIf { it > 0 } ?: peer.pairedAt,
+            System.currentTimeMillis(),
+            DateUtils.MINUTE_IN_MILLIS,
+        )
+    }
+    SettingsItem(title = peer.name, subtitle = "${peer.platformLabel} · $where") {
+        Spacer(Modifier.width(12.dp))
+        PillButton("Unpair", onClick = onUnpair)
+    }
+}
+
+/**
+ * A switch that also needs an Android grant: on only while both hold. Turning
+ * it on without the grant asks first, and flips on when the person returns
+ * with it.
+ */
+@Composable
+private fun FeatureSwitch(
+    title: String,
+    capability: Capability,
+    why: String,
+    onEnable: EnableCapability,
+    read: () -> Boolean,
+    write: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    var granted by remember { mutableStateOf(PermissionStatus.isGranted(context, prefs, capability)) }
+    var on by remember { mutableStateOf(read()) }
+    var waiting by remember { mutableStateOf(false) }
+    fun set(value: Boolean) {
+        write(value)
+        on = value
+        Link.sync(context)
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val now = PermissionStatus.isGranted(context, prefs, capability)
+        val changed = now != granted
+        granted = now
+        if (waiting && now) set(true) else if (changed) Link.sync(context)
+        waiting = false
+    }
+    SwitchRow(title, on && granted) { value ->
+        when {
+            !value -> set(false)
+            granted -> set(true)
+            else -> {
+                waiting = true
+                onEnable(capability, why)
+            }
+        }
+    }
+}
+
+/** Texts live in the separate CalmOS Link app, which holds the SMS permissions. */
+@Composable
+private fun TextMessagesRow() {
+    val context = LocalContext.current
+    var installed by remember { mutableStateOf(LinkSms.installed(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = LinkSms.installed(context) }
+    if (installed) {
+        NavRow("Text messages", value = "CalmOS Link") {
+            context.packageManager.getLaunchIntentForPackage(BuildConfig.LINK_PACKAGE)?.let(context::startActivity)
+        }
+    } else {
+        ValueRow("Text messages", "Needs CalmOS Link")
+    }
+}
+
+/**
+ * Pair a computer: open for two minutes while this page shows. A computer
+ * that dials in shows its name and a code; Pair only if both screens match.
+ */
+@Composable
+fun PairComputerPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val state by Link.state.collectAsStateWithLifecycle()
+    DisposableEffect(Unit) {
+        Link.openPairing()
+        onDispose { Link.closePairing() }
+    }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.pairingUntil) {
+        while (state.pairingUntil != null) {
+            now = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    val offer = state.offer
+    val until = state.pairingUntil
+
+    SettingsPage(title = "Pair a computer", onBack = onBack) {
+        when {
+            offer != null -> {
+                SettingsCard {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FtwText(text = offer.name, style = rowStyle(), textAlign = TextAlign.Center, maxLines = 2)
+                        FtwText(
+                            text = offer.code.chunked(3).joinToString(" "),
+                            style = bigNumberStyle().copy(fontSize = 40.sp, letterSpacing = 2.sp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                SettingsNote("Pair only if your computer shows the same code.")
+                Spacer(Modifier.height(8.dp))
+                SolidButton("Pair") {
+                    Link.acceptPairing()
+                    onBack()
+                }
+                Spacer(Modifier.height(10.dp))
+                GhostButton("Cancel", onClick = onBack)
+            }
+            until != null -> {
+                val left = ((until - now).coerceAtLeast(0) / 1000).toInt()
+                SettingsCard {
+                    ValueRow("This phone", Link.phoneName(context))
+                    ValueRow("Open for", "%d:%02d".format(left / 60, left % 60))
+                }
+                SettingsNote("In CalmOS on your computer, pick this phone. It has to be on the same Wi-Fi or Tailscale.")
+            }
+            else -> {
+                SettingsNote("Pairing closed.")
+                Spacer(Modifier.height(8.dp))
+                SolidButton("Open again") { Link.openPairing() }
+            }
+        }
+    }
+}
