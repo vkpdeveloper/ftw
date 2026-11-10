@@ -87,6 +87,7 @@ enum class HomeView(@DrawableRes val icon: Int, val label: String) {
     ESSENTIALS(R.drawable.ic_hi_essentials, "Essentials"),
     NOTIFICATIONS(R.drawable.ic_hi_notifications, "Notifications"),
     TASKS(R.drawable.ic_hi_tasks, "Tasks"),
+    WIDGETS(R.drawable.ic_hi_widgets, "Widgets"),
     SETTINGS(R.drawable.ic_hi_settings, "Settings"),
 }
 

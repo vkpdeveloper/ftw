@@ -31,11 +31,12 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
 
-/** Dock views this profile shows. Essentials and Settings are always there. */
-fun Profile.dockViews(): List<HomeView> = HomeView.entries.filter { view ->
+/** Dock views this profile shows. Essentials and Settings are always there; Widgets only while its Labs switch is on. */
+fun Profile.dockViews(widgets: Boolean): List<HomeView> = HomeView.entries.filter { view ->
     when (view) {
         HomeView.NOTIFICATIONS -> Profile.VIEW_NOTIFICATIONS in views
         HomeView.TASKS -> Profile.VIEW_TASKS in views
+        HomeView.WIDGETS -> widgets
         else -> true
     }
 }

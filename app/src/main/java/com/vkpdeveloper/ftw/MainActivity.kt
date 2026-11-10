@@ -205,6 +205,16 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
     }
 
+    // The Widgets page's bind prompt and configure screens answer here: the
+    // configure screen can only be started through AppWidgetHost, which
+    // reports back with a request code, not an ActivityResult callback.
+    @Deprecated("Needed for AppWidgetHost.startAppWidgetConfigureActivityForResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (com.vkpdeveloper.ftw.widgets.WidgetsLab.onActivityResult(this, requestCode, resultCode)) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onStart() {
         super.onStart()
         restartLauncherOrCheckTheme()

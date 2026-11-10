@@ -79,6 +79,9 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalFocusManager
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEmptyState
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
+import com.vkpdeveloper.ftw.ui.compose.screens.home.WidgetsPage
+import com.vkpdeveloper.ftw.widgets.WidgetsLab
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDot
 import com.vkpdeveloper.ftw.ui.compose.screens.home.APP_ROW_PADDING
@@ -303,6 +306,8 @@ fun HomeScreen(
     // turns on editing, where names can be dragged into a new order.
     var editPrompt by remember { mutableStateOf(false) }
     var editingHome by rememberSaveable { mutableStateOf(false) }
+    // The same long-press, pill and Done on the Widgets view (Settings > Labs).
+    var editingWidgets by rememberSaveable { mutableStateOf(false) }
     // On Tasks the dock's pill is a field for a new task; typing is its focus.
     var taskDraft by rememberSaveable { mutableStateOf("") }
     var taskTyping by remember { mutableStateOf(false) }
@@ -346,7 +351,15 @@ fun HomeScreen(
     LaunchedEffect(Unit) { if (viewModel.appList.value == null) viewModel.getAppList() }
     ProfileStore.ensureLoaded(context)
     val profileState by ProfileStore.state.collectAsStateWithLifecycle()
-    val dockViews = remember(profileState) { profileState.active.dockViews() }
+    WidgetsLab.ensureLoaded(context)
+    val widgetsOn by WidgetsLab.enabled.collectAsStateWithLifecycle()
+    val dockViews = remember(profileState, widgetsOn) { profileState.active.dockViews(widgetsOn) }
+    // Widgets update only while ftw is in front. Keyed, never under an if: see the Compose slot gotcha.
+    LifecycleStartEffect(widgetsOn) {
+        val host = if (widgetsOn) WidgetsLab.host(context) else null
+        host?.startListening()
+        onStopOrDispose { host?.stopListening() }
+    }
     var profileSheet by remember { mutableStateOf(false) }
 
     // Pressing home while already home goes back to Essentials, like any launcher.
@@ -365,15 +378,17 @@ fun HomeScreen(
             taskSheet = null
             editPrompt = false
             editingHome = false
+            editingWidgets = false
         }
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    BackHandler(enabled = taskTyping || sheetTarget != null || linkSheet != null || shortcutSheet != null || taskSheet != null || dockExpanded || editPrompt || editingHome || homeView != HomeView.ESSENTIALS) {
+    BackHandler(enabled = taskTyping || sheetTarget != null || linkSheet != null || shortcutSheet != null || taskSheet != null || dockExpanded || editPrompt || editingHome || editingWidgets || homeView != HomeView.ESSENTIALS) {
         when {
             taskSheet != null -> taskSheet = null
             taskTyping -> focusManager.clearFocus()
             editingHome -> editingHome = false
+            editingWidgets -> editingWidgets = false
             editPrompt -> editPrompt = false
             sheetTarget != null -> sheetTarget = null
             linkSheet != null -> linkSheet = null
@@ -387,6 +402,7 @@ fun HomeScreen(
     // message check, as closing the old settings page did.
     var previousView by remember { mutableStateOf(homeView) }
     LaunchedEffect(homeView) {
+        if (homeView != HomeView.WIDGETS) editingWidgets = false
         if (homeView != HomeView.TASKS) {
             focusManager.clearFocus()
             taskTyping = false
@@ -805,6 +821,7 @@ fun HomeScreen(
         dockExpanded = false
         editPrompt = false
         editingHome = false
+        editingWidgets = false
         deepStartSheet = false
     }
 
@@ -812,10 +829,10 @@ fun HomeScreen(
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
-    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, shortcutSheet, editPrompt, editingHome, profileState, deepModeActive) {
+    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, shortcutSheet, editPrompt, editingHome, editingWidgets, profileState, deepModeActive) {
         if (deepModeActive) {
             FtwGestures(onDoubleClick = onDoubleTapToLock, onSwipeDown = { expandNotificationDrawer(context) })
-        } else if (taskComposing || editingHome) {
+        } else if (taskComposing || editingHome || editingWidgets) {
             FtwGestures()
         } else if (taskTyping) {
             // A tap outside the field puts the keyboard away; nothing else fires.
@@ -833,8 +850,8 @@ fun HomeScreen(
                     }
                 },
                 onDoubleClick = onDoubleTapToLock,
-                // Only on Essentials: in the lists a long-press means an app.
-                onLongClick = if (homeView != HomeView.ESSENTIALS) null else {
+                // Only on Essentials and Widgets: in the lists a long-press means an app.
+                onLongClick = if (homeView != HomeView.ESSENTIALS && homeView != HomeView.WIDGETS) null else {
                     {
                         dockExpanded = false
                         editPrompt = true
@@ -1524,6 +1541,18 @@ fun HomeScreen(
         }
 
         AnimatedVisibility(
+            visible = homeView == HomeView.WIDGETS && !dockActive,
+            enter = fadeIn(tween(VIEW_FADE_MS)),
+            exit = fadeOut(tween(VIEW_FADE_MS)),
+        ) {
+            WidgetsPage(
+                editing = editingWidgets,
+                topInset = statusTop + 24.dp,
+                bottomInset = dockTop + 8.dp,
+            )
+        }
+
+        AnimatedVisibility(
             visible = homeView == HomeView.SETTINGS && !dockActive,
             enter = fadeIn(tween(VIEW_FADE_MS)),
             exit = fadeOut(tween(VIEW_FADE_MS)),
@@ -1560,9 +1589,12 @@ fun HomeScreen(
         // Hidden while docked, and while typing elsewhere (a new habit): the
         // keyboard covers it anyway and its taps would land on the text. On
         // Tasks the dock holds the field, so it stays and rides the keyboard.
-        if (editingHome && !dockActive) {
+        if ((editingHome || editingWidgets) && !dockActive) {
             EditHomeDone(
-                onClick = { editingHome = false },
+                onClick = {
+                    editingHome = false
+                    editingWidgets = false
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBottom + DOCK_BOTTOM_MARGIN),
@@ -1648,17 +1680,21 @@ fun HomeScreen(
         }
 
         AnimatedVisibility(
-            visible = editPrompt && !editingHome && homeView == HomeView.ESSENTIALS && !dockActive,
+            visible = editPrompt && !editingHome && !editingWidgets &&
+                (homeView == HomeView.ESSENTIALS || homeView == HomeView.WIDGETS) && !dockActive,
             enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it / 3 },
             exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = dockTop + 10.dp),
         ) {
-            EditHomePrompt(onClick = {
-                editPrompt = false
-                editingHome = true
-            })
+            EditHomePrompt(
+                text = if (homeView == HomeView.WIDGETS) "Edit widgets" else "Edit home page",
+                onClick = {
+                    editPrompt = false
+                    if (homeView == HomeView.WIDGETS) editingWidgets = true else editingHome = true
+                },
+            )
         }
 
         ProfileOverlays(
