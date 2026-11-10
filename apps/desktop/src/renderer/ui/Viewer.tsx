@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type PointerEvent, type WheelEvent } from 
 import type { PhoneItem } from '../../shared/bridge'
 import { itemUrl, type Preview } from '../../shared/items'
 import { calm } from '../lib/calm'
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from './ContextMenu'
+import { ItemMenuItems } from './ItemMenu'
 import { Icon, Pill, RoundButton, useToast } from './kit'
 
 export interface ViewerEntry {
@@ -21,7 +23,20 @@ export interface ViewerEntry {
  * close. Images zoom on click or scroll and pan while zoomed; at normal size
  * they drag out to other apps.
  */
-export function Viewer({ entries, index, onIndex, onClose }: { entries: ViewerEntry[]; index: number; onIndex: (index: number) => void; onClose: () => void }) {
+export function Viewer({
+  entries,
+  index,
+  onIndex,
+  onClose,
+  onDelete,
+}: {
+  entries: ViewerEntry[]
+  index: number
+  onIndex: (index: number) => void
+  onClose: () => void
+  /** Offered in the right-click menu when the view can delete. */
+  onDelete?: (index: number) => void
+}) {
   const entry = entries[index]
   const toast = useToast()
   const hasPrev = index > 0
@@ -29,6 +44,8 @@ export function Viewer({ entries, index, onIndex, onClose }: { entries: ViewerEn
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // An open menu or a sheet on top has the keys.
+      if ((e.target as HTMLElement | null)?.closest('[role="menu"]') || document.querySelector('[role="dialog"]')) return
       if (e.key === 'Escape' || e.key === ' ') {
         e.preventDefault()
         onClose()
@@ -66,30 +83,37 @@ export function Viewer({ entries, index, onIndex, onClose }: { entries: ViewerEn
           <RoundButton icon={Cancel01Icon} label="Close" size={36} onClick={onClose} />
         </div>
       </div>
-      <div className="relative min-h-0 flex-1">
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.div
-            key={entry.key}
-            className="absolute inset-0 px-16 pb-6"
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.1 } }}
-            transition={{ type: 'spring', stiffness: 380, damping: 34 }}
-          >
-            <Stage entry={entry} />
-          </motion.div>
-        </AnimatePresence>
-        {hasPrev ? (
-          <div className="absolute left-4 top-1/2 -translate-y-1/2">
-            <RoundButton icon={ArrowLeft01Icon} label="Previous" size={40} onClick={() => onIndex(index - 1)} />
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div className="relative min-h-0 flex-1">
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.div
+                key={entry.key}
+                className="absolute inset-0 px-16 pb-6"
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, transition: { duration: 0.1 } }}
+                transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+              >
+                <Stage entry={entry} />
+              </motion.div>
+            </AnimatePresence>
+            {hasPrev ? (
+              <div className="absolute left-4 top-1/2 -translate-y-1/2">
+                <RoundButton icon={ArrowLeft01Icon} label="Previous" size={40} onClick={() => onIndex(index - 1)} />
+              </div>
+            ) : null}
+            {hasNext ? (
+              <div className="absolute right-4 top-1/2 -translate-y-1/2">
+                <RoundButton icon={ArrowRight01Icon} label="Next" size={40} onClick={() => onIndex(index + 1)} />
+              </div>
+            ) : null}
           </div>
-        ) : null}
-        {hasNext ? (
-          <div className="absolute right-4 top-1/2 -translate-y-1/2">
-            <RoundButton icon={ArrowRight01Icon} label="Next" size={40} onClick={() => onIndex(index + 1)} />
-          </div>
-        ) : null}
-      </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ItemMenuItems item={entry.item} preview={entry.preview} onDelete={onDelete ? () => onDelete(index) : undefined} />
+        </ContextMenuContent>
+      </ContextMenu>
     </motion.div>
   )
 }
@@ -153,7 +177,7 @@ function ZoomImage({ entry }: { entry: ViewerEntry }) {
   }
 
   const onPointerDown = (e: PointerEvent) => {
-    if (view.scale === 1) return
+    if (view.scale === 1 || e.button !== 0) return
     pan.current = { x: e.clientX, y: e.clientY, moved: false }
     e.currentTarget.setPointerCapture(e.pointerId)
   }

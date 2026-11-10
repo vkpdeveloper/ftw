@@ -27,6 +27,8 @@ import { previewOf } from '../../shared/items'
 import type { PhoneEntry, StorageRoot } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useRequest, useSnapshot, type Load } from '../lib/calm'
 import { bytesLabel } from '../lib/format'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/ContextMenu'
+import { OpenWithMenu, useCanCopyFiles, useItemActions } from '../ui/ItemMenu'
 import { Empty, Icon, Pill, PillField, RoundButton, Sheet, SolidButton, GhostButton, useToast } from '../ui/kit'
 import { Viewer, type ViewerEntry } from '../ui/Viewer'
 
@@ -120,6 +122,10 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
   const [viewing, setViewing] = useState<number | null>(null)
   const [dropping, setDropping] = useState(false)
   const [ready, setReady] = useState<Set<string>>(new Set())
+  const [menuFor, setMenuFor] = useState<PhoneEntry | null>(null)
+  const renameAfterMenu = useRef<string | null>(null)
+  const actions = useItemActions()
+  const canCopyFiles = useCanCopyFiles()
   const transfers = useSnapshot().transfers.filter((t) => t.state === 'running')
 
   const root = roots.find((r) => path === r.path || path.startsWith(`${r.path}/`)) ?? roots[0]
@@ -264,7 +270,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
     if (viewing !== null || confirm || renaming) return
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
-      if (target?.closest('input, textarea')) return
+      if (target?.closest('input, textarea, [role="menu"]')) return
       const mod = e.metaKey || e.ctrlKey
       if (mod && e.key === 'ArrowUp') {
         e.preventDefault()
@@ -301,6 +307,21 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
     const paths = [...e.dataTransfer.files].map((f) => calm.pathForFile(f)).filter(Boolean)
     void upload(paths)
   }
+
+  // Right-click acts on the selection when the row is in it, like Finder; otherwise it selects just that row.
+  const onContextMenu = (e: MouseEvent) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('[data-path]')
+    const entry = row && !renaming ? shown.find((x) => x.path === row.dataset.path) : undefined
+    if (!entry) return e.preventDefault()
+    if (!selected.has(entry.path)) {
+      anchor.current = entry.path
+      setSelected(new Set([entry.path]))
+    }
+    setMenuFor(entry)
+  }
+  const targets = menuFor ? (selected.has(menuFor.path) ? picked : [menuFor]) : []
+  const targetFiles = targets.filter((x) => !x.dir)
+  const allFiles = targets.length > 0 && targetFiles.length === targets.length
 
   const sortBy = (key: SortKey) => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key !== 'name' }))
 
@@ -375,27 +396,51 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
           <SortHead label="Size" active={sort.key === 'size'} desc={sort.desc} onClick={() => sortBy('size')} right />
         </div>
 
-        <div className={`scroll min-h-0 flex-1 pb-32 transition-opacity ${stale ? 'opacity-50' : ''}`} onClick={(e) => e.target === e.currentTarget && setSelected(new Set())}>
-          {load.state === 'error' && !stale ? (
-            <Empty title={load.code === 'not_found' ? 'This folder is gone' : 'Could not open this folder'} body={load.message} action={<Pill onClick={() => go(roots[0].path)}>Go to {roots[0].name}</Pill>} />
-          ) : null}
-          {load.state === 'ready' && !stale && !shown.length ? (
-            filter.trim() ? <Empty title="No matches" /> : <Empty title="This folder is empty" body="Drop files here to add them." />
-          ) : null}
-          {shown.map((entry) => (
-            <FileRow
-              key={entry.path}
-              entry={entry}
-              selected={selected.has(entry.path)}
-              renaming={renaming === entry.path}
-              onClick={(e) => click(entry, e)}
-              onOpen={() => open(entry)}
-              onHover={() => prefetch(entry)}
-              onDragStart={(e) => dragOut(entry, e)}
-              onRename={(name) => void rename(entry, name)}
-            />
-          ))}
-        </div>
+        <ContextMenu>
+          <ContextMenuTrigger asChild onContextMenu={onContextMenu}>
+            <div className={`scroll min-h-0 flex-1 pb-32 transition-opacity ${stale ? 'opacity-50' : ''}`} onClick={(e) => e.target === e.currentTarget && setSelected(new Set())}>
+              {load.state === 'error' && !stale ? (
+                <Empty title={load.code === 'not_found' ? 'This folder is gone' : 'Could not open this folder'} body={load.message} action={<Pill onClick={() => go(roots[0].path)}>Go to {roots[0].name}</Pill>} />
+              ) : null}
+              {load.state === 'ready' && !stale && !shown.length ? (
+                filter.trim() ? <Empty title="No matches" /> : <Empty title="This folder is empty" body="Drop files here to add them." />
+              ) : null}
+              {shown.map((entry) => (
+                <FileRow
+                  key={entry.path}
+                  entry={entry}
+                  selected={selected.has(entry.path)}
+                  renaming={renaming === entry.path}
+                  onClick={(e) => click(entry, e)}
+                  onOpen={() => open(entry)}
+                  onHover={() => prefetch(entry)}
+                  onDragStart={(e) => dragOut(entry, e)}
+                  onRename={(name) => void rename(entry, name)}
+                />
+              ))}
+            </div>
+          </ContextMenuTrigger>
+          {/* Rename starts once the menu has closed and let go of focus, or its field would lose it at once. */}
+          <ContextMenuContent
+            onCloseAutoFocus={(e) => {
+              e.preventDefault()
+              setRenaming(renameAfterMenu.current)
+              renameAfterMenu.current = null
+            }}
+          >
+            {targets.length === 1 && targets[0].dir ? <ContextMenuItem onSelect={() => go(targets[0].path)}>Open</ContextMenuItem> : null}
+            {allFiles ? <ContextMenuItem onSelect={() => void actions.open(targetFiles.map(fileItem))}>Open on computer</ContextMenuItem> : null}
+            {allFiles && targets.length === 1 ? <OpenWithMenu item={fileItem(targets[0])} /> : null}
+            {allFiles || (targets.length === 1 && targets[0].dir) ? <ContextMenuSeparator /> : null}
+            <ContextMenuItem onSelect={() => void download(targets)}>{targets.length > 1 ? `Download ${targets.length} items` : 'Download'}</ContextMenuItem>
+            {allFiles && canCopyFiles ? (
+              <ContextMenuItem onSelect={() => void actions.copyFiles(targetFiles.map(fileItem))}>{targets.length > 1 ? `Copy ${targets.length} files` : 'Copy'}</ContextMenuItem>
+            ) : null}
+            {targets.length === 1 ? <ContextMenuItem onSelect={() => (renameAfterMenu.current = targets[0].path)}>Rename</ContextMenuItem> : null}
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => setConfirm(targets)}>{targets.length > 1 ? `Delete ${targets.length} items` : 'Delete'}</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
 
         {transfers.length ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-[84px] flex justify-center">
@@ -414,6 +459,14 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
         ) : null}
       </section>
 
+
+      <AnimatePresence>
+        {viewing !== null && viewerEntries[viewing] ? (
+          <Viewer entries={viewerEntries} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onDelete={(i) => setConfirm([viewable[i]])} />
+        ) : null}
+      </AnimatePresence>
+
+      {/* After the viewer, so deleting from it asks on top of it. */}
       <Sheet open={!!confirm} onClose={() => setConfirm(null)} title={confirm?.length === 1 ? `Delete ${confirm[0].name}?` : `Delete ${confirm?.length ?? 0} items?`}>
         <div className="px-1 pb-5 text-[14px] text-ink/60">They are removed from the phone for good.</div>
         <div className="flex justify-end gap-2">
@@ -421,10 +474,6 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
           <SolidButton onClick={() => confirm && void remove(confirm)}>Delete</SolidButton>
         </div>
       </Sheet>
-
-      <AnimatePresence>
-        {viewing !== null && viewerEntries[viewing] ? <Viewer entries={viewerEntries} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} /> : null}
-      </AnimatePresence>
     </div>
   )
 }
@@ -472,6 +521,7 @@ function FileRow({
   return (
     <div
       id={`row-${entry.path}`}
+      data-path={entry.path}
       className={`grid h-10 cursor-default grid-cols-[minmax(0,1fr)_180px_90px] items-center gap-3 rounded-[12px] px-3 text-[13.5px] ${selected ? 'bg-ink/[0.1]' : 'hover:bg-ink/[0.04]'}`}
       onClick={onClick}
       onDoubleClick={onOpen}
