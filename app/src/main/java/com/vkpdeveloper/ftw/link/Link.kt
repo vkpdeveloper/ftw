@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.analytics.Analytics
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
@@ -218,19 +219,14 @@ object Link {
             it.close()
         }
         LinkPeers.remove(context, fingerprint)
+        Analytics.computerUnpaired(byPhone = true)
     }
 
     // ── sessions ─────────────────────────────────────────────────────────────
 
     internal fun onSessionStarted(connection: LinkConnection) {
         mutable.update { it.copy(connected = it.connected + (connection.fingerprint to connection.path)) }
-        connection.send(
-            JSONObject()
-                .put("t", "hello")
-                .put("v", 1)
-                .put("app", BuildConfig.VERSION_NAME)
-                .put("features", JSONArray(LinkFeatures.current(app))),
-        )
+        connection.send(hello())
         connection.send(appearance(app))
         LinkWatchers.onSessionStarted(app, connection)
         LinkService.update(app)
@@ -255,16 +251,21 @@ object Link {
         readyConnections.forEach { it.send(JSONObject(text)) }
     }
 
-    /** Re-sends hello so computers learn a feature changed (a switch, a permission). */
+    /** Re-sends hello so computers learn a feature changed (a switch, a permission, Share anonymous usage). */
     fun featuresChanged() {
         if (!hasReady) return
-        broadcast(
-            JSONObject()
-                .put("t", "hello")
-                .put("v", 1)
-                .put("app", BuildConfig.VERSION_NAME)
-                .put("features", JSONArray(LinkFeatures.current(app))),
-        )
+        broadcast(hello())
+    }
+
+    private fun hello(): JSONObject {
+        val (share, id) = Analytics.companionUsage()
+        return JSONObject()
+            .put("t", "hello")
+            .put("v", 1)
+            .put("app", BuildConfig.VERSION_NAME)
+            .put("features", JSONArray(LinkFeatures.current(app)))
+            // The computer sends usage stats as this phone's id, or nothing at all while share is false.
+            .put("usage", JSONObject().put("share", share).apply { if (id != null) put("id", id) })
     }
 
     fun appearance(context: Context): JSONObject {
