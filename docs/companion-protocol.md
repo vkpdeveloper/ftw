@@ -27,7 +27,7 @@ Every connection runs **`Noise_XX_25519_AESGCM_SHA256`** exactly as in the Noise
   - msg 3 (desktop -> phone): `{"name":"Vaibhav's MacBook","platform":"macos|linux|windows","mode":"pair"|"connect"}`.
 - After the handshake:
   - `mode:"connect"`: the phone closes the socket unless the desktop's static key is paired. The desktop closes unless the phone's static key matches the one it paired with.
-  - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
+  - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. The same connection then carries on as a connected session: both sides send `hello`. If either side closes it instead, the desktop reconnects with `mode:"connect"`. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
 - Transport messages: Noise's own nonce counter, AES-GCM nonce = 4 zero bytes + 8-byte big-endian counter (as the spec says). No rekey in v1. Close and reconnect if the counter would pass 2^63.
 
 ### Plaintext inside a transport message
@@ -36,8 +36,9 @@ First byte is the kind:
 
 - `0x01` JSON message: the rest is one UTF-8 JSON object (see below).
 - `0x02` stream chunk: 4-byte big-endian stream id, then raw bytes (at most 60 000 bytes per chunk).
+- `0x03` JSON part: a JSON message too long for one transport message (65 519 bytes of plaintext). Its UTF-8 bytes are split across `0x03` messages and the last piece is sent as a normal `0x01`. The receiver joins the pieces in order. Max 16 MB per message. Lists such as `notif.list` or `sms.messages` can need this.
 
-Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB; the sender keeps at most 4 MB unacknowledged.
+Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where N is the total stream bytes received so far (headers not counted); the sender keeps at most 4 MB unacknowledged.
 
 ## Messages
 
@@ -136,7 +137,12 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `sync.changed` | phone | `kind` | The desktop calls `sync.list` again. |
 | `screentime.days` | desktop, request | `days` (1 to 7) -> `days: [{date: "YYYY-MM-DD", apps: [{pkg, label, minutes}]}]` |
 
-The phone is the only source of truth for tasks, spends, habits and notes; the desktop keeps a read cache for when the phone is away and does not edit offline. Item shapes are whatever the phone's own models serialize to (documented in the phone PR). A kind the phone does not have replies `unsupported`.
+The phone is the only source of truth for tasks, spends, habits and notes; the desktop keeps a read cache for when the phone is away and does not edit offline. Item shapes are whatever the phone's own models serialize to (documented in the phone PR). A kind the phone does not have replies `unsupported`. `sync.upsert` with an item that has no `id` creates it; otherwise the desktop sends back the whole item it got, with its edits. Fields the desktop reads (everything else is shown as-is or ignored):
+
+- tasks: `id`, `text`, `done`, `time?` ("HH:mm"), `date?` ("YYYY-MM-DD")
+- spends: `id`, `amount`, `currency?`, `merchant?`, `category?`, `day?` ("YYYY-MM-DD"), `remark?`. New spends from the desktop send `amount` and `remark`.
+- habits: `id`, `name`, `doneToday?`. The desktop toggles `doneToday`.
+- notes: `id`, `text`, `time?`
 
 Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirrored notifications and blocks the apps and sites the person chose on the desktop.
 
@@ -159,7 +165,7 @@ The assistant runs on the phone with the phone's tools and login. The desktop ne
 | `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. |
 | `screen.stop` | both | | |
 
-Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. The desktop decodes with WebCodecs `VideoDecoder`.
+Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk but the last of an access unit is filled to the 60 000-byte limit, so a shorter chunk tells the desktop the unit is complete. The desktop decodes with WebCodecs `VideoDecoder`.
 
 ## Feature group names for `hello.features`
 
