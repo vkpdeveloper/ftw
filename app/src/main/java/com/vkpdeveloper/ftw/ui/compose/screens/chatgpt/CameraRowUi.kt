@@ -10,6 +10,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
@@ -212,7 +214,7 @@ private fun LiveCameraTile(onClick: () -> Unit) {
             .background(dockSurface())
             .clickable(onClickLabel = "Open camera", role = Role.Button, onClick = onClick),
     ) {
-        CameraPreview(lensFacing = CameraSelector.LENS_FACING_BACK, modifier = Modifier.fillMaxSize())
+        CameraPreview(lensFacing = CameraSelector.LENS_FACING_BACK, modifier = Modifier.fillMaxSize(), small = true)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -449,6 +451,7 @@ private fun CameraPreview(
     lensFacing: Int,
     modifier: Modifier,
     capture: ImageCapture? = null,
+    small: Boolean = false,
     onBound: (Camera) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -462,8 +465,11 @@ private fun CameraPreview(
         }
     }
     AndroidView(factory = { view }, modifier = modifier)
-    DisposableEffect(lifecycleOwner, lensFacing, capture) {
-        val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
+    DisposableEffect(lifecycleOwner, lensFacing, capture, small) {
+        val preview = Preview.Builder()
+            .apply { if (small) setResolutionSelector(SMALL_PREVIEW) }
+            .build()
+            .also { it.setSurfaceProvider(view.surfaceProvider) }
         val useCases = listOfNotNull(preview, capture).toTypedArray()
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
@@ -523,3 +529,10 @@ private const val LATEST_PX = 144
 private const val THUMB_CACHE_BYTES = 16 * 1024 * 1024
 private val PICK_WHITE = Color(0xFFF2F2F2)
 private val CAMERA_BUTTON = Color(0xFF1C1C1C)
+
+// The dock tile is 56 dp; a full-resolution stream there only costs power.
+private val SMALL_PREVIEW = ResolutionSelector.Builder()
+    .setResolutionStrategy(
+        ResolutionStrategy(android.util.Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+    )
+    .build()
