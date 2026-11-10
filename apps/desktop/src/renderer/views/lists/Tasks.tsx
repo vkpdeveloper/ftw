@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { SyncItem } from '../../../shared/protocol'
 import { RequestError } from '../../lib/calm'
 import { parseTaskLine, taskDay, taskWhen } from '../../lib/taskLine'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../../ui/ContextMenu'
 import { Empty, PillField, RoundButton, Sheet, useToast } from '../../ui/kit'
 import {
   bool,
@@ -174,6 +175,8 @@ export function TasksList({ items, habits, editable }: { items: SyncItem[]; habi
       })
   }
 
+  // A task picked from the right-click menu to edit, started once the menu lets go of focus.
+  const editAfterMenu = useRef<Task | null>(null)
   const startEdit = (task: Task) => {
     setHeld(null)
     setEditing({ task, before: editing ? editing.before : draft })
@@ -187,14 +190,36 @@ export function TasksList({ items, habits, editable }: { items: SyncItem[]; habi
   }
 
   const row = (task: Task, now = false) => (
-    <TaskRow
-      task={task}
-      now={now}
-      editing={editing?.task.id === task.id}
-      editable={editable}
-      onToggle={() => toggle(task)}
-      onHold={() => setHeld(task)}
-    />
+    <ContextMenu>
+      <ContextMenuTrigger asChild disabled={!editable}>
+        <div>
+          <TaskRow
+            task={task}
+            now={now}
+            editing={editing?.task.id === task.id}
+            editable={editable}
+            onToggle={() => toggle(task)}
+            onHold={() => setHeld(task)}
+          />
+        </div>
+      </ContextMenuTrigger>
+      {/* Edit starts once the menu has closed and let go of focus, or the field would lose it at once. */}
+      <ContextMenuContent
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          const next = editAfterMenu.current
+          editAfterMenu.current = null
+          if (next) startEdit(next)
+        }}
+      >
+        <ContextMenuItem onSelect={() => (editAfterMenu.current = task)}>Edit</ContextMenuItem>
+        <ContextMenuItem onSelect={() => void move(task, task.date <= today ? taskDay.addDays(today, 1) : today)}>
+          {task.date <= today ? 'Move to tomorrow' : 'Move to today'}
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => del(task)}>Delete</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 
   return (
@@ -352,8 +377,8 @@ function TaskMotion({ stagger, index, children }: { stagger: boolean; index: num
 }
 
 /**
- * A round box and the task beside it. The whole row toggles; holding it, a
- * right-click or the menu key opens its options. The current task sits on a
+ * A round box and the task beside it. The whole row toggles; holding it opens
+ * its options, right-click opens the same as a menu. The current task sits on a
  * soft surface that glides from row to row as tasks are checked.
  */
 function TaskRow({
