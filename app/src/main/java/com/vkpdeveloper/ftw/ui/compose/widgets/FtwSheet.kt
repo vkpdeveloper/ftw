@@ -18,6 +18,10 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -103,13 +107,62 @@ internal val LocalInSheet = staticCompositionLocalOf { false }
  */
 private val SHEET_SHAPE = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FtwSheet(
     onDismiss: () -> Unit,
     title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    SheetWindow(onDismiss) { maxHeight ->
+        SheetPanel(
+            title = title,
+            titleMaxLines = 2,
+            titleIcon = null,
+            scrollable = true,
+            modifier = Modifier.heightIn(max = maxHeight),
+            content = content,
+        )
+    }
+}
+
+/**
+ * [FtwSheet] for a long list, such as every installed app: the same panel, but
+ * rows are only composed as they scroll in. Put each row in an `item`.
+ */
+@Composable
+fun FtwLazySheet(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    content: LazyListScope.() -> Unit,
+) {
+    SheetWindow(onDismiss) { maxHeight ->
+        CompositionLocalProvider(LocalInSheet provides true) {
+            LazyColumn(
+                modifier = Modifier
+                    .heightIn(max = maxHeight)
+                    .fillMaxWidth()
+                    .edgeLight(SHEET_SHAPE)
+                    .clip(SHEET_SHAPE)
+                    .background(sheetSurface())
+                    .navigationBarsPadding()
+                    .imePadding(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "handle") {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
+                }
+                if (title != null) item(key = "title") { SheetTitle(title, titleMaxLines = 2, titleIcon = null) }
+                content()
+            }
+        }
+    }
+}
+
+/** The window, drag and scrim every windowed sheet shares; [panel] gets the height it may use. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SheetWindow(onDismiss: () -> Unit, panel: @Composable (maxHeight: Dp) -> Unit) {
     // Read before the sheet opens its own window, which would show the bar.
     val hostView = LocalView.current
     val statusBarHidden = remember {
@@ -132,14 +185,7 @@ fun FtwSheet(
         ToastHost()
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            SheetPanel(
-                title = title,
-                titleMaxLines = 2,
-                titleIcon = null,
-                scrollable = true,
-                modifier = Modifier.heightIn(max = maxHeight - top - TOP_GAP),
-                content = content,
-            )
+            panel(maxHeight - top - TOP_GAP)
         }
     }
 }
@@ -273,36 +319,43 @@ private fun SheetPanel(
                 .padding(top = 12.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(width = 36.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
-            )
-            if (title != null) {
-                Row(
-                    modifier = Modifier.padding(top = 12.dp, bottom = 8.dp, start = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (titleIcon != null) {
-                        Image(
-                            bitmap = titleIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(SHEET_TITLE_ICON_SIZE),
-                        )
-                        Spacer(Modifier.width(14.dp))
-                    }
-                    FtwText(
-                        text = title,
-                        style = FtwTheme.typography.textLarge,
-                        maxLines = titleMaxLines,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            SheetHandle(Modifier.align(Alignment.CenterHorizontally))
+            if (title != null) SheetTitle(title, titleMaxLines, titleIcon)
             content()
         }
+    }
+}
+
+@Composable
+private fun SheetHandle(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(width = 36.dp, height = 4.dp)
+            .clip(CircleShape)
+            .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
+    )
+}
+
+@Composable
+private fun SheetTitle(title: String, titleMaxLines: Int, titleIcon: ImageBitmap?) {
+    Row(
+        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp, start = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (titleIcon != null) {
+            Image(
+                bitmap = titleIcon,
+                contentDescription = null,
+                modifier = Modifier.size(SHEET_TITLE_ICON_SIZE),
+            )
+            Spacer(Modifier.width(14.dp))
+        }
+        FtwText(
+            text = title,
+            style = FtwTheme.typography.textLarge,
+            maxLines = titleMaxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
