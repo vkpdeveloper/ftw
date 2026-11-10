@@ -1,18 +1,25 @@
-import { ArrowUp02Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
+import { ArrowLeft01Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import { motion } from 'motion/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ChatMessage } from '../../shared/protocol'
-import { clock, request, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
-import { useAssistantStream } from '../lib/stream'
-import { Empty, PillField, RoundButton, Rise, softSpring } from '../ui/kit'
+import { calm, clock, RequestError, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { useAssistantStream, type LiveItem } from '../lib/stream'
+import { chatRows, Composer, draftAttachment, flyUp, MessageAttachments, primeThumb, riseIn, toDrafts, WorkBlock, type ChatRow, type Draft } from '../ui/ChatParts'
+import { Empty, Icon, Pill, RoundButton, Rise } from '../ui/kit'
+import { Markdown } from '../ui/Markdown'
 
-const NEW = 'new'
+/** Which conversation is open. [key] stays put when a new chat gets its id, so it does not reload. */
+type Open = { key: string; chatId: string | null }
+
+const newChat = (): Open => ({ key: `new-${Date.now()}`, chatId: null })
+const wide = () => window.matchMedia('(min-width: 768px)').matches
 
 export function Chats() {
   const phone = useSnapshot().phone
   const has = useHasFeature('chats')
   const [chats, reloadChats] = useRequest('chats.list', has ? {} : null)
-  const [open, setOpen] = useState<string | null>(null)
+  // Wide windows open on a new chat like the desktop chat apps; narrow ones start on the list.
+  const [open, setOpen] = useState<Open | null>(() => (wide() ? newChat() : null))
 
   if (!phone?.connected || !has) {
     return (
@@ -25,115 +32,234 @@ export function Chats() {
     )
   }
   const list = chats.state === 'ready' ? [...chats.data.chats].sort((a, b) => b.updated - a.updated) : []
+  const bot = (chats.state === 'ready' && chats.data.bot) || 'your phone'
   return (
-    <div className="flex h-full px-4 pb-24">
-      <aside className={`flex min-h-0 w-full flex-col md:w-[280px] md:shrink-0 ${open ? 'hidden md:flex' : ''}`}>
+    <div className="flex h-full pb-24">
+      <aside className={`flex min-h-0 w-full flex-col px-3 md:w-[260px] md:shrink-0 ${open ? 'hidden md:flex' : ''}`}>
         <div className="flex items-end justify-between px-2 pb-3 pt-1">
           <h1 className="display text-[30px] leading-tight">Chats</h1>
-          <RoundButton icon={PencilEdit02Icon} label="New chat" size={36} onClick={() => setOpen(NEW)} />
+          <RoundButton icon={PencilEdit02Icon} label="New chat" size={36} onClick={() => setOpen(newChat())} />
         </div>
-        <div className="scroll min-h-0 flex-1 px-1">
+        <div className="scroll min-h-0 flex-1">
           {chats.state === 'error' ? <Empty title="Could not load chats" body={chats.message} /> : null}
-          {chats.state === 'ready' && !list.length ? <Empty title="No chats yet" /> : null}
+          {chats.state === 'ready' && !list.length ? <div className="px-3 py-2 text-[14px] text-ink/45">No chats yet</div> : null}
           {list.map((chat, index) => (
             <Rise key={chat.id} index={index}>
               <button
-                onClick={() => setOpen(chat.id)}
-                className={`flex w-full items-baseline gap-2 rounded-[16px] px-3 py-2.5 text-left transition-colors ${open === chat.id ? 'bg-surface-strong' : 'hover:bg-ink/[0.05]'}`}
+                onClick={() => setOpen({ key: chat.id, chatId: chat.id })}
+                className={`flex w-full items-baseline gap-2 rounded-[14px] px-3 py-2.5 text-left transition-colors ${open?.chatId === chat.id ? 'bg-surface-strong' : 'hover:bg-ink/[0.05]'}`}
               >
-                <span className="min-w-0 flex-1 truncate text-[14.5px]">{chat.title || 'Untitled'}</span>
+                <span className="min-w-0 flex-1 truncate text-[14.5px]">{chat.title || 'Untitled chat'}</span>
                 <span className="shrink-0 text-[12px] text-ink/40">{clock(chat.updated)}</span>
               </button>
             </Rise>
           ))}
         </div>
       </aside>
-      <section className={`min-h-0 min-w-0 flex-1 flex-col md:pl-4 ${open ? 'flex' : 'hidden md:flex'}`}>
+      <section className={`min-h-0 min-w-0 flex-1 flex-col ${open ? 'flex' : 'hidden md:flex'}`}>
         {open ? (
           <Conversation
-            key={open}
-            chatId={open === NEW ? null : open}
+            key={open.key}
+            chatId={open.chatId}
+            bot={bot}
             onBack={() => setOpen(null)}
-            onCreated={(id) => {
+            onSaved={(chatId) => {
               reloadChats()
-              setOpen(id)
+              if (open.chatId !== chatId) setOpen({ key: open.key, chatId })
             }}
           />
-        ) : (
-          <div className="grid flex-1 place-items-center text-[14px] text-ink/40">Pick a chat or start a new one</div>
-        )}
+        ) : null}
       </section>
     </div>
   )
 }
 
-function Conversation({ chatId, onBack, onCreated }: { chatId: string | null; onBack: () => void; onCreated: (id: string) => void }) {
-  const [history] = useRequest('chats.get', chatId ? { chatId } : null)
-  const [sent, setSent] = useState<ChatMessage[]>([])
+/** The turn being answered: the sent message, its files and what has streamed so far. */
+interface Pending {
+  message: Extract<ChatMessage, { role: 'user' }>
+  drafts: Draft[]
+}
+
+function liveMessages(items: LiveItem[]): ChatMessage[] {
+  const now = Date.now()
+  return items.map((item) =>
+    item.kind === 'text' ? { role: 'assistant', text: item.text, time: now } : { role: 'step', time: now, ...item.step },
+  )
+}
+
+function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null; bot: string; onBack: () => void; onSaved: (chatId: string) => void }) {
+  // The chat this view opened on; a new chat that gets its id keeps what it already shows.
+  const [openedOn] = useState(chatId)
+  const [history] = useRequest('chats.get', openedOn ? { chatId: openedOn } : null)
+  const [done, setDone] = useState<ChatMessage[]>([])
+  const [pending, setPending] = useState<Pending | null>(null)
   const [text, setText] = useState('')
+  const [drafts, setDrafts] = useState<Draft[]>([])
+  const [problem, setProblem] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
   const stream = useAssistantStream()
-  const end = useRef<HTMLDivElement>(null)
-  const messages = [...(history.state === 'ready' ? history.data.messages : []), ...sent]
+  const scroller = useRef<HTMLDivElement>(null)
+  const seen = useRef<Set<string> | null>(null)
+
+  const saved = [...(history.state === 'ready' ? history.data.messages : []), ...done]
+  const messages = pending ? [...saved, pending.message, ...liveMessages(stream.items)] : saved
+  const rows = chatRows(messages, pending ? saved.length + 1 : null, stream.busy)
+  // Rows already there when the chat opened do not animate in.
+  if (seen.current === null && (history.state === 'ready' || !openedOn)) seen.current = new Set(rows.map((r) => r.key))
 
   useLayoutEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' })
-  }, [messages.length, stream.text])
+    const el = scroller.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [rows.length, stream.text.length, stream.error, history.state])
 
-  const send = async () => {
-    const value = text.trim()
-    if (!value || stream.busy) return
+  const send = async (turn?: Pending) => {
+    const value = turn?.message.text ?? text.trim()
+    const files = turn?.drafts ?? drafts
+    if ((!value && !files.length) || stream.busy) return
+    const next: Pending = turn ?? { message: { role: 'user', text: value, time: Date.now() }, drafts: files }
+    setPending(next)
     setText('')
-    setSent((s) => [...s, { role: 'user', text: value, time: Date.now() }])
-    const result = await stream.run((tag) => request('chats.send', { chatId: chatId ?? undefined, text: value }, tag))
+    setDrafts([])
+    setProblem(null)
+    const result = await stream.run(async (tag) => {
+      const outcome = await calm.invoke('chatSend', { chatId: chatId ?? undefined, text: value, paths: files.map((f) => f.path) }, tag)
+      if (!outcome.ok) throw new RequestError(outcome.code, outcome.msg)
+      return outcome.data
+    })
     if (!result) return
-    const answer = result.text ?? ''
-    if (!chatId) {
-      onCreated(result.chatId)
-      return
-    }
-    setSent((s) => [...s, { role: 'assistant', text: answer, time: Date.now() }])
+    const turnMessages = result.messages ?? [next.message, { role: 'assistant', text: result.text ?? '', time: Date.now() }]
+    // The sent photos already show from this computer; keep those instead of fetching them back.
+    const sentPhotos = turnMessages[0]?.role === 'user' ? (turnMessages[0].attachments ?? []).filter((a) => a.kind === 'image') : []
+    const previews = files.filter((f) => f.preview)
+    sentPhotos.forEach((photo, i) => previews[i]?.preview && primeThumb(photo.id, previews[i].preview!))
+    setDone((d) => [...d, ...turnMessages])
+    setPending(null)
     stream.reset()
+    onSaved(result.chatId)
   }
 
+  const empty = !messages.length && (history.state === 'ready' || !openedOn)
+  const composer = (
+    <Composer
+      value={text}
+      onChange={setText}
+      drafts={drafts}
+      onDrafts={setDrafts}
+      onProblem={setProblem}
+      onSend={() => void send()}
+      placeholder={`Message ${bot}`}
+      busy={stream.busy}
+      autoFocus
+    />
+  )
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center px-1 pb-3 pt-2 md:hidden">
-        <button onClick={onBack} className="rounded-full px-2 py-1 text-[13px] text-ink/60 hover:text-ink">
-          Back
+    <div
+      className="relative flex min-h-0 flex-1 flex-col"
+      onDragOver={(e) => {
+        if (![...e.dataTransfer.types].includes('Files')) return
+        e.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragging(false)
+        const { drafts: next, problem: why } = toDrafts([...e.dataTransfer.files], drafts)
+        setDrafts(next)
+        setProblem(why)
+      }}
+    >
+      <div className="flex items-center px-3 pb-1 pt-1 md:hidden">
+        <button onClick={onBack} className="flex items-center gap-1 rounded-full px-2 py-1 text-[13.5px] text-ink/60 hover:text-ink">
+          <Icon icon={ArrowLeft01Icon} size={16} />
+          Chats
         </button>
       </div>
-      <div className="scroll min-h-0 flex-1 px-2 py-3 md:pt-[52px]">
-        {!chatId && !messages.length ? <Empty title="Ask anything" body="It runs on your phone with its tools and sign-in." /> : null}
-        {messages.map((m, i) => (
-          <Bubble key={`${i}-${m.time}`} message={m} />
-        ))}
-        {stream.busy || stream.text ? <Bubble message={{ role: 'assistant', text: stream.text || '...', time: Date.now() }} /> : null}
-        {stream.error ? <div className="px-1 py-2 text-[13.5px] text-ink/55">{stream.error}</div> : null}
-        <div ref={end} />
-      </div>
-      <div className="pt-3">
-        <PillField
-          value={text}
-          onChange={setText}
-          onSubmit={() => void send()}
-          autoFocus
-          placeholder="Message"
-          trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={stream.busy} onClick={() => void send()} />}
-        />
-      </div>
+      {empty ? (
+        <div className="flex flex-1 flex-col justify-center px-6">
+          <div className="mx-auto w-full max-w-[48rem]">
+            <motion.h2 {...riseIn} className="display pb-6 text-center text-[30px] leading-tight">
+              What's on your mind?
+            </motion.h2>
+            {problem ? <div className="px-2 pb-2 text-[13.5px] text-ink/55">{problem}</div> : null}
+            {composer}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div ref={scroller} className="scroll min-h-0 flex-1 px-6">
+            <div className="mx-auto flex w-full max-w-[48rem] flex-col pb-6 pt-12">
+              {history.state === 'error' ? <Empty title="Could not load this chat" body={history.message} /> : null}
+              {rows.map((row) => (
+                <RowView
+                  key={row.key}
+                  row={row}
+                  animate={!seen.current?.has(row.key)}
+                  drafts={pending && row.kind === 'message' && row.message === pending.message ? pending.drafts : undefined}
+                />
+              ))}
+              {stream.error && pending ? (
+                <motion.div {...riseIn} className="flex items-center gap-2.5 pl-1 pt-3">
+                  <div className="min-w-0 flex-1 text-[15px] text-ink/80">{stream.error}</div>
+                  <Pill onClick={() => void send(pending)}>Retry</Pill>
+                </motion.div>
+              ) : null}
+            </div>
+          </div>
+          <div className="px-6 pt-2">
+            <div className="mx-auto w-full max-w-[48rem]">
+              {problem ? <div className="px-2 pb-2 text-[13.5px] text-ink/55">{problem}</div> : null}
+              {composer}
+            </div>
+          </div>
+        </>
+      )}
+      {dragging ? (
+        <div className="pointer-events-none absolute inset-3 grid place-items-center rounded-[26px] border border-dashed border-ink/25 bg-bg/80 text-[15px] text-ink/70">
+          Drop photos or files to send
+        </div>
+      ) : null}
     </div>
   )
 }
 
-function Bubble({ message }: { message: ChatMessage }) {
-  const mine = message.role === 'user'
+function RowView({ row, animate, drafts }: { row: ChatRow; animate: boolean; drafts?: Draft[] }) {
+  if (row.kind === 'work') {
+    return (
+      <motion.div {...riseIn} initial={animate ? riseIn.initial : false} className="pt-3.5">
+        <WorkBlock steps={row.steps} startedAt={row.startedAt} endedAt={row.endedAt} live={row.live} />
+      </motion.div>
+    )
+  }
+  const message = row.message
+  if (message.role === 'user') {
+    return (
+      <motion.div {...flyUp} initial={animate ? flyUp.initial : false} className="flex flex-col items-end gap-1.5 pt-7 first:pt-0">
+        {message.attachments?.length ? <MessageAttachments attachments={message.attachments} /> : null}
+        {drafts?.length ? <MessageAttachments attachments={drafts.map(draftAttachment)} /> : null}
+        {message.text ? (
+          <div className="selectable max-w-[80%] whitespace-pre-wrap break-words rounded-[22px] bg-surface px-4 py-2.5 text-[15.5px] leading-[1.5]">
+            {message.text}
+          </div>
+        ) : null}
+      </motion.div>
+    )
+  }
   return (
-    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={softSpring} className={`flex py-1.5 ${mine ? 'justify-end' : ''}`}>
-      <div
-        className={`selectable whitespace-pre-wrap break-words text-[14.5px] leading-relaxed ${mine ? 'max-w-[78%] rounded-[18px] bg-surface-strong px-3.5 py-2' : 'max-w-[92%] px-1'}`}
-      >
-        {message.text}
-      </div>
+    <motion.div {...riseIn} initial={animate ? riseIn.initial : false} className="px-1 pt-3.5">
+      <Markdown text={message.text} className="text-[15.5px] leading-[1.6]" />
+      {message.sources?.length ? (
+        <div className="flex flex-wrap gap-x-3 gap-y-1 pt-2 text-[12.5px]">
+          {message.sources.map((url) => (
+            <button key={url} onClick={() => void calm.invoke('openExternal', url)} className="max-w-[260px] truncate text-ink/45 hover:text-ink">
+              {url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </motion.div>
   )
 }

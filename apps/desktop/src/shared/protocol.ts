@@ -168,10 +168,36 @@ export interface ChatSummary {
   updated: number
 }
 
-export interface ChatMessage {
-  role: 'user' | 'assistant'
-  text: string
-  time: number
+export interface ChatAttachment {
+  id: string
+  kind: 'image' | 'file'
+  name: string
+  mime: string
+  size: number
+  w?: number
+  h?: number
+}
+
+/** A thinking or tool step, in the words the phone's step rows use. */
+export interface ChatStep {
+  kind: 'thought' | 'tool'
+  label: string
+  detail?: string
+  state: 'active' | 'done' | 'failed'
+}
+
+/** One row of a chat as the phone shows it; each persona bubble is its own assistant row. */
+export type ChatMessage =
+  | { role: 'user'; text: string; time: number; attachments?: ChatAttachment[] }
+  | { role: 'assistant'; text: string; time: number; sources?: string[] }
+  | ({ role: 'step'; time: number } & ChatStep)
+
+/** A photo or file sent with chats.send; its bytes follow on [stream]. */
+export interface ChatUpload {
+  stream: number
+  name: string
+  size: number
+  mime: string
 }
 
 export interface AssistantAnswer {
@@ -232,9 +258,14 @@ export interface Requests {
   'sync.delete': [{ kind: SyncKind; itemId: string; date?: string }, Empty]
   'screentime.days': [{ days: number }, { days: ScreenTimeDay[] }]
   'assistant.ask': [{ text?: string; chatId?: string; choice?: string }, AssistantAnswer]
-  'chats.list': [Empty, { chats: ChatSummary[] }]
+  'chats.list': [Empty, { chats: ChatSummary[]; bot?: string }]
   'chats.get': [{ chatId: string }, { messages: ChatMessage[] }]
-  'chats.send': [{ chatId?: string; text: string }, { chatId: string; title?: string; text?: string }]
+  'chats.send': [
+    { chatId?: string; text: string; attachments?: ChatUpload[] },
+    { chatId: string; title?: string; text?: string; messages?: ChatMessage[] },
+  ]
+  'chats.thumb': [{ attachmentId: string }, { data: string }]
+  'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   'screen.start': [{ maxSize?: number }, ScreenStarted]
 }
 
@@ -259,7 +290,9 @@ export interface PhoneEvents {
   'deep.state': DeepState
   'profile.state': ProfileState
   'sync.changed': { kind: SyncKind }
-  'assistant.delta': { re: number; text: string }
+  /** [bubble] marks the first text of a new persona bubble (chats.send only). */
+  'assistant.delta': { re: number; text: string; bubble?: boolean }
+  'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
   unpair: Empty
 }

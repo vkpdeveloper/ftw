@@ -19,7 +19,7 @@ import { Bonjour } from 'bonjour-service'
 import { respond } from '../src/core/channel'
 import { fingerprint, generateKeyPair, keyPairFromPrivate, pairingCode, type KeyPair } from '../src/core/noise'
 import { Peer, type Wire } from '../src/core/peer'
-import { FEATURES, type Notif, type SmsMessage, type SmsThread, type SyncItem, type SyncKind } from '../src/shared/protocol'
+import { FEATURES, type ChatAttachment, type ChatMessage, type ChatUpload, type Notif, type SmsMessage, type SmsThread, type SyncItem, type SyncKind } from '../src/shared/protocol'
 import { FLAG_CONFIG, FLAG_KEY, nalUnits, packAccessUnit } from '../src/shared/video'
 import { png, type Rgba } from './png'
 
@@ -163,14 +163,25 @@ const sync: Record<SyncKind, SyncItem[]> = {
   ],
 }
 
-const chats = [
+const BOT = 'Ponshi'
+const PACKING = Buffer.from('# Packing\n\n- rain jacket\n- walking shoes\n- a good book\n')
+/** Bytes of photos and files in chats, by attachment id; photos without bytes use a generated picture. */
+const chatFiles = new Map<string, Buffer>([['a2.md', PACKING]])
+
+const chats: { id: string; title: string; updated: number; messages: ChatMessage[] }[] = [
   { id: 'c1', title: 'Weekend trip ideas', updated: minutes(60 * 5), messages: [
-    { role: 'user' as const, text: 'Ideas for a quiet weekend near Bangalore?', time: minutes(60 * 5 + 2) },
-    { role: 'assistant' as const, text: 'Three easy picks: Coorg for coffee estates and slow mornings, Kabini for a river stay and a safari, or Chikmagalur for short hikes and cool air.', time: minutes(60 * 5) },
+    { role: 'user', text: 'Ideas for a quiet weekend near Bangalore? This is the view I liked last time.', time: minutes(60 * 5 + 0.15), attachments: [
+      { id: 'a1.jpg', kind: 'image', name: 'IMG_2041.jpg', mime: 'image/jpeg', size: 412_000, w: 1600, h: 1200 },
+      { id: 'a2.md', kind: 'file', name: 'packing.md', mime: 'text/markdown', size: PACKING.length },
+    ] },
+    { role: 'step', kind: 'thought', label: 'Picking calm places', detail: 'Short drives, little crowd, cool weather.', state: 'done', time: minutes(60 * 5 + 0.12) },
+    { role: 'step', kind: 'tool', label: 'Checked the web', state: 'done', time: minutes(60 * 5 + 0.05) },
+    { role: 'assistant', text: 'ooh that view is lovely. three easy picks:', time: minutes(60 * 5) },
+    { role: 'assistant', text: '- **Coorg** for coffee estates and slow mornings\n- **Kabini** for a river stay and a safari\n- **Chikmagalur** for short hikes and cool air', time: minutes(60 * 5), sources: ['https://www.karnatakatourism.org/'] },
   ] },
   { id: 'c2', title: 'Pasta for two', updated: minutes(60 * 30), messages: [
-    { role: 'user' as const, text: 'Simple pasta for two with what is in the fridge: spinach, garlic, cheese', time: minutes(60 * 30 + 1) },
-    { role: 'assistant' as const, text: 'Boil 200 g pasta. Soften 3 cloves of garlic in olive oil, wilt the spinach, toss in the pasta with a splash of its water and the cheese. Pepper and done.', time: minutes(60 * 30) },
+    { role: 'user', text: 'Simple pasta for two with what is in the fridge: spinach, garlic, cheese', time: minutes(60 * 30 + 1) },
+    { role: 'assistant', text: 'Boil 200 g pasta. Soften 3 cloves of garlic in olive oil, wilt the spinach, toss in the pasta with a splash of its water and the cheese. Pepper and done.', time: minutes(60 * 30) },
   ] },
 ]
 
@@ -485,15 +496,29 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
     case 'screentime.days':
       return ok({ days: screenTime(Math.min(7, Number(m.days) || 7)) })
     case 'assistant.ask':
-      return void assistant(peer, id, str('text') || `choice ${str('choice')}`, null)
+      return void assistant(peer, id, str('text') || `choice ${str('choice')}`)
     case 'chats.list':
-      return ok({ chats: chats.map(({ id: chatId, title, updated }) => ({ id: chatId, title, updated })) })
+      return ok({ chats: chats.map(({ id: chatId, title, updated }) => ({ id: chatId, title, updated })), bot: BOT })
     case 'chats.get': {
       const chat = chats.find((c) => c.id === str('chatId'))
       return chat ? ok({ chatId: chat.id, title: chat.title, messages: chat.messages }) : err('not_found', 'No such chat')
     }
     case 'chats.send':
-      return void assistant(peer, id, str('text'), str('chatId') || '')
+      return void chatTurn(peer, id, str('text'), str('chatId'), receiveUploads(peer, (m.attachments ?? []) as ChatUpload[]))
+    case 'chats.thumb': {
+      const bytes = chatFiles.get(str('attachmentId'))
+      if (bytes && bytes.length < 48_000 && /\.(jpg|png)$/.test(str('attachmentId'))) return ok({ data: bytes.toString('base64') })
+      return ok({ data: readFileSync(photoFile('p3', true).path).toString('base64') })
+    }
+    case 'chats.file': {
+      const attachmentId = str('attachmentId')
+      const bytes = chatFiles.get(attachmentId) ?? (attachmentId.endsWith('.jpg') ? readFileSync(photoFile('p3', false).path) : null)
+      if (!bytes) return err('not_found', 'That file is gone')
+      const stream = peer.allocStream()
+      ok({ stream, size: bytes.length, mime: attachmentId.endsWith('.md') ? 'text/markdown' : 'image/jpeg' })
+      void peer.sendStream(stream, [bytes])
+      return
+    }
     case 'screen.start':
       return startScreen(peer, id, Number(m.maxSize) || 1280)
     case 'screen.stop':
@@ -548,34 +573,91 @@ function screenTime(days: number) {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function assistant(peer: Peer, id: number | null, text: string, chatId: string | null) {
+async function assistant(peer: Peer, id: number | null, text: string) {
   if (id === null) return
   const lower = text.toLowerCase()
-  if (chatId === null && /ride|cab|taxi/.test(lower)) {
+  if (/ride|cab|taxi/.test(lower)) {
     peer.reply(id, { text: 'Which app should book it?', failed: false, choices: [{ id: 'uber', label: 'Uber', detail: 'About 6 min away' }, { id: 'ola', label: 'Ola', detail: 'About 9 min away' }] })
     return
   }
   const answer = lower.startsWith('choice ')
     ? `Done. Booked with ${lower.slice(7) === 'ola' ? 'Ola' : 'Uber'}, the driver is on the way.`
-    : lower.includes('weather')
-      ? 'Clear skies, 24 degrees now, a light breeze this evening.'
-      : `Here is a short answer about "${text}". This text comes from the fake phone, a word at a time, so streaming can be seen on the computer.`
+    : lower.includes('name')
+      ? `I'm ${BOT}.`
+      : lower.includes('weather')
+        ? 'Clear skies, **24 degrees** now, a light breeze this evening.'
+        : `Here is a short answer about "${text}". This text comes from the fake phone, a word at a time, so streaming can be seen on the computer.`
+  await sleep(900)
   for (const word of answer.split(/(?<= )/)) {
     peer.send({ t: 'assistant.delta', re: id, text: word })
     await sleep(45)
   }
-  if (chatId === null) {
-    peer.reply(id, { text: answer, failed: false, sources: lower.includes('weather') ? ['https://weather.com/'] : [] })
-    return
+  peer.reply(id, { text: answer, failed: false, sources: lower.includes('weather') ? ['https://weather.com/'] : [] })
+}
+
+/** Takes the photos and files a chat message announced; resolves with them once their bytes arrive. */
+function receiveUploads(peer: Peer, uploads: ChatUpload[]): Promise<ChatAttachment[] | null> {
+  return Promise.all(
+    uploads.map(
+      (upload) =>
+        new Promise<ChatAttachment | null>((resolve) => {
+          const parts: Buffer[] = []
+          peer.acceptStream(upload.stream, {
+            data: (chunk) => parts.push(chunk),
+            end: (fine) => {
+              if (!fine) return resolve(null)
+              const image = upload.mime.startsWith('image/')
+              const attachmentId = `${randomUUID()}.${image ? 'jpg' : (upload.name.split('.').pop() ?? 'txt')}`
+              chatFiles.set(attachmentId, Buffer.concat(parts))
+              log(`chat attachment ${upload.name} (${upload.size} bytes)`)
+              resolve({ id: attachmentId, kind: image ? 'image' : 'file', name: upload.name, mime: upload.mime, size: upload.size, ...(image ? { w: 1600, h: 1200 } : {}) })
+            },
+          })
+        }),
+    ),
+  ).then((all) => (all.includes(null) ? null : (all as ChatAttachment[])))
+}
+
+/** A chat turn the way the phone streams it: a thought, a tool step, then two persona bubbles. */
+async function chatTurn(peer: Peer, id: number | null, text: string, chatId: string, uploads: Promise<ChatAttachment[] | null>) {
+  if (id === null) return
+  const attachments = await uploads
+  if (!attachments) return void peer.replyError(id, 'failed', 'A file didn\'t arrive. Try again.')
+  const started = Date.now()
+  const step = (stepId: string, fields: object) => peer.send({ t: 'chats.step', re: id, stepId, ...fields })
+  await sleep(500)
+  step('t1.0', { kind: 'thought', label: 'Reading the question', state: 'active' })
+  await sleep(1400)
+  step('t1.0', { kind: 'thought', label: 'Reading the question', detail: 'Short answer, then one idea.', state: 'done' })
+  step('tool1', { kind: 'tool', label: 'Checking the web…', state: 'active' })
+  await sleep(1200)
+  step('tool1', { kind: 'tool', label: 'Checked the web', state: 'done' })
+  const bubbles = attachments.length
+    ? [`got ${attachments.length === 1 ? 'it' : `all ${attachments.length}`}, thanks.`, 'that looks good to me. want me to keep it in mind for the trip?']
+    : ['rain changes the plan a bit, honestly for the better.', 'try **Coorg**: misty estates, a warm homestay and long breakfasts. pack a light jacket.']
+  for (const bubble of bubbles) {
+    let first = true
+    for (const word of bubble.split(/(?<= )/)) {
+      peer.send({ t: 'assistant.delta', re: id, text: word, ...(first ? { bubble: true } : {}) })
+      first = false
+      await sleep(45)
+    }
   }
   let chat = chats.find((c) => c.id === chatId)
   if (!chat) {
-    chat = { id: `c${chats.length + 1}-${randomBytes(2).toString('hex')}`, title: text.slice(0, 40), updated: Date.now(), messages: [] }
+    chat = { id: `c${chats.length + 1}-${randomBytes(2).toString('hex')}`, title: text.slice(0, 40) || 'Photo', updated: Date.now(), messages: [] }
     chats.unshift(chat)
   }
-  chat.messages.push({ role: 'user', text, time: Date.now() }, { role: 'assistant', text: answer, time: Date.now() })
-  chat.updated = Date.now()
-  peer.reply(id, { chatId: chat.id, title: chat.title, text: answer })
+  const now = Date.now()
+  const turn: ChatMessage[] = [
+    { role: 'user', text, time: started, ...(attachments.length ? { attachments } : {}) },
+    { role: 'step', kind: 'thought', label: 'Reading the question', detail: 'Short answer, then one idea.', state: 'done', time: started + 500 },
+    { role: 'step', kind: 'tool', label: 'Checked the web', state: 'done', time: started + 1900 },
+    ...bubbles.map((bubble) => ({ role: 'assistant' as const, text: bubble, time: now })),
+  ]
+  chat.messages.push(...turn)
+  chat.updated = now
+  peer.reply(id, { chatId: chat.id, title: chat.title, text: bubbles.join('\n\n'), messages: turn })
 }
 
 // ---- state changes -------------------------------------------------------

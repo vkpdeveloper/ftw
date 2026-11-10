@@ -12,6 +12,7 @@ import type {
   RequestParams,
   RequestResult,
   RequestType,
+  ChatStep,
   SyncItem,
   SyncKind,
 } from './protocol'
@@ -147,6 +148,10 @@ export interface Actions {
   photoPrefetch(id: string): Promise<boolean>
   photoDrag(id: string): Promise<void>
   photoSave(id: string): Promise<void>
+  /** chats.send with photos and files from this computer; their bytes stream right after the request. */
+  chatSend(params: { chatId?: string; text: string; paths: string[] }, tag: string): Promise<RequestOutcome<'chats.send'>>
+  /** Opens a photo or file from a chat in its app on this computer. */
+  chatOpenFile(attachmentId: string, name: string): Promise<boolean>
   openMirror(): Promise<void>
   openBar(): Promise<void>
   hideBar(): Promise<void>
@@ -167,7 +172,8 @@ export type ActionName = keyof Actions
 
 /** Pushed from main to renderer windows. */
 export type PushEvent =
-  | { type: 'delta'; tag: string; text: string }
+  | { type: 'delta'; tag: string; text: string; bubble?: boolean }
+  | { type: 'step'; tag: string; stepId: string; step: ChatStep }
   | { type: 'navigate'; view: View }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
