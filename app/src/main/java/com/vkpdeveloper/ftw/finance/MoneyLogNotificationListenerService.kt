@@ -45,7 +45,7 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
-        NotifiedApps.onRemoved(notification, runCatching { activeNotifications }.getOrNull(), packageName)
+        NotifiedApps.onRemoved(notification)
         LiveLines.onRemoved(notification)
     }
 

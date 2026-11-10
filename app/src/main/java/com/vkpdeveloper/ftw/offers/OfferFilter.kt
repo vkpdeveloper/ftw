@@ -5,7 +5,6 @@ import android.app.Notification
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
-import android.provider.Telephony
 import android.telecom.TelecomManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -117,11 +116,12 @@ object OfferFilter {
                 else -> AppKind.USER
             }
         }
-        // Read each time: the user can change their phone or SMS app.
+        if (kind != AppKind.USER && kind != AppKind.UPDATED_SYSTEM) return false
+        // Read each time (the SMS app within a minute): the user can change their phone or SMS app.
         val never = setOfNotNull(
             context.packageName,
             runCatching { context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull(),
-            runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull(),
+            com.vkpdeveloper.ftw.otp.DefaultSmsApp.get(context),
         )
         return OfferClassifier.appEligible(pkg, kind, never)
     }
