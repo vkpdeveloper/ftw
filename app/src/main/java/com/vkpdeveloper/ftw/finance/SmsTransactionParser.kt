@@ -18,6 +18,9 @@ object SmsTransactionParser {
     private val hdfcAccountRegex = Regex("""From\s+HDFC\s+Bank\s+A/C\s+\*(\d{4})""", RegexOption.IGNORE_CASE)
     private val hdfcDateRegex = Regex("""On\s+(\d{2})/(\d{2})/(\d{2})""", RegexOption.IGNORE_CASE)
     private val hdfcMerchantRegex = Regex("""To\s+(.+)""", RegexOption.IGNORE_CASE)
+    // Manual spends are parsed on every search keystroke.
+    private val manualSpendRegex = Regex("""^(?:spent|spend|s)\s+([\d,]+(?:\.\d{1,2})?)(?:\s+(.+))?$""", RegexOption.IGNORE_CASE)
+    private val manualAmountFirstRegex = Regex("""^([\d,]+(?:\.\d{1,2})?)\s+(.+)$""", RegexOption.IGNORE_CASE)
     private val hdfcReferenceRegex = Regex("""Ref\s+(\d+)""", RegexOption.IGNORE_CASE)
 
     fun parse(message: String, receivedAt: Long): PendingMoneyTransaction? {
@@ -39,9 +42,8 @@ object SmsTransactionParser {
     }
 
     fun parseManualSpend(query: String, receivedAt: Long): PendingMoneyTransaction? {
-        val match = Regex("""^(?:spent|spend|s)\s+([\d,]+(?:\.\d{1,2})?)(?:\s+(.+))?$""", RegexOption.IGNORE_CASE)
-            .find(query.trim())
-            ?: Regex("""^([\d,]+(?:\.\d{1,2})?)\s+(.+)$""", RegexOption.IGNORE_CASE).find(query.trim())
+        val match = manualSpendRegex.find(query.trim())
+            ?: manualAmountFirstRegex.find(query.trim())
             ?: return null
         val amount = match.groupValues.getOrNull(1)?.toAmount() ?: return null
         if (amount <= 0.0) return null

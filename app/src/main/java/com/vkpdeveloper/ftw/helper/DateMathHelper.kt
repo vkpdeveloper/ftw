@@ -46,12 +46,28 @@ object DateMathHelper {
         "saturday" to Calendar.SATURDAY, "sat" to Calendar.SATURDAY,
     )
 
+    // Built once: evaluate() runs on every search keystroke.
+    private val whitespaceRegex = Regex("\\s+")
+    private val keywordRegex = Regex(
+        "\\b(in|from|ago|before|after|next|last|this|previous|tomorrow|today|yesterday|now)\\b"
+    )
+    private val unitRegex = Regex("\\b(${unitMap.keys.joinToString("|")})\\b")
+    private val weekdayRegex = Regex("\\b(${weekdays.keys.joinToString("|")})\\b")
+    private val digitRegex = Regex("\\d")
+    private val inNUnit = Regex("^in\\s+(\\d+(?:\\.\\d+)?)\\s+([a-z]+)$")
+    private val nUnitFromNow = Regex("^(\\d+(?:\\.\\d+)?)\\s+([a-z]+)\\s+(?:from\\s+now|after\\s+now|later)$")
+    private val nUnitAgo = Regex("^(\\d+(?:\\.\\d+)?)\\s+([a-z]+)\\s+ago$")
+    private val relativeWeekday = Regex("^(next|last|previous|this)\\s+([a-z]+)$")
+    private val nUnitFromAnchor = Regex("^(\\d+(?:\\.\\d+)?)\\s+([a-z]+)\\s+(?:from|after)\\s+(.+)$")
+    private val nUnitBeforeAnchor = Regex("^(\\d+(?:\\.\\d+)?)\\s+([a-z]+)\\s+before\\s+(.+)$")
+    private val anchorPlusMinus = Regex("^(.+?)\\s*([+-])\\s*(\\d+(?:\\.\\d+)?)\\s+([a-z]+)$")
+
     private val displayDate = SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault())
     private val displayDateTime = SimpleDateFormat("EEE, d MMM yyyy · h:mm a", Locale.getDefault())
 
     fun evaluate(rawQuery: String): SearchResult.DateMath? {
         if (rawQuery.isBlank()) return null
-        val q = rawQuery.trim().lowercase().replace(Regex("\\s+"), " ")
+        val q = rawQuery.trim().lowercase().replace(whitespaceRegex, " ")
 
         // Bail early on inputs that almost certainly aren't date expressions.
         if (!looksLikeDateMath(q)) return null
@@ -73,16 +89,11 @@ object DateMathHelper {
 
     private fun looksLikeDateMath(q: String): Boolean {
         if (q == "now" || q == "today" || q == "tomorrow" || q == "yesterday") return true
-        val keywordRegex = Regex(
-            "\\b(in|from|ago|before|after|next|last|this|previous|tomorrow|today|yesterday|now)\\b"
-        )
         if (!keywordRegex.containsMatchIn(q)) return false
         // Require either a unit, a weekday, or a number to avoid eating a stray "in" query.
-        val unitRegex = Regex("\\b(${unitMap.keys.joinToString("|")})\\b")
-        val weekdayRegex = Regex("\\b(${weekdays.keys.joinToString("|")})\\b")
         return unitRegex.containsMatchIn(q) ||
             weekdayRegex.containsMatchIn(q) ||
-            Regex("\\d").containsMatchIn(q) ||
+            digitRegex.containsMatchIn(q) ||
             q == "tomorrow" || q == "yesterday" || q == "today" || q == "now"
     }
 
@@ -101,24 +112,24 @@ object DateMathHelper {
         }
 
         // 2. "in N <unit>"  /  "N <unit> from now"  /  "N <unit> ago"
-        Regex("^in\\s+(\\d+(?:\\.\\d+)?)\\s+([a-z]+)$").matchEntire(q)?.let {
+        inNUnit.matchEntire(q)?.let {
             val n = it.groupValues[1].toDouble()
             val unit = unitMap[it.groupValues[2]] ?: return null
             return applyOffset(now(), unit, n) to isTimeUnit(unit)
         }
-        Regex("^(\\d+(?:\\.\\d+)?)\\s+([a-z]+)\\s+(?:from\\s+now|after\\s+now|later)$").matchEntire(q)?.let {
+        nUnitFromNow.matchEntire(q)?.let {
             val n = it.groupValues[1].toDouble()
             val unit = unitMap[it.groupValues[2]] ?: return null
             return applyOffset(now(), unit, n) to isTimeUnit(unit)
         }
-        Regex("^(\\d+(?:\\.\\d+)?)\\s+([a-z]+)\\s+ago$").matchEntire(q)?.let {
+        nUnitAgo.matchEntire(q)?.let {
             val n = it.groupValues[1].toDouble()
             val unit = unitMap[it.groupValues[2]] ?: return null
             return applyOffset(now(), unit, -n) to isTimeUnit(unit)
         }
 
         // 3. "next/last/this <weekday>"
-        Regex("^(next|last|previous|this)\\s+([a-z]+)$").matchEntire(q)?.let {
+        relativeWeekday.matchEntire(q)?.let {
             val direction = it.groupValues[1]
             val day = weekdays[it.groupValues[2]] ?: return null
             return resolveWeekday(day, direction) to false
@@ -128,7 +139,7 @@ object DateMathHelper {
         weekdays[q]?.let { day -> return resolveWeekday(day, "next") to false }
 
         // 5. "N <unit> from <anchor>" / "N <unit> after <anchor>"
-        Regex("^(\\d+(?:\\.\\d+)?)\\s+([a-z]+)\\s+(?:from|after)\\s+(.+)$").matchEntire(q)?.let {
+        nUnitFromAnchor.matchEntire(q)?.let {
             val n = it.groupValues[1].toDouble()
             val unit = unitMap[it.groupValues[2]] ?: return null
             val (anchor, hasTime) = resolveExpression(it.groupValues[3]) ?: return null
@@ -136,7 +147,7 @@ object DateMathHelper {
         }
 
         // 6. "N <unit> before <anchor>"
-        Regex("^(\\d+(?:\\.\\d+)?)\\s+([a-z]+)\\s+before\\s+(.+)$").matchEntire(q)?.let {
+        nUnitBeforeAnchor.matchEntire(q)?.let {
             val n = it.groupValues[1].toDouble()
             val unit = unitMap[it.groupValues[2]] ?: return null
             val (anchor, hasTime) = resolveExpression(it.groupValues[3]) ?: return null
@@ -144,7 +155,7 @@ object DateMathHelper {
         }
 
         // 7. "<anchor> + N <unit>" / "<anchor> - N <unit>"
-        Regex("^(.+?)\\s*([+-])\\s*(\\d+(?:\\.\\d+)?)\\s+([a-z]+)$").matchEntire(q)?.let {
+        anchorPlusMinus.matchEntire(q)?.let {
             val (anchor, hasTime) = resolveExpression(it.groupValues[1].trim()) ?: return null
             val signMul = if (it.groupValues[2] == "+") 1.0 else -1.0
             val n = it.groupValues[3].toDouble() * signMul
