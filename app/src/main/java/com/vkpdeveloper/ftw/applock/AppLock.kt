@@ -57,9 +57,11 @@ object AppLock {
     /** Whether opening [packageName] right now has to go through the lock screen first. */
     fun needsUnlock(context: Context, packageName: String): Boolean {
         val prefs = Prefs(context)
-        val locked = prefs.appLockPackages
         // Cheap exit: nearly every window change is an app that isn't locked.
-        if (!prefs.appLockEnabled || packageName !in locked) return false
+        // The enabled flag is one read; the package set is a copy.
+        if (!prefs.appLockEnabled) return false
+        val locked = prefs.appLockPackages
+        if (packageName !in locked) return false
         val open = tracking && sessions.isOpen(packageName, now(), graceMillis(context))
         return AppLockGate.needsUnlock(packageName, enabled = true, locked, alwaysOpen(context), open) &&
             // With no screen lock there is nothing to check against, so

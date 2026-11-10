@@ -190,9 +190,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-        val activityInfo = launcher.getActivityList(packageName, userHandle)
 
         val component = if (activityClassName.isNullOrBlank()) {
+            // Only look the activity up when we don't already know it: it's an IPC on the tap path.
+            val activityInfo = launcher.getActivityList(packageName, userHandle)
             when (activityInfo.size) {
                 0 -> {
                     appContext.showToast(appContext.getString(R.string.app_not_found))
