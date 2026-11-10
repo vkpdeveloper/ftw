@@ -42,7 +42,7 @@ Stream ids: the desktop uses odd numbers, the phone even, so they never collide.
 
 ## Messages
 
-Envelope: `{"t":"<type>", ...fields}`. Requests carry an `"id"` (integer, unique per sender per connection). Replies are `{"t":"ok","re":<id>, ...data}` or `{"t":"err","re":<id>,"code":"<code>","msg":"<plain words>"}`. Messages without `id` are events and get no reply. Unknown `t` values are ignored (log once), so either side can ship new messages first.
+Envelope: `{"t":"<type>", ...fields}`. Requests carry an `"id"` (integer, unique per sender per connection). The envelope owns `t` and `id`, so request fields never use those names: ids of things are named for what they point at (`chatId`, `photoId`, `profileId`, `itemId`). Replies are `{"t":"ok","re":<id>, ...data}` or `{"t":"err","re":<id>,"code":"<code>","msg":"<plain words>"}`. Messages without `id` are events and get no reply. Unknown `t` values are ignored (log once), so either side can ship new messages first.
 
 Error codes: `denied` (Android permission off), `unsupported` (feature not on this device or not built), `not_found`, `busy`, `failed`.
 
@@ -104,9 +104,9 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `clip.set` | both | `text` |
 | `file.offer` | both | `stream`, `name`, `size`, `mime` | Receiver saves to Downloads (phone: MediaStore Downloads/CalmOS; desktop: ~/Downloads). Sender starts streaming right away. |
 | `link.open` | both | `url` |
-| `photos.recent` | desktop, request | `limit?`, `before?` -> `photos: [{id, name, time, width, height, size}]` |
-| `photos.thumb` | desktop, request | `id` -> `data` (JPEG base64, 256 px long side) |
-| `photos.get` | desktop, request | `id` -> `stream`, `name`, `size`, `mime`, then the stream |
+| `photos.recent` | desktop, request | `limit?`, `before?` (a time; photos added before it) -> `photos: [{id, name, added, width, height, size}]` |
+| `photos.thumb` | desktop, request | `photoId` -> `data` (JPEG base64, 256 px long side) |
+| `photos.get` | desktop, request | `photoId` -> `stream`, `name`, `size`, `mime`, then the stream |
 
 ### `device`, `media`, `apps`
 
@@ -130,19 +130,19 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `deep.start` | desktop, request | `goal?`, `minutes` (25, 50 or 90) |
 | `deep.end` | desktop, request | |
 | `profile.state` | phone | `id`, `name`, `profiles: [{id, name}]` |
-| `profile.set` | desktop, request | `id` |
+| `profile.set` | desktop, request | `profileId` |
 | `sync.list` | desktop, request | `kind: "tasks"\|"spends"\|"habits"\|"notes"` -> `items: object[]` |
 | `sync.upsert` | desktop, request | `kind`, `item` -> `item` |
-| `sync.delete` | desktop, request | `kind`, `id` |
+| `sync.delete` | desktop, request | `kind`, `itemId`, `date?` (tasks: the task's day) |
 | `sync.changed` | phone | `kind` | The desktop calls `sync.list` again. |
 | `screentime.days` | desktop, request | `days` (1 to 7) -> `days: [{date: "YYYY-MM-DD", apps: [{pkg, label, minutes}]}]` |
 
 The phone is the only source of truth for tasks, spends, habits and notes; the desktop keeps a read cache for when the phone is away and does not edit offline. Item shapes are whatever the phone's own models serialize to (documented in the phone PR). A kind the phone does not have replies `unsupported`. `sync.upsert` with an item that has no `id` creates it; otherwise the desktop sends back the whole item it got, with its edits. Fields the desktop reads (everything else is shown as-is or ignored):
 
-- tasks: `id`, `text`, `done`, `time?` ("HH:mm"), `date?` ("YYYY-MM-DD")
-- spends: `id`, `amount`, `currency?`, `merchant?`, `category?`, `day?` ("YYYY-MM-DD"), `remark?`. New spends from the desktop send `amount` and `remark`.
-- habits: `id`, `name`, `doneToday?`. The desktop toggles `doneToday`.
-- notes: `id`, `text`, `time?`
+- tasks: `id`, `text`, `done`, `createdAt`, `completedAt?`, `order`, `time?` ("HH:mm"), `date` ("YYYY-MM-DD")
+- spends: `id`, `amount`, `currency`, `category?`, `merchant?`, `remark?`, `day` ("YYYY-MM-DD"), `time` (ms). Upsert only creates, from `amount`, `note?` and `category?`; editing or deleting a spend replies `unsupported`.
+- habits: `id`, `name`, `startDate`, `enabled`, `order`, `daysOfWeek`, `doneToday`, `canTapToday`, `doneDays`, `elapsedDays`. Upsert takes `id` with `doneToday` and/or `name`; `name` alone adds a habit, and past the phone's limit it replies `busy`.
+- notes: `id` (the note's file name), `text`, `updated` (ms)
 
 Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirrored notifications and blocks the apps and sites the person chose on the desktop.
 
@@ -150,11 +150,11 @@ Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirr
 
 | t | From | Fields |
 |---|---|---|
-| `assistant.ask` | desktop, request | `text`, `chatId?` -> replies stream as events, then the final `ok` |
+| `assistant.ask` | desktop, request | `text` or `choice` (the `id` of a choice from the last answer) -> `assistant.delta` events, then `ok` with `text`, `failed`, `choices?: [{id, label, detail?}]`, `sources?: string[]` (links). One running talk per computer, so `chatId` is ignored. |
 | `assistant.delta` | phone | `re`, `text` (appended) |
 | `chats.list` | desktop, request | -> `chats: [{id, title, updated}]` |
-| `chats.get` | desktop, request | `id` -> `messages: [{role: "user"\|"assistant", text, time}]` |
-| `chats.send` | desktop, request | `id?` (new chat if absent), `text` -> streams `assistant.delta` with `re` = this request id, final `ok` with `id` |
+| `chats.get` | desktop, request | `chatId` -> `chatId`, `title`, `messages: [{role: "user"\|"assistant", text, time}]` |
+| `chats.send` | desktop, request | `chatId?` (new chat if absent), `text` -> streams `assistant.delta` with `re` = this request id, final `ok` with `chatId`, `title`, `text` |
 
 The assistant runs on the phone with the phone's tools and login. The desktop never holds the person's AI credentials.
 
