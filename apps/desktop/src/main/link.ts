@@ -118,7 +118,10 @@ export function reduceLive(live: LivePhone, message: Wire): boolean {
 export interface LinkHooks {
   /** A phone message that is not a reply. Called after state is reduced. */
   onMessage(link: PhoneLink, message: Wire): void
-  onConnected(link: PhoneLink): void
+  /** Every hello: the first after connecting, and again when the phone's features change. */
+  onConnected(link: PhoneLink, hello: Wire): void
+  /** The session on [peer] ended. */
+  onDisconnected(link: PhoneLink, peer: Peer): void
   onChange(): void
   onUnpaired(link: PhoneLink): void
   onPhoneUpdated(phone: PairedPhone): void
@@ -228,11 +231,12 @@ export class PhoneLink {
         return
       }
       if (reduceLive(this.live, message)) this.hooks.onChange()
-      if (message.t === 'hello') this.hooks.onConnected(this)
+      if (message.t === 'hello') this.hooks.onConnected(this, message)
       this.hooks.onMessage(this, message)
     }
     peer.onClose = () => {
       this.peer = null
+      this.hooks.onDisconnected(this, peer)
       this.phone = { ...this.phone, lastSeen: Date.now() }
       this.hooks.onPhoneUpdated(this.phone)
       this.live = { ...this.live, connected: false, call: null, media: null }

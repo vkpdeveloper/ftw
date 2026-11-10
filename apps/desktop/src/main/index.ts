@@ -37,9 +37,11 @@ import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { DiskCache } from './cache'
-import { PeerError, type Wire } from '../core/peer'
+import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
+import { PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
 import type { Actions, Pairing, PhoneItem, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
 import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
 import type { ChatStep, ChatUpload, FileOffer, Notif, Otp, Platform, RequestParams, RequestType, SyncItem, SyncKind } from '../shared/protocol'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
@@ -112,6 +114,20 @@ const deep = new DesktopDeep(
 )
 deep.onChange = () => changed()
 
+// Dev runs send nothing unless pointed at a host on purpose (CALMOS_POSTHOG_HOST), so tests never reach the real project.
+const postHogHost = app.isPackaged ? POSTHOG_HOST : process.env.CALMOS_POSTHOG_HOST
+const usageSink = postHogHost ? postHogSink(POSTHOG_KEY, postHogHost) : null
+const usage = new Usage(
+  usageSink,
+  readJson<UsageFile>('usage.json', freshUsageFile()),
+  (file) => writeJson('usage.json', file),
+  { app_version: app.getVersion(), os: platform, arch: process.arch },
+  () => settings?.shareUsage !== false,
+)
+const used = (feature: UsageFeature, source: UsageSource) => usage.track({ event: 'feature_used', feature, source })
+/** When each live session said hello, for phone_connected and phone_disconnected. */
+const sessionStart = new WeakMap<Peer, number>()
+
 /** The phone the windows show: the connected one seen last, else the last seen. */
 function focused(): PhoneLink | null {
   const all = [...links.values()]
@@ -144,6 +160,7 @@ function snapshot(): Snapshot {
     version: app.getVersion(),
     fingerprint: local ? fingerprint(local.key.publicKey) : '',
     extensionConnected: deep.extensionConnected,
+    usagePhoneOff: usage.phoneOff,
   }
 }
 
@@ -192,6 +209,7 @@ function showMain(view?: View) {
     if (view) push({ type: 'navigate', view })
   }
   if (process.platform === 'darwin') void app.dock?.show()
+  usage.opened()
 }
 
 /** macOS: with the setting on, a hidden main window leaves only the tray icon. showMain brings the Dock icon back. */
@@ -216,6 +234,11 @@ function toggleBar() {
   barWindow.show()
   barWindow.focus()
   push({ type: 'navigate', view: 'home' }, barWindow)
+}
+
+function barFromShortcut() {
+  used('ask_bar', 'shortcut')
+  toggleBar()
 }
 
 function showCall() {
@@ -381,6 +404,7 @@ function writeClipboard(text: string) {
 }
 
 function handleOtp(otp: Otp) {
+  used('otp_copy', 'phone')
   writeClipboard(otp.code)
   push({ type: 'otp', code: otp.code, appName: otp.appName })
   showNotice(`${otp.code} copied`, `Code from ${otp.appName}`)
@@ -409,6 +433,7 @@ function startClipboardWatch() {
     lastClip = text
     if (!fresh || !text || text.length > 1_000_000) return
     for (const link of links.values()) if (link.live.features.includes('clipboard')) link.peer?.send({ t: 'clip.set', text })
+    used('clipboard_sync', 'computer')
   }, 1000)
 }
 
@@ -429,9 +454,16 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
   }
 }
 
-async function onConnected(link: PhoneLink) {
+async function onConnected(link: PhoneLink, hello: Wire) {
   const peer = link.peer
   if (!peer) return
+  // Before anything is tracked: an off phone keeps this computer quiet too.
+  usage.phoneSaid(link.phone.id, phoneUsageOf(hello))
+  // hello comes again whenever a phone switch changes; only the first one is a connect.
+  if (!sessionStart.has(peer)) {
+    sessionStart.set(peer, Date.now())
+    usage.track({ event: 'phone_connected', path: link.live.path ?? 'lan' })
+  }
   const has = (f: string) => link.live.features.includes(f as never)
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
     try {
@@ -491,12 +523,15 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     }
     case 'clip.set':
       if (typeof message.text === 'string') writeClipboard(message.text)
+      used('clipboard_sync', 'phone')
       return
     case 'link.open':
       if (typeof message.url === 'string' && /^https?:\/\//i.test(message.url)) void shell.openExternal(message.url)
+      used('receive_link', 'phone')
       return
     case 'file.offer': {
       if (!peer) return
+      used('receive_file', 'phone')
       const offer = message as unknown as FileOffer
       void transfers.receive(peer, offer).then((path) => {
         if (path) showNotice(`Saved ${offer.name}`, 'In Downloads', () => shell.showItemInFolder(path))
@@ -527,7 +562,13 @@ function addLink(phone: PairedPhone): PhoneLink {
   if (!local) throw new Error('no key')
   const link = new PhoneLink(phone, local, discovery, {
     onMessage: onPhoneMessage,
-    onConnected: (l) => void onConnected(l),
+    onConnected: (l, hello) => void onConnected(l, hello),
+    onDisconnected: (_l, peer) => {
+      const started = sessionStart.get(peer)
+      if (started === undefined) return
+      sessionStart.delete(peer)
+      usage.track({ event: 'phone_disconnected', minutes: Math.round((Date.now() - started) / 60_000) })
+    },
     onChange: changed,
     onUnpaired: (l) => removePhone(l.phone.id),
     onPhoneUpdated: (updated) => {
@@ -549,11 +590,50 @@ function removePhone(id: string) {
   delete syncCache[id]
   writeJson('sync-cache.json', syncCache)
   diskCache.dropPhone(id)
+  usage.phoneForgotten(id)
   persistPhones()
   changed()
 }
 
 // ---- actions -------------------------------------------------------------
+
+/** Requests that are one thing done by the person, as usage features. */
+const REQUEST_FEATURES: Partial<Record<RequestType, UsageFeature>> = {
+  'assistant.ask': 'assistant_ask',
+  'chats.send': 'chat_send',
+  'screen.start': 'screen_mirror',
+  'notif.reply': 'notif_reply',
+  'notif.action': 'notif_action',
+  'sms.send': 'sms_send',
+  'call.dial': 'call_dial',
+  'call.answer': 'call_answer',
+  'call.decline': 'call_decline',
+  'photos.get': 'photo_get',
+  'files.get': 'file_get',
+  'app.open': 'app_open',
+  'find.ring': 'find_phone',
+}
+
+/** The window an action came from, as a usage source. */
+function sourceOf(event: IpcMainInvokeEvent): UsageSource {
+  const win = sendFromWindow(event)
+  if (!win) return 'main'
+  if (win === barWindow) return 'bar'
+  if (win === callWindow) return 'call'
+  if (win === mirrorWindow) return 'mirror'
+  return win === mainWindow ? 'main' : 'banner'
+}
+
+/** Pairing errors are our own sentences (link.ts); this turns them into a reason id. */
+function pairFailReason(message: string): PairFailReason {
+  if (message === 'Cancelled') return 'cancelled'
+  if (message.startsWith('Open pairing')) return 'not_open'
+  if (message.includes('cancelled on the phone')) return 'declined'
+  if (message.includes('timed out')) return 'timeout'
+  if (message.includes('closed the connection')) return 'closed'
+  if (message.includes('reach') || /ECONN|EHOST|ENET|ETIMEDOUT|timed out/.test(message)) return 'unreachable'
+  return 'other'
+}
 
 const requestTimeout = (t: string) =>
   t === 'assistant.ask' || t === 'chats.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
@@ -625,6 +705,8 @@ async function requestFor<K extends RequestType>(
   const link = focused()
   const peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+  const feature = REQUEST_FEATURES[t]
+  if (feature) used(feature, sourceOf(event))
   try {
     const reply = await peer.request(t, params, {
       timeoutMs: requestTimeout(t),
@@ -649,6 +731,8 @@ async function requestFor<K extends RequestType>(
     }
     return { ok: true, data: data as never }
   } catch (error) {
+    const code = error instanceof PeerError ? error.code : 'failed'
+    usage.track({ event: 'error', kind: 'request_failed', code, request: t })
     if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
     return { ok: false, code: 'failed', msg: 'Something went wrong' }
   }
@@ -688,6 +772,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     pairAttempt = attempt
     pairing = { stage: 'connecting', name: candidate.name }
     changed()
+    usage.track({ event: 'pairing_started' })
     try {
       const result = await attempt.run((code, name) => {
         pairing = { stage: 'code', name, code }
@@ -699,6 +784,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       addLink(result.phone).adopt(result.peer, result.host, result.early)
       pairing = { stage: 'done', name: result.phone.name }
       changed()
+      usage.track({ event: 'pairing_finished' })
       setTimeout(() => {
         if (pairing?.stage === 'done') {
           pairing = null
@@ -710,6 +796,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       const message = error instanceof Error ? error.message : 'Pairing failed'
       pairing = message === 'Cancelled' ? null : { stage: 'failed', name: candidate.name, message }
       changed()
+      usage.track({ event: 'pairing_failed', reason: pairFailReason(message) })
     } finally {
       if (pairAttempt === attempt) pairAttempt = null
     }
@@ -732,7 +819,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
     if (patch.startAtLogin !== undefined) setStartAtLogin(settings.startAtLogin)
-    if (patch.shortcut && patch.shortcut !== before.shortcut) notes.shortcut = registerShortcut(settings.shortcut, toggleBar)
+    if (patch.shortcut && patch.shortcut !== before.shortcut) {
+      notes.shortcut = registerShortcut(settings.shortcut, barFromShortcut)
+      used('shortcut_changed', sourceOf(event))
+    }
     if (patch.extensionToken) deep.dropExtensionClients()
     if (patch.hideDockInBackground !== undefined && process.platform === 'darwin') {
       if (patch.hideDockInBackground) dockToBackground()
@@ -744,11 +834,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async sendFiles(paths) {
     const peer = focused()?.peer
     if (!peer) return
+    used('send_files', sourceOf(event))
     for (const path of paths) await transfers.send(peer, path).catch(() => {})
   },
   async sendText(text) {
     const peer = focused()?.peer
     const trimmed = text.trim()
+    used('send_text', sourceOf(event))
     if (/^https?:\/\/\S+$/i.test(trimmed)) {
       peer?.send({ t: 'link.open', url: trimmed })
       return 'link'
@@ -824,6 +916,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async filesDownload(entries) {
     const peer = focused()?.peer
     if (!peer) return 0
+    used('file_get', sourceOf(event))
     const saved = await downloadEntries(peer, entries, transfers)
     if (saved) {
       const first = transfers.list.find((t) => t.direction === 'in' && t.state === 'done')?.path
@@ -834,6 +927,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async filesUpload(folder, paths) {
     const peer = focused()?.peer
     if (!peer) return 0
+    used('file_put', sourceOf(event))
     return uploadPaths(peer, folder, paths, transfers)
   },
   async chatSend({ chatId, text, paths }, tag) {
@@ -885,6 +979,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     })
   },
   async openBar() {
+    used('ask_bar', sourceOf(event))
     toggleBar()
   },
   async hideBar() {
@@ -921,6 +1016,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return diskCache.size()
   },
   async cacheClear() {
+    used('cache_clear', sourceOf(event))
     diskCache.clear()
     iconCache.clear()
     await session.defaultSession.clearCache()
@@ -935,7 +1031,14 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     win.setAspectRatio(width / height)
     win.setContentSize(Math.round(width * scale), Math.round(height * scale))
   },
-  banner: (id, what) => banners.do(id, what),
+  banner: (id, what) => {
+    if (what.type !== 'close') used(`banner_${what.type}`, 'banner')
+    return banners.do(id, what)
+  },
+  async track(feature) {
+    // From a renderer: only ids from the fixed list get through.
+    if (isFeature(feature)) used(feature, sourceOf(event))
+  },
   async bannerHeight(height) {
     banners.setHeight(height)
   },
@@ -983,9 +1086,23 @@ function updateTray(snap: Snapshot) {
       { label: status, enabled: false },
       { type: 'separator' },
       { label: 'Open CalmOS', click: () => showMain() },
-      { label: 'Ask', accelerator: settings.shortcut, click: () => toggleBar() },
+      {
+        label: 'Ask',
+        accelerator: settings.shortcut,
+        click: () => {
+          used('ask_bar', 'tray')
+          toggleBar()
+        },
+      },
       { label: 'Phone screen', enabled: connected, click: () => void actions({ sender: mainWindow?.webContents } as IpcMainInvokeEvent).openMirror() },
-      { label: 'Find my phone', enabled: connected, click: () => void focused()?.peer?.request('find.ring', { on: true }).catch(() => {}) },
+      {
+        label: 'Find my phone',
+        enabled: connected,
+        click: () => {
+          used('find_phone', 'tray')
+          void focused()?.peer?.request('find.ring', { on: true }).catch(() => {})
+        },
+      },
       { type: 'separator' },
       { label: 'Quit CalmOS', click: () => app.quit() },
     ]),
@@ -1025,6 +1142,7 @@ app.on('window-all-closed', () => {
   // Keep running in the tray.
 })
 app.on('will-quit', () => {
+  void usageSink?.shutdown()
   tracker.stop()
   deep.stop()
   discovery.stop()
@@ -1039,11 +1157,14 @@ void app.whenReady().then(async () => {
   const key = loadIdentity()
   if (key) local = { key, name: desktopName(), platform, version: app.getVersion() }
   else notes.keys = keyUnavailableReason()
+  usage.tick()
+  setInterval(() => usage.tick(), 60 * 60 * 1000)
+  if (!key) usage.track({ event: 'error', kind: 'no_keyring' })
   phones = phonesStore.load()
   if (process.platform === 'darwin') app.dock?.setIcon(appIcon)
   notes.activity = activityNote()
   notes.tray = await trayNote()
-  notes.shortcut = registerShortcut(settings.shortcut, toggleBar)
+  notes.shortcut = registerShortcut(settings.shortcut, barFromShortcut)
 
   protocol.handle(ITEM_SCHEME, serveItem)
   protocol.handle(IMAGE_SCHEME, serveImage)

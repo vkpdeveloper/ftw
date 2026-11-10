@@ -327,6 +327,11 @@ function General({ snap }: { snap: Snapshot }) {
           )
         }
       />
+      <Row
+        title="Share anonymous usage"
+        sub={snap.usagePhoneOff ? 'Off on your phone' : undefined}
+        trailing={<Switch label="Share anonymous usage" checked={settings.shareUsage} onChange={(on) => void calm.invoke('setSettings', { shareUsage: on })} />}
+      />
       {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}
       {notes.activity ? <Row title="Screen time" sub={notes.activity} dim /> : null}
     </Group>
