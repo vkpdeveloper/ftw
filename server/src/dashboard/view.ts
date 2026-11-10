@@ -240,6 +240,7 @@ const NAV = [
   { id: "ai", label: "AI" },
   { id: "power", label: "Power users" },
   { id: "helps", label: "Does it help" },
+  { id: "companion", label: "Companion" },
 ] as const;
 
 const overviewSection = (stats: Stats) => {
@@ -616,6 +617,47 @@ const helpsSection = (stats: Stats) => {
 
 // --- Pages ------------------------------------------------------------------
 
+const OS_LABELS: Record<string, string> = { macos: "macOS", linux: "Linux", windows: "Windows" };
+
+/** The desktop app, and how phones use it. */
+const companionSection = (stats: Stats) => {
+  const head = sectionHead("companion", "Companion");
+  if (!stats.companion.ok) return head + card("col-span-12", "Companion", FAILED);
+  const c = stats.companion.data;
+  const span = "col-span-6 xl:col-span-3";
+  const kpis = [
+    kpi(
+      {
+        label: "Installs with a computer",
+        value: c.snapshots ? pct(c.withComputer, c.snapshots) : "0%",
+        note: c.snapshots ? `${installs(c.withComputer)} of ${fmt(c.snapshots)}` : "No snapshots yet",
+      },
+      span,
+    ),
+    kpi({ label: "Desktop people", value: fmt(c.people), note: "In this range" }, span),
+    kpi({ label: "Desktop today", value: fmt(c.dau.at(-1) ?? 0), spark: c.dau }, span),
+    kpi({ label: "Desktop features used", value: fmt(c.features.length), note: "Different ones" }, span),
+  ].join("");
+  const dau = c.dau.some(Boolean)
+    ? chart({ type: "bar", labels: c.days.map(shortDay), series: [{ name: "People", data: c.dau }] }, "Desktop active people a day")
+    : empty("No desktop use in this range");
+  const features = c.features.length
+    ? bars(c.features.map((f) => ({ label: featureLabel(f.feature), value: f.people, of: c.people, right: `${fmt(f.uses)} uses` })))
+    : empty("No desktop feature used");
+  const phoneAsks = c.phoneAsks.length
+    ? bars(c.phoneAsks.map((f) => ({ label: words(f.feature), value: f.installs, of: c.withComputer || f.installs, right: installs(f.installs) })))
+    : empty("No requests from a computer");
+  const os = splitBar("Desktop people", c.os.map((o) => ({ label: OS_LABELS[o.os] ?? words(o.os), n: o.people }))) || empty("No desktop use in this range");
+  return (
+    head +
+    kpis +
+    card("col-span-12 xl:col-span-8", "Desktop active a day", dau) +
+    card("col-span-12 md:col-span-6 xl:col-span-4", "OS", os) +
+    card("col-span-12 md:col-span-6", "Desktop features", features, "Share of desktop people") +
+    card("col-span-12 md:col-span-6", "Asked of the phone", phoneAsks, "Installs, once a day per feature")
+  );
+};
+
 const rangeControl = (current: Range) => `
       <nav class="flex shrink-0 rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5 text-sm" aria-label="Date range">
         ${RANGES.map(
@@ -695,7 +737,7 @@ export const dashboardPage = (stats: Stats) => {
         </nav>
       </header>
       <main class="grid grid-cols-12 gap-3 p-3 sm:p-4 lg:p-6 xl:gap-4">
-        ${[overviewSection, engagementSection, retentionSection, featuresSection, discoverySection, aiSection, powerSection, helpsSection]
+        ${[overviewSection, engagementSection, retentionSection, featuresSection, discoverySection, aiSection, powerSection, helpsSection, companionSection]
           .map((render) => render(stats))
           .join("")}
         <p class="col-span-12 pt-4 text-xs text-white/35 lg:hidden">Updated ${updated} UTC</p>
