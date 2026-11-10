@@ -1,17 +1,29 @@
 import { ArrowUp02Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SmsThread } from '../../shared/protocol'
-import { clock, request, RequestError, useRequest, useSnapshot } from '../lib/calm'
-import { Empty, PillField, RoundButton, Rise, softSpring, useToast } from '../ui/kit'
+import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot } from '../lib/calm'
+import { Empty, Group, PillField, RoundButton, Rise, Row, softSpring, useToast } from '../ui/kit'
 
 type Open = { threadId: string; address: string; name?: string } | { threadId: null; address: string; name?: string }
+
+/** Phones format the same number many ways (+91 98000 00011, 9800000011), so compare the last 10 digits. */
+const sameNumber = (a: string, b: string) => a.replace(/\D/g, '').slice(-10) === b.replace(/\D/g, '').slice(-10)
 
 export function Messages() {
   const phone = useSnapshot().phone
   const [threads, reload] = useRequest('sms.threads', { limit: 60 })
   const [open, setOpen] = useState<Open | null>(null)
   const [query, setQuery] = useState('')
+  // The first text to a new number creates its thread on the phone; open it once the list has it.
+  const [sentTo, setSentTo] = useState<string | null>(null)
+  useEffect(() => {
+    if (!sentTo || threads.state !== 'ready') return
+    const thread = threads.data.threads.find((t) => sameNumber(t.address, sentTo))
+    if (!thread) return
+    setOpen(thread)
+    setSentTo(null)
+  }, [threads, sentTo])
 
   if (!phone?.connected) return <Shell><Empty title="Your phone is away" body="Texts show here when it is back." /></Shell>
   if (threads.state === 'error' && threads.code === 'unsupported') {
@@ -29,6 +41,12 @@ export function Messages() {
   const list = threads.state === 'ready' ? threads.data.threads : []
   const q = query.trim().toLowerCase()
   const shown = q ? list.filter((t) => `${t.name ?? ''} ${t.address} ${t.snippet}`.toLowerCase().includes(q)) : list
+  // A picked contact opens their existing conversation when there is one.
+  const pick = (name: string, number: string) => setOpen(list.find((t) => sameNumber(t.address, number)) ?? { threadId: null, address: number, name })
+  const sent = (address: string) => {
+    reload()
+    if (!open?.threadId) setSentTo(address)
+  }
 
   return (
     <div className="flex h-full gap-0 px-4 pb-24">
@@ -54,7 +72,7 @@ export function Messages() {
       </aside>
       <section className={`min-h-0 min-w-0 flex-1 md:pl-4 ${open ? 'flex' : 'hidden md:flex'} flex-col`}>
         {open ? (
-          <Conversation key={open.threadId ?? 'new'} open={open} onBack={() => setOpen(null)} onSent={reload} />
+          <Conversation key={open.threadId ?? `new:${open.address}`} open={open} onBack={() => setOpen(null)} onSent={sent} onPick={pick} />
         ) : (
           <div className="grid flex-1 place-items-center text-[14px] text-ink/40">Pick a conversation</div>
         )}
@@ -91,13 +109,25 @@ function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boo
   )
 }
 
-function Conversation({ open, onBack, onSent }: { open: Open; onBack: () => void; onSent: () => void }) {
+function Conversation({
+  open,
+  onBack,
+  onSent,
+  onPick,
+}: {
+  open: Open
+  onBack: () => void
+  onSent: (address: string) => void
+  onPick: (name: string, number: string) => void
+}) {
   const toast = useToast()
   const [address, setAddress] = useState(open.address)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null)
   const end = useRef<HTMLDivElement>(null)
+  const choosing = !open.threadId && !open.name
+  const { contacts, denied } = useContactSearch(address, choosing)
   const list = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
 
   useLayoutEffect(() => {
@@ -113,7 +143,7 @@ function Conversation({ open, onBack, onSent }: { open: Open; onBack: () => void
       await request('sms.send', { address: to, body })
       setText('')
       reload()
-      onSent()
+      onSent(to)
     } catch (error) {
       toast(
         error instanceof RequestError && error.code === 'unsupported'
@@ -133,7 +163,7 @@ function Conversation({ open, onBack, onSent }: { open: Open; onBack: () => void
         <button onClick={onBack} className="rounded-full px-2 py-1 text-[13px] text-ink/60 hover:text-ink md:hidden">
           Back
         </button>
-        {open.threadId ? (
+        {!choosing ? (
           <div className="min-w-0">
             <div className="truncate text-[17px]">{open.name || open.address}</div>
             {open.name ? <div className="truncate text-[12.5px] text-ink/45">{open.address}</div> : null}
@@ -143,13 +173,23 @@ function Conversation({ open, onBack, onSent }: { open: Open; onBack: () => void
             autoFocus
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            placeholder="Phone number"
+            placeholder="Name or phone number"
             className="selectable h-10 min-w-0 flex-1 rounded-full bg-surface px-4 text-[14.5px] outline-none focus:bg-surface-strong"
           />
         )}
       </div>
       <div className="scroll min-h-0 flex-1 rounded-[20px] bg-ink/[0.04] px-3 py-3">
         {messages.state === 'error' ? <Empty title="Could not load this conversation" body={messages.message} /> : null}
+        {choosing && denied ? <Empty title="Contacts are not shared" body="Allow contacts for CalmOS on the phone to search them here." /> : null}
+        {choosing && contacts?.length ? (
+          <Group>
+            {contacts.flatMap((contact) =>
+              contact.numbers.map((number) => (
+                <Row key={`${contact.name}-${number}`} title={contact.name} sub={number} onClick={() => onPick(contact.name, number)} />
+              )),
+            )}
+          </Group>
+        ) : null}
         <AnimatePresence initial={false}>
           {list.map((m) => (
             <motion.div
