@@ -1,7 +1,6 @@
 import { Call02Icon, CallEnd01Icon, Search01Icon } from '@hugeicons/core-free-icons'
-import { useEffect, useState } from 'react'
-import type { Contact } from '../../shared/protocol'
-import { request, RequestError, useHasFeature, useSnapshot } from '../lib/calm'
+import { useState } from 'react'
+import { request, RequestError, useContactSearch, useHasFeature, useSnapshot } from '../lib/calm'
 import { Empty, Group, Icon, Page, PillField, RoundButton, Rise, Row, SolidButton, useToast } from '../ui/kit'
 
 export function Calls() {
@@ -9,30 +8,7 @@ export function Calls() {
   const has = useHasFeature('calls')
   const toast = useToast()
   const [query, setQuery] = useState('')
-  const [contacts, setContacts] = useState<Contact[] | null>(null)
-  const [denied, setDenied] = useState(false)
-
-  useEffect(() => {
-    const q = query.trim()
-    if (!has || !q) {
-      setContacts(null)
-      return
-    }
-    let alive = true
-    const timer = setTimeout(() => {
-      request('contacts.search', { q })
-        .then((r) => alive && setContacts(r.contacts))
-        .catch((e: unknown) => {
-          if (!alive) return
-          setContacts([])
-          setDenied(e instanceof RequestError && e.code === 'denied')
-        })
-    }, 220)
-    return () => {
-      alive = false
-      clearTimeout(timer)
-    }
-  }, [query, has])
+  const { contacts, denied } = useContactSearch(query, has)
 
   const fail = (error: unknown) =>
     toast(error instanceof RequestError && error.code === 'denied' ? 'Allow calls for CalmOS on the phone first' : 'The phone could not do that')
