@@ -1,13 +1,3 @@
-/** Electron accelerator to the way each system writes shortcuts. */
-export function shortcutLabel(accelerator: string, os: string): string {
-  const parts = accelerator.split('+')
-  if (os === 'darwin') {
-    const mac: Record<string, string> = { CommandOrControl: '⌘', Command: '⌘', Cmd: '⌘', Control: '⌃', Ctrl: '⌃', Alt: '⌥', Option: '⌥', Shift: '⇧' }
-    return parts.map((p) => mac[p] ?? p).join('')
-  }
-  return parts.map((p) => (p === 'CommandOrControl' ? 'Ctrl' : p)).join('+')
-}
-
 export function minutesLabel(minutes: number): string {
   if (minutes < 60) return `${minutes} min`
   const h = Math.floor(minutes / 60)
