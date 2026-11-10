@@ -2,7 +2,7 @@ import { ArrowUp02Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-f
 import { AnimatePresence, motion } from 'motion/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { SmsThread } from '../../shared/protocol'
-import { clock, request, RequestError, usePush, useRequest, useSnapshot } from '../lib/calm'
+import { clock, request, RequestError, useRequest, useSnapshot } from '../lib/calm'
 import { Empty, PillField, RoundButton, Rise, softSpring, useToast } from '../ui/kit'
 
 type Open = { threadId: string; address: string; name?: string } | { threadId: null; address: string; name?: string }
@@ -12,12 +12,6 @@ export function Messages() {
   const [threads, reload] = useRequest('sms.threads', { limit: 60 })
   const [open, setOpen] = useState<Open | null>(null)
   const [query, setQuery] = useState('')
-  const [tick, setTick] = useState(0)
-  usePush((event) => {
-    if (event.type !== 'sms') return
-    reload()
-    setTick((n) => n + 1)
-  })
 
   if (!phone?.connected) return <Shell><Empty title="Your phone is away" body="Texts show here when it is back." /></Shell>
   if (threads.state === 'error' && threads.code === 'unsupported') {
@@ -60,7 +54,7 @@ export function Messages() {
       </aside>
       <section className={`min-h-0 min-w-0 flex-1 md:pl-4 ${open ? 'flex' : 'hidden md:flex'} flex-col`}>
         {open ? (
-          <Conversation key={open.threadId ?? 'new'} open={open} tick={tick} onBack={() => setOpen(null)} onSent={reload} />
+          <Conversation key={open.threadId ?? 'new'} open={open} onBack={() => setOpen(null)} onSent={reload} />
         ) : (
           <div className="grid flex-1 place-items-center text-[14px] text-ink/40">Pick a conversation</div>
         )}
@@ -97,12 +91,12 @@ function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boo
   )
 }
 
-function Conversation({ open, tick, onBack, onSent }: { open: Open; tick: number; onBack: () => void; onSent: () => void }) {
+function Conversation({ open, onBack, onSent }: { open: Open; onBack: () => void; onSent: () => void }) {
   const toast = useToast()
   const [address, setAddress] = useState(open.address)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
-  const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null, [tick])
+  const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null)
   const end = useRef<HTMLDivElement>(null)
   const list = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
 
