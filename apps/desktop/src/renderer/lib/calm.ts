@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CalmBridge, PushEvent, RequestOutcome, Snapshot } from '../../shared/bridge'
-import type { Feature, RequestParams, RequestResult, RequestType } from '../../shared/protocol'
+import type { Contact, Feature, RequestParams, RequestResult, RequestType } from '../../shared/protocol'
 
 declare global {
   interface Window {
@@ -81,6 +81,38 @@ export function useRequest<K extends RequestType>(
 export function useHasFeature(feature: Feature): boolean {
   const phone = useSnapshot().phone
   return !!phone?.connected && phone.features.includes(feature)
+}
+
+/** Phone contacts matching a name or number as the user types. null until there is something to search. */
+export function useContactSearch(query: string, enabled = true): { contacts: Contact[] | null; denied: boolean } {
+  const [contacts, setContacts] = useState<Contact[] | null>(null)
+  const [denied, setDenied] = useState(false)
+  useEffect(() => {
+    const q = query.trim()
+    if (!enabled || !q) {
+      setContacts(null)
+      return
+    }
+    let alive = true
+    const timer = setTimeout(() => {
+      request('contacts.search', { q })
+        .then((r) => {
+          if (!alive) return
+          setContacts(r.contacts)
+          setDenied(false)
+        })
+        .catch((e: unknown) => {
+          if (!alive) return
+          setContacts([])
+          setDenied(e instanceof RequestError && e.code === 'denied')
+        })
+    }, 220)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [query, enabled])
+  return { contacts, denied }
 }
 
 /** Data URL of a phone app's icon, cached for the session. */
