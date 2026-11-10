@@ -190,7 +190,7 @@ export function SheetAction({ icon, label, onClick }: { icon: IconSvgElement; la
   )
 }
 
-/** Press-and-hold with the mouse, like a long press on the phone. Right-click and the menu key do the same. */
+/** Press-and-hold with the mouse, like a long press on the phone. Right-click is left to the row's context menu. */
 export function useHold(onHold: () => void, ms = 450) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const held = useRef(false)
@@ -213,11 +213,7 @@ export function useHold(onHold: () => void, ms = 450) {
       },
       onPointerUp: cancel,
       onPointerLeave: cancel,
-      onContextMenu: (e: React.MouseEvent) => {
-        e.preventDefault()
-        cancel()
-        onHold()
-      },
+      onContextMenu: cancel,
     },
   }
 }
