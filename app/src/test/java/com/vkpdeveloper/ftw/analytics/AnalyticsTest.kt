@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +20,10 @@ import org.robolectric.annotation.Config
 class AnalyticsTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val prefs = Prefs(context)
+
+    init {
+        Analytics.serial = Dispatchers.Unconfined
+    }
 
     private class FakeBackend : Analytics.Backend {
         var started = false
