@@ -50,6 +50,8 @@ data class AppConfig(
     val privacy: PrivacyConfig? = null,
     /** Null when the file predates Labs, so loading it never removes placed widgets. */
     val labs: LabsConfig? = null,
+    /** Null when the file predates Computers, so loading it never turns the link on or off. */
+    val companion: CompanionConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -73,6 +75,7 @@ data class AppConfig(
         .apply { ai?.let { put("ai", it.toJson()) } }
         .apply { privacy?.let { put("privacy", it.toJson()) } }
         .apply { labs?.let { put("labs", it.toJson()) } }
+        .apply { companion?.let { put("companion", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -133,6 +136,7 @@ data class AppConfig(
                 ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
                 privacy = json.optJSONObject("privacy")?.let(PrivacyConfig::fromJson),
                 labs = json.optJSONObject("labs")?.let(LabsConfig::fromJson),
+                companion = json.optJSONObject("companion")?.let(CompanionConfig::fromJson),
             )
         }
     }
@@ -539,6 +543,35 @@ data class TipsConfig(
                 enabled = json.optBoolean("enabled", true),
             )
         }
+    }
+}
+
+/**
+ * Settings > Computers: the master switch and what paired computers may see.
+ * Paired computers and keys are app state and never land here.
+ */
+data class CompanionConfig(
+    val enabled: Boolean = false,
+    val notifications: Boolean = false,
+    val calls: Boolean = false,
+    val photos: Boolean = false,
+    val screenTime: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("notifications", notifications)
+        .put("calls", calls)
+        .put("photos", photos)
+        .put("screenTime", screenTime)
+
+    companion object {
+        fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
+            enabled = json.optBoolean("enabled", false),
+            notifications = json.optBoolean("notifications", false),
+            calls = json.optBoolean("calls", false),
+            photos = json.optBoolean("photos", false),
+            screenTime = json.optBoolean("screenTime", false),
+        )
     }
 }
 

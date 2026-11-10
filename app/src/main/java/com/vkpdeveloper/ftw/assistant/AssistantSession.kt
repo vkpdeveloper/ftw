@@ -548,6 +548,7 @@ internal class AssistantSession(
                 "list_habits" -> "Checking your habits..."
                 "call_contact" -> "Looking up the contact..."
                 "open_app" -> "Finding the app..."
+                AssistantToolDefinitions.SEND_TO_COMPUTER -> "Sending to your computer..."
                 "message_contact" -> "Finding the contact..."
                 AssistantToolDefinitions.SAVE_FROM_SCREEN -> "Reading the screen..."
                 ActionTools.FIND_SHORTCUTS,

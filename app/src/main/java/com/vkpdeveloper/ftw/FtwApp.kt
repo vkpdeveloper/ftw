@@ -25,6 +25,8 @@ class FtwApp : Application() {
         com.vkpdeveloper.ftw.profiles.ProfileAuto.start(this)
         DeepModeManager.restore(this)
         com.vkpdeveloper.ftw.ai.AiSurfaces.start(this)
+        // Computers: listen for paired computers while the switch is on.
+        com.vkpdeveloper.ftw.link.Link.sync(this)
         com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository.warm(this)
     }
 }

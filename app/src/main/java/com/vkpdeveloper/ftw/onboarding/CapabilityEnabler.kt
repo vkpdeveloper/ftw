@@ -185,6 +185,8 @@ private fun Capability.title(): String = when (this) {
     Capability.DND_ACCESS -> "Do Not Disturb access"
     Capability.CALENDAR -> "Calendar"
     Capability.MICROPHONE -> "Microphone"
+    Capability.PHONE_CALLS -> "Calls"
+    Capability.PHOTOS -> "Photos"
 }
 
 // Play policy: accessibility needs a clear disclosure and consent before we
@@ -202,7 +204,7 @@ private fun Capability.nextStep(name: String): String = when (this) {
     Capability.DEFAULT_LAUNCHER -> "On the next screen, pick $name."
     Capability.FINANCE_FOLDER -> "On the next screen, pick or make a folder."
     Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE, Capability.POST_NOTIFICATIONS, Capability.CALENDAR,
-    Capability.MICROPHONE -> "Android asks you next."
+    Capability.MICROPHONE, Capability.PHONE_CALLS, Capability.PHOTOS -> "Android asks you next."
     Capability.BATTERY_OPTIMIZATION -> "On the next screen, choose Allow."
     Capability.OVERLAY -> "On the next screen, turn it on for $name."
     Capability.NOTIFICATION_LISTENER, Capability.USAGE_STATS, Capability.ACCESSIBILITY, Capability.DND_ACCESS ->

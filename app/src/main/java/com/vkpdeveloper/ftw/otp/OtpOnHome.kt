@@ -11,10 +11,12 @@ import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.link.Link
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
 
 /** A code, when its SMS arrived and when it went up on screen, in wall-clock millis. */
 data class HomeOtp(val otp: Otp, val receivedAt: Long, val shownAt: Long = receivedAt) {
@@ -67,7 +69,7 @@ object OtpOnHome {
 
     /** Runs for every SMS. The body is only read here, never kept. */
     fun onSms(context: Context, sender: String, body: String) {
-        if (!Prefs(context).glanceShowCodes) return
+        if (!wanted(context)) return
         onMessage(context, sender, body, System.currentTimeMillis())
     }
 
@@ -79,11 +81,14 @@ object OtpOnHome {
      * Android can hide a code from notification listeners; then nothing shows.
      */
     fun onNotification(context: Context, sbn: StatusBarNotification) {
-        if (!Prefs(context).glanceShowCodes) return
+        if (!wanted(context)) return
         if (sbn.packageName != Telephony.Sms.getDefaultSmsPackage(context)) return
         val sms = codeIn(sbn.notification) ?: return
         onMessage(context, sms.sender, sms.body, minOf(sms.sentAt, System.currentTimeMillis()))
     }
+
+    /** Codes show on home when the setting is on, and go to connected computers either way. */
+    private fun wanted(context: Context): Boolean = Prefs(context).glanceShowCodes || Link.hasReady
 
     /** The newest message with a code in an SMS app's notification, or null when none has one. */
     fun codeIn(notification: Notification): SmsInNotification? =
@@ -125,6 +130,10 @@ object OtpOnHome {
             putLong(SHOWN_AT, home.shownAt)
         }
         latest = home
+        Link.broadcast(
+            JSONObject().put("t", "otp").put("code", otp.code).put("appName", otp.brand?.takeIf { it.isNotBlank() } ?: sender).put("time", receivedAt),
+        )
+        if (!Prefs(context).glanceShowCodes) return
         state.value = home
         OtpOverApps.show(context, home)
     }

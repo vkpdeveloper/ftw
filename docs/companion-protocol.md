@@ -27,7 +27,7 @@ Every connection runs **`Noise_XX_25519_AESGCM_SHA256`** exactly as in the Noise
   - msg 3 (desktop -> phone): `{"name":"Vaibhav's MacBook","platform":"macos|linux|windows","mode":"pair"|"connect"}`.
 - After the handshake:
   - `mode:"connect"`: the phone closes the socket unless the desktop's static key is paired. The desktop closes unless the phone's static key matches the one it paired with.
-  - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
+  - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. The same connection then goes straight on to `hello`, as a `connect` would; there is no reconnect. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
 - Transport messages: Noise's own nonce counter, AES-GCM nonce = 4 zero bytes + 8-byte big-endian counter (as the spec says). No rekey in v1. Close and reconnect if the counter would pass 2^63.
 
 ### Plaintext inside a transport message
@@ -36,8 +36,11 @@ First byte is the kind:
 
 - `0x01` JSON message: the rest is one UTF-8 JSON object (see below).
 - `0x02` stream chunk: 4-byte big-endian stream id, then raw bytes (at most 60 000 bytes per chunk).
+- `0x03` JSON part: the start of a JSON message too big for one transport message. The receiver appends the bytes and keeps going; the next `0x01` carries the rest and ends the message. A full message is at most 16 MB.
 
-Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB; the sender keeps at most 4 MB unacknowledged.
+Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged.
+
+Field names never reuse `id` or `re` for anything but the envelope, so request fields that name a thing are `chatId`, `profileId`, `photoId`, `itemId` and so on. Nested objects may use `id`.
 
 ## Messages
 
@@ -103,9 +106,9 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `clip.set` | both | `text` |
 | `file.offer` | both | `stream`, `name`, `size`, `mime` | Receiver saves to Downloads (phone: MediaStore Downloads/CalmOS; desktop: ~/Downloads). Sender starts streaming right away. |
 | `link.open` | both | `url` |
-| `photos.recent` | desktop, request | `limit?`, `before?` -> `photos: [{id, name, time, width, height, size}]` |
-| `photos.thumb` | desktop, request | `id` -> `data` (JPEG base64, 256 px long side) |
-| `photos.get` | desktop, request | `id` -> `stream`, `name`, `size`, `mime`, then the stream |
+| `photos.recent` | desktop, request | `limit?`, `before?` (a `time`) -> `photos: [{id, name, time, added, width, height, size}]`, newest first |
+| `photos.thumb` | desktop, request | `photoId` -> `data` (JPEG base64, 256 px long side) |
+| `photos.get` | desktop, request | `photoId` -> `stream`, `name`, `size`, `mime`, then the stream |
 
 ### `device`, `media`, `apps`
 
@@ -129,14 +132,19 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `deep.start` | desktop, request | `goal?`, `minutes` (25, 50 or 90) |
 | `deep.end` | desktop, request | |
 | `profile.state` | phone | `id`, `name`, `profiles: [{id, name}]` |
-| `profile.set` | desktop, request | `id` |
+| `profile.set` | desktop, request | `profileId` -> the new `profile.state` fields |
 | `sync.list` | desktop, request | `kind: "tasks"\|"spends"\|"habits"\|"notes"` -> `items: object[]` |
-| `sync.upsert` | desktop, request | `kind`, `item` -> `item` |
-| `sync.delete` | desktop, request | `kind`, `id` |
+| `sync.upsert` | desktop, request | `kind`, `item` -> `item`. An `item` without `id` creates one. |
+| `sync.delete` | desktop, request | `kind`, `itemId`, `date?` (tasks only, `YYYY-MM-DD`) |
 | `sync.changed` | phone | `kind` | The desktop calls `sync.list` again. |
 | `screentime.days` | desktop, request | `days` (1 to 7) -> `days: [{date: "YYYY-MM-DD", apps: [{pkg, label, minutes}]}]` |
 
-The phone is the only source of truth for tasks, spends, habits and notes; the desktop keeps a read cache for when the phone is away and does not edit offline. Item shapes are whatever the phone's own models serialize to (documented in the phone PR). A kind the phone does not have replies `unsupported`.
+The phone is the only source of truth for tasks, spends, habits and notes; the desktop keeps a read cache for when the phone is away and does not edit offline. A kind the phone does not have replies `unsupported`. Item shapes:
+
+- `tasks`: `{id, text, done, createdAt, completedAt, order, rolledFrom, rolledTo, time?, profile?, date}`. `date` is the day the task sits on (`YYYY-MM-DD`). Upsert reads `text`, `date?` (default today), `time?` (`HH:MM`) and `done?`.
+- `habits`: the phone's habit definition (`id`, `name`, `startDate`, `order`, and the rest) plus `doneToday`, `canTapToday`, `doneDays`, `elapsedDays`. Upsert reads `name` and `doneToday?`. New habits past the phone's limit reply `busy`.
+- `spends`: `{id, amount, currency, category, merchant, remark, day: "YYYY-MM-DD", time}`, the last 30 days. Upsert adds one from `amount`, `note?`, `category?` (default `Other`); editing and `sync.delete` reply `unsupported`.
+- `notes`: `{id, text, updated}`. `id` is the file name.
 
 Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirrored notifications and blocks the apps and sites the person chose on the desktop.
 
@@ -144,11 +152,13 @@ Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirr
 
 | t | From | Fields |
 |---|---|---|
-| `assistant.ask` | desktop, request | `text`, `chatId?` -> replies stream as events, then the final `ok` |
+| `assistant.ask` | desktop, request | `text`, `choice?` -> streams `assistant.delta`, then the final `ok` with `text`, `failed: bool`, `choices?: [{id, label, detail}]`, `sources?: string[]` |
 | `assistant.delta` | phone | `re`, `text` (appended) |
 | `chats.list` | desktop, request | -> `chats: [{id, title, updated}]` |
-| `chats.get` | desktop, request | `id` -> `messages: [{role: "user"\|"assistant", text, time}]` |
-| `chats.send` | desktop, request | `id?` (new chat if absent), `text` -> streams `assistant.delta` with `re` = this request id, final `ok` with `id` |
+| `chats.get` | desktop, request | `chatId` -> `chatId`, `title`, `messages: [{role: "user"\|"assistant", text, time}]` |
+| `chats.send` | desktop, request | `chatId?` (new chat if absent), `text` -> streams `assistant.delta` with `re` = this request id, final `ok` with `chatId`, `title`, `text` |
+
+The phone keeps one assistant conversation per computer while it is connected, the same one the phone's own assistant runs. When a reply carries `choices`, the next `assistant.ask` with `choice: <id>` picks one (its `text` is ignored). Anything that needs the person's approval on the phone answers in the reply text instead of acting.
 
 The assistant runs on the phone with the phone's tools and login. The desktop never holds the person's AI credentials.
 
@@ -159,7 +169,7 @@ The assistant runs on the phone with the phone's tools and login. The desktop ne
 | `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. |
 | `screen.stop` | both | | |
 
-Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. The desktop decodes with WebCodecs `VideoDecoder`.
+Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
 
 ## Feature group names for `hello.features`
 
