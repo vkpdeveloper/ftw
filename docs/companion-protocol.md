@@ -57,7 +57,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 | `hello` | both | `v:1`, `app` (version string), `features: string[]` | First message after the handshake. `features` lists what this side can do right now, using the group names below (e.g. `"sms"` only if the CalmOS Link app is installed and allowed). |
 | `ping` / `pong` | both | | Ping every 20 s. Drop the connection after 60 s with nothing received. |
 | `unpair` | both | | The other side forgets this device and closes. |
-| `appearance` | phone | `theme: "dark"\|"light"`, `ink: "#RRGGBB"`, `font: string` | Sent after hello and on change. The desktop matches the phone's look. |
+| `appearance` | phone | `theme: "dark"\|"light"`, `ink: "#RRGGBB"`, `font: string` | Sent after hello and on change. The desktop matches the phone's look. `font` is the launcher font's id (`FtwFont.id`, such as `geist`, `figtree`, `jetbrains_mono`, `system`), never its display name. |
 
 ### Feature group `notifications`
 
@@ -153,12 +153,27 @@ Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirr
 | t | From | Fields |
 |---|---|---|
 | `assistant.ask` | desktop, request | `text` or `choice` -> streams `assistant.delta`, then the final `ok` with `text`, `failed: bool`, `choices?: [{id, label, detail}]`, `sources?: string[]` |
-| `assistant.delta` | phone | `re`, `text` (appended) |
-| `chats.list` | desktop, request | -> `chats: [{id, title, updated}]` |
-| `chats.get` | desktop, request | `chatId` -> `chatId`, `title`, `messages: [{role: "user"\|"assistant", text, time}]` |
-| `chats.send` | desktop, request | `chatId?` (new chat if absent), `text` -> streams `assistant.delta` with `re` = this request id, final `ok` with `chatId`, `title`, `text` |
+| `assistant.delta` | phone | `re`, `text` (appended), `bubble?: true` (chats only: this text starts a new persona bubble) |
+| `chats.list` | desktop, request | -> `chats: [{id, title, updated}]`, `bot` (the chat bot's name, for "Message Ponshi") |
+| `chats.get` | desktop, request | `chatId` -> `chatId`, `title`, `messages: [ChatMessage]` (below) |
+| `chats.send` | desktop, request | `chatId?` (new chat if absent), `text` (may be empty with attachments), `attachments?: [{stream, name, size, mime}]` -> streams `assistant.delta` and `chats.step` with `re` = this request id, final `ok` with `chatId`, `title`, `text`, `messages: [ChatMessage]` (this turn, from the user's message on) |
+| `chats.step` | phone | `re`, `stepId`, `kind: "thought"\|"tool"`, `label`, `detail?`, `state: "active"\|"done"\|"failed"`. Sent again with the same `stepId` when it changes. |
+| `chats.thumb` | desktop, request | `attachmentId` -> `data` (JPEG base64, 400 px long side) |
+| `chats.file` | desktop, request | `attachmentId` -> `stream`, `size`, `mime`, then the file's bytes on `stream` |
 
-The phone keeps one assistant conversation per computer while it is connected, the same one the phone's own assistant runs. When a reply carries `choices`, the next `assistant.ask` with `choice: <id>` picks one (its `text` is ignored). Anything that needs the person's approval on the phone answers in the reply text instead of acting.
+A `ChatMessage` is one row as the phone's chat shows it:
+
+- `{role: "user", text, time, attachments?: [{id, kind: "image"|"file", name, mime, size, w?, h?}]}`
+- `{role: "assistant", text, time, sources?: string[]}`, one per persona bubble, so an answer the bot sent as two texts is two rows
+- `{role: "step", kind, label, detail?, state, time}`, the thinking and tool steps before an answer, in the words of the phone's step rows. Offers to remember something are not steps.
+
+Text is Markdown, as the phone renders it. Text that follows a step starts a new row, so the desktop places live text and steps in the order they arrive.
+
+`chats.send` attachments: the desktop picks odd stream ids, sends the request, then streams each file right after it like any other stream (`stream.end` with the SHA-256). The phone takes those streams while handling the request, waits for all of them, then imports each the way its own picker does: photos are downscaled to JPEG, files must be PDF, Markdown, CSV, JSON or text, at most 10 per message and 20 MB each. A refused or broken file fails the request with a readable `msg` such as "Can't attach notes.zip. Photos, PDFs and text files work." The model gets the bytes only inside the request; the saved chat keeps a reference, exactly as on the phone.
+
+Errors carry the words the phone's chat would show (for example "Couldn't read an attached photo or file"), at most 180 characters.
+
+The phone keeps one assistant conversation per computer while it is connected, the same one the phone's own assistant runs, with the same bot (name and voice) as the phone's chat. When a reply carries `choices`, the next `assistant.ask` with `choice: <id>` picks one (its `text` is ignored). Anything that needs the person's approval on the phone answers in the reply text instead of acting.
 
 The assistant runs on the phone with the phone's tools and login. The desktop never holds the person's AI credentials.
 

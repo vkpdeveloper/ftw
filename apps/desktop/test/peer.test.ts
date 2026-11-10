@@ -152,17 +152,19 @@ describe('peer over a real socket', () => {
     desktop.close()
   })
 
-  test('assistant deltas reach the request that asked', async () => {
+  test('deltas and steps reach the request that asked', async () => {
     const { desktop, phone } = await pairOfPeers()
     phone.peer.onMessage = (m) => {
       const id = m.id as number
-      phone.peer.send({ t: 'assistant.delta', re: id, text: 'Hel' })
+      phone.peer.send({ t: 'chats.step', re: id, stepId: 's1', kind: 'tool', label: 'Checking', state: 'active' })
+      phone.peer.send({ t: 'assistant.delta', re: id, text: 'Hel', bubble: true })
+      phone.peer.send({ t: 'assistant.delta', re: id + 1, text: 'not mine' })
       phone.peer.send({ t: 'assistant.delta', re: id, text: 'lo' })
       phone.peer.reply(id, {})
     }
-    let text = ''
-    await desktop.request('assistant.ask', { text: 'hi' }, { onDelta: (d) => (text += d) })
-    expect(text).toBe('Hello')
+    const seen: string[] = []
+    await desktop.request('chats.send', { text: 'hi' }, { onProgress: (m) => seen.push(String(m.t === 'chats.step' ? m.stepId : m.text)) })
+    expect(seen).toEqual(['s1', 'Hel', 'lo'])
     desktop.close()
   })
 

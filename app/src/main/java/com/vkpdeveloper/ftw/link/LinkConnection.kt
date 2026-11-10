@@ -265,6 +265,11 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         send(JSONObject().put("t", "err").put("re", id).put("code", error.code).put("msg", error.message.orEmpty()))
     }
 
+    /** Takes a stream the computer announced in a request. Call on the reader thread, before its chunks. */
+    fun acceptStream(stream: Int, sink: LinkStreamSink) {
+        sinks[stream] = IncomingStream(sink)
+    }
+
     fun newStreamId(): Int = nextStream.getAndAdd(2)
 
     /** Bytes sent on [stream] the computer has not acknowledged yet. */

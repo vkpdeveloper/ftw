@@ -328,6 +328,18 @@ function General({ snap }: { snap: Snapshot }) {
         title="Open at login"
         trailing={<Switch label="Open at login" checked={settings.startAtLogin} onChange={(on) => void calm.invoke('setSettings', { startAtLogin: on })} />}
       />
+      {os === 'darwin' ? (
+        <Row
+          title="Hide from Dock in the background"
+          trailing={
+            <Switch
+              label="Hide from Dock in the background"
+              checked={settings.hideDockInBackground}
+              onChange={(on) => void calm.invoke('setSettings', { hideDockInBackground: on })}
+            />
+          }
+        />
+      ) : null}
       <Row
         title="Ask your phone"
         sub={notes.shortcut ?? (recording ? 'Press the new keys, or Esc' : undefined)}

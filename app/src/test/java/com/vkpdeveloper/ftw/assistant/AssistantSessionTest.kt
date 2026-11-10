@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.assistant
 
 import com.vkpdeveloper.ftw.ai.WebSearch
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
@@ -42,6 +43,25 @@ class AssistantSessionTest {
             session.respond("What is my cat's name?", "model", "low", "now").text,
         )
         assertEquals(1, requests)
+    }
+
+    @Test
+    fun `the bar is the chat's bot, with the bar's own rules`() = runBlocking {
+        val session =
+            AssistantSession(
+                { request ->
+                    assertTrue(request.instructions.contains("Bubbles"))
+                    assertFalse(request.instructions.contains("You are FTW"))
+                    assertTrue(request.instructions.contains("Assistant mode"))
+                    // A stray bubble marker still reads as one answer.
+                    flowOf(CodexStreamEvent.TextDelta("i'm Bubbles<|ftw_bubble|>nice to meet you"), completed)
+                },
+                memoryContext = { "" },
+                persona = { ChatGptPersona(botName = "Bubbles") },
+            ) { _, _ ->
+                error("No tools")
+            }
+        assertEquals("i'm Bubbles\n\nnice to meet you", session.respond("what's your name?", "model", "low", "now").text)
     }
 
     @Test

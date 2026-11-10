@@ -98,6 +98,8 @@ object LinkHandlers {
             "photos.recent" -> LinkFiles.recent(context, m.optInt("limit", 50), m.optLong("before").takeIf { it > 0 })
             "photos.thumb" -> LinkFiles.thumb(context, m.optString("photoId"))
             "photos.get" -> null.also { LinkFiles.get(context, connection, id, m.optString("photoId")) }
+            "chats.thumb" -> LinkChats.thumb(context, m.optString("attachmentId"))
+            "chats.file" -> null.also { LinkChats.file(context, connection, id, m.optString("attachmentId")) }
 
             "files.roots" -> LinkPhoneFiles.roots(context)
             "files.list" -> LinkPhoneFiles.list(context, m.optString("path"))
@@ -158,7 +160,7 @@ object LinkHandlers {
         "apps.list", "app.open", "app.shortcuts",
         "deep.state", "deep.start", "deep.end", "profile.set",
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",
-        "assistant.ask", "chats.list", "chats.get", "chats.send",
+        "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
         "screen.start",
     )
 }

@@ -6,7 +6,7 @@ import type { Peer } from '../core/peer'
 import type { PhoneItem, Transfer } from '../shared/bridge'
 import type { FileOffer } from '../shared/protocol'
 
-const MIME: Record<string, string> = {
+export const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
@@ -18,6 +18,9 @@ const MIME: Record<string, string> = {
   '.mp3': 'audio/mpeg',
   '.pdf': 'application/pdf',
   '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.csv': 'text/csv',
+  '.json': 'application/json',
   '.zip': 'application/zip',
   '.apk': 'application/vnd.android.package-archive',
 }

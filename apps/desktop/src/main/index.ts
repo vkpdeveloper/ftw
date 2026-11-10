@@ -16,9 +16,10 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron'
 import { execFileSync } from 'node:child_process'
+import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { hostname, networkInterfaces } from 'node:os'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
@@ -29,20 +30,25 @@ import { DesktopDeep } from './deep'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
-import { ItemCache, Transfers } from './files'
+import { MIME, ItemCache, Transfers, receiveTo } from './files'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { PeerError, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
-import type { Actions, Pairing, PhoneItem, PushEvent, Settings, Snapshot, View } from '../shared/bridge'
+import type { Actions, Pairing, PhoneItem, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
 import { ITEM_SCHEME, itemFromUrl } from '../shared/items'
-import type { FileOffer, Notif, Otp, Platform, RequestType, SyncItem, SyncKind } from '../shared/protocol'
+import type { ChatStep, ChatUpload, FileOffer, Notif, Otp, Platform, RequestParams, RequestType, SyncItem, SyncKind } from '../shared/protocol'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
 import trayIconOther from '../../resources/tray.png?asset'
 import appIcon from '../../resources/icon.png?asset'
 
+// Unpackaged runs get their own name before anything touches safeStorage, so
+// they never read the installed app's keychain item ("CalmOS Safe Storage")
+// or its profile.
+app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
 // A separate profile for test runs, so they never touch the real pairing.
 if (process.env.CALMOS_USER_DATA) app.setPath('userData', process.env.CALMOS_USER_DATA)
+else if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'CalmOS Dev'))
 enableWaylandShortcuts()
 if (!app.requestSingleInstanceLock()) app.exit(0)
 app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
@@ -167,6 +173,7 @@ function showMain(view?: View) {
       if (quitting) return
       event.preventDefault()
       mainWindow?.hide()
+      dockToBackground()
     })
     if (view) mainWindow.webContents.once('did-finish-load', () => push({ type: 'navigate', view }))
   } else {
@@ -176,6 +183,13 @@ function showMain(view?: View) {
     if (view) push({ type: 'navigate', view })
   }
   if (process.platform === 'darwin') void app.dock?.show()
+}
+
+/** macOS: with the setting on, a hidden main window leaves only the tray icon. showMain brings the Dock icon back. */
+function dockToBackground() {
+  if (process.platform !== 'darwin' || !settings.hideDockInBackground) return
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) return
+  app.dock?.hide()
 }
 
 function toggleBar() {
@@ -472,38 +486,55 @@ function sendFromWindow(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender)
 }
 
-const actions = (event: IpcMainInvokeEvent): Actions => ({
-  async request(t, params, tag) {
-    const link = focused()
-    const peer = link?.peer
-    if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
-    try {
-      const reply = await peer.request(t, params, {
-        timeoutMs: requestTimeout(t),
-        onDelta: tag ? (text) => push({ type: 'delta', tag, text }, sendFromWindow(event)) : undefined,
+/** One request from a window; its deltas and steps go back to that window under [tag]. */
+async function requestFor<K extends RequestType>(
+  event: IpcMainInvokeEvent,
+  t: K,
+  params: RequestParams<K>,
+  tag?: string,
+): Promise<RequestOutcome<K>> {
+  const link = focused()
+  const peer = link?.peer
+  if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+  try {
+    const reply = await peer.request(t, params, {
+      timeoutMs: requestTimeout(t),
+      onProgress: tag ? (message) => pushProgress(message, tag, sendFromWindow(event)) : undefined,
+    })
+    const { t: _t, re: _re, ...data } = reply
+    if (t === 'screen.start' && typeof data.stream === 'number') {
+      const win = sendFromWindow(event)
+      mirrorStream = data.stream
+      peer.acceptStream(data.stream, {
+        data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
+        end: () => push({ type: 'videoStop' }, win),
       })
-      const { t: _t, re: _re, ...data } = reply
-      if (t === 'screen.start' && typeof data.stream === 'number') {
-        const win = sendFromWindow(event)
-        mirrorStream = data.stream
-        peer.acceptStream(data.stream, {
-          data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
-          end: () => push({ type: 'videoStop' }, win),
-        })
-      }
-      if (t === 'sync.upsert' || t === 'sync.delete') void refreshSync(link, (params as { kind: SyncKind }).kind)
-      if (t === 'sync.list' && Array.isArray(data.items)) {
-        const kind = (params as { kind: SyncKind }).kind
-        syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items: data.items as SyncItem[], at: Date.now() } }
-        writeJson('sync-cache.json', syncCache)
-        changed()
-      }
-      return { ok: true, data: data as never }
-    } catch (error) {
-      if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
-      return { ok: false, code: 'failed', msg: 'Something went wrong' }
     }
-  },
+    if (t === 'sync.upsert' || t === 'sync.delete') void refreshSync(link, (params as { kind: SyncKind }).kind)
+    if (t === 'sync.list' && Array.isArray(data.items)) {
+      const kind = (params as { kind: SyncKind }).kind
+      syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items: data.items as SyncItem[], at: Date.now() } }
+      writeJson('sync-cache.json', syncCache)
+      changed()
+    }
+    return { ok: true, data: data as never }
+  } catch (error) {
+    if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
+    return { ok: false, code: 'failed', msg: 'Something went wrong' }
+  }
+}
+
+function pushProgress(message: Wire, tag: string, win: BrowserWindow | null) {
+  if (message.t === 'assistant.delta' && typeof message.text === 'string') {
+    push({ type: 'delta', tag, text: message.text, bubble: message.bubble === true || undefined }, win)
+  } else if (message.t === 'chats.step' && typeof message.stepId === 'string') {
+    const { t: _t, re: _re, stepId, ...step } = message
+    push({ type: 'step', tag, stepId, step: step as unknown as ChatStep }, win)
+  }
+}
+
+const actions = (event: IpcMainInvokeEvent): Actions => ({
+  request: (t, params, tag) => requestFor(event, t, params, tag),
   async event(t, fields) {
     const link = focused()
     link?.peer?.send({ t, ...fields })
@@ -573,6 +604,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (patch.startAtLogin !== undefined) setStartAtLogin(settings.startAtLogin)
     if (patch.shortcut && patch.shortcut !== before.shortcut) notes.shortcut = registerShortcut(settings.shortcut, toggleBar)
     if (patch.extensionToken) deep.dropExtensionClients()
+    if (patch.hideDockInBackground !== undefined && process.platform === 'darwin') {
+      if (patch.hideDockInBackground) dockToBackground()
+      else void app.dock?.show()
+    }
     deep.settingsChanged()
     changed()
   },
@@ -643,6 +678,40 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const peer = focused()?.peer
     if (!peer) return 0
     return uploadPaths(peer, folder, paths, transfers)
+  },
+  async chatSend({ chatId, text, paths }, tag) {
+    const peer = focused()?.peer
+    if (!peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+    let files: (ChatUpload & { path: string })[]
+    try {
+      files = paths.map((path) => ({
+        path,
+        stream: peer.allocStream(),
+        name: basename(path),
+        size: statSync(path).size,
+        mime: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream',
+      }))
+    } catch {
+      return { ok: false, code: 'failed', msg: "Couldn't open one of the files" }
+    }
+    // The request goes out first; the phone takes the streams it names.
+    const reply = requestFor(event, 'chats.send', { chatId, text, attachments: files.map(({ path: _path, ...upload }) => upload) }, tag)
+    for (const file of files) void peer.sendStream(file.stream, createReadStream(file.path, { highWaterMark: 240_000 })).catch(() => false)
+    return reply
+  },
+  async chatOpenFile(attachmentId, name) {
+    const peer = focused()?.peer
+    // One folder per attachment keeps the file's own name.
+    const dir = join(app.getPath('temp'), 'CalmOS chats', attachmentId.replace(/[^A-Za-z0-9.-]/g, '_'))
+    const target = join(dir, basename(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || attachmentId)
+    if (!existsSync(target)) {
+      if (!peer) return false
+      const offer = await requestFor(event, 'chats.file', { attachmentId })
+      if (!offer.ok) return false
+      mkdirSync(dir, { recursive: true })
+      if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
+    }
+    return (await shell.openPath(target)) === ''
   },
   async openMirror() {
     if (mirrorWindow && !mirrorWindow.isDestroyed()) {

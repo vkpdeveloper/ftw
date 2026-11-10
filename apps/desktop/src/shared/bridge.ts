@@ -13,6 +13,7 @@ import type {
   RequestParams,
   RequestResult,
   RequestType,
+  ChatStep,
   SyncItem,
   SyncKind,
 } from './protocol'
@@ -27,6 +28,8 @@ export interface Settings {
   blockedApps: string[]
   blockedSites: string[]
   extensionToken: string
+  /** macOS: no Dock icon while only the tray is showing. */
+  hideDockInBackground: boolean
 }
 
 export interface PhoneSummary {
@@ -147,6 +150,10 @@ export interface Actions {
   sendFiles(paths: string[]): Promise<void>
   sendText(text: string): Promise<'link' | 'clip'>
   openDownload(path: string): Promise<void>
+  /** chats.send with photos and files from this computer; their bytes stream right after the request. */
+  chatSend(params: { chatId?: string; text: string; paths: string[] }, tag: string): Promise<RequestOutcome<'chats.send'>>
+  /** Opens a photo or file from a chat in its app on this computer. */
+  chatOpenFile(attachmentId: string, name: string): Promise<boolean>
   /** Fetches the full item to disk, so a drag can start right away. */
   itemPrefetch(item: PhoneItem): Promise<boolean>
   /** Starts a drag of items already fetched. */
@@ -182,7 +189,8 @@ export type ActionName = keyof Actions
 
 /** Pushed from main to renderer windows. */
 export type PushEvent =
-  | { type: 'delta'; tag: string; text: string }
+  | { type: 'delta'; tag: string; text: string; bubble?: boolean }
+  | { type: 'step'; tag: string; stepId: string; step: ChatStep }
   | { type: 'navigate'; view: View }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }

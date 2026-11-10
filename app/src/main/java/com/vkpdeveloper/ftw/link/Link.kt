@@ -276,7 +276,7 @@ object Link {
             .put("t", "appearance")
             .put("theme", "dark")
             .put("ink", "#%06X".format(argb and 0xFFFFFF))
-            .put("font", FtwFont.fromId(prefs.appFont).displayName)
+            .put("font", FtwFont.fromId(prefs.appFont).id)
     }
 
     fun phoneName(context: Context): String {
