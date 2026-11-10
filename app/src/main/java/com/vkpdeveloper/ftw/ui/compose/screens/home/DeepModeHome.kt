@@ -151,12 +151,15 @@ fun DeepModeStartSheet(
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    // Ticks on the minute so "Ends at" stays true while the sheet sits open.
+    // Ticks on the minute so "Ends at" stays true while the sheet sits open and home is in front.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(DeepModeTime.MINUTE_MS - now % DeepModeTime.MINUTE_MS)
-            now = System.currentTimeMillis()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(DeepModeTime.MINUTE_MS - now % DeepModeTime.MINUTE_MS)
+            }
         }
     }
     val style = rowStyle().copy(color = FtwTheme.colors.primary)

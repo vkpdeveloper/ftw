@@ -108,6 +108,9 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.helper.hapticTick
@@ -454,10 +457,14 @@ fun HomeTasksList(
     LaunchedEffect(Unit) { settled = true }
     var lingering by remember { mutableStateOf(emptySet<String>()) }
     var doneExpanded by rememberSaveable { mutableStateOf(false) }
-    val day by produceState(TaskDay.today()) {
-        while (true) {
-            delay(60_000)
-            value = TaskDay.today()
+    // Today, checked each minute while home is in front and again on every return.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val day by produceState(TaskDay.today(), lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = TaskDay.today()
+                delay(60_000)
+            }
         }
     }
 
