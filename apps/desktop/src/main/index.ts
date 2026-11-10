@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   clipboard,
   ClipboardItem,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -31,7 +32,8 @@ import { Banners } from './banners'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
-import { MIME, ItemCache, Transfers, receiveTo } from './files'
+import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
+import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { PeerError, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
@@ -530,6 +532,44 @@ async function serveItem(request: Request): Promise<Response> {
   return net.fetch(pathToFileURL(file).toString())
 }
 
+const appIcons = new Map<string, string | null>()
+/** An app's icon for the Open with menu, macOS only. */
+async function appIconUrl(appPath: string): Promise<string | null> {
+  if (process.platform !== 'darwin') return null
+  if (!appIcons.has(appPath)) {
+    // getFileIcon gives the generic bundle icon here; the Quick Look thumbnail of an .app is its own icon.
+    const icon = await nativeImage.createThumbnailFromPath(appPath, { width: 36, height: 36 }).catch(() => null)
+    appIcons.set(appPath, icon && !icon.isEmpty() ? icon.toDataURL() : null)
+  }
+  return appIcons.get(appPath) ?? null
+}
+
+const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** A native clipboard format written as is. */
+const rawFormat = (name: string) => `electron application/osclipboard;format="${name}"`
+
+/** Files on the clipboard the way Finder and Linux file managers paste them. */
+async function copyFiles(files: string[]): Promise<boolean> {
+  if (process.platform === 'darwin') {
+    const list = files.map((f) => `<string>${escapeXml(f)}</string>`).join('')
+    const plist = `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><array>${list}</array></plist>`
+    await clipboard.write([new ClipboardItem({ [rawFormat('NSFilenamesPboardType')]: new Blob([plist]) })])
+    return true
+  }
+  if (process.platform === 'linux') {
+    const urls = files.map((f) => pathToFileURL(f).toString())
+    await clipboard.write([
+      new ClipboardItem({
+        [rawFormat('text/uri-list')]: new Blob([urls.join('\r\n')]),
+        [rawFormat('x-special/gnome-copied-files')]: new Blob([`copy\n${urls.join('\n')}`]),
+      }),
+    ])
+    return true
+  }
+  return false
+}
+
 function sendFromWindow(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender)
 }
@@ -704,6 +744,33 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const file = await fetchItem(item)
     if (!file) return false
     return (await shell.openPath(file)) === ''
+  },
+  async itemApps(item) {
+    const apps = await appsFor(item.name, (item.kind === 'file' && item.mime) || mimeOf(item.name))
+    return Promise.all(apps.map(async (a) => ({ ...a, icon: await appIconUrl(a.id) })))
+  },
+  async itemOpenWith(item, appId) {
+    let chosen = appId
+    if (!chosen && process.platform === 'darwin') {
+      const win = sendFromWindow(event)
+      const options = { defaultPath: '/Applications', buttonLabel: 'Open', filters: [{ name: 'Apps', extensions: ['app'] }] }
+      const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+      chosen = picked.filePaths[0] ?? null
+      if (!chosen) return true
+    }
+    const file = await fetchItem(item)
+    if (!file) return false
+    if (chosen) return openWith(file, chosen)
+    return process.platform === 'win32' ? windowsOpenAs(file) : false
+  },
+  async itemCopyFiles(list) {
+    const files: string[] = []
+    for (const item of list) {
+      const file = await fetchItem(item)
+      if (!file) return false
+      files.push(file)
+    }
+    return copyFiles(files)
   },
   async itemText(item) {
     const file = await fetchItem(item)
