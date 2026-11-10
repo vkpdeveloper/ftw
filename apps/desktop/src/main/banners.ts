@@ -3,6 +3,9 @@ import type { Banner, BannerDo, PushEvent } from '../shared/bridge'
 import { isWayland } from './system'
 import { createBannerWindow, placeBanners } from './windows'
 
+/** A hidden banner window holds a whole renderer; it closes after this long without cards. */
+const IDLE_CLOSE_MS = 2 * 60_000
+
 /** What a banner does when used. Action and reply say whether the phone did it. */
 export interface BannerHandlers {
   open?: () => void
@@ -22,6 +25,7 @@ export class Banners {
   private ready = false
   private queue: PushEvent[] = []
   private handlers = new Map<string, BannerHandlers>()
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
 
   show(banner: Banner, handlers: BannerHandlers = {}) {
     this.handlers.set(banner.id, handlers)
@@ -56,6 +60,10 @@ export class Banners {
     if (height <= 0) {
       this.focus(false)
       win.hide()
+      this.idleTimer ??= setTimeout(() => {
+        this.idleTimer = null
+        if (!win.isDestroyed() && !win.isVisible()) win.destroy()
+      }, IDLE_CLOSE_MS)
       return
     }
     if (win.isVisible()) win.setBounds({ ...win.getBounds(), height: Math.round(height) })
@@ -84,6 +92,8 @@ export class Banners {
   }
 
   private send(event: PushEvent) {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = null
     if (!this.win || this.win.isDestroyed()) {
       const win = createBannerWindow()
       this.win = win
