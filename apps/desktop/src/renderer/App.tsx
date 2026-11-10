@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useState, type DragEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type DragEvent } from 'react'
 import type { View } from '../shared/bridge'
 import { calm, usePush, useSnapshot, useNow } from './lib/calm'
 import { pathLabel } from './lib/format'
@@ -14,11 +14,16 @@ import { Photos } from './views/Photos'
 import { Files } from './views/Files'
 import { Apps } from './views/Apps'
 import { Lists } from './views/Lists'
-import { Chats } from './views/Chats'
 import { Time } from './views/Time'
 import { Settings } from './views/Settings'
 
-const SCREENS: Record<View, () => React.JSX.Element> = {
+// Chats brings the markdown renderer, the biggest single part of the app; it
+// loads on its own once the window is idle, so the first frame does not wait for it.
+const loadChats = () => import('./views/Chats')
+const Chats = lazy(() => loadChats().then((m) => ({ default: m.Chats })))
+requestIdleCallback(() => void loadChats())
+
+const SCREENS: Record<View, React.ComponentType> = {
   home: Home,
   notifications: Notifications,
   messages: Messages,
@@ -95,7 +100,9 @@ function Shell() {
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
             transition={softSpring}
           >
-            <Screen />
+            <Suspense fallback={null}>
+              <Screen />
+            </Suspense>
           </motion.div>
         </AnimatePresence>
       </main>
