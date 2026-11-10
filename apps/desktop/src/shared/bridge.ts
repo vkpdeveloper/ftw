@@ -138,6 +138,14 @@ export interface CallAudioStatus {
 /** Something on the phone the viewer can show, save, copy, drag or open. */
 export type PhoneItem = { kind: 'photo'; id: string; name: string } | ({ kind: 'file' } & PhoneEntry)
 
+export interface OpenWithApp {
+  id: string
+  name: string
+  isDefault: boolean
+  /** A data URL, macOS only. */
+  icon: string | null
+}
+
 /** Local actions handled in the main process. */
 export interface Actions {
   request<K extends RequestType>(t: K, params: RequestParams<K>, tag?: string): Promise<RequestOutcome<K>>
@@ -163,6 +171,12 @@ export interface Actions {
   itemCopyImage(item: PhoneItem): Promise<boolean>
   /** Opens the item with the computer's own app for it. */
   itemOpen(item: PhoneItem): Promise<boolean>
+  /** Apps on this computer that can open the item, default first. */
+  itemApps(item: PhoneItem): Promise<OpenWithApp[]>
+  /** Opens the item with an app from itemApps, or, with null, one the user picks. */
+  itemOpenWith(item: PhoneItem, appId: string | null): Promise<boolean>
+  /** Puts the items on the clipboard as files, to paste into a folder. macOS and Linux. */
+  itemCopyFiles(items: PhoneItem[]): Promise<boolean>
   /** The start of a text file, for the preview. */
   itemText(item: PhoneItem): Promise<{ text: string; cut: boolean } | null>
   /** Phone files and folders into Downloads, with progress in transfers. */
