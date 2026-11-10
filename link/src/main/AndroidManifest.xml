@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        Only apps signed with the same key (the ftw launcher) may bind the
+        bridge. The launcher defines the same permission, so either app can be
+        installed first.
+    -->
+    <permission
+        android:name="${applicationId}.permission.SMS_BRIDGE"
+        android:label="Read and send text messages through CalmOS Link"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+
+    <queries>
+        <package android:name="${launcherPackage}" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="CalmOS Link"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <activity
+            android:name=".sms.LinkActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".sms.SmsLinkService"
+            android:exported="true"
+            android:permission="${applicationId}.permission.SMS_BRIDGE">
+            <intent-filter>
+                <action android:name="com.vkpdeveloper.ftw.link.SMS" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".sms.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
