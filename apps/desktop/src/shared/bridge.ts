@@ -7,6 +7,7 @@ import type {
   Feature,
   MediaState,
   Notif,
+  PhoneEntry,
   Otp,
   ProfileState,
   RequestParams,
@@ -108,6 +109,7 @@ export type View =
   | 'messages'
   | 'calls'
   | 'photos'
+  | 'files'
   | 'apps'
   | 'lists'
   | 'chats'
@@ -130,6 +132,9 @@ export interface CallAudioStatus {
   configured: boolean
 }
 
+/** Something on the phone the viewer can show, save, copy, drag or open. */
+export type PhoneItem = { kind: 'photo'; id: string; name: string } | ({ kind: 'file' } & PhoneEntry)
+
 /** Local actions handled in the main process. */
 export interface Actions {
   request<K extends RequestType>(t: K, params: RequestParams<K>, tag?: string): Promise<RequestOutcome<K>>
@@ -142,9 +147,21 @@ export interface Actions {
   sendFiles(paths: string[]): Promise<void>
   sendText(text: string): Promise<'link' | 'clip'>
   openDownload(path: string): Promise<void>
-  photoPrefetch(id: string): Promise<boolean>
-  photoDrag(id: string): Promise<void>
-  photoSave(id: string): Promise<void>
+  /** Fetches the full item to disk, so a drag can start right away. */
+  itemPrefetch(item: PhoneItem): Promise<boolean>
+  /** Starts a drag of items already fetched. */
+  itemDrag(items: PhoneItem[]): Promise<void>
+  /** Copies the full item into Downloads. */
+  itemSave(item: PhoneItem): Promise<boolean>
+  itemCopyImage(item: PhoneItem): Promise<boolean>
+  /** Opens the item with the computer's own app for it. */
+  itemOpen(item: PhoneItem): Promise<boolean>
+  /** The start of a text file, for the preview. */
+  itemText(item: PhoneItem): Promise<{ text: string; cut: boolean } | null>
+  /** Phone files and folders into Downloads, with progress in transfers. */
+  filesDownload(entries: PhoneEntry[]): Promise<number>
+  /** Computer files and folders into [folder] on the phone. How many arrived. */
+  filesUpload(folder: string, paths: string[]): Promise<number>
   openMirror(): Promise<void>
   openBar(): Promise<void>
   hideBar(): Promise<void>

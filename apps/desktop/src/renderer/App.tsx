@@ -11,6 +11,7 @@ import { Notifications } from './views/Notifications'
 import { Messages } from './views/Messages'
 import { Calls } from './views/Calls'
 import { Photos } from './views/Photos'
+import { Files } from './views/Files'
 import { Apps } from './views/Apps'
 import { Lists } from './views/Lists'
 import { Chats } from './views/Chats'
@@ -23,6 +24,7 @@ const SCREENS: Record<View, () => React.JSX.Element> = {
   messages: Messages,
   calls: Calls,
   photos: Photos,
+  files: Files,
   apps: Apps,
   lists: Lists,
   chats: Chats,
@@ -72,7 +74,8 @@ function Shell() {
     <div
       className="flex h-full flex-col"
       onDragOver={(e) => {
-        if (![...e.dataTransfer.types].includes('Files')) return
+        // Files takes drops itself, into the folder that is open.
+        if (view === 'files' || ![...e.dataTransfer.types].includes('Files')) return
         e.preventDefault()
         setDropping(true)
       }}

@@ -10,6 +10,7 @@ export const FEATURES = [
   'files',
   'links',
   'photos',
+  'phonefiles',
   'device',
   'media',
   'apps',
@@ -100,6 +101,23 @@ export interface Photo {
   width: number
   height: number
   size: number
+}
+
+/** A file or folder in the phone's shared storage. `path` is absolute on the phone. */
+export interface PhoneEntry {
+  name: string
+  path: string
+  dir: boolean
+  size: number
+  modified: number
+  mime?: string
+}
+
+export interface StorageRoot {
+  path: string
+  name: string
+  free: number
+  total: number
 }
 
 export type Ringer = 'normal' | 'vibrate' | 'silent'
@@ -215,6 +233,14 @@ export interface Requests {
   'photos.recent': [{ limit?: number; before?: number }, { photos: Photo[] }]
   'photos.thumb': [{ photoId: string }, { data: string }]
   'photos.get': [{ photoId: string }, FileOffer]
+  'files.roots': [Empty, { roots: StorageRoot[] }]
+  'files.list': [{ path: string }, { path: string; entries: PhoneEntry[] }]
+  'files.stat': [{ path: string }, { entry: PhoneEntry }]
+  'files.get': [{ path: string }, FileOffer]
+  'files.put': [{ path: string; name: string; size: number; stream: number }, { entry: PhoneEntry }]
+  'files.mkdir': [{ path: string; name: string }, { entry: PhoneEntry }]
+  'files.rename': [{ path: string; name: string }, { entry: PhoneEntry }]
+  'files.delete': [{ paths: string[] }, { deleted: number }]
   'device.status': [Empty, DeviceStatus]
   'ringer.set': [{ mode: Ringer }, Empty]
   'dnd.set': [{ on: boolean }, Empty]
