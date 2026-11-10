@@ -293,6 +293,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_SCREEN_TIME, false)
         set(value) = prefs.edit { putBoolean(COMPANION_SCREEN_TIME, value).apply() }
 
+    /** Phone files: a computer's file manager, through CalmOS Link's All files access. */
+    var companionFiles: Boolean
+        get() = prefs.getBoolean(COMPANION_FILES, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_FILES, value).apply() }
+
     /** Home's next calendar event line. Mirrored to config.json as appearance.nextEvent. */
     var eventLineEnabled: Boolean
         get() = prefs.getBoolean(EVENT_LINE, true)
@@ -1151,5 +1156,6 @@ class Prefs(context: Context) {
         const val COMPANION_CALLS = "COMPANION_CALLS"
         const val COMPANION_PHOTOS = "COMPANION_PHOTOS"
         const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
+        const val COMPANION_FILES = "COMPANION_FILES"
     }
 }

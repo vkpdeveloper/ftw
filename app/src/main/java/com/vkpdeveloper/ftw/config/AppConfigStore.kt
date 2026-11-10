@@ -507,6 +507,7 @@ object AppConfigStore {
             calls = prefs.companionCalls,
             photos = prefs.companionPhotos,
             screenTime = prefs.companionScreenTime,
+            files = prefs.companionFiles,
         ),
     )
 
@@ -649,6 +650,7 @@ object AppConfigStore {
             prefs.companionCalls = it.calls
             prefs.companionPhotos = it.photos
             prefs.companionScreenTime = it.screenTime
+            prefs.companionFiles = it.files
             prefs.companionEnabled = it.enabled
             com.vkpdeveloper.ftw.link.Link.sync(context)
         }

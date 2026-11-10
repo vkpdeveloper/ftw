@@ -224,6 +224,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             // Streams must be set up before their first chunk is read, so these
             // run here on the reader thread.
             "file.offer" -> LinkFiles.receive(context, this, message)?.let { sinks[message.optInt("stream")] = IncomingStream(it) }
+            "files.put" -> LinkPhoneFiles.receive(context, this, message)?.let { sinks[message.optInt("stream")] = IncomingStream(it) }
             else -> {
                 val known = LinkHandlers.handle(context, this, type, message)
                 if (!known && loggedUnknown.add(type)) Log.i(TAG, "Ignoring message type $type")

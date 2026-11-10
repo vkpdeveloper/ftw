@@ -187,6 +187,7 @@ private fun Capability.title(): String = when (this) {
     Capability.MICROPHONE -> "Microphone"
     Capability.PHONE_CALLS -> "Calls"
     Capability.PHOTOS -> "Photos"
+    Capability.PHONE_FILES -> "Phone files"
 }
 
 // Play policy: accessibility needs a clear disclosure and consent before we
@@ -209,6 +210,9 @@ private fun Capability.nextStep(name: String): String = when (this) {
     Capability.OVERLAY -> "On the next screen, turn it on for $name."
     Capability.NOTIFICATION_LISTENER, Capability.USAGE_STATS, Capability.ACCESSIBILITY, Capability.DND_ACCESS ->
         "On the next screen, choose $name and turn it on."
+    Capability.PHONE_FILES ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "On the next screen, turn on Allow access to manage all files."
+        else "CalmOS Link opens and Android asks you next."
 }
 
 // Android 13+ greys out the accessibility switch for apps installed outside a store.
