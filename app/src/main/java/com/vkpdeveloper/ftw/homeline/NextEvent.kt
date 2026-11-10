@@ -41,6 +41,20 @@ object NextEvent {
         .minByOrNull { it.begin }
         ?.let { EventLine(it.eventId, it.title.trim(), it.begin, it.end, it.location.trim()) }
 
+    /** How often home reads the calendar while it is in front; an event added elsewhere shows within this. */
+    const val REQUERY_MS = 5 * 60_000L
+
+    /** Whether [line], picked earlier, still belongs on home at [now]: [pick]'s window, kept between reads. */
+    fun stillShown(line: EventLine, now: Long): Boolean =
+        line.end > now && line.begin >= now - AFTER_START_MS
+
+    /** When to read the calendar again: after [REQUERY_MS], or as soon as [shown] leaves home. */
+    fun requeryIn(shown: EventLine?, now: Long): Long {
+        shown ?: return REQUERY_MS
+        val leaves = minOf(shown.end, shown.begin + AFTER_START_MS) - now
+        return leaves.coerceIn(1_000L, REQUERY_MS)
+    }
+
     /** "now", "in 40 min" or "at 6:00", from [time] which formats a clock time the phone's way. */
     fun whenText(begin: Long, now: Long, time: (Long) -> String): String {
         val minutes = (begin - now + 59_999) / 60_000
