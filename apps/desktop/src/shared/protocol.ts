@@ -1,0 +1,267 @@
+// Message shapes from docs/companion-protocol.md. Shared by the main process,
+// the renderer and the fake phone. Types only, so the renderer can import it.
+
+export const FEATURES = [
+  'notifications',
+  'otp',
+  'sms',
+  'calls',
+  'clipboard',
+  'files',
+  'links',
+  'photos',
+  'device',
+  'media',
+  'apps',
+  'deep',
+  'profiles',
+  'sync',
+  'screentime',
+  'assistant',
+  'chats',
+  'screen',
+] as const
+export type Feature = (typeof FEATURES)[number]
+
+export type ErrorCode = 'denied' | 'unsupported' | 'not_found' | 'busy' | 'failed'
+export type Platform = 'android' | 'macos' | 'linux' | 'windows'
+
+export interface PhoneHandshake {
+  name: string
+  platform: string
+  pairing: boolean
+}
+
+export interface DesktopHandshake {
+  name: string
+  platform: Platform
+  mode: 'pair' | 'connect'
+}
+
+export interface Notif {
+  key: string
+  pkg: string
+  appName: string
+  title: string
+  text: string
+  time: number
+  canReply: boolean
+  actions: { id: string; title: string }[]
+  messages?: { sender: string; text: string; time: number }[]
+  silent: boolean
+}
+
+export interface Otp {
+  code: string
+  appName: string
+  time: number
+}
+
+export interface SmsThread {
+  threadId: string
+  address: string
+  name?: string
+  snippet: string
+  time: number
+  unread: boolean
+}
+
+export interface SmsMessage {
+  id: string
+  threadId: string
+  address: string
+  body: string
+  time: number
+  out: boolean
+}
+
+export interface CallState {
+  state: 'ringing' | 'active' | 'idle'
+  number?: string
+  name?: string
+}
+
+export interface Contact {
+  name: string
+  numbers: string[]
+}
+
+export interface FileOffer {
+  stream: number
+  name: string
+  size: number
+  mime: string
+}
+
+export interface Photo {
+  id: string
+  name: string
+  time: number
+  width: number
+  height: number
+  size: number
+}
+
+export type Ringer = 'normal' | 'vibrate' | 'silent'
+
+export interface DeviceStatus {
+  battery: number
+  charging: boolean
+  ringer: Ringer
+  dnd: boolean
+}
+
+export interface MediaState {
+  playing: boolean
+  title?: string
+  artist?: string
+  appName?: string
+  pkg?: string
+  position?: number
+  duration?: number
+  art?: string | null
+}
+
+export type MediaAction = 'play' | 'pause' | 'next' | 'prev' | 'volume_up' | 'volume_down'
+
+export interface PhoneApp {
+  pkg: string
+  label: string
+}
+
+export interface AppShortcut {
+  id: string
+  label: string
+}
+
+export interface DeepState {
+  active: boolean
+  goal?: string
+  endsAt?: number
+}
+
+export interface ProfileState {
+  id: string
+  name: string
+  profiles: { id: string; name: string }[]
+}
+
+export type SyncKind = 'tasks' | 'spends' | 'habits' | 'notes'
+
+/**
+ * Sync items are whatever the phone's own models serialize to. The desktop
+ * only reads the fields below and passes everything else back untouched.
+ */
+export interface SyncItem {
+  id: string
+  [field: string]: unknown
+}
+
+export interface ScreenTimeDay {
+  date: string
+  apps: { pkg: string; label: string; minutes: number }[]
+}
+
+export interface ChatSummary {
+  id: string
+  title: string
+  updated: number
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  text: string
+  time: number
+}
+
+export interface AssistantAnswer {
+  /** The whole answer; replaces the streamed deltas. */
+  text?: string
+  chatId?: string
+  failed?: boolean
+  /** The phone wants a pick: send assistant.ask again with `choice` instead of text. */
+  choices?: { id: string; label: string; detail?: string }[]
+  sources?: string[]
+}
+
+export interface Appearance {
+  theme: 'dark' | 'light'
+  ink: string
+  font: string
+}
+
+export interface ScreenStarted {
+  stream: number
+  width: number
+  height: number
+  codec: 'avc'
+}
+
+type Empty = Record<string, never>
+
+/** Requests the desktop sends: [params, reply data]. */
+export interface Requests {
+  'notif.list': [Empty, { items: Notif[] }]
+  'notif.reply': [{ key: string; text: string }, Empty]
+  'notif.action': [{ key: string; actionId: string }, Empty]
+  'app.icon': [{ pkg: string }, { data: string }]
+  'sms.threads': [{ limit?: number }, { threads: SmsThread[] }]
+  'sms.messages': [{ threadId: string; before?: number; limit?: number }, { messages: SmsMessage[] }]
+  'sms.send': [{ address: string; body: string }, Empty]
+  'call.answer': [Empty, Empty]
+  'call.decline': [Empty, Empty]
+  'call.dial': [{ number: string }, Empty]
+  'contacts.search': [{ q: string }, { contacts: Contact[] }]
+  'photos.recent': [{ limit?: number; before?: number }, { photos: Photo[] }]
+  'photos.thumb': [{ photoId: string }, { data: string }]
+  'photos.get': [{ photoId: string }, FileOffer]
+  'device.status': [Empty, DeviceStatus]
+  'ringer.set': [{ mode: Ringer }, Empty]
+  'dnd.set': [{ on: boolean }, Empty]
+  'find.ring': [{ on: boolean }, Empty]
+  'media.control': [{ action: MediaAction }, Empty]
+  'apps.list': [Empty, { apps: PhoneApp[] }]
+  'app.open': [{ pkg: string; shortcutId?: string }, Empty]
+  'app.shortcuts': [{ pkg: string }, { shortcuts: AppShortcut[] }]
+  'deep.state': [Empty, DeepState]
+  'deep.start': [{ goal?: string; minutes: 25 | 50 | 90 }, Empty]
+  'deep.end': [Empty, Empty]
+  'profile.set': [{ profileId: string }, Empty]
+  'sync.list': [{ kind: SyncKind }, { items: SyncItem[] }]
+  'sync.upsert': [{ kind: SyncKind; item: Partial<SyncItem> }, { item: SyncItem }]
+  'sync.delete': [{ kind: SyncKind; itemId: string; date?: string }, Empty]
+  'screentime.days': [{ days: number }, { days: ScreenTimeDay[] }]
+  'assistant.ask': [{ text?: string; chatId?: string; choice?: string }, AssistantAnswer]
+  'chats.list': [Empty, { chats: ChatSummary[] }]
+  'chats.get': [{ chatId: string }, { messages: ChatMessage[] }]
+  'chats.send': [{ chatId?: string; text: string }, { chatId: string; title?: string; text?: string }]
+  'screen.start': [{ maxSize?: number }, ScreenStarted]
+}
+
+export type RequestType = keyof Requests
+export type RequestParams<K extends RequestType> = Requests[K][0]
+export type RequestResult<K extends RequestType> = Requests[K][1]
+
+/** Events the phone sends (no id, no reply). */
+export interface PhoneEvents {
+  hello: { v: number; app: string; features: string[] }
+  appearance: Appearance
+  'notif.posted': Notif
+  'notif.removed': { key: string }
+  otp: Otp
+  'sms.new': { message: SmsMessage }
+  'call.state': CallState
+  'clip.set': { text: string }
+  'file.offer': FileOffer
+  'link.open': { url: string }
+  'device.status': DeviceStatus
+  'media.state': MediaState
+  'deep.state': DeepState
+  'profile.state': ProfileState
+  'sync.changed': { kind: SyncKind }
+  'assistant.delta': { re: number; text: string }
+  'screen.stop': Empty
+  unpair: Empty
+}
+
+export type PhoneEventType = keyof PhoneEvents
