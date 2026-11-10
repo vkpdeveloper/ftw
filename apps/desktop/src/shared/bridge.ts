@@ -26,6 +26,8 @@ export interface Settings {
   blockedApps: string[]
   blockedSites: string[]
   extensionToken: string
+  /** macOS: no Dock icon while only the tray is showing. */
+  hideDockInBackground: boolean
 }
 
 export interface PhoneSummary {

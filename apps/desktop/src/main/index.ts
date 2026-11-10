@@ -162,6 +162,7 @@ function showMain(view?: View) {
       if (quitting) return
       event.preventDefault()
       mainWindow?.hide()
+      dockToBackground()
     })
     if (view) mainWindow.webContents.once('did-finish-load', () => push({ type: 'navigate', view }))
   } else {
@@ -171,6 +172,13 @@ function showMain(view?: View) {
     if (view) push({ type: 'navigate', view })
   }
   if (process.platform === 'darwin') void app.dock?.show()
+}
+
+/** macOS: with the setting on, a hidden main window leaves only the tray icon. showMain brings the Dock icon back. */
+function dockToBackground() {
+  if (process.platform !== 'darwin' || !settings.hideDockInBackground) return
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) return
+  app.dock?.hide()
 }
 
 function toggleBar() {
@@ -553,6 +561,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (patch.startAtLogin !== undefined) setStartAtLogin(settings.startAtLogin)
     if (patch.shortcut && patch.shortcut !== before.shortcut) notes.shortcut = registerShortcut(settings.shortcut, toggleBar)
     if (patch.extensionToken) deep.dropExtensionClients()
+    if (patch.hideDockInBackground !== undefined && process.platform === 'darwin') {
+      if (patch.hideDockInBackground) dockToBackground()
+      else void app.dock?.show()
+    }
     deep.settingsChanged()
     changed()
   },
