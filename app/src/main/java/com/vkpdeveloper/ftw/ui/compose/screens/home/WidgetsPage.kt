@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
@@ -19,6 +21,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -44,11 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.font.FontStyle
@@ -85,11 +95,15 @@ import com.vkpdeveloper.ftw.widgets.WidgetViewLook
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private val PAGE_PADDING = 16.dp
 private val WIDGET_SHAPE = RoundedCornerShape(20.dp)
 private val WIDGET_PADDING = 12.dp
 private const val PREVIEW_SCALE = 0.7f
+/** The sheet's own height above and below the picker's list: gap, handle, title, search field and padding. */
+private val PICKER_CHROME = 200.dp
+private val PICKER_MIN_LIST = 240.dp
 
 /**
  * The Widgets view (Settings > Labs). Blank until widgets are added; while
@@ -236,39 +250,50 @@ private fun WidgetPicker(cell: Dp, dark: Boolean, onDismiss: () -> Unit, onPick:
         value = withContext(Dispatchers.IO) { loadProviders(context) }
     }
     var query by remember { mutableStateOf("") }
+    // The sheet scrolls as a whole; the list scrolls inside it, in the room
+    // left under the title and search field.
+    val windowHeight = LocalConfiguration.current.screenHeightDp.dp
+    val bars = WindowInsets.systemBars.asPaddingValues()
+    val listHeight = (windowHeight - bars.calculateTopPadding() - bars.calculateBottomPadding() - PICKER_CHROME).coerceAtLeast(PICKER_MIN_LIST)
     FtwSheet(onDismiss = onDismiss, title = "Add widget") {
         SheetField(value = query, onValueChange = { query = it }, hint = "Search")
         val all = groups ?: return@FtwSheet
         val needle = query.trim().lowercase()
         val shown = if (needle.isEmpty()) all else all.mapNotNull { group ->
             if (needle in group.app.lowercase()) group
-            else group.widgets.filter { needle in it.label.lowercase() }.takeIf { it.isNotEmpty() }?.let { ProviderGroup(group.app, it) }
+            else group.widgets.filter { needle in it.label.lowercase() }.takeIf { it.isNotEmpty() }?.let { ProviderGroup(group.pkg, group.app, it) }
         }
         if (shown.isEmpty()) SettingsNote("No widgets found")
-        shown.forEach { group ->
-            GroupLabel(group.app)
-            // Keyed, so a filtered list never hands one widget's live preview to another.
-            group.widgets.forEach { choice -> key(choice.info.provider, choice.info.profile) {
-                val (x, y) = remember(choice.info, cell) { WidgetLook.spans(choice.info, density, cell.value) }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(cardColor())
-                        .padding(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box {
-                        ProviderPreview(choice.info, cell * x.default, cell * y.default, dark)
-                        // Previews are pictures; the whole card is the button.
-                        Box(Modifier.matchParentSize().clickable(onClickLabel = "Add ${choice.label}") { onPick(choice.info, x.default, y.default) })
+        // Lazy, so only the cards on screen inflate a live preview or decode a picture.
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = listHeight),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            shown.forEach { group ->
+                item(key = "app:${group.pkg}") { GroupLabel(group.app) }
+                // Keyed, so a filtered list never hands one widget's live preview to another.
+                items(group.widgets, key = { "${it.info.provider.flattenToString()}:${it.info.profile}" }) { choice ->
+                    val (x, y) = remember(choice.info, cell) { WidgetLook.spans(choice.info, density, cell.value) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardColor())
+                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box {
+                            ProviderPreview(choice.info, cell * x.default, cell * y.default, dark)
+                            // Previews are pictures; the whole card is the button.
+                            Box(Modifier.matchParentSize().clickable(onClickLabel = "Add ${choice.label}") { onPick(choice.info, x.default, y.default) })
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        FtwText(text = choice.label, style = rowStyle(), maxLines = 2, textAlign = TextAlign.Center)
+                        FtwText(text = "${x.default} × ${y.default}", style = subStyle(), color = dimColor())
                     }
-                    Spacer(Modifier.height(10.dp))
-                    FtwText(text = choice.label, style = rowStyle(), maxLines = 2, textAlign = TextAlign.Center)
-                    FtwText(text = "${x.default} × ${y.default}", style = subStyle(), color = dimColor())
                 }
-            } }
+            }
         }
     }
 }
@@ -305,10 +330,19 @@ private fun ProviderPreview(info: AppWidgetProviderInfo, width: Dp, height: Dp, 
                     },
             )
         } else {
-            val image = remember(info) {
-                runCatching { (info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0))?.toBitmap()?.asImageBitmap() }.getOrNull()
+            // Decoded off the main thread, no bigger than the box it is drawn in.
+            val density = LocalDensity.current
+            val maxWidth = with(density) { (width * PREVIEW_SCALE).roundToPx() }
+            val maxHeight = with(density) { (height * PREVIEW_SCALE).roundToPx() }
+            val image by produceState<ImageBitmap?>(null, info, maxWidth, maxHeight) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching {
+                        (info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0))
+                            ?.toBitmapWithin(maxWidth, maxHeight)?.asImageBitmap()
+                    }.getOrNull()
+                }
             }
-            if (image != null) Image(bitmap = image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            image?.let { Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
         }
     }
 }
@@ -381,7 +415,7 @@ private fun rememberFtwTypeface(): (Int, Boolean) -> Typeface {
     }
 }
 
-private class ProviderGroup(val app: String, val widgets: List<ProviderChoice>)
+private class ProviderGroup(val pkg: String, val app: String, val widgets: List<ProviderChoice>)
 private class ProviderChoice(val info: AppWidgetProviderInfo, val label: String)
 
 private fun loadProviders(context: Context): List<ProviderGroup> {
@@ -392,7 +426,7 @@ private fun loadProviders(context: Context): List<ProviderGroup> {
         .map { (pkg, infos) ->
             val app = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
             val widgets = infos.map { ProviderChoice(it, it.loadLabel(pm) ?: app) }.sortedBy { it.label.lowercase() }
-            ProviderGroup(app, widgets)
+            ProviderGroup(pkg, app, widgets)
         }
         .sortedBy { it.app.lowercase() }
 }
@@ -422,6 +456,14 @@ private class WidgetContext(base: Context, dark: Boolean) : ContextThemeWrapper(
 
     override fun getSystemService(name: String): Any? =
         if (name == Context.LAYOUT_INFLATER_SERVICE) plainInflater else super.getSystemService(name)
+}
+
+/** This drawable as a bitmap that fits in [maxWidth] x [maxHeight], keeping its shape and never scaling up. */
+private fun Drawable.toBitmapWithin(maxWidth: Int, maxHeight: Int): Bitmap {
+    val width = intrinsicWidth.takeIf { it > 0 } ?: maxWidth
+    val height = intrinsicHeight.takeIf { it > 0 } ?: maxHeight
+    val scale = minOf(1f, maxWidth.toFloat() / width, maxHeight.toFloat() / height)
+    return toBitmap((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
 }
 
 private fun frameworkTheme(dark: Boolean) =

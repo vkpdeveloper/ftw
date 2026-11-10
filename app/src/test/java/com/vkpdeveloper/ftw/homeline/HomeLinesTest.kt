@@ -115,6 +115,18 @@ class HomeLinesTest {
         assertTrue(old.nextEvent && old.ordersAndRides && old.liveUpdates)
     }
 
+    @Test
+    fun `a kept event leaves on time and the calendar is read again when it does`() {
+        val standup = event(1, inMin = 3, lengthMin = 30)
+
+        assertEquals(NextEvent.REQUERY_MS, NextEvent.requeryIn(null, now))
+        assertEquals(NextEvent.REQUERY_MS, NextEvent.requeryIn(standup, now))
+        // It leaves 10 min after it starts, sooner than the next regular read.
+        assertEquals(3 * MIN, NextEvent.requeryIn(standup, now + 10 * MIN))
+        assertTrue(NextEvent.stillShown(standup, now + 13 * MIN))
+        assertFalse(NextEvent.stillShown(standup, now + 13 * MIN + 1))
+    }
+
     private companion object {
         const val MIN = 60_000L
     }

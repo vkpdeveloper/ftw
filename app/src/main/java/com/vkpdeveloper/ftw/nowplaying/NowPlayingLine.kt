@@ -28,6 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +61,7 @@ import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SwitchRow
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /** Height of the line, which home content above the dock makes room for. */
 val NOW_PLAYING_HEIGHT = 48.dp
@@ -75,7 +79,7 @@ private const val PAUSED_ALPHA = 0.6f
  * registered while home is out of sight.
  */
 @Composable
-fun rememberNowPlaying(): NowPlayingSession? {
+fun rememberNowPlaying(): State<NowPlayingSession?> {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val enabled = rememberSettingOn(context)
@@ -109,13 +113,15 @@ fun rememberNowPlaying(): NowPlayingSession? {
         }
     }
 
-    val shown = NowPlayingRule.pick(sessions, now) { it.track }
+    // Derived, so a session change reaches only what reads the line, not the caller's whole screen.
+    val shown = remember { derivedStateOf { NowPlayingRule.pick(sessions, now) { it.track } } }
     // One wake-up when a paused session's time is up, not a poll.
-    val hidesAt = shown?.track?.let(NowPlayingRule::hidesAt)
-    LaunchedEffect(hidesAt) {
-        if (hidesAt == null) return@LaunchedEffect
-        delay(hidesAt - SystemClock.elapsedRealtime())
-        now = SystemClock.elapsedRealtime()
+    LaunchedEffect(Unit) {
+        snapshotFlow { shown.value?.track?.let(NowPlayingRule::hidesAt) }.collectLatest { hidesAt ->
+            if (hidesAt == null) return@collectLatest
+            delay(hidesAt - SystemClock.elapsedRealtime())
+            now = SystemClock.elapsedRealtime()
+        }
     }
     return shown
 }

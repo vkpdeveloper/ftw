@@ -86,8 +86,8 @@ class HomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        // Settings writes straight to Prefs; re-read whenever home comes back.
-        viewModel.refreshHome(true)
+        // No refreshHome here: leaving Settings, a config pull and every home
+        // edit already bump it, and a bump re-reads every pref on home.
         viewModel.isFtwDefault()
     }
 
