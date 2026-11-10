@@ -138,15 +138,22 @@ class MainActivity : AppCompatActivity() {
         // None of the previously-granted system
         // permissions (SAF root URI, ROLE_HOME, etc.) survive an uninstall
         // anyway, so the user genuinely needs to redo setup.
-        val firstInstallTime = runCatching {
-            packageManager.getPackageInfo(packageName, 0).firstInstallTime
-        }.getOrDefault(0L)
-        val backupRestored = prefs.firstOpenTime > 0L &&
-            firstInstallTime > 0L &&
-            prefs.firstOpenTime < firstInstallTime - 60_000L
-        if (backupRestored) {
-            prefs.firstOpen = true
-            prefs.firstOpenTime = 0L
+        // Only the first launch of an install can see restored prefs. The
+        // marker sits outside every backup, so later launches skip the
+        // package lookup.
+        val installChecked = java.io.File(noBackupFilesDir, "install_checked")
+        if (!installChecked.exists()) {
+            val firstInstallTime = runCatching {
+                packageManager.getPackageInfo(packageName, 0).firstInstallTime
+            }.getOrDefault(0L)
+            val backupRestored = prefs.firstOpenTime > 0L &&
+                firstInstallTime > 0L &&
+                prefs.firstOpenTime < firstInstallTime - 60_000L
+            if (backupRestored) {
+                prefs.firstOpen = true
+                prefs.firstOpenTime = 0L
+            }
+            runCatching { installChecked.createNewFile() }
         }
 
         super.onCreate(savedInstanceState)
@@ -289,6 +296,15 @@ class MainActivity : AppCompatActivity() {
                 com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost(aboveDock = true)
             }
         }
+        binding.popupHost.visibility = View.GONE
+    }
+
+    private var popupHostComposed = false
+
+    /** Composed on first use: most launches never show a pop-up. */
+    private fun ensurePopupHost() {
+        if (popupHostComposed) return
+        popupHostComposed = true
         binding.popupHost.setContent {
             com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme(darkTheme = prefs.appTheme != AppCompatDelegate.MODE_NIGHT_NO) {
                 LaunchedEffect(spendPopupOpen, popupMessage) {
@@ -428,6 +444,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMessageDialog(title: Int, message: Int, action: Int, clickListener: () -> Unit) {
+        ensurePopupHost()
         popupMessage = PopupMessage(getString(title), getString(message), getString(action), clickListener)
     }
 
@@ -514,6 +531,7 @@ class MainActivity : AppCompatActivity() {
         if (canShowMoneyLogOverlay()) {
             startService(Intent(this, com.vkpdeveloper.ftw.finance.MoneyLogOverlayService::class.java))
         } else {
+            ensurePopupHost()
             spendPopupOpen = true
         }
     }

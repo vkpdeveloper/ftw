@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
-import android.provider.Telephony
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
@@ -82,7 +81,7 @@ object OtpOnHome {
      */
     fun onNotification(context: Context, sbn: StatusBarNotification) {
         if (!wanted(context)) return
-        if (sbn.packageName != Telephony.Sms.getDefaultSmsPackage(context)) return
+        if (sbn.packageName != DefaultSmsApp.get(context)) return
         val sms = codeIn(sbn.notification) ?: return
         onMessage(context, sms.sender, sms.body, minOf(sms.sentAt, System.currentTimeMillis()))
     }

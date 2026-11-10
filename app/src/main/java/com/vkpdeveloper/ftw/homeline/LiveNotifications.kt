@@ -122,10 +122,16 @@ object LiveLines {
 
     fun onPosted(context: Context, sbn: StatusBarNotification, ownPackage: String) {
         val line = read(context, sbn, ownPackage)
+        val old = current.value[sbn.key]
+        // Most posts (media players, chats) were never live lines; and a re-post
+        // that only moves the post time changes nothing on home.
+        if (line == null && old == null) return
+        if (line != null && old != null && old.copy(postTime = line.postTime) == line) return
         current.update { if (line == null) it - sbn.key else it + (sbn.key to line) }
     }
 
     fun onRemoved(sbn: StatusBarNotification) {
+        if (sbn.key !in current.value) return
         current.update { it - sbn.key }
     }
 

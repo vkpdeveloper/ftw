@@ -5,6 +5,10 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsWorker
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class FtwApp : Application() {
 
@@ -21,12 +25,19 @@ class FtwApp : Application() {
         com.vkpdeveloper.ftw.analytics.Analytics.start(this)
         Prefs(this).dropRetiredHiddenAppKeys()
         AppIndex.start(this)
-        CodexModelsWorker.sync(this)
-        com.vkpdeveloper.ftw.profiles.ProfileAuto.start(this)
         DeepModeManager.restore(this)
         com.vkpdeveloper.ftw.ai.AiSurfaces.start(this)
         // Computers: listen for paired computers while the switch is on.
         com.vkpdeveloper.ftw.link.Link.sync(this)
-        com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository.warm(this)
+        // Most process starts are background wakes (an SMS, an alarm, the
+        // notification listener or accessibility service rebinding), so none
+        // of this sits on the main thread before the first frame.
+        val app = this
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            CodexModelsWorker.sync(app)
+            com.vkpdeveloper.ftw.profiles.ProfileAuto.start(app)
+            com.vkpdeveloper.ftw.ai.AiSurfaces.syncIfUpdated(app)
+            com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository.warm(app)
+        }
     }
 }
