@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { RequestOutcome } from '../src/shared/bridge'
 import type { RequestType } from '../src/shared/protocol'
 import { FRESH_MS, RequestCache } from '../src/renderer/lib/cache'
+import { share } from '../src/renderer/lib/share'
 
 /** A phone whose answers arrive when the test says so. */
 function setup() {
@@ -113,5 +114,46 @@ describe('request cache', () => {
     cache.retain(new Set(['p2']))
     expect(cache.load(cache.key('p1', 'chats.list', {})).state).toBe('loading')
     expect(told).toBe(1)
+  })
+})
+
+describe('kept answers', () => {
+  test('an answer from the last run shows at once and the phone is still asked', async () => {
+    const { cache, asked, reply } = setup()
+    const key = cache.key('p1', 'sms.threads', { limit: 60 })
+    cache.seed([{ phoneId: 'p1', t: 'sms.threads', params: { limit: 60 }, data: threads('kept'), at: 1 }])
+    expect(cache.load(key)).toEqual({ state: 'ready', data: threads('kept') })
+
+    cache.revalidate('p1', 'sms.threads', { limit: 60 })
+    expect(asked.length).toBe(1)
+    await reply(threads('fresh'))
+    expect(cache.load(key)).toEqual({ state: 'ready', data: threads('fresh') })
+  })
+
+  test('a kept answer never replaces one this run already has', async () => {
+    const { cache, reply } = setup()
+    const key = cache.key('p1', 'sms.threads', { limit: 60 })
+    cache.revalidate('p1', 'sms.threads', { limit: 60 })
+    await reply(threads('fresh'))
+    cache.seed([{ phoneId: 'p1', t: 'sms.threads', params: { limit: 60 }, data: threads('kept'), at: 1 }])
+    expect(cache.load(key)).toEqual({ state: 'ready', data: threads('fresh') })
+  })
+})
+
+describe('share', () => {
+  test('unchanged parts keep their identity, changed parts are new', () => {
+    const prev = { phone: { device: { battery: 80 }, notifications: [{ key: 'a' }] }, transfers: [] as number[] }
+    const next = { phone: { device: { battery: 79 }, notifications: [{ key: 'a' }] }, transfers: [] as number[] }
+    const out = share(prev, next)
+    expect(out).not.toBe(prev)
+    expect(out.phone.device).toEqual({ battery: 79 })
+    expect(out.phone.notifications).toBe(prev.phone.notifications)
+    expect(out.transfers).toBe(prev.transfers)
+  })
+
+  test('an equal snapshot comes back as the old one', () => {
+    const prev = { a: [1, 2], b: { c: null as string | null } }
+    expect(share(prev, { a: [1, 2], b: { c: null } })).toBe(prev)
+    expect(share(prev, { a: [1], b: { c: null } }).a).toEqual([1])
   })
 })

@@ -8,6 +8,8 @@
 // --no-link-app   behave as if the CalmOS Link app is missing (texts are unsupported)
 // --light         send a light appearance
 // --delay <ms>    answer requests this much later, like a phone on Wi-Fi
+// --photos <n>    how many recent photos the phone has (18)
+// --log-requests  print every request the desktop sends
 // Type `help` once it runs for the event commands.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -37,6 +39,8 @@ const NAME = option('name', 'Fake Pixel')
 const MANUAL = flag('manual')
 const LINK_APP = !flag('no-link-app')
 const DELAY = Number(option('delay', '0'))
+const PHOTO_COUNT = Number(option('photos', '18'))
+const LOG_REQUESTS = flag('log-requests')
 const DIR = option('dir', join(homedir(), '.calmos-fake-phone'))
 mkdirSync(join(DIR, 'received'), { recursive: true })
 
@@ -228,7 +232,7 @@ const PHOTO_DIR = join(tmpdir(), 'calmos-fake-photos')
 mkdirSync(PHOTO_DIR, { recursive: true })
 /** How long after sms.send the sent text shows up in threads and messages. */
 const SMS_STORE_MS = 1500
-const PHOTOS = Array.from({ length: 18 }, (_, i) => ({ id: `p${i + 1}`, name: `IMG_2026110${(i % 9) + 1}_${1000 + i}.jpg`, time: minutes(i * 170 + 8), width: 1600, height: 1200 }))
+const PHOTOS = Array.from({ length: PHOTO_COUNT }, (_, i) => ({ id: `p${i + 1}`, name: `IMG_2026110${(i % 9) + 1}_${1000 + i}.jpg`, time: minutes(i * 170 + 8), width: 1600, height: 1200 }))
 
 function photoFile(id: string, thumb: boolean): { path: string; mime: string } {
   const i = Number(id.slice(1))
@@ -539,6 +543,7 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
   const ok = (data: object = {}) => id !== null && peer.reply(id, data)
   const err = (code: string, msg: string) => id !== null && peer.replyError(id, code, msg)
   const str = (key: string) => (typeof m[key] === 'string' ? (m[key] as string) : '')
+  if (LOG_REQUESTS && id !== null) log(`request ${m.t}`)
 
   switch (m.t) {
     case 'hello':
@@ -982,6 +987,7 @@ const HELP = `commands:
   otp                  send a one-time code
   call | callend       ring, or end the call
   sms [text]           a new text from Mom
+  photo [n]            n new photos taken just now (1)
   clip <text>          set the computer's clipboard
   link <url>           open a link on the computer
   file                 send a 2 MB file to the computer
@@ -1054,6 +1060,14 @@ function command(line: string) {
       messages.push(message)
       Object.assign(threads[0], { snippet: message.body, time: message.time, unread: true })
       return broadcast({ t: 'sms.new', message })
+    }
+    case 'photo': {
+      const n = Number(text) || 1
+      for (let i = 0; i < n; i++) {
+        const id = `p${PHOTOS.length + 1}`
+        PHOTOS.unshift({ id, name: `IMG_NEW_${PHOTOS.length + 1}.jpg`, time: Date.now(), width: 1600, height: 1200 })
+      }
+      return log(`${n} new photo${n === 1 ? '' : 's'}, ${PHOTOS.length} in all`)
     }
     case 'clip':
       return broadcast({ t: 'clip.set', text: text || 'Copied on the phone' })

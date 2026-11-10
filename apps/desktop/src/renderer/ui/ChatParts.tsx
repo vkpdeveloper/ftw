@@ -13,7 +13,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChatAttachment, ChatMessage, ChatStep } from '../../shared/protocol'
-import { calm, request } from '../lib/calm'
+import { calm, useImageUrl } from '../lib/calm'
 import { Icon, RoundButton } from './kit'
 
 /** The phone's riseIn: fade and a 12 px lift over 320 ms. */
@@ -182,11 +182,12 @@ function StepRow({ step, last }: { step: ChatStep; last: boolean }) {
 
 // ---- attachments ------------------------------------------------------------
 
-const thumbs = new Map<string, Promise<string | null>>()
+/** Previews of photos this computer sent, by attachment id. */
+const primed = new Map<string, string>()
 
 /** A photo this computer just sent already has a preview; use it as the thumbnail. */
 export function primeThumb(id: string, url: string) {
-  thumbs.set(id, Promise.resolve(url))
+  primed.set(id, url)
 }
 
 /** A file being sent, shown in the sent message until the phone saves it. Its id is its path; toDrafts primed its thumbnail. */
@@ -194,23 +195,10 @@ export function draftAttachment(draft: Draft): ChatAttachment {
   return { id: draft.path, kind: draft.image ? 'image' : 'file', name: draft.name, mime: '', size: draft.size }
 }
 
+/** A sent photo's thumbnail: its local preview, else the phone's, kept on disk (see shared/items.ts). */
 function useChatThumb(id: string): string | null {
-  const [src, setSrc] = useState<string | null>(null)
-  useEffect(() => {
-    let alive = true
-    let job = thumbs.get(id)
-    if (!job) {
-      job = request('chats.thumb', { attachmentId: id })
-        .then((r) => `data:image/jpeg;base64,${r.data}`)
-        .catch(() => null)
-      thumbs.set(id, job)
-    }
-    void job.then((url) => alive && setSrc(url))
-    return () => {
-      alive = false
-    }
-  }, [id])
-  return src
+  const fromPhone = useImageUrl('chat', id)
+  return primed.get(id) ?? fromPhone
 }
 
 export function fileSize(bytes: number) {
@@ -247,6 +235,7 @@ export function MessageAttachments({ attachments }: { attachments: ChatAttachmen
 
 function SentPhoto({ attachment, single = false }: { attachment: ChatAttachment; single?: boolean }) {
   const src = useChatThumb(attachment.id)
+  const [failed, setFailed] = useState<string | null>(null)
   const ratio = attachment.w && attachment.h ? Math.min(2, Math.max(0.5, attachment.w / attachment.h)) : 1
   const style = single ? { width: ratio >= 1 ? 240 : 240 * ratio, height: ratio >= 1 ? 240 / ratio : 240 } : { width: 96, height: 96 }
   return (
@@ -256,7 +245,9 @@ function SentPhoto({ attachment, single = false }: { attachment: ChatAttachment;
       style={style}
       className="grid shrink-0 place-items-center overflow-hidden rounded-[18px] bg-ink/[0.08]"
     >
-      {src ? <img src={src} alt="Photo" className="h-full w-full object-cover" draggable={false} /> : <Icon icon={Image01Icon} size={22} className="text-ink/45" />}
+      {src && failed !== src ? (
+        <img src={src} alt="Photo" decoding="async" onError={() => setFailed(src)} className="h-full w-full object-cover" draggable={false} />
+      ) : <Icon icon={Image01Icon} size={22} className="text-ink/45" />}
     </button>
   )
 }

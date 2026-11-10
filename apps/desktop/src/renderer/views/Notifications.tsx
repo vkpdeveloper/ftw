@@ -2,8 +2,8 @@ import { ArrowUp02Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence } from 'motion/react'
 import { useState } from 'react'
 import type { Notif } from '../../shared/protocol'
-import { calm, clock, request, RequestError, useAppIcon, useNow, useSnapshot } from '../lib/calm'
-import { Empty, Page, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
+import { calm, clock, request, RequestError, useNow, useSnapshot } from '../lib/calm'
+import { Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
 
 export function Notifications() {
   const phone = useSnapshot().phone
@@ -31,7 +31,6 @@ export function Notifications() {
 }
 
 function Item({ item }: { item: Notif }) {
-  const icon = useAppIcon(item.pkg)
   const toast = useToast()
   const [replying, setReplying] = useState(false)
   const [text, setText] = useState('')
@@ -57,7 +56,7 @@ function Item({ item }: { item: Notif }) {
   return (
     <div className="group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5">
       <div className="flex items-start gap-3">
-        {icon ? <img src={icon} className="mt-0.5 h-7 w-7 shrink-0 rounded-lg" alt="" /> : <div className="mt-0.5 h-7 w-7 shrink-0 rounded-lg bg-surface" />}
+        <PhoneImage kind="icon" id={item.pkg} className="mt-0.5 h-7 w-7 shrink-0 rounded-lg" />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2 text-[12.5px] text-ink/45">
             <span className="truncate">{item.appName}</span>

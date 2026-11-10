@@ -5,7 +5,7 @@ import type { ChatMessage } from '../../shared/protocol'
 import { cache, calm, clock, RequestError, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
 import { useAssistantStream, type LiveItem } from '../lib/stream'
 import { chatRows, Composer, draftAttachment, flyUp, MessageAttachments, primeThumb, riseIn, toDrafts, WorkBlock, type ChatRow, type Draft } from '../ui/ChatParts'
-import { Empty, Icon, Pill, RoundButton, Rise } from '../ui/kit'
+import { AwayNote, Empty, Icon, Pill, RoundButton, Rise, Skeleton } from '../ui/kit'
 import { Markdown } from '../ui/Markdown'
 
 /** Which conversation is open. [key] stays put when a new chat gets its id, so it does not reload. */
@@ -17,11 +17,13 @@ const wide = () => window.matchMedia('(min-width: 768px)').matches
 export function Chats() {
   const phone = useSnapshot().phone
   const has = useHasFeature('chats')
-  const [chats, reloadChats] = useRequest('chats.list', has ? {} : null)
+  const away = !phone?.connected
+  // Away, the last copy of the chats still shows, read only.
+  const [chats, reloadChats] = useRequest('chats.list', has || away ? {} : null)
   // Wide windows open on a new chat like the desktop chat apps; narrow ones start on the list.
   const [open, setOpen] = useState<Open | null>(() => (wide() ? newChat() : null))
 
-  if (!phone?.connected || !has) {
+  if ((away && chats.state !== 'ready') || (!away && !has)) {
     return (
       <div className="scroll h-full px-6 pt-2">
         <div className="mx-auto max-w-2xl">
@@ -40,7 +42,13 @@ export function Chats() {
           <h1 className="display text-[30px] leading-tight">Chats</h1>
           <RoundButton icon={PencilEdit02Icon} label="New chat" size={36} onClick={() => setOpen(newChat())} />
         </div>
+        {away ? (
+          <div className="px-2">
+            <AwayNote name={phone?.name ?? 'Your phone'} />
+          </div>
+        ) : null}
         <div className="scroll min-h-0 flex-1">
+          {chats.state === 'loading' ? <Skeleton count={7} /> : null}
           {chats.state === 'error' ? <Empty title="Could not load chats" body={chats.message} /> : null}
           {chats.state === 'ready' && !list.length ? <div className="px-3 py-2 text-[14px] text-ink/45">No chats yet</div> : null}
           {list.map((chat, index) => (
@@ -194,6 +202,7 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
           <div ref={scroller} className="scroll min-h-0 flex-1 px-6">
             <div className="mx-auto flex w-full max-w-[48rem] flex-col pb-6 pt-12">
               {history.state === 'error' ? <Empty title="Could not load this chat" body={history.message} /> : null}
+              {chatId && history.state === 'loading' && !pending ? <Skeleton count={4} /> : null}
               {rows.map((row) => (
                 <RowView
                   key={row.key}

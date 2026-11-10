@@ -11,6 +11,8 @@ export default defineConfig({
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
     plugins: [react(), tailwindcss()],
+    // electron-vite leaves the renderer unminified; minified code parses faster in every window.
+    build: { minify: true },
     // Fonts come straight from the phone app's res/font, two levels up.
     server: { fs: { allow: [resolve(__dirname, '../..')] } },
   },

@@ -30,6 +30,31 @@ export function itemFromUrl(url: string): PhoneItem | null {
   return { kind: 'file', path, name, dir: false, size: Number(params.get('size')) || 0, modified: Number(params.get('modified')) || 0 }
 }
 
+/**
+ * calmimg:// URLs: small phone images (photo and chat thumbnails, app icons).
+ * The main process serves them from its disk cache and asks the phone only
+ * for ones it has never seen, so <img> tags load them straight, with no
+ * base64 strings in the window.
+ */
+export const IMAGE_SCHEME = 'calmimg'
+export type ImageKind = 'photo' | 'chat' | 'icon'
+
+export const imageUrl = (kind: ImageKind, phoneId: string, id: string) =>
+  `${IMAGE_SCHEME}://${kind}/${encodeURIComponent(phoneId)}/${encodeURIComponent(id)}`
+
+export function imageFromUrl(url: string): { kind: ImageKind; phoneId: string; id: string } | null {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  const kind = parsed.host as ImageKind
+  const [, phoneId, id] = parsed.pathname.split('/')
+  if (!['photo', 'chat', 'icon'].includes(kind) || !phoneId || !id) return null
+  return { kind, phoneId: decodeURIComponent(phoneId), id: decodeURIComponent(id) }
+}
+
 export type Preview = 'image' | 'video' | 'pdf' | 'text' | 'none'
 
 const IMAGE = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'svg']

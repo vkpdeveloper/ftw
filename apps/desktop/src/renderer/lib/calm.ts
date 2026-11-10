@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CalmBridge, PushEvent, RequestOutcome, Snapshot } from '../../shared/bridge'
 import type { Contact, Feature, RequestParams, RequestResult, RequestType } from '../../shared/protocol'
+import { imageUrl, type ImageKind } from '../../shared/items'
 import { LOADING, RequestCache, type Load } from './cache'
+import { share } from './share'
 
 export type { Load }
 
@@ -29,7 +31,9 @@ const WARM_DELAY_MS = 1500
 
 let current: Snapshot | null = null
 const listeners = new Set<() => void>()
-calm.onState((snapshot) => {
+calm.onState((incoming) => {
+  const snapshot = current ? share(current, incoming) : incoming
+  if (snapshot === current) return
   const before = current?.phone
   current = snapshot
   cache.retain(new Set(snapshot.phones.map((p) => p.id)))
@@ -154,24 +158,10 @@ export function useContactSearch(query: string, enabled = true): { contacts: Con
   return { contacts, denied }
 }
 
-/** Data URL of a phone app's icon, cached for the session. */
-const iconCache = new Map<string, Promise<string | null>>()
-export function useAppIcon(pkg: string | undefined): string | null {
-  const [src, setSrc] = useState<string | null>(null)
-  useEffect(() => {
-    if (!pkg) return
-    let alive = true
-    let job = iconCache.get(pkg)
-    if (!job) {
-      job = calm.invoke('appIcon', pkg)
-      iconCache.set(pkg, job)
-    }
-    void job.then((data) => alive && setSrc(data ? `data:image/png;base64,${data}` : null))
-    return () => {
-      alive = false
-    }
-  }, [pkg])
-  return src
+/** A thumbnail or icon of the focused phone; see shared/items.ts. Null with no phone. */
+export function useImageUrl(kind: ImageKind, id: string | undefined): string | null {
+  const phoneId = useSnapshot().phone?.id
+  return phoneId && id ? imageUrl(kind, phoneId, id) : null
 }
 
 export function timeAgo(time: number | null | undefined, now = Date.now()): string {
