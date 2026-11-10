@@ -87,6 +87,17 @@ object Essentials {
         for (slot in apps.size + 1..prefs.homeAppsNum.coerceIn(0, MAX)) prefs.setHomeApp(slot, "", "", "", "")
     }
 
+    /**
+     * Whether [app]'s package has a launchable activity in [apps], the loaded
+     * app list. Read from memory so home never asks the system per slot. A
+     * user no longer on the phone falls back to the phone's own user, as
+     * launching does.
+     */
+    fun isInstalled(app: EssentialApp, apps: List<AppModel>, ownUser: String): Boolean {
+        val user = if (apps.any { it.user.toString() == app.user }) app.user else ownUser
+        return apps.any { it.appPackage == app.pkg && it.user.toString() == user }
+    }
+
     fun rename(prefs: Prefs, slot: Int, label: String) {
         val app = list(prefs).firstOrNull { it.slot == slot } ?: return
         prefs.setHomeApp(slot, label, app.pkg, app.className, app.user)
