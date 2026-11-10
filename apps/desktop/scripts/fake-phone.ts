@@ -10,16 +10,16 @@
 // Type `help` once it runs for the event commands.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, createWriteStream } from 'node:fs'
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, extname, join, posix } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Bonjour } from 'bonjour-service'
 import { respond } from '../src/core/channel'
 import { fingerprint, generateKeyPair, keyPairFromPrivate, pairingCode, type KeyPair } from '../src/core/noise'
 import { Peer, type Wire } from '../src/core/peer'
-import { FEATURES, type Notif, type SmsMessage, type SmsThread, type SyncItem, type SyncKind } from '../src/shared/protocol'
+import { FEATURES, type Notif, type PhoneEntry, type SmsMessage, type SmsThread, type SyncItem, type SyncKind } from '../src/shared/protocol'
 import { FLAG_CONFIG, FLAG_KEY, nalUnits, packAccessUnit } from '../src/shared/video'
 import { png, type Rgba } from './png'
 
@@ -223,6 +223,161 @@ function appIcon(pkg: string): string {
   return data
 }
 
+// ---- phone files -----------------------------------------------------------
+
+// A real folder in tmp shown to the computer as the phone's shared storage.
+// `files off` turns Phone files off the way the phone's switch does.
+const PHONE_ROOT = '/storage/emulated/0'
+const STORAGE_DIR = join(tmpdir(), 'calmos-fake-storage')
+let filesOn = true
+
+/** A tiny one-page PDF, so the computer's preview has something to show. */
+function samplePdf(): string {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 300] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    '<< /Length 58 >>\nstream\nBT /F1 24 Tf 40 220 Td (Fake phone PDF) Tj ET\nendstream',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]
+  let out = '%PDF-1.4\n'
+  const offsets = objects.map((body, i) => {
+    const at = out.length
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`
+    return at
+  })
+  const xref = out.length
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`
+  return `${out}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+}
+
+function seedStorage() {
+  if (existsSync(STORAGE_DIR)) return
+  for (const folder of ['Download', 'DCIM/Camera', 'Documents', 'Pictures/Screenshots', 'Music', 'Android/data']) mkdirSync(join(STORAGE_DIR, folder), { recursive: true })
+  writeFileSync(join(STORAGE_DIR, 'Download', 'notes.txt'), 'Groceries\n- milk\n- bread\n- coffee\n')
+  writeFileSync(join(STORAGE_DIR, 'Download', 'trip.csv'), 'day,place,cost\n1,Goa,4200\n2,Gokarna,3100\n')
+  writeFileSync(join(STORAGE_DIR, 'Download', 'archive.bin'), randomBytes(6 * 1024 * 1024))
+  writeFileSync(join(STORAGE_DIR, 'Documents', 'ticket.pdf'), samplePdf())
+  writeFileSync(join(STORAGE_DIR, 'Documents', 'readme.md'), '# Fake phone\n\nFiles here live in a tmp folder on this computer.\n')
+  writeFileSync(join(STORAGE_DIR, '.nomedia'), '')
+  for (const photo of PHOTOS.slice(0, 8)) {
+    const file = photoFile(photo.id, false)
+    copyFileSync(file.path, join(STORAGE_DIR, 'DCIM/Camera', photo.name.replace(/\.jpg$/, extname(file.path))))
+  }
+}
+seedStorage()
+
+const MIMES: Record<string, string> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv' }
+
+/** The folder behind a phone path, or null for anything outside shared storage. */
+function storagePath(path: string): string | null {
+  if (!path.startsWith('/') || path.includes('\0')) return null
+  const clean = posix.normalize(path).replace(/(.)\/$/, '$1')
+  if (clean !== PHONE_ROOT && !clean.startsWith(`${PHONE_ROOT}/`)) return null
+  return join(STORAGE_DIR, clean.slice(PHONE_ROOT.length))
+}
+
+/** A single file or folder name the phone would accept. */
+const validName = (name: string) => {
+  const trimmed = name.trim()
+  return trimmed && trimmed !== '.' && trimmed !== '..' && !/[/\0]/.test(trimmed) ? trimmed : null
+}
+
+function phoneEntry(path: string): PhoneEntry {
+  const clean = posix.normalize(path).replace(/(.)\/$/, '$1')
+  const stat = statSync(storagePath(clean)!)
+  const mime = MIMES[extname(clean).toLowerCase()]
+  return { name: basename(clean), path: clean, dir: stat.isDirectory(), size: stat.isDirectory() ? 0 : stat.size, modified: Math.round(stat.mtimeMs), ...(mime ? { mime } : {}) }
+}
+
+/** "name.ext", then "name (1).ext", in a phone folder. */
+function freeName(folder: string, name: string): string {
+  const ext = extname(name)
+  const stem = name.slice(0, name.length - ext.length)
+  let candidate = name
+  for (let i = 1; existsSync(join(storagePath(folder)!, candidate)); i++) candidate = `${stem} (${i})${ext}`
+  return candidate
+}
+
+function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (code: string, msg: string) => unknown) {
+  if (!filesOn) return err('denied', 'Phone files is off on the phone')
+  const str = (key: string) => (typeof m[key] === 'string' ? (m[key] as string) : '')
+  const target = storagePath(str('path'))
+  if (m.t === 'files.roots') return ok({ roots: [{ path: PHONE_ROOT, name: 'Internal storage', free: 41_200_000_000, total: 128_000_000_000 }] })
+  if (m.t === 'files.delete') {
+    const paths = Array.isArray(m.paths) ? m.paths.map(String) : []
+    const locals = paths.map(storagePath)
+    if (!paths.length || locals.some((p) => !p || p === STORAGE_DIR)) return err('denied', 'Only files inside shared storage')
+    if (locals.some((p) => !existsSync(p!))) return err('not_found', 'That is gone')
+    for (const p of locals) rmSync(p!, { recursive: true, force: true })
+    return ok({ deleted: paths.length })
+  }
+  if (!target) return err('denied', 'Only files inside shared storage')
+  if (!existsSync(target)) return err('not_found', 'That is gone')
+  const isDir = statSync(target).isDirectory()
+  switch (m.t) {
+    case 'files.list': {
+      if (!isDir) return err('failed', 'That is not a folder')
+      const folder = phoneEntry(str('path')).path
+      const entries = readdirSync(target)
+        .map((name) => phoneEntry(`${folder}/${name}`))
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+      return ok({ path: folder, entries })
+    }
+    case 'files.stat':
+      return ok({ entry: phoneEntry(str('path')) })
+    case 'files.get': {
+      if (isDir) return err('failed', 'That is a folder')
+      const entry = phoneEntry(str('path'))
+      const stream = peer.allocStream()
+      ok({ stream, name: entry.name, size: entry.size, mime: entry.mime ?? 'application/octet-stream' })
+      void peer.sendStream(stream, createReadStream(target, { highWaterMark: 240_000 }))
+      return
+    }
+    case 'files.mkdir':
+    case 'files.rename': {
+      const name = validName(str('name'))
+      if (!name) return err('failed', 'That name will not work')
+      const folder = m.t === 'files.mkdir' ? phoneEntry(str('path')).path : posix.dirname(phoneEntry(str('path')).path)
+      const dest = `${folder}/${name}`
+      const local = storagePath(dest)!
+      const caseOnly = m.t === 'files.rename' && dest.toLowerCase() === phoneEntry(str('path')).path.toLowerCase()
+      if (existsSync(local) && !caseOnly) return err('busy', `${name} is already there`)
+      if (m.t === 'files.mkdir') mkdirSync(local)
+      else renameSync(target, local)
+      return ok({ entry: phoneEntry(dest) })
+    }
+    case 'files.put': {
+      const stream = Number(m.stream)
+      const name = validName(str('name'))
+      const refuse = (code: string, msg: string) => {
+        err(code, msg)
+        peer.send({ t: 'stream.cancel', stream })
+      }
+      if (!isDir) return refuse('failed', 'That is not a folder')
+      if (!name) return refuse('failed', 'That name will not work')
+      const folder = phoneEntry(str('path')).path
+      const dest = `${folder}/${freeName(folder, name)}`
+      const local = storagePath(dest)!
+      const out = createWriteStream(`${local}.part`)
+      log(`receiving ${dest} (${m.size} bytes)`)
+      peer.acceptStream(stream, {
+        data: (chunk) => out.write(chunk),
+        end: (fine) =>
+          out.end(() => {
+            if (!fine) {
+              rmSync(`${local}.part`, { force: true })
+              return err('failed', 'The file did not arrive whole')
+            }
+            renameSync(`${local}.part`, local)
+            ok({ entry: phoneEntry(dest) })
+          }),
+      })
+      return
+    }
+  }
+}
+
 // ---- connections -----------------------------------------------------------
 
 let pairingOpen = true
@@ -235,7 +390,7 @@ const broadcast = (message: Wire) => {
 }
 
 function features(): string[] {
-  return FEATURES.filter((f) => f !== 'sms' || LINK_APP)
+  return FEATURES.filter((f) => (f !== 'sms' || LINK_APP) && (f !== 'phonefiles' || filesOn))
 }
 
 function startSession(peer: Peer, desktop: Desktop) {
@@ -428,6 +583,15 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
       void peer.sendStream(stream, [bytes])
       return
     }
+    case 'files.roots':
+    case 'files.list':
+    case 'files.stat':
+    case 'files.get':
+    case 'files.put':
+    case 'files.mkdir':
+    case 'files.rename':
+    case 'files.delete':
+      return void handleFiles(peer, m, ok, err)
     case 'device.status':
       return ok(device)
     case 'ringer.set':
@@ -680,6 +844,7 @@ const HELP = `commands:
   clip <text>          set the computer's clipboard
   link <url>           open a link on the computer
   file                 send a 2 MB file to the computer
+  files on|off         turn Phone files on or off (files live in ${STORAGE_DIR})
   deep on|off          start or end deep mode
   battery <n>          set the battery level
   theme dark|light     change appearance
@@ -736,6 +901,10 @@ function command(line: string) {
         void peer.sendStream(stream, [bytes]).then((done) => log(done ? 'file sent' : 'file cancelled'))
       }
       return
+    case 'files':
+      filesOn = text !== 'off'
+      broadcast({ t: 'hello', v: 1, app: '0.0.70-fake', features: features() })
+      return log(`phone files ${filesOn ? 'on' : 'off'}`)
     case 'deep':
       return setDeep(text === 'off' ? { active: false } : { active: true, goal: 'Write the launch post', endsAt: Date.now() + 25 * 60_000 })
     case 'battery':
