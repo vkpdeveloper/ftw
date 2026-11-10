@@ -34,11 +34,15 @@ import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
 import trayIconOther from '../../resources/tray.png?asset'
 import appIcon from '../../resources/icon.png?asset'
 
+// Unpackaged runs get their own name before anything touches safeStorage, so
+// they never read the installed app's keychain item ("CalmOS Safe Storage")
+// or its profile.
+app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
 // A separate profile for test runs, so they never touch the real pairing.
 if (process.env.CALMOS_USER_DATA) app.setPath('userData', process.env.CALMOS_USER_DATA)
+else if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'CalmOS Dev'))
 enableWaylandShortcuts()
 if (!app.requestSingleInstanceLock()) app.exit(0)
-app.setName('CalmOS')
 if (process.platform === 'win32') app.setAppUserModelId('com.vkpdeveloper.calmos')
 
 const startHidden = process.argv.includes('--hidden')
