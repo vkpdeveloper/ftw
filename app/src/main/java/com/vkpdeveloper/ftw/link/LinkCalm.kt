@@ -148,10 +148,19 @@ object LinkCalm {
     // Habits
 
     private suspend fun habits(context: Context): JSONArray {
-        HabitsRegistry.warmUp(context)
+        loadHabits(context)
         val items = JSONArray()
         HabitsRepository(context).evaluateAll().forEach { (habit, state) -> items.put(habitJson(habit, state)) }
         return items
+    }
+
+    /**
+     * Loads habits once and waits for it. Not warmUp: that reloads on every
+     * call and tells every listener, which would send sync.changed back to
+     * the computer that just listed them, which lists again.
+     */
+    private suspend fun loadHabits(context: Context) {
+        if (!HabitsRegistry.loaded) HabitsRegistry.reload(context)
     }
 
     private fun habitJson(habit: HabitDefinition, state: com.vkpdeveloper.ftw.habits.HabitDisplayState?) =
@@ -163,7 +172,7 @@ object LinkCalm {
         }
 
     private suspend fun upsertHabit(context: Context, item: JSONObject): JSONObject {
-        HabitsRegistry.warmUp(context)
+        loadHabits(context)
         val repo = HabitsRepository(context)
         val name = item.optString("name").trim().take(60)
         val known = item.optString("id").takeIf { it.isNotBlank() }?.let(HabitsRegistry::byId)
@@ -207,7 +216,8 @@ object LinkCalm {
             .observeRangeRecent(isoDay.format(start.time), isoDay.format(end.time), 200)
             .first()
         val items = JSONArray()
-        rows.forEach { row ->
+        // A day-end check with nothing spent is saved as 0; it isn't a spend.
+        rows.filter { it.amount > 0 }.forEach { row ->
             items.put(
                 JSONObject()
                     .put("id", row.id)

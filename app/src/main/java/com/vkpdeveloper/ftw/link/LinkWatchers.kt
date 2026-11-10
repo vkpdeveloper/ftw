@@ -1,9 +1,7 @@
 package com.vkpdeveloper.ftw.link
 
-import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.res.Configuration
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
@@ -27,7 +25,6 @@ import java.util.Locale
 object LinkWatchers {
     private var jobs: List<Job> = emptyList()
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-    private var configCallbacks: ComponentCallbacks? = null
     private var habitsListener: (() -> Unit)? = null
     @Volatile private var lastAppearance: String? = null
 
@@ -35,12 +32,16 @@ object LinkWatchers {
     @Synchronized
     fun onSessionStarted(context: Context, connection: LinkConnection) {
         val app = context.applicationContext
-        if (jobs.isEmpty()) start(app)
-        connection.send(LinkDevice.status(app))
+        // Starting the device and media watchers publishes their state to
+        // everyone already, so this connection only needs them sent when the
+        // watchers were running before it came.
+        val first = jobs.isEmpty()
+        if (first) start(app)
+        if (!first) connection.send(LinkDevice.status(app))
         connection.send(LinkCalm.deepState(app))
         connection.send(LinkCalm.profileState(app))
         if (LinkFeatures.calls(app)) connection.send(LinkCalls.stateJson())
-        if ("media" in LinkFeatures.current(app)) connection.send(LinkMedia.state(app))
+        if (!first && "media" in LinkFeatures.current(app)) connection.send(LinkMedia.state(app))
     }
 
     @Synchronized
@@ -51,8 +52,6 @@ object LinkWatchers {
         jobs = emptyList()
         prefsListener?.let { app.getSharedPreferences(PREFS, 0).unregisterOnSharedPreferenceChangeListener(it) }
         prefsListener = null
-        configCallbacks?.let(app::unregisterComponentCallbacks)
-        configCallbacks = null
         habitsListener?.let { HabitsRegistry.listeners.remove(it) }
         habitsListener = null
         LinkDevice.stop(app)
@@ -104,13 +103,6 @@ object LinkWatchers {
         }
         app.getSharedPreferences(PREFS, 0).registerOnSharedPreferenceChangeListener(listener)
         prefsListener = listener
-        val callbacks = object : ComponentCallbacks {
-            override fun onConfigurationChanged(newConfig: Configuration) = publishAppearance(app)
-            @Deprecated("Deprecated in Java")
-            override fun onLowMemory() = Unit
-        }
-        app.registerComponentCallbacks(callbacks)
-        configCallbacks = callbacks
     }
 
     private fun changed(kind: String) = Link.broadcast(JSONObject().put("t", "sync.changed").put("kind", kind))
@@ -124,5 +116,5 @@ object LinkWatchers {
     }
 
     private const val PREFS = "com.vkpdeveloper.ftw"
-    private val APPEARANCE_KEYS = setOf("APP_THEME", "APP_FONT", "APP_INK")
+    private val APPEARANCE_KEYS = setOf("APP_FONT", "APP_INK")
 }

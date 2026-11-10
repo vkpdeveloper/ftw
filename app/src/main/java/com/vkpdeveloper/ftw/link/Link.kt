@@ -1,13 +1,11 @@
 package com.vkpdeveloper.ftw.link
 
 import android.content.Context
-import android.content.res.Configuration
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
-import androidx.appcompat.app.AppCompatDelegate
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
@@ -271,16 +269,12 @@ object Link {
 
     fun appearance(context: Context): JSONObject {
         val prefs = Prefs(context)
-        val dark = when (prefs.appTheme) {
-            AppCompatDelegate.MODE_NIGHT_YES -> true
-            AppCompatDelegate.MODE_NIGHT_NO -> false
-            else -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        }
-        val ink = FtwInk.fromId(prefs.appInk)
-        val argb = (if (dark) ink.bright else ink.deep).toArgb()
+        // Home, the drawer and Settings always draw dark (FtwTheme(darkTheme = true)),
+        // so the computer matches that with the bright side of the ink.
+        val argb = FtwInk.fromId(prefs.appInk).bright.toArgb()
         return JSONObject()
             .put("t", "appearance")
-            .put("theme", if (dark) "dark" else "light")
+            .put("theme", "dark")
             .put("ink", "#%06X".format(argb and 0xFFFFFF))
             .put("font", FtwFont.fromId(prefs.appFont).displayName)
     }
