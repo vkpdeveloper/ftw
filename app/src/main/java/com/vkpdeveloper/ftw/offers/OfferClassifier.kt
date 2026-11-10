@@ -119,8 +119,10 @@ object OfferClassifier {
 
     fun shouldHold(notice: OfferNotice, corrections: List<OfferCorrection>): Boolean {
         val mine = corrections.filter { it.pkg == notice.pkg }
-        val pattern = titlePattern(notice)
-        mine.firstOrNull { it.titlePattern != null && it.titlePattern == pattern }?.let { return it.hold }
+        if (mine.any { it.titlePattern != null }) {
+            val pattern = titlePattern(notice)
+            mine.firstOrNull { it.titlePattern == pattern }?.let { return it.hold }
+        }
 
         val words = "${notice.title}\n${notice.text}"
         if (ALWAYS_SHOW.containsMatchIn(words)) return false
@@ -165,12 +167,17 @@ object OfferClassifier {
     fun titlePattern(notice: OfferNotice): String {
         val source = notice.title.ifBlank { notice.text.take(60) }
         return source.lowercase()
-            .replace(Regex("\\d+([.,]\\d+)*"), "#")
-            .replace(Regex("[^\\p{L}#\\s]"), " ")
-            .replace(Regex("#+"), "#")
-            .replace(Regex("\\s+"), " ")
+            .replace(NUMBERS, "#")
+            .replace(NOT_WORDS, " ")
+            .replace(HASHES, "#")
+            .replace(SPACES, " ")
             .trim()
     }
+
+    private val NUMBERS = Regex("\\d+([.,]\\d+)*")
+    private val NOT_WORDS = Regex("[^\\p{L}#\\s]")
+    private val HASHES = Regex("#+")
+    private val SPACES = Regex("\\s+")
 
     /** Channels too broad to stand for one kind of notification. */
     private val GENERIC_CHANNELS = setOf(

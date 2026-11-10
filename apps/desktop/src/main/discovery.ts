@@ -1,0 +1,156 @@
+import { Bonjour, type Browser, type Service } from 'bonjour-service'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import type { Candidate, PathKind } from '../shared/bridge'
+
+export const PHONE_PORT = 47811
+
+export function pathOf(host: string): PathKind {
+  const v4 = host.match(/^(\d+)\.(\d+)\./)
+  if (v4 && Number(v4[1]) === 100 && Number(v4[2]) >= 64 && Number(v4[2]) <= 127) return 'tailscale'
+  if (host.toLowerCase().startsWith('fd7a:115c:a1e0:')) return 'tailscale'
+  return 'lan'
+}
+
+export interface TailscalePeer {
+  name: string
+  dnsName: string
+  ip: string
+}
+
+const TAILSCALE_PATHS = ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', 'tailscale']
+
+/** Online Android peers on the tailnet, or [] when Tailscale is not here. */
+export function tailscalePeers(): Promise<TailscalePeer[]> {
+  const bin = TAILSCALE_PATHS.find((p) => p === 'tailscale' || existsSync(p)) ?? 'tailscale'
+  return new Promise((resolve) => {
+    execFile(bin, ['status', '--json'], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+      if (error) return resolve([])
+      try {
+        const status = JSON.parse(stdout) as {
+          Peer?: Record<string, { HostName: string; DNSName: string; OS: string; Online: boolean; TailscaleIPs?: string[] }>
+        }
+        const peers = Object.values(status.Peer ?? {})
+          .filter((p) => p.OS === 'android' && p.Online && p.TailscaleIPs?.length)
+          .map((p) => ({ name: p.HostName, dnsName: p.DNSName.replace(/\.$/, ''), ip: p.TailscaleIPs![0] }))
+        resolve(peers)
+      } catch {
+        resolve([])
+      }
+    })
+  })
+}
+
+export interface LanPhone {
+  name: string
+  fingerprint?: string
+  addresses: string[]
+  port: number
+}
+
+function pickAddresses(service: Service): string[] {
+  const all = service.addresses ?? []
+  const v4 = all.filter((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a))
+  return v4.length ? v4 : all.filter((a) => !a.startsWith('fe80'))
+}
+
+function txtString(service: Service, key: string): string | undefined {
+  const txt = service.txt as Record<string, unknown> | undefined
+  const value = txt?.[key]
+  if (typeof value === 'string') return value
+  if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8')
+  return undefined
+}
+
+/**
+ * Watches the local network for `_calmos._tcp` and the tailnet for Android
+ * peers. [onChange] fires whenever the combined list changes.
+ */
+/**
+ * Development only: `CALMOS_EXTRA_PHONES="Fake Pixel@127.0.0.1:47811"` lists
+ * phones that mDNS cannot see, such as the fake phone on a host that blocks
+ * multicast. Comma separated.
+ */
+function extraPhones(): LanPhone[] {
+  return (process.env.CALMOS_EXTRA_PHONES ?? '')
+    .split(',')
+    .map((entry) => /^(.+)@([^@:]+):(\d+)$/.exec(entry.trim()))
+    .filter((m) => m !== null)
+    .map(([, name, host, port]) => ({ name, fingerprint: undefined, addresses: [host], port: Number(port) }))
+}
+
+export class Discovery {
+  private bonjour: Bonjour | null = null
+  private browser: Browser | null = null
+  private tailnet: TailscalePeer[] = []
+  private timer: ReturnType<typeof setInterval> | null = null
+  onChange: () => void = () => {}
+
+  start() {
+    // bonjour-service throws on socket errors by default, which would take the
+    // whole app down when a network has no multicast route. Discovery just goes quiet.
+    this.bonjour = new Bonjour({}, (error: Error) => console.warn('mdns:', error.message))
+    this.browser = this.bonjour.find({ type: 'calmos', protocol: 'tcp' })
+    this.browser.on('up', () => this.onChange())
+    this.browser.on('down', () => this.onChange())
+    this.browser.on('txt-update', () => this.onChange())
+    void this.refreshTailnet()
+    this.timer = setInterval(() => void this.refreshTailnet(), 30_000)
+  }
+
+  async refresh() {
+    this.browser?.update()
+    await this.refreshTailnet()
+  }
+
+  private async refreshTailnet() {
+    const next = await tailscalePeers()
+    if (JSON.stringify(next) !== JSON.stringify(this.tailnet)) {
+      this.tailnet = next
+      this.onChange()
+    }
+  }
+
+  lanPhones(): LanPhone[] {
+    const found = (this.browser?.services ?? [])
+      .map((s) => ({
+        name: txtString(s, 'name') ?? s.name,
+        fingerprint: txtString(s, 'id'),
+        addresses: pickAddresses(s),
+        port: s.port || PHONE_PORT,
+      }))
+      .filter((p) => p.addresses.length)
+    return [...found, ...extraPhones()]
+  }
+
+  tailnetPhones(): TailscalePeer[] {
+    return this.tailnet
+  }
+
+  candidates(pairedFingerprints: Set<string>, pairedTailnetNames: Set<string>): Candidate[] {
+    const lan: Candidate[] = this.lanPhones().map((p) => ({
+      key: `lan:${p.fingerprint ?? p.addresses[0]}`,
+      name: p.name,
+      host: p.addresses[0],
+      port: p.port,
+      path: pathOf(p.addresses[0]),
+      fingerprint: p.fingerprint,
+      paired: !!p.fingerprint && pairedFingerprints.has(p.fingerprint),
+    }))
+    const tail: Candidate[] = this.tailnet.map((p) => ({
+      key: `ts:${p.dnsName}`,
+      name: p.name,
+      host: p.ip,
+      port: PHONE_PORT,
+      path: 'tailscale',
+      paired: pairedTailnetNames.has(p.dnsName),
+    }))
+    return [...lan, ...tail]
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer)
+    this.browser?.stop()
+    this.bonjour?.destroy()
+  }
+}

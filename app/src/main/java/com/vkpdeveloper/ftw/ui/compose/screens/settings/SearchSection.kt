@@ -1,10 +1,8 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,46 +53,44 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
         apps.sortedBy { prefs.isDrawerShortcutAllowed(it.appPackage) != picking }
     }
 
-    SettingsPage(title = "Search", onBack = onBack) {
+    LazySettingsPage(title = "Search", onBack = onBack) {
         if (!contactsOn) {
-            SettingsCard {
-                ActionRow("Find people", "Turn on") {
-                    onEnable(Capability.CONTACTS, "Type a name in search to find people.")
+            item(key = "contacts") {
+                SettingsCard {
+                    ActionRow("Find people", "Turn on") {
+                        onEnable(Capability.CONTACTS, "Type a name in search to find people.")
+                    }
                 }
             }
         }
-        SettingsCard {
-            SwitchRow("App shortcuts", enabled, subtitle = "Show actions like \"new message\" in results") {
-                prefs.drawerShortcutsEnabled = it
-                enabled = it
-            }
-            AnimatedVisibility(visible = enabled) {
-                ChoiceRow(
-                    title = "Shortcuts from",
-                    options = SCOPES.map { it.first },
-                    selected = SCOPES.indexOfFirst { it.second == scope }.coerceAtLeast(0),
-                    onSelect = {
-                        prefs.drawerShortcutScope = SCOPES[it].second
-                        scope = prefs.drawerShortcutScope
-                    },
-                )
+        item(key = "shortcuts") {
+            SettingsCard {
+                SwitchRow("App shortcuts", enabled, subtitle = "Show actions like \"new message\" in results") {
+                    prefs.drawerShortcutsEnabled = it
+                    enabled = it
+                }
+                AnimatedVisibility(visible = enabled) {
+                    ChoiceRow(
+                        title = "Shortcuts from",
+                        options = SCOPES.map { it.first },
+                        selected = SCOPES.indexOfFirst { it.second == scope }.coerceAtLeast(0),
+                        onSelect = {
+                            prefs.drawerShortcutScope = SCOPES[it].second
+                            scope = prefs.drawerShortcutScope
+                        },
+                    )
+                }
             }
         }
-        AnimatedVisibility(visible = enabled && apps.isNotEmpty()) {
-            Column {
+        if (enabled && apps.isNotEmpty()) {
+            settingsCardItems(ordered, key = { it.appPackage }, label = "Apps", animate = true) { app ->
                 // Keyed on scope: the same switch means "hidden" under all
                 // apps and "picked" under apps I pick.
-                SettingsCard(label = "Apps") {
-                    ordered.forEach { app ->
-                        key(app.appPackage) {
-                            var allowed by remember(scope) { mutableStateOf(prefs.isDrawerShortcutAllowed(app.appPackage)) }
-                            SwitchRow(app.appLabel, allowed) {
-                                prefs.setDrawerShortcutAllowed(app.appPackage, it)
-                                allowed = it
-                                viewModel.getAppList()
-                            }
-                        }
-                    }
+                var allowed by remember(scope) { mutableStateOf(prefs.isDrawerShortcutAllowed(app.appPackage)) }
+                SwitchRow(app.appLabel, allowed) {
+                    prefs.setDrawerShortcutAllowed(app.appPackage, it)
+                    allowed = it
+                    viewModel.getAppList()
                 }
             }
         }

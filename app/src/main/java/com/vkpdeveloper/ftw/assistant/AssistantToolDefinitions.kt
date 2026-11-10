@@ -46,6 +46,11 @@ internal object AssistantToolDefinitions {
                     "note" to JSONObject().put("type", JSONArray(listOf("string", "null"))).put("maxLength", 80),
                 ),
                 definition(
+                    SEND_TO_COMPUTER,
+                    "Send text or a link to the user's connected computer when they say 'send this to my computer'. A link opens in the computer's browser; other text lands on its clipboard. Use the exact text from the request or <screen>.",
+                    "text" to JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 4000),
+                ),
+                definition(
                     SAVE_FROM_SCREEN,
                     "Save something from <screen> when the user says 'add this as a task', 'log this spend' or 'put this on my calendar'. Read the fields from the screen; never invent them.",
                     "kind" to string("task", "spend", "event"),
@@ -62,6 +67,7 @@ internal object AssistantToolDefinitions {
             .associateBy { it.getString("name") }
 
     const val SAVE_FROM_SCREEN = "save_from_screen"
+    const val SEND_TO_COMPUTER = "send_to_computer"
 
     private fun nullable(type: String, description: String) =
         JSONObject().put("type", JSONArray(listOf(type, "null"))).put("description", description)

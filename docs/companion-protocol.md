@@ -1,0 +1,214 @@
+# CalmOS companion protocol, v1
+
+How the phone (FTW/CalmOS, Kotlin) and the desktop app (`apps/desktop`, Electron + TypeScript) talk. Both sides implement this file. If something here turns out wrong, change it in a separate `docs(protocol): ...` commit and say so in the PR.
+
+## Paths
+
+- Same network: the phone advertises `_calmos._tcp` with Android NSD. TXT records: `id` (phone key fingerprint), `name`. The desktop browses it with Bonjour/mDNS.
+- Tailscale: the desktop reads `tailscale status --json` (macOS CLI lives at `/Applications/Tailscale.app/Contents/MacOS/Tailscale`) and treats online peers with `OS == "android"` as candidates on their first `TailscaleIPs` entry.
+- Relay: not in v1.
+
+The phone listens on TCP port **47811** on all interfaces. The desktop dials. After pairing, the desktop remembers every address that worked plus the Tailscale name, tries them all, and keeps the first that completes a handshake. Retry backoff: 2 s, doubling, max 60 s. Retry immediately when the desktop's network changes or it wakes from sleep.
+
+Settings on both sides show which path is in use: `Same Wi-Fi` (private LAN address) or `Tailscale` (100.64.0.0/10 or `fd7a:115c:a1e0::/48`).
+
+## Encryption
+
+Every connection runs **`Noise_XX_25519_AESGCM_SHA256`** exactly as in the Noise spec (revision 34), prologue = ASCII `calmos-companion-v1`. Both implementations must pass the official cacophony test vectors for that protocol name before talking to each other.
+
+- Each device has one static X25519 key pair made on first use.
+  - Phone: the private key is stored encrypted by a non-exportable AES-GCM key in the Android Keystore (`calmos_companion_wrap`). The public key and ciphertext live in app files.
+  - Desktop: the private key is encrypted with Electron `safeStorage` (macOS Keychain, Windows DPAPI, Linux Secret Service via libsecret or KWallet). If `safeStorage.isEncryptionAvailable()` is false on Linux, refuse to pair and say why; never store the key in plain text.
+- Fingerprint of a device = lowercase hex of the first 8 bytes of SHA-256(static public key).
+- Framing on TCP: every Noise message (handshake or transport) is sent as a 2-byte big-endian length followed by the message. Max message 65535 bytes.
+- Handshake payloads (JSON, UTF-8, inside the Noise messages):
+  - msg 1 (desktop -> phone): empty.
+  - msg 2 (phone -> desktop): `{"name":"Pixel 9","platform":"android","pairing":true|false}`. `pairing` is true while the phone's pairing screen is open.
+  - msg 3 (desktop -> phone): `{"name":"Vaibhav's MacBook","platform":"macos|linux|windows","mode":"pair"|"connect"}`.
+- After the handshake:
+  - `mode:"connect"`: the phone closes the socket unless the desktop's static key is paired. The desktop closes unless the phone's static key matches the one it paired with.
+  - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. The same connection then goes straight on to `hello`, as a `connect` would. If either side closes it instead, the desktop reconnects with `mode:"connect"`. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
+- Transport messages: Noise's own nonce counter, AES-GCM nonce = 4 zero bytes + 8-byte big-endian counter (as the spec says). No rekey in v1. Close and reconnect if the counter would pass 2^63.
+
+### Plaintext inside a transport message
+
+First byte is the kind:
+
+- `0x01` JSON message: the rest is one UTF-8 JSON object (see below).
+- `0x02` stream chunk: 4-byte big-endian stream id, then raw bytes (at most 60 000 bytes per chunk).
+- `0x03` JSON part: a JSON message too long for one transport message (65 519 bytes of plaintext) is split across `0x03` messages, and the last piece is sent as a normal `0x01`. The receiver joins the pieces in order. A full message is at most 16 MB. Lists such as `notif.list` or `sms.messages` can need this.
+
+Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged.
+
+Field names never reuse `id` or `re` for anything but the envelope, so request fields that name a thing are `chatId`, `profileId`, `photoId`, `itemId` and so on. Nested objects may use `id`.
+
+## Messages
+
+Envelope: `{"t":"<type>", ...fields}`. Requests carry an `"id"` (integer, unique per sender per connection). Replies are `{"t":"ok","re":<id>, ...data}` or `{"t":"err","re":<id>,"code":"<code>","msg":"<plain words>"}`. Messages without `id` are events and get no reply. Unknown `t` values are ignored (log once), so either side can ship new messages first.
+
+Error codes: `denied` (Android permission off), `unsupported` (feature not on this device or not built), `not_found`, `busy`, `failed`.
+
+Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field only when under 64 KB, otherwise sent as a stream.
+
+### Session
+
+| t | From | Fields | Notes |
+|---|---|---|---|
+| `hello` | both | `v:1`, `app` (version string), `features: string[]` | First message after the handshake. `features` lists what this side can do right now, using the group names below (e.g. `"sms"` only if the CalmOS Link app is installed and allowed). |
+| `ping` / `pong` | both | | Ping every 20 s. Drop the connection after 60 s with nothing received. |
+| `unpair` | both | | The other side forgets this device and closes. |
+| `appearance` | phone | `theme: "dark"\|"light"`, `ink: "#RRGGBB"`, `font: string` | Sent after hello and on change. The desktop matches the phone's look. `font` is the launcher font's id (`FtwFont.id`, such as `geist`, `figtree`, `jetbrains_mono`, `system`), never its display name. |
+
+### Feature group `notifications`
+
+| t | From | Fields |
+|---|---|---|
+| `notif.posted` | phone | `key`, `pkg`, `appName`, `title`, `text`, `time`, `canReply`, `actions: [{id, title}]`, `messages?: [{sender, text, time}]` (MessagingStyle history), `silent: bool` |
+| `notif.removed` | phone | `key` |
+| `notif.list` | desktop, request | reply `items: notif.posted[]` |
+| `notif.dismiss` | desktop | `key` |
+| `notif.reply` | desktop, request | `key`, `text` |
+| `notif.action` | desktop, request | `key`, `actionId` |
+| `app.icon` | desktop, request | `pkg` -> reply `data` (PNG base64, 96 px) |
+
+The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. Ongoing and media notifications are not forwarded (media goes through `media.*`).
+
+### `otp`
+
+| t | From | Fields |
+|---|---|---|
+| `otp` | phone | `code`, `appName`, `time` |
+
+The desktop copies it to the clipboard and shows it. It clears the clipboard after 60 s if the clipboard still holds the code.
+
+### `sms` (needs the CalmOS Link app on the phone)
+
+| t | From | Fields |
+|---|---|---|
+| `sms.threads` | desktop, request | `limit?` -> `threads: [{threadId, address, name?, snippet, time, unread}]` |
+| `sms.messages` | desktop, request | `threadId`, `before?`, `limit?` -> `messages: [{id, threadId, address, body, time, out: bool}]` |
+| `sms.send` | desktop, request | `address`, `body` |
+| `sms.new` | phone | `message` (same shape as above) |
+
+### `calls`
+
+| t | From | Fields |
+|---|---|---|
+| `call.state` | phone | `state: "ringing"\|"active"\|"idle"`, `number?`, `name?` |
+| `call.answer` / `call.decline` | desktop, request | |
+| `call.dial` | desktop, request | `number` |
+| `contacts.search` | desktop, request | `q` -> `contacts: [{name, numbers: string[]}]` |
+
+### `clipboard`, `files`, `links`, `photos`
+
+| t | From | Fields |
+|---|---|---|
+| `clip.set` | both | `text` |
+| `file.offer` | both | `stream`, `name`, `size`, `mime` | Receiver saves to Downloads (phone: MediaStore Downloads/CalmOS; desktop: ~/Downloads). Sender starts streaming right away. |
+| `link.open` | both | `url` |
+| `photos.recent` | desktop, request | `limit?`, `before?` (a `time`) -> `photos: [{id, name, time, added, width, height, size}]`, newest first |
+| `photos.thumb` | desktop, request | `photoId` -> `data` (JPEG base64, 256 px long side) |
+| `photos.get` | desktop, request | `photoId` -> `stream`, `name`, `size`, `mime`, then the stream |
+
+### `device`, `media`, `apps`
+
+| t | From | Fields |
+|---|---|---|
+| `device.status` | phone (event and request reply) | `battery`, `charging`, `ringer: "normal"\|"vibrate"\|"silent"`, `dnd: bool` |
+| `ringer.set` | desktop, request | `mode` |
+| `dnd.set` | desktop, request | `on` |
+| `find.ring` | desktop, request | `on` | Loud on the alarm stream even on silent, until `on:false` or touched on the phone. |
+| `media.state` | phone | `playing`, `title?`, `artist?`, `appName?`, `pkg?`, `position?`, `duration?`, `art?` (JPEG base64, 256 px) or `null` when nothing plays |
+| `media.control` | desktop, request | `action: "play"\|"pause"\|"next"\|"prev"\|"volume_up"\|"volume_down"` |
+| `apps.list` | desktop, request | -> `apps: [{pkg, label}]` |
+| `app.open` | desktop, request | `pkg`, `shortcutId?` |
+| `app.shortcuts` | desktop, request | `pkg` -> `shortcuts: [{id, label}]` |
+
+### `calm`: deep mode, profiles, sync, screen time
+
+| t | From | Fields |
+|---|---|---|
+| `deep.state` | phone (event and request reply) | `active`, `goal?`, `endsAt?` |
+| `deep.start` | desktop, request | `goal?`, `minutes` (25, 50 or 90) |
+| `deep.end` | desktop, request | |
+| `profile.state` | phone | `id`, `name`, `profiles: [{id, name}]` |
+| `profile.set` | desktop, request | `profileId` -> the new `profile.state` fields |
+| `sync.list` | desktop, request | `kind: "tasks"\|"spends"\|"habits"\|"notes"` -> `items: object[]` |
+| `sync.upsert` | desktop, request | `kind`, `item` -> `item`. An `item` without `id` creates one. |
+| `sync.delete` | desktop, request | `kind`, `itemId`, `date?` (tasks only, `YYYY-MM-DD`) |
+| `sync.changed` | phone | `kind` | The desktop calls `sync.list` again. |
+| `screentime.days` | desktop, request | `days` (1 to 7) -> `days: [{date: "YYYY-MM-DD", apps: [{pkg, label, minutes}]}]` |
+
+The phone is the only source of truth for tasks, spends, habits and notes; the desktop keeps a read cache for when the phone is away and does not edit offline. A kind the phone does not have replies `unsupported`. Item shapes:
+
+- `tasks`: `{id, text, done, createdAt, completedAt, order, rolledFrom, rolledTo, time?, profile?, date}`. `date` is the day the task sits on (`YYYY-MM-DD`). Upsert reads `text`, `date?` (default today), `time?` (`HH:MM`) and `done?`.
+- `habits`: the phone's habit definition (`id`, `name`, `startDate`, `enabled`, `order`, `daysOfWeek`, and the rest) plus `doneToday`, `canTapToday`, `doneDays`, `elapsedDays`. Upsert with `id` reads `doneToday?` and `name?`; `name` without `id` adds a habit, and past the phone's limit it replies `busy`.
+- `spends`: `{id, amount, currency, category, merchant, remark, day: "YYYY-MM-DD", time}`, the last 30 days. Upsert adds one from `amount`, `note?`, `category?` (default `Other`); editing and `sync.delete` reply `unsupported`.
+- `notes`: `{id, text, updated}`. `id` is the file name.
+
+Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirrored notifications and blocks the apps and sites the person chose on the desktop.
+
+### `assistant`, `chats`
+
+| t | From | Fields |
+|---|---|---|
+| `assistant.ask` | desktop, request | `text` or `choice` -> streams `assistant.delta`, then the final `ok` with `text`, `failed: bool`, `choices?: [{id, label, detail}]`, `sources?: string[]` |
+| `assistant.delta` | phone | `re`, `text` (appended), `bubble?: true` (chats only: this text starts a new persona bubble) |
+| `chats.list` | desktop, request | -> `chats: [{id, title, updated}]`, `bot` (the chat bot's name, for "Message Ponshi") |
+| `chats.get` | desktop, request | `chatId` -> `chatId`, `title`, `messages: [ChatMessage]` (below) |
+| `chats.send` | desktop, request | `chatId?` (new chat if absent), `text` (may be empty with attachments), `attachments?: [{stream, name, size, mime}]` -> streams `assistant.delta` and `chats.step` with `re` = this request id, final `ok` with `chatId`, `title`, `text`, `messages: [ChatMessage]` (this turn, from the user's message on) |
+| `chats.step` | phone | `re`, `stepId`, `kind: "thought"\|"tool"`, `label`, `detail?`, `state: "active"\|"done"\|"failed"`. Sent again with the same `stepId` when it changes. |
+| `chats.thumb` | desktop, request | `attachmentId` -> `data` (JPEG base64, 400 px long side) |
+| `chats.file` | desktop, request | `attachmentId` -> `stream`, `size`, `mime`, then the file's bytes on `stream` |
+
+A `ChatMessage` is one row as the phone's chat shows it:
+
+- `{role: "user", text, time, attachments?: [{id, kind: "image"|"file", name, mime, size, w?, h?}]}`
+- `{role: "assistant", text, time, sources?: string[]}`, one per persona bubble, so an answer the bot sent as two texts is two rows
+- `{role: "step", kind, label, detail?, state, time}`, the thinking and tool steps before an answer, in the words of the phone's step rows. Offers to remember something are not steps.
+
+Text is Markdown, as the phone renders it. Text that follows a step starts a new row, so the desktop places live text and steps in the order they arrive.
+
+`chats.send` attachments: the desktop picks odd stream ids, sends the request, then streams each file right after it like any other stream (`stream.end` with the SHA-256). The phone takes those streams while handling the request, waits for all of them, then imports each the way its own picker does: photos are downscaled to JPEG, files must be PDF, Markdown, CSV, JSON or text, at most 10 per message and 20 MB each. A refused or broken file fails the request with a readable `msg` such as "Can't attach notes.zip. Photos, PDFs and text files work." The model gets the bytes only inside the request; the saved chat keeps a reference, exactly as on the phone.
+
+Errors carry the words the phone's chat would show (for example "Couldn't read an attached photo or file"), at most 180 characters.
+
+The phone keeps one assistant conversation per computer while it is connected, the same one the phone's own assistant runs, with the same bot (name and voice) as the phone's chat. When a reply carries `choices`, the next `assistant.ask` with `choice: <id>` picks one (its `text` is ignored). Anything that needs the person's approval on the phone answers in the reply text instead of acting.
+
+The assistant runs on the phone with the phone's tools and login. The desktop never holds the person's AI credentials.
+
+### `screen` (mirror only, no control)
+
+| t | From | Fields |
+|---|---|---|
+| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. |
+| `screen.stop` | both | | |
+
+Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
+
+### `phonefiles` (needs CalmOS Link with All files access)
+
+A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS Link manage all files. ftw never holds that access: it passes each call to Link's `FilesLinkService` (signature permission `com.vkpdeveloper.ftw.link.permission.FILES_BRIDGE`, so only apps signed with our key can bind it).
+
+Paths are absolute phone paths. Link resolves each one to its canonical form and refuses (`denied`) anything outside a shared storage root (`/storage/emulated/0`, SD cards), so `..`, symlinks out and `/data` all fail. Names in `name` are one segment: no `/`, `.`, `..`, NUL or more than 255 bytes. Hidden files are listed; the desktop hides names that start with a dot.
+
+`entry` is `{name, path, dir, size, modified, mime?}` (`modified` in ms, `size` 0 for folders).
+
+| t | From | Fields |
+|---|---|---|
+| `files.roots` | desktop, request | -> `roots: [{path, name, free, total}]`, internal storage first |
+| `files.list` | desktop, request | `path` -> `path` (canonical), `entries: [entry]` |
+| `files.stat` | desktop, request | `path` -> `entry` |
+| `files.get` | desktop, request | `path` -> `stream`, `name`, `size`, `mime`, then the stream. `failed` for a folder. |
+| `files.put` | desktop, request | `path` (folder), `name`, `size`, `stream` -> `entry`. The desktop sends the request, then streams right away. The phone writes to a free name (`name (1).ext`) and replies after `stream.end` once the SHA-256 matches; on a mismatch or `stream.cancel` it deletes the partial file and replies `failed`. A refusal is `err` plus `stream.cancel`. |
+| `files.mkdir` | desktop, request | `path` (folder), `name` -> `entry`. `busy` if the name is taken. |
+| `files.rename` | desktop, request | `path`, `name` (new name, same folder) -> `entry`. `busy` if the name is taken. |
+| `files.delete` | desktop, request | `paths: string[]` -> `deleted`. Folders go with everything in them. Every path is checked before anything is deleted; roots are refused. |
+
+Errors: `denied` (Phone files off, access not granted, or a path outside shared storage), `not_found`, `busy`, `failed`, `unsupported` (Link missing).
+
+Play: All files access (`MANAGE_EXTERNAL_STORAGE`) lives only in CalmOS Link, so a refusal never blocks ftw. Publishing Link with it needs the Permissions Declaration Form in Play Console (App content > Sensitive app permissions). Pick the "File management" permitted use. Say that Link lets the owner browse, download, add, rename and delete files across the phone's shared storage from their own paired computer. Also say why the Storage Access Framework and MediaStore are not enough: the computer works on whole folders, chosen remotely, so no file picker can be shown on the phone. Link's store listing and description must say this plainly too, and a short video should show a computer doing it. Risk: Play approves this for apps whose core purpose is file management. Link's other job is texts, and Play restated its minimum scope rules on 2026-10-29, so a refusal is likely. If Play refuses, ship Link without the permission (Phone files stays off) or offer the files build outside Play.
+
+## Feature group names for `hello.features`
+
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `files`, `links`, `photos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.

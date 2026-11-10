@@ -214,7 +214,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             else -> ""
                         },
                         placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask ftw",
-                        level = level,
+                        level = { level },
                         typed = typed,
                         card = card,
                         seeing = seeing?.appLabel,

@@ -87,20 +87,22 @@ class SpentsRepository(private val context: Context) {
     // ── internals ────────────────────────────────────────────────────────────
 
     private suspend fun syncWeekFile(weekStart: String, file: DocumentFile): Boolean {
-        val bytes = readFileBytes(file.uri) ?: return false
-        val length = bytes.size.toLong()
         val lastModified = runCatching { file.lastModified() }.getOrDefault(0L)
+        val reportedLength = runCatching { file.length() }.getOrDefault(0L)
         val existing = fileStateDao.get(weekStart)
         if (existing != null &&
-            existing.length == length &&
+            reportedLength > 0L &&
+            existing.length == reportedLength &&
             existing.lastModified == lastModified
         ) {
-            // Fast path: very likely unchanged. Hash check anyway only on the
-            // periodic sync would be more thorough, but length+mtime equality is
-            // sufficient in practice; the manual rebuild button provides an
-            // escape hatch.
+            // Fast path, checked before reading the file: very likely
+            // unchanged. Hash check anyway only on the periodic sync would be
+            // more thorough, but length+mtime equality is sufficient in
+            // practice; the manual rebuild button provides an escape hatch.
             return false
         }
+        val bytes = readFileBytes(file.uri) ?: return false
+        val length = bytes.size.toLong()
         val hash = sha256(bytes)
         if (existing != null && existing.sha256 == hash) {
             // Length/mtime drifted but content is identical — refresh the

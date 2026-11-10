@@ -1,0 +1,1074 @@
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  ClipboardItem,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  net,
+  Notification,
+  powerMonitor,
+  protocol,
+  session,
+  shell,
+  Tray,
+  type IpcMainInvokeEvent,
+} from 'electron'
+import { execFileSync } from 'node:child_process'
+import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
+import { hostname, networkInterfaces } from 'node:os'
+import { readFile } from 'node:fs/promises'
+import { basename, extname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
+import { keyUnavailableReason, loadIdentity } from './identity'
+import { Discovery } from './discovery'
+import { PairingAttempt, PhoneLink, type Local } from './link'
+import { ActivityTracker, activityNote } from './activity'
+import { DesktopDeep } from './deep'
+import { Banners } from './banners'
+import { callAudioSetup, callAudioStatus } from './callaudio'
+import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
+import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
+import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
+import { appsFor, openWith, windowsOpenAs } from './openwith'
+import { downloadEntries, uploadPaths } from './phonefiles'
+import { DiskCache } from './cache'
+import { PeerError, type Wire } from '../core/peer'
+import { fingerprint } from '../core/noise'
+import type { Actions, Pairing, PhoneItem, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
+import type { ChatStep, ChatUpload, FileOffer, Notif, Otp, Platform, RequestParams, RequestType, SyncItem, SyncKind } from '../shared/protocol'
+import trayIconMac from '../../resources/trayTemplate.png?asset'
+import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
+import trayIconOther from '../../resources/tray.png?asset'
+import appIcon from '../../resources/icon.png?asset'
+
+// Unpackaged runs get their own name before anything touches safeStorage, so
+// they never read the installed app's keychain item ("CalmOS Safe Storage")
+// or its profile.
+app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
+// A separate profile for test runs, so they never touch the real pairing.
+if (process.env.CALMOS_USER_DATA) app.setPath('userData', process.env.CALMOS_USER_DATA)
+else if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'CalmOS Dev'))
+enableWaylandShortcuts()
+if (!app.requestSingleInstanceLock()) app.exit(0)
+app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
+// Full-size phone photos and files load from calmfile://, thumbnails and icons from calmimg:// (see shared/items.ts).
+protocol.registerSchemesAsPrivileged([
+  { scheme: ITEM_SCHEME, privileges: { standard: true, secure: true, stream: true } },
+  { scheme: IMAGE_SCHEME, privileges: { standard: true, secure: true } },
+])
+if (process.platform === 'win32') app.setAppUserModelId('com.vkpdeveloper.calmos')
+
+const startHidden = process.argv.includes('--hidden')
+const platform: Platform = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux'
+
+function desktopName(): string {
+  if (process.platform === 'darwin') {
+    try {
+      return execFileSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim()
+    } catch {
+      // fall through
+    }
+  }
+  return hostname().replace(/\.local$/, '')
+}
+
+// ---- state ---------------------------------------------------------------
+
+let settings: Settings
+let phones: PairedPhone[] = []
+const links = new Map<string, PhoneLink>()
+const discovery = new Discovery()
+const transfers = new Transfers()
+const items = new ItemCache()
+const diskCache = new DiskCache()
+const tracker = new ActivityTracker()
+let local: Local | null = null
+let pairing: Pairing | null = null
+let pairAttempt: PairingAttempt | null = null
+const notes: Snapshot['notes'] = {}
+type SyncCache = Record<string, Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>>
+const syncCache = readJson<SyncCache>('sync-cache.json', {})
+
+let mainWindow: BrowserWindow | null = null
+let barWindow: BrowserWindow | null = null
+let callWindow: BrowserWindow | null = null
+let mirrorWindow: BrowserWindow | null = null
+let mirrorStream: number | null = null
+let tray: Tray | null = null
+let quitting = false
+
+const deep = new DesktopDeep(
+  () => settings,
+  (name, until) => {
+    const time = until ? new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null
+    showNotice(`${name} is closed`, time ? `Deep mode runs until ${time}.` : 'Deep mode is on.')
+  },
+)
+deep.onChange = () => changed()
+
+/** The phone the windows show: the connected one seen last, else the last seen. */
+function focused(): PhoneLink | null {
+  const all = [...links.values()]
+  const connected = all.filter((l) => l.peer)
+  const pool = connected.length ? connected : all
+  return pool.sort((a, b) => (b.phone.lastSeen ?? 0) - (a.phone.lastSeen ?? 0))[0] ?? null
+}
+
+function snapshot(): Snapshot {
+  const link = focused()
+  const pairedIds = new Set(phones.map((p) => p.id))
+  const pairedTail = new Set(phones.map((p) => p.tailscaleName).filter((n): n is string => !!n))
+  return {
+    os: process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux',
+    desktopName: local?.name ?? desktopName(),
+    keysAvailable: !!local,
+    phones: [...links.values()].map((l) => ({
+      id: l.phone.id,
+      name: l.phone.name,
+      path: l.peer ? l.live.path : l.phone.lastPath,
+      lastSeen: l.phone.lastSeen,
+      connected: !!l.peer,
+    })),
+    candidates: discovery.candidates(pairedIds, pairedTail),
+    pairing,
+    phone: link ? { ...link.live, sync: syncCache[link.phone.id] ?? {} } : null,
+    settings,
+    transfers: transfers.list,
+    notes,
+    version: app.getVersion(),
+    fingerprint: local ? fingerprint(local.key.publicKey) : '',
+    extensionConnected: deep.extensionConnected,
+  }
+}
+
+let pendingBroadcast = false
+function changed() {
+  if (pendingBroadcast) return
+  pendingBroadcast = true
+  setImmediate(() => {
+    pendingBroadcast = false
+    const snap = snapshot()
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('state', snap)
+    applyLook(snap)
+    updateTray(snap)
+  })
+}
+
+function push(event: PushEvent, win: BrowserWindow | null = mainWindow) {
+  if (win && !win.isDestroyed()) win.webContents.send('push', event)
+}
+
+/** Follow the phone's theme once paired; the system's before that. */
+function applyLook(snap: Snapshot) {
+  const theme = snap.phone?.appearance?.theme
+  const source = theme ?? 'system'
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source
+  const dark = theme ? theme === 'dark' : nativeTheme.shouldUseDarkColors
+  mainWindow?.setBackgroundColor(dark ? '#000000' : '#ffffff')
+}
+
+// ---- windows -------------------------------------------------------------
+
+function showMain(view?: View) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createMainWindow(true)
+    mainWindow.on('close', (event) => {
+      if (quitting) return
+      event.preventDefault()
+      mainWindow?.hide()
+      dockToBackground()
+    })
+    if (view) mainWindow.webContents.once('did-finish-load', () => push({ type: 'navigate', view }))
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+    if (view) push({ type: 'navigate', view })
+  }
+  if (process.platform === 'darwin') void app.dock?.show()
+}
+
+/** macOS: with the setting on, a hidden main window leaves only the tray icon. showMain brings the Dock icon back. */
+function dockToBackground() {
+  if (process.platform !== 'darwin' || !settings.hideDockInBackground) return
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) return
+  app.dock?.hide()
+}
+
+function toggleBar() {
+  if (!barWindow || barWindow.isDestroyed()) {
+    barWindow = createBarWindow()
+    barWindow.on('blur', () => barWindow?.hide())
+    barWindow.webContents.once('did-finish-load', () => toggleBar())
+    return
+  }
+  if (barWindow.isVisible()) {
+    barWindow.hide()
+    return
+  }
+  placeBar(barWindow)
+  barWindow.show()
+  barWindow.focus()
+  push({ type: 'navigate', view: 'home' }, barWindow)
+}
+
+function showCall() {
+  const call = focused()?.live.call
+  if (!call || call.state !== 'ringing') {
+    if (callWindow && !callWindow.isDestroyed()) callWindow.hide()
+    return
+  }
+  if (!callWindow || callWindow.isDestroyed()) {
+    callWindow = createCallWindow()
+    callWindow.webContents.once('did-finish-load', () => callWindow?.showInactive())
+    return
+  }
+  callWindow.showInactive()
+}
+
+// ---- notifications -------------------------------------------------------
+
+const shown = new Map<string, Notification>()
+const banners = new Banners()
+let heldBack = 0
+const iconCache = new Map<string, string | null>()
+
+/** A phone app's icon as base64, for banners. */
+async function appIconData(pkg: string): Promise<string | null> {
+  if (iconCache.has(pkg)) return iconCache.get(pkg) ?? null
+  const link = focused()
+  if (!link) return null
+  const bytes = await phoneImage(link.phone.id, 'icon', pkg)
+  const data = bytes ? bytes.toString('base64') : null
+  // A miss while the phone is away is asked again later.
+  if (data || link.peer) iconCache.set(pkg, data)
+  return data
+}
+
+const IMAGE_REQUESTS = {
+  photo: (id: string) => ['photos.thumb', { photoId: id }],
+  chat: (id: string) => ['chats.thumb', { attachmentId: id }],
+  icon: (id: string) => ['app.icon', { pkg: id }],
+} as const satisfies Record<ImageKind, (id: string) => [RequestType, object]>
+
+/** A thumbnail or icon from the disk cache, else from the phone when it is connected. */
+function phoneImage(phoneId: string, kind: ImageKind, id: string): Promise<Buffer | null> {
+  return diskCache.image(phoneId, kind, id, async () => {
+    const peer = links.get(phoneId)?.peer
+    if (!peer) return null
+    const [t, params] = IMAGE_REQUESTS[kind](id)
+    const reply = await peer.request(t, params, { timeoutMs: kind === 'icon' ? 4000 : 20_000 })
+    return typeof reply.data === 'string' ? Buffer.from(reply.data, 'base64') : null
+  })
+}
+
+const imageType = (bytes: Buffer) =>
+  bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : bytes.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : 'application/octet-stream'
+
+async function serveImage(request: Request): Promise<Response> {
+  const image = imageFromUrl(request.url)
+  const bytes = image ? await phoneImage(image.phoneId, image.kind, image.id) : null
+  if (!bytes) return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
+  // The same id always means the same picture, so the window may keep it for the run.
+  return new Response(new Uint8Array(bytes), { headers: { 'content-type': imageType(bytes), 'cache-control': 'max-age=31536000, immutable' } })
+}
+
+function showNotice(title: string, body: string, onClick?: () => void) {
+  if (banners.supported) {
+    banners.show({ id: `notice:${Date.now()}:${Math.random()}`, title, body, time: Date.now(), icon: null }, { open: onClick })
+    return
+  }
+  if (!Notification.isSupported()) return
+  const note = new Notification({ title, body, icon: process.platform === 'darwin' ? undefined : appIcon })
+  if (onClick) note.on('click', onClick)
+  note.show()
+}
+
+/** Banners never take focus, so a click on one does not bring CalmOS forward by itself. */
+function showNotifications() {
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  showMain('notifications')
+}
+
+function closeShown(key: string) {
+  shown.get(key)?.close()
+  shown.delete(key)
+  banners.remove(key)
+}
+
+async function mirrorNotification(link: PhoneLink, notif: Notif) {
+  if (notif.silent || (!banners.supported && !Notification.isSupported())) return
+  if (link.live.deep?.active) {
+    heldBack++
+    return
+  }
+  const iconData = await Promise.race([
+    appIconData(notif.pkg),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 800)),
+  ])
+  const replyFailed = () => showNotice('Reply not sent', 'The phone could not send it.')
+  if (banners.supported) {
+    const asked = async <K extends 'notif.action' | 'notif.reply'>(t: K, params: RequestParams<K>) => {
+      const peer = link.peer
+      if (!peer) return false
+      try {
+        await peer.request(t, params)
+        return true
+      } catch {
+        return false
+      }
+    }
+    banners.show(
+      {
+        id: notif.key,
+        title: notif.title || notif.appName,
+        body: notif.text,
+        time: notif.time,
+        icon: iconData ? `data:image/png;base64,${iconData}` : null,
+        phone: { name: link.phone.name, appName: notif.appName, canReply: notif.canReply, actions: notif.actions },
+      },
+      {
+        open: showNotifications,
+        action: (actionId) => asked('notif.action', { key: notif.key, actionId }),
+        reply: async (text) => {
+          const sent = await asked('notif.reply', { key: notif.key, text })
+          if (!sent) replyFailed()
+          return sent
+        },
+      },
+    )
+    return
+  }
+  const mac = process.platform === 'darwin'
+  const icon = iconData ? nativeImage.createFromDataURL(`data:image/png;base64,${iconData}`) : undefined
+  const note = new Notification({
+    title: notif.title || notif.appName,
+    subtitle: mac ? notif.appName : undefined,
+    body: mac || !notif.title ? notif.text : `${notif.text}\n${notif.appName}`,
+    icon,
+    hasReply: mac && notif.canReply,
+    replyPlaceholder: 'Reply',
+    actions: mac ? notif.actions.slice(0, 3).map((a) => ({ type: 'button' as const, text: a.title })) : [],
+    closeButtonText: mac && notif.actions.length ? 'Close' : undefined,
+  })
+  note.on('click', () => showMain('notifications'))
+  note.on('reply', (_event, text) => {
+    void link.peer?.request('notif.reply', { key: notif.key, text }).catch(replyFailed)
+  })
+  note.on('action', (_event, index) => {
+    const action = notif.actions[index]
+    if (action) void link.peer?.request('notif.action', { key: notif.key, actionId: action.id }).catch(() => {})
+  })
+  shown.get(notif.key)?.close()
+  shown.set(notif.key, note)
+  note.show()
+}
+
+// ---- otp + clipboard -----------------------------------------------------
+
+let lastClip = ''
+let clipTimer: ReturnType<typeof setInterval> | null = null
+
+function writeClipboard(text: string) {
+  lastClip = text
+  void clipboard.writeText(text)
+}
+
+function handleOtp(otp: Otp) {
+  writeClipboard(otp.code)
+  push({ type: 'otp', code: otp.code, appName: otp.appName })
+  showNotice(`${otp.code} copied`, `Code from ${otp.appName}`)
+  setTimeout(async () => {
+    if ((await clipboard.readText()) === otp.code) writeClipboard('')
+  }, 60_000)
+}
+
+function startClipboardWatch() {
+  void clipboard.readText().then((text) => (lastClip = text))
+  let reading = false
+  let wasOn = settings.clipboardSync
+  clipTimer = setInterval(async () => {
+    // With sync off there is nothing to watch; turning it on takes what is
+    // on the clipboard then as the starting point, not as a new copy.
+    const on = settings.clipboardSync && links.size > 0
+    if (!on || reading) {
+      wasOn = on && wasOn
+      return
+    }
+    reading = true
+    const text = await clipboard.readText().finally(() => (reading = false))
+    const fresh = wasOn
+    wasOn = true
+    if (text === lastClip) return
+    lastClip = text
+    if (!fresh || !text || text.length > 1_000_000) return
+    for (const link of links.values()) if (link.live.features.includes('clipboard')) link.peer?.send({ t: 'clip.set', text })
+  }, 1000)
+}
+
+// ---- phone events --------------------------------------------------------
+
+async function refreshSync(link: PhoneLink, kind: SyncKind) {
+  try {
+    const reply = await link.peer?.request('sync.list', { kind })
+    if (!reply || !Array.isArray(reply.items)) return
+    const items = (reply.items as unknown[]).filter(
+      (i): i is SyncItem => !!i && typeof i === 'object' && typeof (i as SyncItem).id === 'string',
+    )
+    syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items, at: Date.now() } }
+    writeJson('sync-cache.json', syncCache)
+    changed()
+  } catch {
+    // Unsupported kinds stay empty.
+  }
+}
+
+async function onConnected(link: PhoneLink) {
+  const peer = link.peer
+  if (!peer) return
+  const has = (f: string) => link.live.features.includes(f as never)
+  const load = async (t: RequestType, apply: (reply: Wire) => void) => {
+    try {
+      apply(await peer.request(t))
+      changed()
+    } catch {
+      // The phone may not offer it.
+    }
+  }
+  if (has('notifications')) {
+    void load('notif.list', (r) => {
+      if (Array.isArray(r.items)) link.live.notifications = (r.items as Notif[]).filter((n) => typeof n.key === 'string')
+    })
+  }
+  if (has('device')) void load('device.status', (r) => (link.live.device = r as never))
+  if (has('deep')) {
+    void load('deep.state', (r) => {
+      link.live.deep = r as never
+      deep.update(link.live.deep)
+    })
+  }
+  if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) void refreshSync(link, kind)
+  showNotice(`${link.phone.name} connected`, link.live.path === 'tailscale' ? 'Over Tailscale' : 'On the same Wi-Fi')
+}
+
+function onPhoneMessage(link: PhoneLink, message: Wire) {
+  const peer = link.peer
+  switch (message.t) {
+    case 'hello':
+    case 'appearance':
+    case 'device.status':
+    case 'media.state':
+    case 'profile.state':
+      return
+    case 'notif.posted':
+      void mirrorNotification(link, message as unknown as Notif)
+      return
+    case 'notif.removed':
+      closeShown(String(message.key))
+      return
+    case 'otp':
+      if (typeof message.code === 'string') handleOtp(message as unknown as Otp)
+      return
+    case 'call.state':
+      showCall()
+      return
+    case 'deep.state': {
+      const wasActive = deep.active
+      deep.update(link.live.deep)
+      tracker.setInterval(deep.active ? 2000 : 5000)
+      if (wasActive && !deep.active && heldBack > 0) {
+        const count = heldBack
+        heldBack = 0
+        showNotice('Deep mode ended', `${count} notification${count === 1 ? '' : 's'} came in.`, showNotifications)
+      }
+      return
+    }
+    case 'clip.set':
+      if (typeof message.text === 'string') writeClipboard(message.text)
+      return
+    case 'link.open':
+      if (typeof message.url === 'string' && /^https?:\/\//i.test(message.url)) void shell.openExternal(message.url)
+      return
+    case 'file.offer': {
+      if (!peer) return
+      const offer = message as unknown as FileOffer
+      void transfers.receive(peer, offer).then((path) => {
+        if (path) showNotice(`Saved ${offer.name}`, 'In Downloads', () => shell.showItemInFolder(path))
+      })
+      return
+    }
+    case 'sync.changed':
+      if (typeof message.kind === 'string') void refreshSync(link, message.kind as SyncKind)
+      return
+    case 'sms.new':
+      push({ type: 'sms' })
+      return
+    case 'screen.stop':
+      mirrorStream = null
+      push({ type: 'videoStop' }, mirrorWindow)
+      return
+    default:
+      if (typeof message.id === 'number') peer?.replyError(message.id, 'unsupported', 'Not on this computer')
+      else peer?.logUnknown(message.t)
+  }
+}
+
+function persistPhones() {
+  phonesStore.save(phones)
+}
+
+function addLink(phone: PairedPhone): PhoneLink {
+  if (!local) throw new Error('no key')
+  const link = new PhoneLink(phone, local, discovery, {
+    onMessage: onPhoneMessage,
+    onConnected: (l) => void onConnected(l),
+    onChange: changed,
+    onUnpaired: (l) => removePhone(l.phone.id),
+    onPhoneUpdated: (updated) => {
+      phones = phones.map((p) => (p.id === updated.id ? updated : p))
+      persistPhones()
+      changed()
+    },
+  })
+  links.set(phone.id, link)
+  return link
+}
+
+function removePhone(id: string) {
+  const link = links.get(id)
+  if (link?.peer) link.peer.send({ t: 'unpair' })
+  setTimeout(() => link?.stop(), 150)
+  links.delete(id)
+  phones = phones.filter((p) => p.id !== id)
+  delete syncCache[id]
+  writeJson('sync-cache.json', syncCache)
+  diskCache.dropPhone(id)
+  persistPhones()
+  changed()
+}
+
+// ---- actions -------------------------------------------------------------
+
+const requestTimeout = (t: string) =>
+  t === 'assistant.ask' || t === 'chats.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
+
+/** The item fetched to disk from the focused phone, or null when it is away or the fetch failed. */
+async function fetchItem(item: PhoneItem): Promise<string | null> {
+  const cached = items.get(item)
+  if (cached) return cached
+  const peer = focused()?.peer
+  return peer ? items.fetch(peer, item) : null
+}
+
+async function serveItem(request: Request): Promise<Response> {
+  const item = itemFromUrl(request.url)
+  const file = item ? await fetchItem(item) : null
+  if (!file) return new Response('Not there', { status: 404 })
+  return net.fetch(pathToFileURL(file).toString())
+}
+
+const appIcons = new Map<string, string | null>()
+/** An app's icon for the Open with menu, macOS only. */
+async function appIconUrl(appPath: string): Promise<string | null> {
+  if (process.platform !== 'darwin') return null
+  if (!appIcons.has(appPath)) {
+    // getFileIcon gives the generic bundle icon here; the Quick Look thumbnail of an .app is its own icon.
+    const icon = await nativeImage.createThumbnailFromPath(appPath, { width: 36, height: 36 }).catch(() => null)
+    appIcons.set(appPath, icon && !icon.isEmpty() ? icon.toDataURL() : null)
+  }
+  return appIcons.get(appPath) ?? null
+}
+
+const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** A native clipboard format written as is. */
+const rawFormat = (name: string) => `electron application/osclipboard;format="${name}"`
+
+/** Files on the clipboard the way Finder and Linux file managers paste them. */
+async function copyFiles(files: string[]): Promise<boolean> {
+  if (process.platform === 'darwin') {
+    const list = files.map((f) => `<string>${escapeXml(f)}</string>`).join('')
+    const plist = `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><array>${list}</array></plist>`
+    await clipboard.write([new ClipboardItem({ [rawFormat('NSFilenamesPboardType')]: new Blob([plist]) })])
+    return true
+  }
+  if (process.platform === 'linux') {
+    const urls = files.map((f) => pathToFileURL(f).toString())
+    await clipboard.write([
+      new ClipboardItem({
+        [rawFormat('text/uri-list')]: new Blob([urls.join('\r\n')]),
+        [rawFormat('x-special/gnome-copied-files')]: new Blob([`copy\n${urls.join('\n')}`]),
+      }),
+    ])
+    return true
+  }
+  return false
+}
+
+function sendFromWindow(event: IpcMainInvokeEvent) {
+  return BrowserWindow.fromWebContents(event.sender)
+}
+
+/** One request from a window; its deltas and steps go back to that window under [tag]. */
+async function requestFor<K extends RequestType>(
+  event: IpcMainInvokeEvent,
+  t: K,
+  params: RequestParams<K>,
+  tag?: string,
+): Promise<RequestOutcome<K>> {
+  const link = focused()
+  const peer = link?.peer
+  if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+  try {
+    const reply = await peer.request(t, params, {
+      timeoutMs: requestTimeout(t),
+      onProgress: tag ? (message) => pushProgress(message, tag, sendFromWindow(event)) : undefined,
+    })
+    const { t: _t, re: _re, ...data } = reply
+    diskCache.keepAnswer(link.phone.id, t, params, data)
+    if (t === 'screen.start' && typeof data.stream === 'number') {
+      const win = sendFromWindow(event)
+      mirrorStream = data.stream
+      peer.acceptStream(data.stream, {
+        data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
+        end: () => push({ type: 'videoStop' }, win),
+      })
+    }
+    if (t === 'sync.upsert' || t === 'sync.delete') void refreshSync(link, (params as { kind: SyncKind }).kind)
+    if (t === 'sync.list' && Array.isArray(data.items)) {
+      const kind = (params as { kind: SyncKind }).kind
+      syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items: data.items as SyncItem[], at: Date.now() } }
+      writeJson('sync-cache.json', syncCache)
+      changed()
+    }
+    return { ok: true, data: data as never }
+  } catch (error) {
+    if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
+    return { ok: false, code: 'failed', msg: 'Something went wrong' }
+  }
+}
+
+function pushProgress(message: Wire, tag: string, win: BrowserWindow | null) {
+  if (message.t === 'assistant.delta' && typeof message.text === 'string') {
+    push({ type: 'delta', tag, text: message.text, bubble: message.bubble === true || undefined }, win)
+  } else if (message.t === 'chats.step' && typeof message.stepId === 'string') {
+    const { t: _t, re: _re, stepId, ...step } = message
+    push({ type: 'step', tag, stepId, step: step as unknown as ChatStep }, win)
+  }
+}
+
+const actions = (event: IpcMainInvokeEvent): Actions => ({
+  request: (t, params, tag) => requestFor(event, t, params, tag),
+  async event(t, fields) {
+    const link = focused()
+    link?.peer?.send({ t, ...fields })
+    if (t === 'notif.dismiss' && link) {
+      link.live.notifications = link.live.notifications.filter((n) => n.key !== fields.key)
+      closeShown(fields.key)
+      changed()
+    }
+  },
+  async pair(candidateKey) {
+    if (!local) return
+    const candidate = discovery.candidates(new Set(), new Set()).find((c) => c.key === candidateKey)
+    if (!candidate) return
+    pairAttempt?.cancel()
+    const attempt = new PairingAttempt(local, {
+      name: candidate.name,
+      host: candidate.host,
+      port: candidate.port,
+      tailscaleName: candidateKey.startsWith('ts:') ? candidateKey.slice(3) : undefined,
+    })
+    pairAttempt = attempt
+    pairing = { stage: 'connecting', name: candidate.name }
+    changed()
+    try {
+      const result = await attempt.run((code, name) => {
+        pairing = { stage: 'code', name, code }
+        changed()
+      })
+      phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
+      persistPhones()
+      links.get(result.phone.id)?.stop()
+      addLink(result.phone).adopt(result.peer, result.host, result.early)
+      pairing = { stage: 'done', name: result.phone.name }
+      changed()
+      setTimeout(() => {
+        if (pairing?.stage === 'done') {
+          pairing = null
+          changed()
+        }
+      }, 2500)
+    } catch (error) {
+      if (pairAttempt !== attempt) return
+      const message = error instanceof Error ? error.message : 'Pairing failed'
+      pairing = message === 'Cancelled' ? null : { stage: 'failed', name: candidate.name, message }
+      changed()
+    } finally {
+      if (pairAttempt === attempt) pairAttempt = null
+    }
+  },
+  async pairCancel() {
+    pairAttempt?.cancel()
+    pairAttempt = null
+    pairing = null
+    changed()
+  },
+  async unpair(phoneId) {
+    removePhone(phoneId)
+  },
+  async refreshCandidates() {
+    await discovery.refresh()
+    changed()
+  },
+  async setSettings(patch) {
+    const before = settings
+    settings = { ...settings, ...patch }
+    settingsStore.save(settings)
+    if (patch.startAtLogin !== undefined) setStartAtLogin(settings.startAtLogin)
+    if (patch.shortcut && patch.shortcut !== before.shortcut) notes.shortcut = registerShortcut(settings.shortcut, toggleBar)
+    if (patch.extensionToken) deep.dropExtensionClients()
+    if (patch.hideDockInBackground !== undefined && process.platform === 'darwin') {
+      if (patch.hideDockInBackground) dockToBackground()
+      else void app.dock?.show()
+    }
+    deep.settingsChanged()
+    changed()
+  },
+  async sendFiles(paths) {
+    const peer = focused()?.peer
+    if (!peer) return
+    for (const path of paths) await transfers.send(peer, path).catch(() => {})
+  },
+  async sendText(text) {
+    const peer = focused()?.peer
+    const trimmed = text.trim()
+    if (/^https?:\/\/\S+$/i.test(trimmed)) {
+      peer?.send({ t: 'link.open', url: trimmed })
+      return 'link'
+    }
+    peer?.send({ t: 'clip.set', text })
+    return 'clip'
+  },
+  async openDownload(path) {
+    shell.showItemInFolder(path)
+  },
+  async itemPrefetch(item) {
+    return (await fetchItem(item)) !== null
+  },
+  async itemDrag(list) {
+    const files = list.map((item) => items.get(item)).filter((f): f is string => !!f)
+    if (!files.length) return
+    const icon = nativeImage.createFromPath(files[0]).resize({ width: 96 })
+    event.sender.startDrag({ file: files[0], files, icon: icon.isEmpty() ? nativeImage.createFromPath(appIcon).resize({ width: 64 }) : icon })
+  },
+  async itemSave(item) {
+    const file = await fetchItem(item)
+    if (!file) return false
+    const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? item.name)
+    showNotice(`${item.kind === 'photo' ? 'Photo' : 'File'} saved`, 'In Downloads', () => shell.showItemInFolder(saved))
+    return true
+  },
+  async itemCopyImage(item) {
+    const file = await fetchItem(item)
+    const image = file ? nativeImage.createFromPath(file) : null
+    if (!image || image.isEmpty()) return false
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
+    return true
+  },
+  async itemOpen(item) {
+    const file = await fetchItem(item)
+    if (!file) return false
+    return (await shell.openPath(file)) === ''
+  },
+  async itemApps(item) {
+    const apps = await appsFor(item.name, (item.kind === 'file' && item.mime) || mimeOf(item.name))
+    return Promise.all(apps.map(async (a) => ({ ...a, icon: await appIconUrl(a.id) })))
+  },
+  async itemOpenWith(item, appId) {
+    let chosen = appId
+    if (!chosen && process.platform === 'darwin') {
+      const win = sendFromWindow(event)
+      const options = { defaultPath: '/Applications', buttonLabel: 'Open', filters: [{ name: 'Apps', extensions: ['app'] }] }
+      const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+      chosen = picked.filePaths[0] ?? null
+      if (!chosen) return true
+    }
+    const file = await fetchItem(item)
+    if (!file) return false
+    if (chosen) return openWith(file, chosen)
+    return process.platform === 'win32' ? windowsOpenAs(file) : false
+  },
+  async itemCopyFiles(list) {
+    const files: string[] = []
+    for (const item of list) {
+      const file = await fetchItem(item)
+      if (!file) return false
+      files.push(file)
+    }
+    return copyFiles(files)
+  },
+  async itemText(item) {
+    const file = await fetchItem(item)
+    if (!file) return null
+    const limit = 256 * 1024
+    const bytes = await readFile(file)
+    return { text: bytes.subarray(0, limit).toString('utf8'), cut: bytes.length > limit }
+  },
+  async filesDownload(entries) {
+    const peer = focused()?.peer
+    if (!peer) return 0
+    const saved = await downloadEntries(peer, entries, transfers)
+    if (saved) {
+      const first = transfers.list.find((t) => t.direction === 'in' && t.state === 'done')?.path
+      showNotice(saved === 1 ? `Saved ${entries[0]?.name ?? 'file'}` : `Saved ${saved} items`, 'In Downloads', () => first && shell.showItemInFolder(first))
+    }
+    return saved
+  },
+  async filesUpload(folder, paths) {
+    const peer = focused()?.peer
+    if (!peer) return 0
+    return uploadPaths(peer, folder, paths, transfers)
+  },
+  async chatSend({ chatId, text, paths }, tag) {
+    const peer = focused()?.peer
+    if (!peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+    let files: (ChatUpload & { path: string })[]
+    try {
+      files = paths.map((path) => ({
+        path,
+        stream: peer.allocStream(),
+        name: basename(path),
+        size: statSync(path).size,
+        mime: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream',
+      }))
+    } catch {
+      return { ok: false, code: 'failed', msg: "Couldn't open one of the files" }
+    }
+    // The request goes out first; the phone takes the streams it names.
+    const reply = requestFor(event, 'chats.send', { chatId, text, attachments: files.map(({ path: _path, ...upload }) => upload) }, tag)
+    for (const file of files) void peer.sendStream(file.stream, createReadStream(file.path, { highWaterMark: 240_000 })).catch(() => false)
+    return reply
+  },
+  async chatOpenFile(attachmentId, name) {
+    const peer = focused()?.peer
+    // One folder per attachment keeps the file's own name.
+    const dir = join(app.getPath('temp'), 'CalmOS chats', attachmentId.replace(/[^A-Za-z0-9.-]/g, '_'))
+    const target = join(dir, basename(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || attachmentId)
+    if (!existsSync(target)) {
+      if (!peer) return false
+      const offer = await requestFor(event, 'chats.file', { attachmentId })
+      if (!offer.ok) return false
+      mkdirSync(dir, { recursive: true })
+      if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
+    }
+    return (await shell.openPath(target)) === ''
+  },
+  async openMirror() {
+    if (mirrorWindow && !mirrorWindow.isDestroyed()) {
+      mirrorWindow.focus()
+      return
+    }
+    mirrorWindow = createMirrorWindow()
+    mirrorWindow.on('closed', () => {
+      const peer = focused()?.peer
+      if (mirrorStream !== null) peer?.cancelIncoming(mirrorStream)
+      peer?.send({ t: 'screen.stop' })
+      mirrorStream = null
+      mirrorWindow = null
+    })
+  },
+  async openBar() {
+    toggleBar()
+  },
+  async hideBar() {
+    barWindow?.hide()
+  },
+  async resizeBar(height) {
+    if (!barWindow) return
+    barWindow.setSize(BAR_WIDTH, Math.max(76, Math.min(560, Math.round(height))))
+  },
+  async openMain(view) {
+    barWindow?.hide()
+    showMain(view)
+  },
+  async openExternal(url) {
+    if (/^https?:\/\//i.test(url)) await shell.openExternal(url)
+  },
+  async openExtensionFolder() {
+    // Packaged builds ship the extension as an extra resource next to the app.
+    const dir = app.isPackaged ? join(process.resourcesPath, 'extension') : join(app.getAppPath(), 'extension')
+    await shell.openPath(dir)
+  },
+  async desktopTime(days) {
+    return tracker.days(days)
+  },
+  async desktopApps() {
+    return tracker.knownApps()
+  },
+  callAudioStatus,
+  callAudioSetup,
+  async cachedAnswers() {
+    return diskCache.allAnswers(phones.map((p) => p.id))
+  },
+  async cacheSize() {
+    return diskCache.size()
+  },
+  async cacheClear() {
+    diskCache.clear()
+    iconCache.clear()
+    await session.defaultSession.clearCache()
+  },
+  async closeWindow() {
+    sendFromWindow(event)?.close()
+  },
+  async resizeMirror(width, height) {
+    const win = sendFromWindow(event)
+    if (!win) return
+    const scale = Math.min(1, 860 / height)
+    win.setAspectRatio(width / height)
+    win.setContentSize(Math.round(width * scale), Math.round(height * scale))
+  },
+  banner: (id, what) => banners.do(id, what),
+  async bannerHeight(height) {
+    banners.setHeight(height)
+  },
+  async bannerFocus(on) {
+    banners.focus(on)
+  },
+})
+
+ipcMain.handle('action', (event, name: keyof Actions, args: unknown[]) => {
+  const handler = actions(event)[name] as (...a: unknown[]) => Promise<unknown>
+  return handler(...args)
+})
+ipcMain.on('snapshot', (event) => {
+  event.returnValue = snapshot()
+})
+
+// ---- tray ----------------------------------------------------------------
+
+function trayImage() {
+  if (process.platform === 'darwin') {
+    const image = nativeImage.createFromPath(trayIconMac)
+    image.addRepresentation({ scaleFactor: 2, buffer: nativeImage.createFromPath(trayIconMac2x).toPNG() })
+    image.setTemplateImage(true)
+    return image
+  }
+  return nativeImage.createFromPath(trayIconOther)
+}
+
+let lastTrayKey = ''
+function updateTray(snap: Snapshot) {
+  if (!tray) return
+  const phone = snap.phone
+  const status = !phone
+    ? 'No phone paired'
+    : phone.connected
+      ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
+      : `${phone.name} is away`
+  const key = JSON.stringify([status, phone?.connected, phone?.deep?.active])
+  if (key === lastTrayKey) return
+  lastTrayKey = key
+  tray.setToolTip(`CalmOS: ${status}`)
+  const connected = !!phone?.connected
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: status, enabled: false },
+      { type: 'separator' },
+      { label: 'Open CalmOS', click: () => showMain() },
+      { label: 'Ask', accelerator: settings.shortcut, click: () => toggleBar() },
+      { label: 'Phone screen', enabled: connected, click: () => void actions({ sender: mainWindow?.webContents } as IpcMainInvokeEvent).openMirror() },
+      { label: 'Find my phone', enabled: connected, click: () => void focused()?.peer?.request('find.ring', { on: true }).catch(() => {}) },
+      { type: 'separator' },
+      { label: 'Quit CalmOS', click: () => app.quit() },
+    ]),
+  )
+}
+
+// ---- lifecycle -----------------------------------------------------------
+
+function watchNetwork() {
+  const signature = () =>
+    JSON.stringify(
+      Object.values(networkInterfaces())
+        .flat()
+        .filter((i) => i && !i.internal)
+        .map((i) => i?.address),
+    )
+  let last = signature()
+  setInterval(() => {
+    const now = signature()
+    if (now === last) return
+    last = now
+    void discovery.refresh()
+    for (const link of links.values()) link.kick()
+  }, 5000)
+  powerMonitor.on('resume', () => {
+    void discovery.refresh()
+    for (const link of links.values()) link.kick()
+  })
+}
+
+app.on('second-instance', () => showMain())
+app.on('activate', () => showMain())
+app.on('before-quit', () => {
+  quitting = true
+})
+app.on('window-all-closed', () => {
+  // Keep running in the tray.
+})
+app.on('will-quit', () => {
+  tracker.stop()
+  deep.stop()
+  discovery.stop()
+  items.clear()
+  diskCache.flush()
+  if (clipTimer) clearInterval(clipTimer)
+  for (const link of links.values()) link.stop()
+})
+
+void app.whenReady().then(async () => {
+  settings = settingsStore.load()
+  const key = loadIdentity()
+  if (key) local = { key, name: desktopName(), platform, version: app.getVersion() }
+  else notes.keys = keyUnavailableReason()
+  phones = phonesStore.load()
+  if (process.platform === 'darwin') app.dock?.setIcon(appIcon)
+  notes.activity = activityNote()
+  notes.tray = await trayNote()
+  notes.shortcut = registerShortcut(settings.shortcut, toggleBar)
+
+  protocol.handle(ITEM_SCHEME, serveItem)
+  protocol.handle(IMAGE_SCHEME, serveImage)
+  discovery.onChange = changed
+  discovery.start()
+  if (local) for (const phone of phones) addLink(phone).start()
+  transfers.onChange = changed
+  tracker.onSample = (front) => deep.check(front)
+  tracker.start()
+  deep.startExtensionServer()
+  startClipboardWatch()
+  watchNetwork()
+  setInterval(() => {
+    for (const link of links.values()) link.touch()
+  }, 30_000)
+  nativeTheme.on('updated', changed)
+
+  tray = new Tray(trayImage())
+  tray.on('click', () => {
+    if (process.platform !== 'darwin') showMain()
+  })
+  if (startHidden) {
+    if (process.platform === 'darwin') app.dock?.hide()
+  } else {
+    showMain()
+  }
+  changed()
+})

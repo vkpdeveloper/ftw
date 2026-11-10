@@ -34,6 +34,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -159,6 +168,106 @@ fun SettingsPage(
         Spacer(Modifier.height(14.dp))
         content()
     }
+}
+
+/**
+ * [SettingsPage] for a page that lists every installed app: the same look,
+ * but rows are only composed as they scroll in. Use [settingsCardItems] for
+ * the long card and `item {}` for everything else.
+ */
+@Composable
+fun LazySettingsPage(
+    title: String,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit,
+) {
+    val insets = settingsInsets()
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = insets.calculateTopPadding() + 34.dp,
+            bottom = insets.calculateBottomPadding() + 24.dp,
+        ),
+    ) {
+        item(key = "title") {
+            Column {
+                PageTitle(title, onBack)
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+        content()
+    }
+}
+
+/**
+ * A [SettingsCard] whose rows are lazy items: each row paints its slice of the
+ * card (fill, rounded ends, outline, the hairline above it), so the stack
+ * looks like one card.
+ */
+internal fun <T> LazyListScope.settingsCardItems(
+    items: List<T>,
+    key: (T) -> Any,
+    label: String? = null,
+    // Fades the card in and out as it is added or dropped.
+    animate: Boolean = false,
+    row: @Composable (T) -> Unit,
+) {
+    item(key = "label:$label") {
+        Box(if (animate) Modifier.animateItem() else Modifier) {
+            if (label != null) GroupLabel(label) else Spacer(Modifier.height(10.dp))
+        }
+    }
+    itemsIndexed(items, key = { _, item -> key(item) }) { index, item ->
+        CardSlice(
+            first = index == 0,
+            last = index == items.lastIndex,
+            modifier = if (animate) Modifier.animateItem() else Modifier,
+        ) { row(item) }
+    }
+}
+
+@Composable
+private fun CardSlice(first: Boolean, last: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    val corner = 20.dp
+    val shape = when {
+        first && last -> RoundedCornerShape(corner)
+        first -> RoundedCornerShape(topStart = corner, topEnd = corner)
+        last -> RoundedCornerShape(bottomStart = corner, bottomEnd = corner)
+        else -> RectangleShape
+    }
+    val ink = FtwTheme.colors.primary
+    val divider = ink.copy(alpha = 0.07f)
+    val card = RoundedCornerShape(corner)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            // Drawn outside the clip, like [cardSurface]'s outline and [SettingsCard]'s lines.
+            .drawWithContent {
+                drawContent()
+                val stroke = 1.dp.toPx()
+                if (!first) drawLine(divider, Offset(18.dp.toPx(), 0f), Offset(size.width, 0f), stroke)
+                // The whole card's outline, stretched past this row's open ends and cut to it.
+                val reach = corner.toPx() * 4
+                val top = if (first) 0f else -reach
+                val bottom = if (last) size.height else size.height + reach
+                clipRect(
+                    left = -stroke,
+                    top = if (first) -stroke else 0f,
+                    right = size.width + stroke,
+                    bottom = if (last) size.height + stroke else size.height,
+                ) {
+                    translate(top = top) {
+                        val outline = card.createOutline(Size(size.width, bottom - top), layoutDirection, this)
+                        drawOutline(outline, ink.copy(alpha = ink.alpha * 0.12f), style = Stroke(stroke))
+                    }
+                }
+            }
+            .clip(shape)
+            .background(cardColor()),
+    ) { content() }
 }
 
 @Composable

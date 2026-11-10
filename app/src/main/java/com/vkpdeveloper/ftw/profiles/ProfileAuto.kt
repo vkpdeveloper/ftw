@@ -48,6 +48,11 @@ object ProfileAuto {
     @Volatile private var typing = false
     @Volatile private var pending = false
 
+    // Each watcher is registered the first time a rule needs it; main thread only.
+    private var watchingWifi = false
+    private var watchingAudio = false
+    private var watchingUnlock = false
+
     /** Set by the tile's long-press: home opens the profile list. */
     private val listRequests = MutableStateFlow(0L)
     val openListRequests: StateFlow<Long> = listRequests
@@ -56,27 +61,16 @@ object ProfileAuto {
         listRequests.value = System.currentTimeMillis()
     }
 
-    /** Called once per process from [com.vkpdeveloper.ftw.FtwApp]. */
+    /** Called once per process from [com.vkpdeveloper.ftw.FtwApp], off the main thread. */
     fun start(context: Context) {
         if (started) return
         started = true
         val app = context.applicationContext
         ProfileStore.ensureLoaded(app)
-        runCatching { watchWifi(app) }
-        runCatching { watchAudio(app) }
         // Android drops geofences when location is switched off or app data is
         // cleared, so register them again on every start.
         runCatching { ProfileGeofences.sync(app) }
-        // Time alarms are inexact and can land late while the screen is off;
-        // checking again on unlock keeps the profile right when it is seen.
-        ContextCompat.registerReceiver(
-            app,
-            object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) = evaluate(context)
-            },
-            IntentFilter(Intent.ACTION_USER_PRESENT),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
+        // Registers the watchers the rules need.
         main.post { evaluate(app) }
     }
 
@@ -101,14 +95,17 @@ object ProfileAuto {
     fun onRulesChanged(context: Context) {
         val app = context.applicationContext
         ProfileGeofences.sync(app)
+        // evaluate() skips the alarm with one profile left; a deleted profile's must still go.
+        schedule(app, ProfileStore.snapshot(app).profiles)
         main.post { evaluate(app) }
     }
 
     fun evaluate(context: Context) {
         val app = context.applicationContext
         val snap = ProfileStore.snapshot(app)
-        schedule(app, snap.profiles)
         if (!snap.multiple) return
+        schedule(app, snap.profiles)
+        watch(app, snap.profiles)
         if (typing) {
             pending = true
             return
@@ -182,6 +179,37 @@ object ProfileAuto {
     )
 
     // ── watchers ─────────────────────────────────────────────────────────────
+
+    /**
+     * Starts each watcher the first time a rule needs it. One stays on once
+     * started, until the process ends: a rule removed later only makes it
+     * recheck for nothing.
+     */
+    private fun watch(context: Context, profiles: List<Profile>) {
+        val rules = profiles.filterNot { it.isPersonal }.flatMap { it.switchWhen }
+        if (rules.isEmpty()) return
+        if (!watchingWifi && rules.any { it is ProfileRule.Wifi }) {
+            watchingWifi = true
+            runCatching { watchWifi(context) }
+        }
+        if (!watchingAudio && rules.any { it == ProfileRule.Headphones }) {
+            watchingAudio = true
+            runCatching { watchAudio(context) }
+        }
+        if (!watchingUnlock) {
+            watchingUnlock = true
+            // Time alarms are inexact and can land late while the screen is off;
+            // checking again on unlock keeps the profile right when it is seen.
+            ContextCompat.registerReceiver(
+                context,
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) = evaluate(context)
+                },
+                IntentFilter(Intent.ACTION_USER_PRESENT),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+    }
 
     private fun watchWifi(context: Context) {
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

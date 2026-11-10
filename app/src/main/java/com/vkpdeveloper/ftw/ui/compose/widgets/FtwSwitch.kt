@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.ui.compose.widgets
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -17,17 +18,23 @@ fun FtwSwitch(
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val ink = FtwTheme.colors
+    // The theme's defaults are cached; only the inked copy is built, once per theme.
+    val defaults = SwitchDefaults.colors()
+    val colors = remember(ink, defaults) {
+        defaults.copy(
+            checkedThumbColor = ink.primaryInverse,
+            checkedTrackColor = ink.primary,
+            checkedBorderColor = Color.Transparent,
+            uncheckedThumbColor = ink.primaryTrans50,
+            uncheckedTrackColor = ink.primaryShade,
+            uncheckedBorderColor = ink.primaryTrans50,
+        )
+    }
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = modifier,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = FtwTheme.colors.primaryInverse,
-            checkedTrackColor = FtwTheme.colors.primary,
-            checkedBorderColor = Color.Transparent,
-            uncheckedThumbColor = FtwTheme.colors.primaryTrans50,
-            uncheckedTrackColor = FtwTheme.colors.primaryShade,
-            uncheckedBorderColor = FtwTheme.colors.primaryTrans50,
-        ),
+        colors = colors,
     )
 }

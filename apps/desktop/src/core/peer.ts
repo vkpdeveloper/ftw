@@ -1,0 +1,363 @@
+import { createHash, type Hash } from 'node:crypto'
+import { MAX_PLAINTEXT, type SecureChannel } from './channel'
+
+export const KIND_JSON = 0x01
+export const KIND_STREAM = 0x02
+/** A JSON message too long for one transport message: more parts follow. */
+export const KIND_JSON_PART = 0x03
+
+export const MAX_STREAM_CHUNK = 60_000
+const ACK_EVERY = 1024 * 1024
+const MAX_UNACKED = 4 * 1024 * 1024
+const MAX_JSON = 16 * 1024 * 1024
+const PING_EVERY_MS = 20_000
+const SILENCE_LIMIT_MS = 60_000
+
+export type Wire = { t: string; [field: string]: unknown }
+
+export class PeerError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+interface Pending {
+  resolve: (data: Wire) => void
+  reject: (error: Error) => void
+  onProgress?: (message: Wire) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+export interface StreamSink {
+  data: (chunk: Buffer) => void
+  /** ok is false for a cancel or a checksum mismatch. */
+  end: (ok: boolean) => void
+}
+
+interface Incoming {
+  sink: StreamSink
+  hash: Hash
+  received: number
+  ackedAt: number
+}
+
+interface Outgoing {
+  sent: number
+  acked: number
+  cancelled: boolean
+  wake: (() => void) | null
+}
+
+/** Splits a JSON message into transport plaintexts (one, or parts then a final). */
+export function encodeJson(message: Wire): Buffer[] {
+  const body = Buffer.from(JSON.stringify(message), 'utf8')
+  const room = MAX_PLAINTEXT - 1
+  if (body.length <= room) return [Buffer.concat([Buffer.from([KIND_JSON]), body])]
+  const parts: Buffer[] = []
+  for (let offset = 0; offset < body.length; offset += room) {
+    const last = offset + room >= body.length
+    parts.push(Buffer.concat([Buffer.from([last ? KIND_JSON : KIND_JSON_PART]), body.subarray(offset, offset + room)]))
+  }
+  return parts
+}
+
+/** Splits stream bytes into chunk plaintexts. */
+export function encodeStreamChunks(stream: number, bytes: Buffer): Buffer[] {
+  const out: Buffer[] = []
+  for (let offset = 0; offset < bytes.length; offset += MAX_STREAM_CHUNK) {
+    const header = Buffer.alloc(5)
+    header[0] = KIND_STREAM
+    header.writeUInt32BE(stream, 1)
+    out.push(Buffer.concat([header, bytes.subarray(offset, offset + MAX_STREAM_CHUNK)]))
+  }
+  return out
+}
+
+/**
+ * One connected device: JSON messages, requests with replies, streams and
+ * keep-alive over a [SecureChannel]. Both the desktop and the fake phone use it.
+ */
+export class Peer {
+  /** Events and requests from the other side. Requests carry an `id`. */
+  onMessage: (message: Wire) => void = () => {}
+  onClose: (error?: Error) => void = () => {}
+
+  private nextId = 1
+  private nextStream: number
+  private readonly pending = new Map<number, Pending>()
+  private readonly incoming = new Map<number, Incoming>()
+  private readonly outgoing = new Map<number, Outgoing>()
+  /**
+   * Chunks for a stream nobody accepted yet. A reply like photos.get and the
+   * first chunks can arrive in one read, before the caller sees the reply.
+   * The sender never has more than 4 MB unacknowledged, which bounds this.
+   */
+  private readonly early = new Map<number, Buffer[]>()
+  private readonly endedEarly = new Map<number, Wire>()
+  private jsonParts: Buffer[] = []
+  private jsonPartBytes = 0
+  private lastHeard = Date.now()
+  private readonly pingTimer: ReturnType<typeof setInterval>
+  private readonly unknownLogged = new Set<string>()
+  closed = false
+
+  constructor(
+    readonly channel: SecureChannel,
+    /** Desktop streams are odd, phone streams even. */
+    side: 'desktop' | 'phone',
+  ) {
+    this.nextStream = side === 'desktop' ? 1 : 2
+    channel.onMessage = (plaintext) => this.receive(plaintext)
+    channel.onClose = (error) => this.handleClose(error)
+    this.pingTimer = setInterval(() => {
+      if (Date.now() - this.lastHeard > SILENCE_LIMIT_MS) return this.close(new Error('no reply for 60 s'))
+      this.send({ t: 'ping' })
+    }, PING_EVERY_MS)
+  }
+
+  send(message: Wire) {
+    if (this.closed) return
+    for (const part of encodeJson(message)) this.channel.send(part)
+  }
+
+  request(
+    t: string,
+    params: object = {},
+    /** [onProgress] gets the `assistant.delta` and `chats.step` events of this request. */
+    options: { timeoutMs?: number; onProgress?: (message: Wire) => void } = {},
+  ): Promise<Wire> {
+    if (this.closed) return Promise.reject(new PeerError('failed', 'Phone is not connected'))
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new PeerError('failed', 'The phone did not answer'))
+      }, options.timeoutMs ?? 30_000)
+      this.pending.set(id, { resolve, reject, onProgress: options.onProgress, timer })
+      this.send({ ...params, t, id })
+    })
+  }
+
+  reply(id: number, data: object = {}) {
+    this.send({ ...data, t: 'ok', re: id })
+  }
+
+  replyError(id: number, code: string, msg: string) {
+    this.send({ t: 'err', re: id, code, msg })
+  }
+
+  allocStream(): number {
+    const id = this.nextStream
+    this.nextStream += 2
+    return id
+  }
+
+  /** Register where bytes of an announced stream go. Call while handling the announcement. */
+  acceptStream(stream: number, sink: StreamSink) {
+    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0 })
+    const early = this.early.get(stream)
+    this.early.delete(stream)
+    for (const chunk of early ?? []) this.receiveChunk(stream, chunk)
+    const ended = this.endedEarly.get(stream)
+    if (ended) {
+      this.endedEarly.delete(stream)
+      this.dispatch(ended)
+    }
+  }
+
+  cancelIncoming(stream: number) {
+    const entry = this.incoming.get(stream)
+    if (!entry) return
+    this.incoming.delete(stream)
+    this.send({ t: 'stream.cancel', stream })
+    entry.sink.end(false)
+  }
+
+  /**
+   * Streams [source] under [stream], waiting whenever 4 MB are unacknowledged,
+   * then sends stream.end with the SHA-256. Returns false if cancelled.
+   */
+  async sendStream(
+    stream: number,
+    source: AsyncIterable<Buffer> | Iterable<Buffer>,
+    onProgress?: (sent: number) => void,
+  ): Promise<boolean> {
+    const state: Outgoing = { sent: 0, acked: 0, cancelled: false, wake: null }
+    this.outgoing.set(stream, state)
+    const hash = createHash('sha256')
+    try {
+      for await (const block of source) {
+        for (const chunk of encodeStreamChunks(stream, block)) {
+          while (!state.cancelled && !this.closed && state.sent - state.acked > MAX_UNACKED) {
+            await new Promise<void>((resolve) => (state.wake = resolve))
+          }
+          if (state.cancelled || this.closed) return false
+          this.channel.send(chunk)
+          state.sent += chunk.length - 5
+          // Let the socket drain so one big file does not starve pings and replies.
+          if (this.channel.pendingBytes > 512 * 1024) await new Promise((resolve) => setImmediate(resolve))
+        }
+        hash.update(block)
+        onProgress?.(state.sent)
+      }
+      if (state.cancelled || this.closed) return false
+      this.send({ t: 'stream.end', stream, sha256: hash.digest('hex') })
+      return true
+    } finally {
+      this.outgoing.delete(stream)
+    }
+  }
+
+  /** Sends one raw chunk without the stream.end bookkeeping (live video). */
+  sendRawChunk(stream: number, bytes: Buffer) {
+    for (const chunk of encodeStreamChunks(stream, bytes)) this.channel.send(chunk)
+  }
+
+  cancelOutgoing(stream: number) {
+    const state = this.outgoing.get(stream)
+    if (state) {
+      state.cancelled = true
+      state.wake?.()
+    }
+    this.send({ t: 'stream.cancel', stream })
+  }
+
+  close(error?: Error) {
+    this.channel.close(error)
+  }
+
+  private receive(plaintext: Buffer) {
+    this.lastHeard = Date.now()
+    const kind = plaintext[0]
+    if (kind === KIND_STREAM) return this.receiveChunk(plaintext.readUInt32BE(1), plaintext.subarray(5))
+    if (kind === KIND_JSON_PART) {
+      this.jsonPartBytes += plaintext.length - 1
+      if (this.jsonPartBytes > MAX_JSON) return this.close(new Error('message too long'))
+      this.jsonParts.push(plaintext.subarray(1))
+      return
+    }
+    if (kind !== KIND_JSON) return
+    const body = Buffer.concat([...this.jsonParts, plaintext.subarray(1)])
+    this.jsonParts = []
+    this.jsonPartBytes = 0
+    let message: unknown
+    try {
+      message = JSON.parse(body.toString('utf8'))
+    } catch {
+      return
+    }
+    if (!message || typeof message !== 'object' || typeof (message as Wire).t !== 'string') return
+    this.dispatch(message as Wire)
+  }
+
+  private dispatch(message: Wire) {
+    switch (message.t) {
+      case 'ping':
+        return this.send({ t: 'pong' })
+      case 'pong':
+        return
+      case 'ok':
+      case 'err': {
+        const re = typeof message.re === 'number' ? message.re : -1
+        const pending = this.pending.get(re)
+        if (!pending) return
+        this.pending.delete(re)
+        clearTimeout(pending.timer)
+        if (message.t === 'ok') pending.resolve(message)
+        else pending.reject(new PeerError(String(message.code ?? 'failed'), String(message.msg ?? 'Something went wrong')))
+        return
+      }
+      case 'assistant.delta':
+      case 'chats.step': {
+        const pending = typeof message.re === 'number' ? this.pending.get(message.re) : undefined
+        if (pending) {
+          // Streaming answers can run long; each delta restarts the clock.
+          clearTimeout(pending.timer)
+          pending.timer = setTimeout(() => {
+            this.pending.delete(message.re as number)
+            pending.reject(new PeerError('failed', 'The phone stopped answering'))
+          }, 60_000)
+          pending.onProgress?.(message)
+        }
+        return
+      }
+      case 'stream.ack': {
+        const state = this.outgoing.get(Number(message.stream))
+        if (state && typeof message.bytes === 'number') {
+          state.acked = Math.max(state.acked, message.bytes)
+          state.wake?.()
+          state.wake = null
+        }
+        return
+      }
+      case 'stream.end':
+      case 'stream.cancel': {
+        const stream = Number(message.stream)
+        const outgoing = this.outgoing.get(stream)
+        if (message.t === 'stream.cancel' && outgoing) {
+          outgoing.cancelled = true
+          outgoing.wake?.()
+        }
+        const entry = this.incoming.get(stream)
+        if (!entry) {
+          // A short stream can end before anyone accepted it; keep the end for acceptStream.
+          this.endedEarly.set(stream, message)
+          setTimeout(() => this.endedEarly.delete(stream), 10_000)
+          return
+        }
+        this.incoming.delete(stream)
+        entry.sink.end(message.t === 'stream.end' && entry.hash.digest('hex') === message.sha256)
+        return
+      }
+      default:
+        this.onMessage(message)
+    }
+  }
+
+  private receiveChunk(stream: number, bytes: Buffer) {
+    const entry = this.incoming.get(stream)
+    if (!entry) {
+      const list = this.early.get(stream) ?? []
+      if (list.length < 80) list.push(Buffer.from(bytes))
+      this.early.set(stream, list)
+      // Forget chunks nobody claims.
+      if (list.length === 1) setTimeout(() => this.early.delete(stream), 10_000)
+      return
+    }
+    entry.received += bytes.length
+    entry.hash.update(bytes)
+    entry.sink.data(bytes)
+    if (entry.received - entry.ackedAt >= ACK_EVERY) {
+      entry.ackedAt = entry.received
+      this.send({ t: 'stream.ack', stream, bytes: entry.received })
+    }
+  }
+
+  /** Unknown message types are ignored, logged once each. */
+  logUnknown(t: string) {
+    if (this.unknownLogged.has(t)) return
+    this.unknownLogged.add(t)
+    console.log(`[peer] ignoring unknown message ${t}`)
+  }
+
+  private handleClose(error?: Error) {
+    if (this.closed) return
+    this.closed = true
+    clearInterval(this.pingTimer)
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new PeerError('failed', 'Phone disconnected'))
+    }
+    this.pending.clear()
+    for (const entry of this.incoming.values()) entry.sink.end(false)
+    this.incoming.clear()
+    for (const state of this.outgoing.values()) {
+      state.cancelled = true
+      state.wake?.()
+    }
+    this.onClose(error)
+  }
+}

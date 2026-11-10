@@ -10,6 +10,7 @@ import com.posthog.android.PostHogAndroid
 import com.posthog.android.PostHogAndroidConfig
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -141,16 +142,27 @@ object Analytics {
     @VisibleForTesting
     internal var backend: Backend = PostHogBackend
 
+    /** The switch as last applied. SDK calls follow it in order on [serial], off the main thread. */
     @Volatile private var running = false
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // One at a time and in order, so events sent while the SDK is still
+    // starting are captured after it is up, and none after it stops.
+    // Tests swap in Dispatchers.Unconfined to see calls at once.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @VisibleForTesting
+    internal var serial: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     // Held here: SharedPreferences keeps its listeners weakly.
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == Prefs.SHARE_USAGE) apply(Prefs(app).shareUsage)
     }
 
-    /** From Application.onCreate. Reads the switch first, so an off install never starts the SDK. */
+    /**
+     * From Application.onCreate. Reads the switch on the spot, so an off
+     * install never starts the SDK; the SDK itself starts in the background.
+     */
     fun start(context: Context) {
         app = context.applicationContext
         apply(Prefs(app).shareUsage)
@@ -160,9 +172,11 @@ object Analytics {
     @Synchronized
     private fun apply(on: Boolean) {
         if (on == running) return
-        runCatching { if (on) backend.start(app) else backend.stop() }
-            .onFailure { Log.w(TAG, "Could not ${if (on) "start" else "stop"} analytics", it) }
         running = on
+        scope.launch(serial) {
+            runCatching { if (on) backend.start(app) else backend.stop() }
+                .onFailure { Log.w(TAG, "Could not ${if (on) "start" else "stop"} analytics", it) }
+        }
     }
 
     /** ftw came to the front. Sends app_opened at most every 30 minutes and the daily snapshot. */
@@ -228,8 +242,11 @@ object Analytics {
 
     private fun send(event: String, properties: Map<String, Any>) {
         if (!running) return
-        runCatching { backend.capture(event, allowed(properties)) }
-            .onFailure { Log.w(TAG, "Capture failed", it) }
+        val sent = allowed(properties)
+        scope.launch(serial) {
+            runCatching { backend.capture(event, sent) }
+                .onFailure { Log.w(TAG, "Capture failed", it) }
+        }
     }
 
     @VisibleForTesting

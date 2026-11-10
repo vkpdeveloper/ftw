@@ -11,6 +11,8 @@ import java.io.File
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /** One notification the filter looked at today. */
 data class OfferEntry(
@@ -35,7 +37,11 @@ object OffersToday {
 
     private val state = MutableStateFlow<List<OfferEntry>>(emptyList())
     private val intents = ConcurrentHashMap<String, PendingIntent>()
-    private val writer = Executors.newSingleThreadExecutor()
+    private val writer = Executors.newSingleThreadScheduledExecutor()
+    private var pendingWrite: ScheduledFuture<*>? = null
+
+    /** A burst of posts rewrites the file once. */
+    private const val WRITE_DELAY_MS = 2_000L
 
     @Volatile
     private var loaded = false
@@ -48,11 +54,18 @@ object OffersToday {
 
     fun intent(key: String): PendingIntent? = intents[key]
 
-    /** A repost of the same notification replaces its row. */
+    /**
+     * A repost of the same notification replaces its row. Runs on the writer
+     * thread: it comes from the notification listener's main thread, and the
+     * first one of a process reads the file.
+     */
     fun record(context: Context, entry: OfferEntry, intent: PendingIntent?) {
-        ensureLoaded(context)
-        if (intent != null) intents[entry.key] = intent else intents.remove(entry.key)
-        update(context) { list -> (listOf(entry) + list.filterNot { it.key == entry.key }).take(MAX_ENTRIES) }
+        val app = context.applicationContext
+        writer.execute {
+            ensureLoaded(app)
+            if (intent != null) intents[entry.key] = intent else intents.remove(entry.key)
+            update(app) { list -> (listOf(entry) + list.filterNot { it.key == entry.key }).take(MAX_ENTRIES) }
+        }
     }
 
     fun setHeld(context: Context, key: String, held: Boolean) {
@@ -77,7 +90,8 @@ object OffersToday {
         state.value = next
         intents.keys.retainAll(next.map { it.key }.toSet())
         val file = file(context)
-        writer.execute { write(file, next) }
+        pendingWrite?.cancel(false)
+        pendingWrite = writer.schedule({ write(file, next) }, WRITE_DELAY_MS, TimeUnit.MILLISECONDS)
     }
 
     @Synchronized

@@ -8,6 +8,8 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.runtime.Immutable
 import com.vkpdeveloper.ftw.helper.showToast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -75,6 +77,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
+/** Never mutated after creation, so Compose can skip a message row whose value is unchanged. */
+@Immutable
 data class ChatGptMessageUi(
     val id: String,
     val role: Role,
@@ -407,6 +411,12 @@ class ChatGptViewModel internal constructor(
     private var blockedPoint: RetryPoint? = null
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
     private val assistantBuffers = mutableMapOf<String, StringBuilder>()
+    // Stream deltas reach the UI at most once per STREAM_FRAME_MS: a token-per-emission
+    // stream re-renders the whole reply dozens of times a second for no visible gain.
+    private var unflushedAnswerId: String? = null
+    private val unflushedThoughts = mutableMapOf<String, StringBuilder>()
+    private var streamFlushJob: Job? = null
+    private var lastStreamEmitAt = 0L
     private var meetYourBotRequested = false
     private var pendingPromptAfterOnboarding: String? = null
     private var personaBeforeMeet: ChatGptPersona? = null
@@ -666,6 +676,7 @@ class ChatGptViewModel internal constructor(
         restoredAccountId = null
         transcript.clear()
         assistantBuffers.clear()
+        dropUnflushedStream()
         pendingPromptAfterOnboarding = null
         meetYourBotRequested = false
         personaBeforeMeet = null
@@ -1334,6 +1345,7 @@ class ChatGptViewModel internal constructor(
         retryPoint = null
         clearAnswerOffers()
         assistantBuffers.clear()
+        dropUnflushedStream()
         transcript.clear()
         currentChatId = null
         currentChatCreatedAt = null
@@ -1379,6 +1391,8 @@ class ChatGptViewModel internal constructor(
      * already, so nothing repeats. The turn is then saved as far as it got (C27).
      */
     fun cancelResponse() {
+        // Whatever already arrived is part of the stopped answer and of the saved chat.
+        flushStream()
         val wasActive = responseJob?.isActive == true || pendingRound != null
         responseJob?.cancel()
         responseJob = null
@@ -2096,6 +2110,7 @@ class ChatGptViewModel internal constructor(
                     }
                 }
             }
+            flushStream()
             assistantMessageId?.let { finishAssistantMessage(it) }
             if (toolCalls.isEmpty()) {
                 mutableUiState.update {
@@ -2118,9 +2133,11 @@ class ChatGptViewModel internal constructor(
                 processToolCalls(toolCalls, round + 1)
             }
         } catch (_: CancellationException) {
+            flushStream()
             assistantMessageId?.let { finishAssistantMessage(it) }
             reportTurn(Analytics.AiOutcome.CANCELLED)
         } catch (error: Throwable) {
+            flushStream()
             // Whatever happens next, the failed round's half-streamed items
             // (calls that never ran included) must not stay in the transcript.
             trimTranscript(transcriptSizeBeforeRound)
@@ -2165,6 +2182,7 @@ class ChatGptViewModel internal constructor(
             MeetYourBotStage.HANDOFF -> {
                 transcript.clear()
                 assistantBuffers.clear()
+                dropUnflushedStream()
                 currentChatId = null
                 currentChatCreatedAt = null
                 promptSnapshot = null
@@ -2266,11 +2284,52 @@ class ChatGptViewModel internal constructor(
     }
 
     private fun appendAssistantText(id: String, delta: String) {
-        val bubbles = assistantBuffers.getOrPut(id, ::StringBuilder)
-            .append(delta)
-            .toString()
-            .let(::streamPersonaBubbles)
-        updateAssistantBubbles(id, bubbles, isStreaming = true)
+        assistantBuffers.getOrPut(id, ::StringBuilder).append(delta)
+        if (unflushedAnswerId != null && unflushedAnswerId != id) flushStream()
+        unflushedAnswerId = id
+        scheduleStreamFlush()
+    }
+
+    private fun scheduleStreamFlush() {
+        if (streamFlushJob != null) return
+        val wait = STREAM_FRAME_MS - (SystemClock.uptimeMillis() - lastStreamEmitAt)
+        if (wait <= 0) {
+            flushStream()
+            return
+        }
+        streamFlushJob = viewModelScope.launch {
+            delay(wait)
+            streamFlushJob = null
+            flushStream()
+        }
+    }
+
+    /** Puts every buffered delta on screen now. Safe to call with nothing pending. */
+    private fun flushStream() {
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        lastStreamEmitAt = SystemClock.uptimeMillis()
+        if (unflushedThoughts.isNotEmpty()) {
+            val thoughts = unflushedThoughts.mapValues { it.value.toString() }
+            unflushedThoughts.clear()
+            mutableUiState.update {
+                it.copy(messages = it.messages.map { message ->
+                    thoughts[message.id]?.let { delta -> message.copy(text = message.text + delta) } ?: message
+                })
+            }
+        }
+        val id = unflushedAnswerId ?: return
+        unflushedAnswerId = null
+        // Finished (or dropped) meanwhile: its final text is already set.
+        val buffer = assistantBuffers[id] ?: return
+        updateAssistantBubbles(id, streamPersonaBubbles(buffer.toString()), isStreaming = true)
+    }
+
+    private fun dropUnflushedStream() {
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        unflushedAnswerId = null
+        unflushedThoughts.clear()
     }
 
     private suspend fun finishAssistantMessage(id: String) {
@@ -2345,11 +2404,8 @@ class ChatGptViewModel internal constructor(
     }
 
     private fun appendThought(id: String, delta: String) {
-        mutableUiState.update {
-            it.copy(messages = it.messages.map { message ->
-                if (message.id == id) message.copy(text = message.text + delta) else message
-            })
-        }
+        unflushedThoughts.getOrPut(id, ::StringBuilder).append(delta)
+        scheduleStreamFlush()
     }
 
     /** Drops the offers tied to the last turn: Continue (C30) and Remember (N67). */
@@ -2607,6 +2663,7 @@ class ChatGptViewModel internal constructor(
         const val TAG = "ChatGptViewModel"
         const val AUTH_WINDOW_MS = 16 * 60_000L
         const val MAX_INPUT_LENGTH = 12_000
+        const val STREAM_FRAME_MS = 40L
         const val MAX_TOOL_ROUNDS = 8
         const val RECENT_CHATS = 3
         const val MAX_RESPONSE_RETRIES = 3

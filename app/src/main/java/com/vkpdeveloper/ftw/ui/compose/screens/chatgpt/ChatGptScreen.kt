@@ -86,6 +86,9 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.rememberUpdatedState
+import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -464,7 +467,7 @@ private fun ColumnScope.Conversation(
     onAddAttachments: ((List<Uri>) -> Unit)?,
     onRemoveAttachment: (String) -> Unit,
 ) {
-    val rows = chatRows(state)
+    val rows = remember(state.messages, state.isResponding, state.pendingApproval) { chatRows(state) }
     // A chat opened with messages starts at its end instead of scrolling there.
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (rows.size - 1).coerceAtLeast(0))
     var opened by remember { mutableStateOf(false) }
@@ -512,7 +515,8 @@ private fun ColumnScope.Conversation(
     var selecting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     val latestUserMessageId = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.id
     // Errors, Continue and the like sit under the last message, as part of the chat.
-    val hasNotices = state.hasNotices()
+    val notices = state.notices()
+    val hasNotices = notices != null
     val visibleItemCount = rows.size + if (hasNotices) 1 else 0
     // Copy, share and redo show under the newest finished answer only.
     val lastAnswerId = state.messages.lastOrNull()
@@ -532,7 +536,6 @@ private fun ColumnScope.Conversation(
     }
     LaunchedEffect(
         visibleItemCount,
-        renderedTextLength,
         state.responsePhase,
         state.pendingApproval,
         state.statusMessage,
@@ -544,6 +547,14 @@ private fun ColumnScope.Conversation(
     ) {
         if (followLatest) listState.scrollToBottom(visibleItemCount, animate = opened)
         opened = true
+    }
+    // Text streaming into the last row follows without animation: restarting an
+    // animated scroll on every token never lets one finish. A jump already
+    // running (above) is left to land.
+    LaunchedEffect(renderedTextLength) {
+        if (opened && followLatest && !listState.isScrollInProgress) {
+            listState.scrollToBottom(visibleItemCount, animate = false)
+        }
     }
     // Tapping the composer means "I want to be at the end", and the keyboard then
     // animates the viewport shorter under us, so the bottom has to be re-taken
@@ -569,47 +580,37 @@ private fun ColumnScope.Conversation(
             },
             modifier = Modifier.weight(1f),
         )
-        if (hasNotices) {
-            ChatNotices(state, onConnect, onRetry, onContinue, onAnswerMemory)
-        }
+        notices?.let { ChatNotices(it, onConnect, onRetry, onContinue, onAnswerMemory) }
     } else {
+        // Callbacks read through state so the list below sees the same lambdas
+        // every time and skips while only the draft changes.
+        val currentRegenerate by rememberUpdatedState(onRegenerate)
+        val currentConnect by rememberUpdatedState(onConnect)
+        val currentRetry by rememberUpdatedState(onRetry)
+        val currentContinue by rememberUpdatedState(onContinue)
+        val currentAnswerMemory by rememberUpdatedState(onAnswerMemory)
         Box(modifier = Modifier.weight(1f)) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(userScrollConnection),
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(rows, key = { it.key }) { row ->
-                    val isNew = remember(row.key) { row.key !in shown }
-                    SideEffect { shown += row.key }
-                    val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
-                    Box(modifier = if (sent) Modifier.flyUpFrom { composerTop } else Modifier.riseIn(isNew)) {
-                        when (row) {
-                            is ChatRow.Message -> Column {
-                                ConversationMessage(row.message, onLongPress = { optionsFor = it })
-                                if (row.message.id == lastAnswerId) {
-                                    AnswerActions(
-                                        text = row.message.text,
-                                        canRegenerate = state.canRegenerate,
-                                        onRegenerate = {
-                                            context.hapticTick()
-                                            onRegenerate()
-                                        },
-                                    )
-                                }
-                            }
-                            is ChatRow.Work -> WorkBlock(row)
-                        }
+            ConversationList(
+                rows = rows,
+                listState = listState,
+                userScrollConnection = userScrollConnection,
+                shown = shown,
+                composerTop = remember { { composerTop } },
+                lastAnswerId = lastAnswerId,
+                canRegenerate = state.canRegenerate,
+                notices = notices,
+                onLongPress = remember { { message: ChatGptMessageUi -> optionsFor = message } },
+                onRegenerate = remember(context) {
+                    {
+                        context.hapticTick()
+                        currentRegenerate()
                     }
-                }
-                if (hasNotices) {
-                    item(key = "notices") {
-                        ChatNotices(state, onConnect, onRetry, onContinue, onAnswerMemory)
-                    }
-                }
-            }
+                },
+                onConnect = remember { { currentConnect() } },
+                onRetry = remember { { currentRetry() } },
+                onContinue = remember { { currentContinue() } },
+                onAnswerMemory = remember { { keep: Boolean -> currentAnswerMemory(keep) } },
+            )
             JumpToLatest(
                 visible = showJump,
                 onClick = {
@@ -777,6 +778,62 @@ private fun ColumnScope.Conversation(
 }
 
 /**
+ * The messages and steps. Kept apart from the composer so typing a draft, which
+ * changes the screen's state on every key, leaves the conversation untouched.
+ */
+@Composable
+private fun ConversationList(
+    rows: List<ChatRow>,
+    listState: LazyListState,
+    userScrollConnection: NestedScrollConnection,
+    shown: MutableSet<String>,
+    composerTop: () -> Float,
+    lastAnswerId: String?,
+    canRegenerate: Boolean,
+    notices: ChatNoticesUi?,
+    onLongPress: (ChatGptMessageUi) -> Unit,
+    onRegenerate: () -> Unit,
+    onConnect: () -> Unit,
+    onRetry: () -> Unit,
+    onContinue: () -> Unit,
+    onAnswerMemory: (Boolean) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(userScrollConnection),
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(rows, key = { it.key }) { row ->
+            val isNew = remember(row.key) { row.key !in shown }
+            SideEffect { shown += row.key }
+            val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
+            Box(modifier = if (sent) Modifier.flyUpFrom(composerTop) else Modifier.riseIn(isNew)) {
+                when (row) {
+                    is ChatRow.Message -> Column {
+                        ConversationMessage(row.message, onLongPress = onLongPress)
+                        if (row.message.id == lastAnswerId) {
+                            AnswerActions(
+                                text = row.message.text,
+                                canRegenerate = canRegenerate,
+                                onRegenerate = onRegenerate,
+                            )
+                        }
+                    }
+                    is ChatRow.Work -> WorkBlock(row)
+                }
+            }
+        }
+        if (notices != null) {
+            item(key = "notices") {
+                ChatNotices(notices, onConnect, onRetry, onContinue, onAnswerMemory)
+            }
+        }
+    }
+}
+
+/**
  * An empty chat is the way back in: the latest chats, then starters drawn
  * from features the user actually configured, which also hint that the
  * assistant can read the launcher's own spend, habits and screen time. Both
@@ -792,6 +849,7 @@ private fun EmptyConversation(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val times = remember(recent) { ChatTimes(context) }
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
         Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             if (recent.isNotEmpty()) {
@@ -799,7 +857,7 @@ private fun EmptyConversation(
                 recent.forEach { chat ->
                     EmptyChatRow(
                         text = chat.title.ifBlank { "Untitled chat" },
-                        trailing = chatTime(context, chat.updatedAt),
+                        trailing = times.label(chat.updatedAt),
                         onClick = { onOpenChat(chat.id) },
                     )
                 }
@@ -851,9 +909,31 @@ private fun EmptyChatRow(text: String, trailing: String? = null, dim: Boolean = 
  * the error with Retry, Continue, a memory to keep, a missing access, a lost
  * sign-in.
  */
+@Immutable
+private data class ChatNoticesUi(
+    val cutShort: Boolean,
+    val isResponding: Boolean,
+    val statusMessage: String?,
+    val blockedCapability: BlockedCapabilityUi?,
+    val memorySuggestion: MemorySuggestion?,
+    val accountState: ChatGptAccountState,
+    val canRetry: Boolean,
+)
+
+/** Just what the notices read, or null when there are none. */
+private fun ChatGptUiState.notices(): ChatNoticesUi? {
+    val any = (cutShort && !isResponding && statusMessage == null) ||
+        (blockedCapability != null && !isResponding) ||
+        (memorySuggestion != null && !isResponding) ||
+        accountState != ChatGptAccountState.READY ||
+        statusMessage != null
+    if (!any) return null
+    return ChatNoticesUi(cutShort, isResponding, statusMessage, blockedCapability, memorySuggestion, accountState, canRetry)
+}
+
 @Composable
 private fun ChatNotices(
-    state: ChatGptUiState,
+    state: ChatNoticesUi,
     onConnect: () -> Unit,
     onRetry: () -> Unit,
     onContinue: () -> Unit,
@@ -898,13 +978,6 @@ private fun ChatNotices(
         }
     }
 }
-
-private fun ChatGptUiState.hasNotices(): Boolean =
-    (cutShort && !isResponding && statusMessage == null) ||
-        (blockedCapability != null && !isResponding) ||
-        (memorySuggestion != null && !isResponding) ||
-        accountState != ChatGptAccountState.READY ||
-        statusMessage != null
 
 @Composable
 private fun NoticeRow(text: String, actions: @Composable () -> Unit) {

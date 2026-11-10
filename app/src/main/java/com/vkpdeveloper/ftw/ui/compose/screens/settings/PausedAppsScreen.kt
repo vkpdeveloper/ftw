@@ -34,9 +34,10 @@ fun PausedAppsPage(viewModel: MainViewModel, onEnable: EnableCapability, onBack:
     var openMinutes by remember { mutableIntStateOf(store.openMinutes) }
     var pendingWait by remember { mutableStateOf(store.pendingWaitMinutes()) }
     var pendingOpen by remember { mutableStateOf(store.pendingOpenMinutes()) }
-    // Ticks once a second so countdowns stay live.
+    // Ticks once a second while a countdown shows; only rows that show one read it.
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
+        var counting = false
         while (true) {
             delay(1_000)
             store.applyDueChanges()
@@ -45,7 +46,10 @@ fun PausedAppsPage(viewModel: MainViewModel, onEnable: EnableCapability, onBack:
             openMinutes = store.openMinutes
             pendingWait = store.pendingWaitMinutes()
             pendingOpen = store.pendingOpenMinutes()
-            tick++
+            // One more tick after the last countdown ends clears its line.
+            val countdowns = paused.any { status(store, it) != null }
+            if (countdowns || counting) tick++
+            counting = countdowns
         }
     }
     var serviceOn by remember { mutableStateOf(isAccessServiceEnabled(context)) }
@@ -57,51 +61,55 @@ fun PausedAppsPage(viewModel: MainViewModel, onEnable: EnableCapability, onBack:
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val apps = rememberAppList(viewModel)
+    val apps = rememberSwitchApps(rememberAppList(viewModel), selected = paused)
     var turnOff by remember { mutableStateOf(false) }
     if (turnOff) AccessibilityOffSheet(onDismiss = { turnOff = false })
 
-    SettingsPage(title = "Paused apps", onBack = onBack) {
-        SettingsNote("Opening a paused app starts a wait. After it, the app stays open for a while, then locks again. Unpausing waits too.")
-        SettingsCard {
-            ChoiceRow(
-                title = "Wait",
-                options = WAIT_CHOICES.map { m -> if (m == pendingWait) "$m min (after this wait)" else "$m min" },
-                selected = WAIT_CHOICES.indexOf(waitMinutes).coerceAtLeast(0),
-                onSelect = {
-                    store.requestWaitMinutes(WAIT_CHOICES[it])
-                    waitMinutes = store.waitMinutes
-                    pendingWait = store.pendingWaitMinutes()
-                },
-            )
-            ChoiceRow(
-                title = "Then open for",
-                options = OPEN_CHOICES.map { m -> if (m == pendingOpen) "$m min (after this wait)" else "$m min" },
-                selected = OPEN_CHOICES.indexOf(openMinutes).coerceAtLeast(0),
-                onSelect = {
-                    store.requestOpenMinutes(OPEN_CHOICES[it])
-                    openMinutes = store.openMinutes
-                    pendingOpen = store.pendingOpenMinutes()
-                },
-            )
-            if (serviceOn) {
-                NavRow("Block other ways in", value = "On", onClick = { turnOff = true })
-            } else {
-                ActionRow(
-                    "Block other ways in",
-                    "Turn on",
-                    subtitle = "Also pause opens from notifications, recents and the Play Store",
-                    onClick = {
-                        onEnable(
-                            PermissionStatus.Capability.ACCESSIBILITY,
-                            "To pause apps opened from notifications, recents or the Play Store, ftw needs to see which app comes up.",
-                        )
+    LazySettingsPage(title = "Paused apps", onBack = onBack) {
+        item(key = "note") {
+            SettingsNote("Opening a paused app starts a wait. After it, the app stays open for a while, then locks again. Unpausing waits too.")
+        }
+        item(key = "settings") {
+            SettingsCard {
+                ChoiceRow(
+                    title = "Wait",
+                    options = WAIT_CHOICES.map { m -> if (m == pendingWait) "$m min (after this wait)" else "$m min" },
+                    selected = WAIT_CHOICES.indexOf(waitMinutes).coerceAtLeast(0),
+                    onSelect = {
+                        store.requestWaitMinutes(WAIT_CHOICES[it])
+                        waitMinutes = store.waitMinutes
+                        pendingWait = store.pendingWaitMinutes()
                     },
                 )
+                ChoiceRow(
+                    title = "Then open for",
+                    options = OPEN_CHOICES.map { m -> if (m == pendingOpen) "$m min (after this wait)" else "$m min" },
+                    selected = OPEN_CHOICES.indexOf(openMinutes).coerceAtLeast(0),
+                    onSelect = {
+                        store.requestOpenMinutes(OPEN_CHOICES[it])
+                        openMinutes = store.openMinutes
+                        pendingOpen = store.pendingOpenMinutes()
+                    },
+                )
+                if (serviceOn) {
+                    NavRow("Block other ways in", value = "On", onClick = { turnOff = true })
+                } else {
+                    ActionRow(
+                        "Block other ways in",
+                        "Turn on",
+                        subtitle = "Also pause opens from notifications, recents and the Play Store",
+                        onClick = {
+                            onEnable(
+                                PermissionStatus.Capability.ACCESSIBILITY,
+                                "To pause apps opened from notifications, recents or the Play Store, ftw needs to see which app comes up.",
+                            )
+                        },
+                    )
+                }
             }
         }
 
-        AppSwitchCard(
+        appSwitchItems(
             apps = apps,
             selected = paused,
             onToggle = { app ->
@@ -116,9 +124,13 @@ fun PausedAppsPage(viewModel: MainViewModel, onEnable: EnableCapability, onBack:
             // A pending unpause still counts as paused, but its switch shows off.
             checked = { it in paused && store.unpauseRemaining(it) == null },
             subtitle = { pkg ->
-                // Read while the rows compose, so the statuses re-render every second.
-                @Suppress("UNUSED_EXPRESSION") tick
-                if (pkg in paused) status(store, pkg) else null
+                if (pkg in paused) {
+                    // Read in the row, so only rows with a countdown re-render each second.
+                    @Suppress("UNUSED_EXPRESSION") tick
+                    status(store, pkg)
+                } else {
+                    null
+                }
             },
         )
     }

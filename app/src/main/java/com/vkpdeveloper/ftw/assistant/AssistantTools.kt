@@ -45,6 +45,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import com.vkpdeveloper.ftw.link.Link
+import com.vkpdeveloper.ftw.link.LinkClipboard
 
 internal class AssistantTools(private val context: Context, private val available: () -> Boolean) {
     private val executor = ChatGptToolExecutor(context, available)
@@ -116,6 +118,7 @@ internal class AssistantTools(private val context: Context, private val availabl
                 "set_habit_done" -> habit(args)
                 "finish_task" -> finishTask(args)
                 "log_spend" -> logSpend(args)
+                AssistantToolDefinitions.SEND_TO_COMPUTER -> sendToComputer(args)
                 else -> error("Unsupported assistant tool")
             }
         }
@@ -511,6 +514,17 @@ internal class AssistantTools(private val context: Context, private val availabl
         context.startService(Intent(context, MoneyLogOverlayService::class.java))
         val shown = CurrencyController.format(Prefs(context), amount, if (amount % 1.0 == 0.0) 0 else 2)
         return message(if (note.isBlank()) "Spend card open for $shown." else "Spend card open for $shown, $note.")
+    }
+
+    /** Settings > Computers: a link opens in the computer's browser, anything else goes to its clipboard. */
+    private fun sendToComputer(args: JSONObject): JSONObject {
+        ToolInput.requireOnlyKeys(args, "text")
+        val text = args.requiredString("text", 4000).trim()
+        val names = Link.readyConnections.map { it.peerName }.distinct()
+        if (names.isEmpty()) throw ToolInputException("no_computer", "No computer is connected.")
+        val isLink = Regex("^https?://\\S+$", RegexOption.IGNORE_CASE).matches(text)
+        if (isLink) LinkClipboard.sendLink(text) else LinkClipboard.send(text)
+        return message("Sent to ${names.joinToString(" and ")}.")
     }
 
     /** A question from [ActionTools] becomes the bar's own choice chips. */

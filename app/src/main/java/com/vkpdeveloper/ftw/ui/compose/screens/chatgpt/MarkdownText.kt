@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +67,7 @@ import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.Text
 import org.commonmark.node.ThematicBreak
+import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 import org.commonmark.renderer.text.TextContentRenderer
 import androidx.compose.material3.Text as M3Text
@@ -78,6 +80,11 @@ private val markdownExtensions: List<Extension> = listOf(
 )
 
 private val markdownParser: Parser by lazy { Parser.builder().extensions(markdownExtensions).build() }
+
+// Same parser, plus where each block sits in the source; see [MarkdownText].
+private val blockParser: Parser by lazy {
+    Parser.builder().extensions(markdownExtensions).includeSourceSpans(IncludeSourceSpans.BLOCKS).build()
+}
 
 private val plainTextRenderer: TextContentRenderer by lazy {
     TextContentRenderer.builder().extensions(markdownExtensions).build()
@@ -94,13 +101,39 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     style: TextStyle = FtwTheme.typography.textSmall,
 ) {
-    val document = remember(markdown) { markdownParser.parse(markdown) }
+    val blocks = remember(markdown) { topLevelBlocks(markdown) }
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        RenderChildren(document, color, style)
+        // A streaming reply only ever changes its last block or two. Holding on to a
+        // block's old node while its source is unchanged lets that block skip
+        // recomposition and keep its laid-out text, instead of every paragraph
+        // rebuilding on every token.
+        blocks.forEachIndexed { index, (source, node) ->
+            key(index) {
+                val stable = remember(source) { node }
+                RenderBlock(stable, color, style)
+            }
+        }
     }
+}
+
+/** Each top-level block of [markdown] with the source text it was parsed from. */
+private fun topLevelBlocks(markdown: String): List<Pair<String, Node>> {
+    val blocks = mutableListOf<Pair<String, Node>>()
+    var child = blockParser.parse(markdown).firstChild
+    while (child != null) {
+        val spans = child.sourceSpans
+        val source = if (spans.isEmpty()) {
+            ""
+        } else {
+            markdown.substring(spans.first().inputIndex, spans.last().let { it.inputIndex + it.length })
+        }
+        blocks += source to child
+        child = child.next
+    }
+    return blocks
 }
 
 @Composable

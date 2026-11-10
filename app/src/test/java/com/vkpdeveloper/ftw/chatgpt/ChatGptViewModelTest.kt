@@ -86,6 +86,23 @@ class ChatGptViewModelTest {
     }
 
     @Test
+    fun `stopping mid-stream keeps every word that already arrived`() {
+        rounds += {
+            listOf("Counting ", "slowly.").forEach { emit(CodexStreamEvent.ReasoningDelta(it)) }
+            listOf("One ", "two ", "three ", "four.").forEach { emit(CodexStreamEvent.TextDelta(it)) }
+            waitingOnHang = true
+            awaitCancellation()
+        }
+        send("count to four")
+        viewModel.cancelResponse()
+        idle()
+
+        val messages = viewModel.uiState.value.messages
+        assertEquals("Counting slowly.", messages.single { it.role == ChatGptMessageUi.Role.THOUGHT }.text)
+        assertEquals("One two three four.", messages.last().text)
+    }
+
+    @Test
     fun `stopping a call shows it as stopped`() {
         rounds += {
             emit(CodexStreamEvent.ToolCall("call-1", "add_tasks", """{"tasks":["milk"],"date":null}"""))

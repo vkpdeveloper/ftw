@@ -121,15 +121,24 @@ class MyAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private val deepModeEndCheck = Runnable { DeepModeManager.endIfDue(this) }
+    private val deepModeEndCheck = Runnable {
+        deepModeCheckFor = null
+        DeepModeManager.endIfDue(this)
+    }
+
+    /** The end time [deepModeEndCheck] is posted for, so window events don't repost it each time. */
+    private var deepModeCheckFor: Long? = null
 
     /**
      * The end alarm is inexact, so while the phone is in use the service
      * ends the session itself at the minute it is due.
      */
     private fun watchDeepModeEnd() {
+        val endsAt = DeepModeManager.endsAt(this)
+        if (endsAt != null && endsAt == deepModeCheckFor) return
         mainHandler.removeCallbacks(deepModeEndCheck)
-        val endsAt = DeepModeManager.endsAt(this) ?: return
+        deepModeCheckFor = endsAt
+        endsAt ?: return
         mainHandler.postDelayed(deepModeEndCheck, (endsAt - System.currentTimeMillis()).coerceAtLeast(0L))
     }
 
