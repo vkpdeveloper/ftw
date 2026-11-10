@@ -24,6 +24,7 @@ class Prefs(context: Context) {
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
     private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
     private val NOW_PLAYING = "NOW_PLAYING"
+    private val WIDGETS_LAB = "WIDGETS_LAB"
     private val EVENT_LINE = "EVENT_LINE"
     private val ORDERS_LINE = "ORDERS_LINE"
     private val LIVE_LINE = "LIVE_LINE"
@@ -265,6 +266,11 @@ class Prefs(context: Context) {
     var nowPlayingEnabled: Boolean
         get() = prefs.getBoolean(NOW_PLAYING, false)
         set(value) = prefs.edit { putBoolean(NOW_PLAYING, value).apply() }
+
+    /** Settings > Labs > Widgets. Mirrored to config.json as labs.widgets; change it through WidgetsLab.setEnabled. */
+    var widgetsEnabled: Boolean
+        get() = prefs.getBoolean(WIDGETS_LAB, false)
+        set(value) = prefs.edit { putBoolean(WIDGETS_LAB, value).apply() }
 
     /** Home's next calendar event line. Mirrored to config.json as appearance.nextEvent. */
     var eventLineEnabled: Boolean

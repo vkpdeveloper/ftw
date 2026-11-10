@@ -9,6 +9,8 @@
         <exclude domain="file" path="drive_credentials.enc" />
         <!-- Chat photos and files would eat the 25 MB cloud backup quota. -->
         <exclude domain="file" path="chat_attachments/" />
+        <!-- Placed widgets: appWidgetIds only mean something on this device. -->
+        <exclude domain="sharedpref" path="widgets_lab.xml" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
@@ -17,6 +19,7 @@
     <device-transfer>
         <exclude domain="file" path="chatgpt_credentials.enc" />
         <exclude domain="file" path="drive_credentials.enc" />
+        <exclude domain="sharedpref" path="widgets_lab.xml" />
     </device-transfer>
     <!--
     <device-transfer>

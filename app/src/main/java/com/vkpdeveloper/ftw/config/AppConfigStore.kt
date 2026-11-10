@@ -109,6 +109,8 @@ object AppConfigStore {
         Prefs.AI_MODE,
         Prefs.AI_SCOPES_OFF,
         Prefs.SHARE_USAGE,
+        // labs
+        "WIDGETS_LAB",
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -492,6 +494,7 @@ object AppConfigStore {
         ),
         ai = com.vkpdeveloper.ftw.ai.AiConfig(prefs.aiMode, prefs.aiScopesOff),
         privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
+        labs = LabsConfig(widgets = prefs.widgetsEnabled),
     )
 
     /**
@@ -626,6 +629,8 @@ object AppConfigStore {
             if (it.mode != com.vkpdeveloper.ftw.ai.AiMode.ON) prefs.chatGptEnabled = false
         }
         config.privacy?.let { prefs.shareUsage = it.shareUsage }
+        // Turning Widgets off here removes every placed widget, as the switch does.
+        config.labs?.let { com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets) }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
