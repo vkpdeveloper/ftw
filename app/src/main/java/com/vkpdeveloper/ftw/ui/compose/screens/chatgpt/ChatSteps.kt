@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -57,6 +58,7 @@ import kotlinx.coroutines.delay
 internal sealed interface ChatRow {
     val key: String
 
+    @Immutable
     data class Message(val message: ChatGptMessageUi) : ChatRow {
         override val key get() = message.id
     }
@@ -66,6 +68,7 @@ internal sealed interface ChatRow {
      * give "Thought for 6s"; 0 means the time is unknown (older saved chats).
      * A live block with no steps yet is the "Thinking" placeholder.
      */
+    @Immutable
     data class Work(
         override val key: String,
         val steps: List<ChatGptMessageUi>,
@@ -178,7 +181,8 @@ private val TITLE = Regex("""\*\*([^*\n]+)\*\*""")
 
 @Composable
 internal fun WorkBlock(work: ChatRow.Work) {
-    val steps = work.toSteps()
+    // The 1 s "Thinking · 6s" tick recomposes this; the thought parsing need not rerun.
+    val steps = remember(work) { work.toSteps() }
     var open by rememberSaveable(work.key) { mutableStateOf(work.live) }
     var touched by rememberSaveable(work.key) { mutableStateOf(false) }
     // Open while it works, fold away a beat after the answer starts, unless
@@ -314,9 +318,9 @@ private fun StepRow(step: Step, isLast: Boolean) {
     }
 }
 
-/** Fades and lifts a row in once, the first time it is shown. */
-internal fun Modifier.riseIn(enabled: Boolean): Modifier = composed {
-    val progress = remember { Animatable(if (enabled) 0f else 1f) }
+/** Fades and lifts a row in once, the first time it is shown. Rows that are not new get nothing. */
+internal fun Modifier.riseIn(enabled: Boolean): Modifier = if (!enabled) this else composed {
+    val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) { progress.animateTo(1f, tween(320, easing = FastOutSlowInEasing)) }
     val lift = with(LocalDensity.current) { 12.dp.toPx() }
     graphicsLayer {
