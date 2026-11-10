@@ -261,7 +261,8 @@ export function Rise({ index = 0, children, className = '' }: { index?: number; 
 
 /** Bottom sheet like the phone's FtwSheet: rounded top, slides up, dimmed backdrop. */
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
-  useHotkey('Escape', onClose, { enabled: open })
+  // Every mounted sheet registers Escape, open or not; only the open one is enabled.
+  useHotkey('Escape', onClose, { enabled: open, conflictBehavior: 'allow' })
   return (
     <AnimatePresence>
       {open ? (
