@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.os.RemoteCallbackList
+import android.util.Log
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /**
  * The bridge the launcher binds. Android only lets apps signed like this one
@@ -25,7 +27,13 @@ class SmsLinkService : Service() {
 
         override fun send(address: String, body: String): String = guarded {
             if (address.isBlank() || body.isBlank()) return@guarded SmsStore.error("failed", "Add a number and words")
-            SmsStore.send(this@SmsLinkService, address, body)
+            // SmsManager can hold the call for as long as there is no usable SIM,
+            // which would hang the computer's request. Android queues and retries
+            // the text itself, so handing it over is the answer.
+            sender.execute {
+                runCatching { SmsStore.send(this@SmsLinkService, address, body) }
+                    .onFailure { Log.w("SmsLinkService", "send failed", it) }
+            }
             "{}"
         }
 
@@ -48,6 +56,7 @@ class SmsLinkService : Service() {
 
     companion object {
         private val listeners = RemoteCallbackList<ISmsListener>()
+        private val sender = Executors.newSingleThreadExecutor()
 
         fun deliver(message: JSONObject) = each { it.onMessage(message.toString()) }
 

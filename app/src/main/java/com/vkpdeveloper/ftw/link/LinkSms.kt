@@ -70,6 +70,12 @@ object LinkSms {
                 ready = false
                 Link.featuresChanged()
             }
+
+            // An update replaces Link's package and ends this binding for good.
+            override fun onBindingDied(name: ComponentName) {
+                unbind(appContext)
+                bind(appContext)
+            }
         }
         val intent = Intent(ACTION).setPackage(BuildConfig.LINK_PACKAGE)
         val bound = runCatching { appContext.bindService(intent, next, Context.BIND_AUTO_CREATE) }.getOrDefault(false)

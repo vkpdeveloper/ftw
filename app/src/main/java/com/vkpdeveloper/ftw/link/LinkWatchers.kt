@@ -66,6 +66,8 @@ object LinkWatchers {
         val app = context.applicationContext
         if (!Link.hasReady) return
         if (LinkFeatures.calls(app)) LinkCalls.start(app) else LinkCalls.stop(app)
+        // CalmOS Link may have been installed since the session started.
+        LinkSms.bind(app)
         Link.featuresChanged()
     }
 
