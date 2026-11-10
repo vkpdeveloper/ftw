@@ -7,6 +7,7 @@
 // --manual        wait for `pair` / `no` on stdin instead of pairing by itself
 // --no-link-app   behave as if the CalmOS Link app is missing (texts are unsupported)
 // --light         send a light appearance
+// --delay <ms>    answer requests this much later, like a phone on Wi-Fi
 // Type `help` once it runs for the event commands.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -35,6 +36,7 @@ const PORT = Number(option('port', '47811'))
 const NAME = option('name', 'Fake Pixel')
 const MANUAL = flag('manual')
 const LINK_APP = !flag('no-link-app')
+const DELAY = Number(option('delay', '0'))
 const DIR = option('dir', join(homedir(), '.calmos-fake-phone'))
 mkdirSync(join(DIR, 'received'), { recursive: true })
 
@@ -419,13 +421,17 @@ function startSession(peer: Peer, desktop: Desktop) {
     if (screen?.peer === peer) stopScreen()
     log(`disconnected: ${desktop.name}`)
   }
-  peer.onMessage = (message) => {
+  const answer = (message: Wire) => {
     try {
       handle(peer, desktop, message)
     } catch (error) {
       log('handler failed', message.t, error)
       if (typeof message.id === 'number') peer.replyError(message.id, 'failed', 'The fake phone hit an error')
     }
+  }
+  peer.onMessage = (message) => {
+    if (DELAY > 0 && typeof message.id === 'number') setTimeout(() => answer(message), DELAY)
+    else answer(message)
   }
 }
 
