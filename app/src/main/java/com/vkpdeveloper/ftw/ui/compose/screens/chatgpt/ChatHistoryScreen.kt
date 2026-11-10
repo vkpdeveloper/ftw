@@ -68,7 +68,7 @@ import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.EditValueSheet
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsCard
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.settingsCardItems
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -155,6 +155,7 @@ private fun ChatList(
     val groups = remember(state.items, searching) {
         if (searching) listOf(chatCount(state.items.size) to state.items) else groupByAge(state.items)
     }
+    val times = remember(state.items) { ChatTimes(context) }
     // The theme has no ripple, and the default press overlay is black: on the
     // dark card a tapped row showed nothing at all.
     CompositionLocalProvider(LocalIndication provides ripple(color = FtwTheme.colors.primary)) {
@@ -178,17 +179,13 @@ private fun ChatList(
                 item(key = "loading") { LoadingRows() }
             }
             groups.forEach { (label, chats) ->
-                item(key = "group:$label:${chats.first().id}") {
-                    SettingsCard(label = label) {
-                        chats.forEach { chat ->
-                            HistoryRow(
-                                chat = chat,
-                                time = chatTime(context, chat.updatedAt),
-                                onClick = { onSelectChat(chat.id) },
-                                onLongClick = { onLongPressChat(chat) },
-                            )
-                        }
-                    }
+                settingsCardItems(chats, key = { it.id }, label = label) { chat ->
+                    HistoryRow(
+                        chat = chat,
+                        time = times.label(chat.updatedAt),
+                        onClick = { onSelectChat(chat.id) },
+                        onLongClick = { onLongPressChat(chat) },
+                    )
                 }
             }
         }
@@ -398,13 +395,22 @@ internal fun groupByAge(chats: List<ChatHistoryMeta>, now: Long = System.current
     }.toList()
 }
 
-/** Today and yesterday show the time (the group already says which day); older rows the weekday or date. */
-internal fun chatTime(context: android.content.Context, then: Long, now: Long = System.currentTimeMillis()): String {
-    val today = startOfDay(now)
-    return when {
-        then >= startOfDay(today - 1) -> DateFormat.getTimeFormat(context).format(Date(then))
-        then >= startOfDay(today - 6 * DAY_MS) -> SimpleDateFormat("EEE", Locale.getDefault()).format(Date(then))
-        else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(then))
+/**
+ * A row's time: today and yesterday show the time (the group already says
+ * which day); older rows the weekday or date. Day bounds and formats are built
+ * once per list, not per row.
+ */
+internal class ChatTimes(context: android.content.Context, now: Long = System.currentTimeMillis()) {
+    private val yesterday = startOfDay(startOfDay(now) - 1)
+    private val weekAgo = startOfDay(startOfDay(now) - 6 * DAY_MS)
+    private val time = DateFormat.getTimeFormat(context)
+    private val weekday = SimpleDateFormat("EEE", Locale.getDefault())
+    private val date = SimpleDateFormat("d MMM", Locale.getDefault())
+
+    fun label(then: Long): String = when {
+        then >= yesterday -> time.format(Date(then))
+        then >= weekAgo -> weekday.format(Date(then))
+        else -> date.format(Date(then))
     }
 }
 

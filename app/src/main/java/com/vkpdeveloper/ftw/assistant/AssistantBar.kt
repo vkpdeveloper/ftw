@@ -63,6 +63,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +90,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -170,7 +176,8 @@ internal fun AssistantBar(
     mode: BarMode,
     pillText: String,
     placeholder: String,
-    level: Float,
+    /** The voice's loudness, read only while drawing so the bar never recomposes at the mic's rate. */
+    level: () -> Float,
     typed: String,
     card: BarCard?,
     seeing: String?,
@@ -190,16 +197,17 @@ internal fun AssistantBar(
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "assistantOpen",
     )
-    val glow by animateFloatAsState(
-        targetValue = when {
-            !shown -> 0f
-            mode == BarMode.LISTENING -> 0.75f + 0.25f * level
-            mode == BarMode.THINKING -> 0.85f
-            else -> 0.6f
-        },
-        animationSpec = tween(if (shown) 420 else 220),
-        label = "assistantGlow",
-    )
+    fun glowTarget(): Float = when {
+        !shown -> 0f
+        mode == BarMode.LISTENING -> 0.75f + 0.25f * level()
+        mode == BarMode.THINKING -> 0.85f
+        else -> 0.6f
+    }
+    val glow = remember { Animatable(glowTarget()) }
+    LaunchedEffect(shown, mode) {
+        val spec = tween<Float>(if (shown) 420 else 220)
+        snapshotFlow { glowTarget() }.collectLatest { glow.animateTo(it, spec) }
+    }
     var cardBounds by remember { mutableStateOf(Rect.Zero) }
     val ink = FtwTheme.colors.primary
 
@@ -210,12 +218,13 @@ internal fun AssistantBar(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = !expanding, onClick = onClose)
     ) {
         Canvas(Modifier.fillMaxWidth().height(320.dp).align(Alignment.BottomCenter)) {
-            if (glow <= 0f) return@Canvas
+            val strength = glow.value
+            if (strength <= 0f) return@Canvas
             drawRect(
                 Brush.verticalGradient(
                     0f to Color.Transparent,
-                    0.55f to ink.copy(alpha = 0.05f * glow),
-                    1f to ink.copy(alpha = 0.22f * glow),
+                    0.55f to ink.copy(alpha = 0.05f * strength),
+                    1f to ink.copy(alpha = 0.22f * strength),
                 )
             )
         }
@@ -283,7 +292,7 @@ private fun Bar(
     mode: BarMode,
     pillText: String,
     placeholder: String,
-    level: Float,
+    level: () -> Float,
     typed: String,
     onAction: () -> Unit,
     onClose: () -> Unit,
@@ -455,8 +464,12 @@ private fun PillRow(modifier: Modifier = Modifier, content: @Composable androidx
 
 /** Bars that follow the voice. Only drawn while listening. */
 @Composable
-private fun Waveform(level: Float) {
-    val loud by animateFloatAsState(level, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium), label = "voiceLevel")
+private fun Waveform(level: () -> Float) {
+    val loud = remember { Animatable(level()) }
+    LaunchedEffect(Unit) {
+        val spec = spring<Float>(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium)
+        snapshotFlow(level).collectLatest { loud.animateTo(it, spec) }
+    }
     val phase by rememberInfiniteTransition(label = "voice").animateFloat(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
@@ -470,7 +483,7 @@ private fun Waveform(level: Float) {
         val gap = (size.width - bars * barWidth) / (bars - 1)
         for (i in 0 until bars) {
             val wave = 0.5f + 0.5f * sin(phase + i * 1.4f)
-            val reach = 0.22f + 0.78f * (0.25f + 0.75f * loud) * (0.45f + 0.55f * wave)
+            val reach = 0.22f + 0.78f * (0.25f + 0.75f * loud.value) * (0.45f + 0.55f * wave)
             val height = size.height * reach.coerceIn(0.18f, 1f)
             drawRoundRect(
                 color = ink,
@@ -656,32 +669,48 @@ private fun ExpandingCard(from: Rect, card: BarCard?, onExpanded: () -> Unit) {
     }
     val page = FtwTheme.colors.primaryInverse
     val density = LocalDensity.current
+    val plain = remember(card?.text) { card?.text?.let(::markdownPlainText) }
+    // Every frame of the grow is read in layout and draw only, so the card
+    // composes once instead of 340 ms of frames.
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val full = with(density) { Rect(0f, 0f, maxWidth.toPx(), maxHeight.toPx()) }
         val start = if (from == Rect.Zero) full.copy(top = full.bottom * 0.6f) else from
-        val t = grow.value
-        val left = start.left + (full.left - start.left) * t
-        val top = start.top + (full.top - start.top) * t
-        val right = start.right + (full.right - start.right) * t
-        val bottom = start.bottom + (full.bottom - start.bottom) * t
         val surface = sheetSurface()
         Box(
-            Modifier.offset { IntOffset(left.toInt(), top.toInt()) }
-                .size(with(density) { (right - left).toDp() }, with(density) { (bottom - top).toDp() })
-                .clip(RoundedCornerShape(lerp(24.dp, 0.dp, t)))
-                .background(androidx.compose.ui.graphics.lerp(surface, page, t))
+            Modifier
+                .layout { measurable, _ ->
+                    val t = grow.value
+                    val left = start.left + (full.left - start.left) * t
+                    val top = start.top + (full.top - start.top) * t
+                    val right = start.right + (full.right - start.right) * t
+                    val bottom = start.bottom + (full.bottom - start.bottom) * t
+                    // Whole pixels, as the size in dp rounded before.
+                    val width = (right - left).toInt().coerceAtLeast(0)
+                    val height = (bottom - top).toInt().coerceAtLeast(0)
+                    val placeable = measurable.measure(Constraints.fixed(width, height))
+                    layout(width, height) { placeable.place(left.toInt(), top.toInt()) }
+                }
+                .graphicsLayer {
+                    shape = RoundedCornerShape(lerp(24.dp, 0.dp, grow.value))
+                    clip = true
+                }
+                .drawBehind { drawRect(androidx.compose.ui.graphics.lerp(surface, page, grow.value)) }
         ) {
             if (card != null) {
                 Column(
                     Modifier.statusBarsPadding()
                         .padding(horizontal = 20.dp)
-                        .padding(top = lerp(0.dp, 56.dp, t))
-                        .graphicsLayer { alpha = 1f - t * 0.4f },
+                        .layout { measurable, constraints ->
+                            val padTop = lerp(0.dp, 56.dp, grow.value).roundToPx()
+                            val placeable = measurable.measure(constraints.offset(vertical = -padTop))
+                            layout(placeable.width, placeable.height + padTop) { placeable.place(0, padTop) }
+                        }
+                        .graphicsLayer { alpha = 1f - grow.value * 0.4f },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Spacer(Modifier.height(16.dp))
                     if (card.heard.isNotBlank()) FtwText(card.heard, style = subStyle(), color = dimColor(), maxLines = 2)
-                    FtwText(markdownPlainText(card.text), style = rowStyle(), maxLines = 12, overflow = TextOverflow.Ellipsis)
+                    FtwText(plain.orEmpty(), style = rowStyle(), maxLines = 12, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
