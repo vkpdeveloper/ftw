@@ -17,8 +17,7 @@ import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { View } from '../../shared/bridge'
 import { calm, useSnapshot } from '../lib/calm'
-import { shortcutLabel } from '../lib/format'
-import { Icon, spring } from './kit'
+import { Icon, Keys, spring } from './kit'
 
 export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
   { view: 'home', icon: Plant01Icon, label: 'Essentials' },
@@ -53,7 +52,9 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
         >
           <Icon icon={AiBrain01Icon} size={20} className="text-ink/60" />
           <span className="whitespace-nowrap text-[14px] text-ink/55">Ask your phone</span>
-          <span className="whitespace-nowrap pl-3 text-[11px] text-ink/35">{shortcutLabel(snap.settings.shortcut, snap.os)}</span>
+          <span className="pl-2">
+            <Keys accelerator={snap.settings.shortcut} quiet />
+          </span>
         </button>
         <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Views">
           {VIEWS.map((item) => {

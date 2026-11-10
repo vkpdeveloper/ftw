@@ -1,4 +1,5 @@
 import { ArrowUp02Icon } from '@hugeicons/core-free-icons'
+import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AssistantAnswer } from '../../shared/protocol'
@@ -44,17 +45,11 @@ export function Bar() {
 
   useEffect(() => {
     const focus = () => input.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') void calm.invoke('hideBar')
-    }
     window.addEventListener('focus', focus)
-    window.addEventListener('keydown', onKey)
     focus()
-    return () => {
-      window.removeEventListener('focus', focus)
-      window.removeEventListener('keydown', onKey)
-    }
+    return () => window.removeEventListener('focus', focus)
   }, [])
+  useHotkey('Escape', () => void calm.invoke('hideBar'))
 
   const ask = async (params: { text?: string; choice?: string }) => {
     setAnswer(null)
