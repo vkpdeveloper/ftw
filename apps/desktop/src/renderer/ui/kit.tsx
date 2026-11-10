@@ -1,6 +1,8 @@
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
+import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
+import { shortcutKeys } from '../lib/shortcut'
 
 export const spring = { type: 'spring', stiffness: 520, damping: 38, mass: 0.9 } as const
 export const softSpring = { type: 'spring', stiffness: 300, damping: 32 } as const
@@ -104,6 +106,28 @@ export function Pill({ children, onClick, disabled, active = false, title }: { c
     >
       {children}
     </button>
+  )
+}
+
+/** A shortcut as keycaps, one per key. `quiet` is the smaller, fainter set for inline hints. */
+export function Keys({ accelerator, quiet = false }: { accelerator: string; quiet?: boolean }) {
+  const keys = shortcutKeys(accelerator)
+  return (
+    <span className={`inline-flex items-center ${quiet ? 'gap-[3px]' : 'gap-1'}`} aria-label={keys.join(' ')}>
+      {keys.map((key, i) => (
+        <kbd
+          key={i}
+          aria-hidden
+          className={`inline-flex items-center justify-center rounded-[6px] font-[inherit] leading-none ${
+            quiet
+              ? 'h-5 min-w-5 bg-ink/[0.07] px-[5px] text-[11px] text-ink/45'
+              : 'h-6 min-w-6 bg-ink/[0.09] px-1.5 text-[12.5px] text-ink/80 shadow-[inset_0_-1px_0_color-mix(in_srgb,var(--ink)_12%,transparent)]'
+          }`}
+        >
+          {key}
+        </kbd>
+      ))}
+    </span>
   )
 }
 
@@ -237,12 +261,8 @@ export function Rise({ index = 0, children, className = '' }: { index?: number; 
 
 /** Bottom sheet like the phone's FtwSheet: rounded top, slides up, dimmed backdrop. */
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  // Every mounted sheet registers Escape, open or not; only the open one is enabled.
+  useHotkey('Escape', onClose, { enabled: open, conflictBehavior: 'allow' })
   return (
     <AnimatePresence>
       {open ? (

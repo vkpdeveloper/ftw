@@ -1,10 +1,12 @@
 import { Add01Icon, Cancel01Icon, Copy01Icon, Refresh01Icon } from '@hugeicons/core-free-icons'
+import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import type { CallAudioStatus, Candidate, Snapshot } from '../../shared/bridge'
 import { calm, timeAgo, useNow, useSnapshot } from '../lib/calm'
-import { pathLabel, shortcutLabel } from '../lib/format'
-import { GhostButton, Group, Icon, Page, Pill, PillField, RoundButton, Rise, Row, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
+import { pathLabel } from '../lib/format'
+import { acceleratorFromHotkey } from '../lib/shortcut'
+import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
 
 export function Settings() {
   const snap = useSnapshot()
@@ -276,46 +278,15 @@ function Chips({ items, onRemove }: { items: string[]; onRemove: (item: string) 
   )
 }
 
-const KEY_NAMES: Record<string, string> = { Space: 'Space', Enter: 'Enter', Backquote: '`', Slash: '/', Period: '.', Comma: ',', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=' }
-
-/** KeyboardEvent to an Electron accelerator, or null while only modifiers are down. */
-function accelerator(e: KeyboardEvent, mac: boolean): string | null {
-  let key: string | undefined
-  if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3)
-  else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5)
-  else if (/^F\d{1,2}$/.test(e.code)) key = e.code
-  else key = KEY_NAMES[e.code]
-  if (!key) return null
-  const mods: string[] = []
-  if (mac ? e.metaKey : e.ctrlKey) mods.push('CommandOrControl')
-  if (mac && e.ctrlKey) mods.push('Control')
-  if (!mac && e.metaKey) mods.push('Super')
-  if (e.altKey) mods.push('Alt')
-  if (e.shiftKey) mods.push('Shift')
-  const real = mods.filter((m) => m !== 'Shift')
-  if (!real.length && !key.startsWith('F')) return null
-  return [...mods, key].join('+')
-}
-
 function General({ snap }: { snap: Snapshot }) {
   const { settings, os, notes } = snap
-  const [recording, setRecording] = useState(false)
-  useEffect(() => {
-    if (!recording) return
-    const onKey = (e: KeyboardEvent) => {
-      e.preventDefault()
-      if (e.key === 'Escape') {
-        setRecording(false)
-        return
-      }
-      const accel = accelerator(e, os === 'darwin')
-      if (!accel) return
-      setRecording(false)
-      void calm.invoke('setSettings', { shortcut: accel })
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [recording, os])
+  const recorder = useHotkeyRecorder({
+    validate: (hotkey) => acceleratorFromHotkey(hotkey) !== null,
+    onRecord: (hotkey) => {
+      const shortcut = acceleratorFromHotkey(hotkey)
+      if (shortcut) void calm.invoke('setSettings', { shortcut })
+    },
+  })
 
   return (
     <Group label="This computer">
@@ -342,10 +313,16 @@ function General({ snap }: { snap: Snapshot }) {
       ) : null}
       <Row
         title="Ask your phone"
-        sub={notes.shortcut ?? (recording ? 'Press the new keys, or Esc' : undefined)}
+        sub={notes.shortcut ?? (recorder.isRecording ? 'Press the new keys, or Esc' : undefined)}
         trailing={
-          <Pill active={recording} onClick={() => setRecording((r) => !r)}>
-            <span className="font-mono text-[13px]">{recording ? 'Press keys' : shortcutLabel(settings.shortcut, os)}</span>
+          <Pill active={recorder.isRecording} onClick={recorder.isRecording ? recorder.cancelRecording : recorder.startRecording}>
+            {recorder.isRecording ? (
+              'Press keys'
+            ) : (
+              <span className="-mx-2">
+                <Keys accelerator={settings.shortcut} />
+              </span>
+            )}
           </Pill>
         }
       />
