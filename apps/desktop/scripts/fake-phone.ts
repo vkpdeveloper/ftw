@@ -933,6 +933,10 @@ const HELP = `commands:
   pair | no            accept or refuse a pairing request (with --manual)
   pairing on|off       open or close the pairing screen
   notif [text]         post a notification
+  whatsapp [text]      a WhatsApp message that can be replied to
+  burst [n]            n notifications from different apps in a row (default 5)
+  silent               a silent notification, which the computer must not show
+  unnotif <key>        remove a notification, as if it was read on the phone
   otp                  send a one-time code
   call | callend       ring, or end the call
   sms [text]           a new text from Mom
@@ -949,6 +953,13 @@ const HELP = `commands:
   unpair               forget every computer`
 
 let counter = 10
+function postNotif(fields: Omit<Notif, 'key' | 'time' | 'silent'> & { silent?: boolean }) {
+  const notif: Notif = { key: `n${++counter}`, time: Date.now(), silent: false, ...fields }
+  notifications.unshift(notif)
+  log(`posted ${notif.key} from ${notif.appName}${notif.silent ? ' (silent)' : ''}`)
+  broadcast({ t: 'notif.posted', ...notif })
+}
+
 function command(line: string) {
   const [cmd, ...rest] = line.trim().split(' ')
   const text = rest.join(' ')
@@ -967,10 +978,28 @@ function command(line: string) {
     case 'pairing':
       pairingOpen = text !== 'off'
       return log(`pairing ${pairingOpen ? 'open' : 'closed'}`)
-    case 'notif': {
-      const notif: Notif = { key: `n${++counter}`, pkg: 'org.telegram.messenger', appName: 'Telegram', title: 'Riya', text: text || 'Sent you a photo', time: Date.now(), canReply: true, actions: [{ id: 'read', title: 'Mark as read' }], silent: false }
-      notifications.unshift(notif)
-      return broadcast({ t: 'notif.posted', ...notif })
+    case 'notif':
+      return postNotif({ pkg: 'org.telegram.messenger', appName: 'Telegram', title: 'Riya', text: text || 'Sent you a photo', canReply: true, actions: [{ id: 'read', title: 'Mark as read' }] })
+    case 'whatsapp':
+      return postNotif({ pkg: 'com.whatsapp', appName: 'WhatsApp', title: 'Ananya', text: text || 'Leaving now, see you in 10', canReply: true, actions: [{ id: 'read', title: 'Mark as read' }] })
+    case 'burst': {
+      const samples = [
+        { pkg: 'com.whatsapp', appName: 'WhatsApp', title: 'Rahul', text: 'Did you see the build?', canReply: true, actions: [{ id: 'read', title: 'Mark as read' }] },
+        { pkg: 'com.google.android.gm', appName: 'Gmail', title: 'Priya Shah', text: 'Notes from today, and the plan for Friday', canReply: false, actions: [{ id: 'archive', title: 'Archive' }] },
+        { pkg: 'com.slack', appName: 'Slack', title: '#launch', text: 'Meera: release notes are up', canReply: true, actions: [] },
+        { pkg: 'org.telegram.messenger', appName: 'Telegram', title: 'Riya', text: 'Sent you a photo', canReply: true, actions: [] },
+        { pkg: 'com.google.android.calendar', appName: 'Calendar', title: 'Standup', text: 'In 5 min', canReply: false, actions: [] },
+      ]
+      const n = Number(text) || 5
+      for (let i = 0; i < n; i++) setTimeout(() => postNotif(samples[i % samples.length]), i * 400)
+      return
+    }
+    case 'silent':
+      return postNotif({ pkg: 'com.google.android.calendar', appName: 'Calendar', title: 'Gym', text: 'Tomorrow, 7 am', canReply: false, actions: [], silent: true })
+    case 'unnotif': {
+      const i = notifications.findIndex((n) => n.key === text)
+      if (i >= 0) notifications.splice(i, 1)
+      return broadcast({ t: 'notif.removed', key: text })
     }
     case 'otp':
       return broadcast({ t: 'otp', code: String(100000 + Math.floor(Math.random() * 900000)), appName: 'HDFC Bank', time: Date.now() })
