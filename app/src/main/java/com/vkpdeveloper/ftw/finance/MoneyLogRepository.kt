@@ -41,6 +41,9 @@ class MoneyLogRepository(private val context: Context) {
         ) {
             pending.add(transaction)
             savePending(pending)
+            if (transaction.source != "manual" && transaction.source != "reconciliation") {
+                CurrencyController.adoptFromBank(prefs, transaction.currency)
+            }
         }
     }
 
