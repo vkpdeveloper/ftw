@@ -76,7 +76,7 @@ fun PickApps(apps: List<AppModel>, room: Int, onAdd: (List<AppModel>) -> Unit, o
                     modifier = Modifier.padding(bottom = 14.dp),
                 )
             }
-            items(apps, key = { "${it.appPackage}|${it.user}" }) { app ->
+            items(apps, key = { "${it.appPackage}|${it.activityClassName}|${it.user}" }) { app ->
                 val on = app in picked
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
