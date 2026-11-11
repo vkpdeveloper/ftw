@@ -140,6 +140,19 @@ export interface MediaState {
   art?: string | null
 }
 
+/** A live notification on the phone: a ride, an order, an upload. */
+export interface LiveUpdate {
+  key: string
+  pkg: string
+  appName: string
+  title: string
+  status: string
+  /** Rides and deliveries. */
+  trip: boolean
+  /** 0-100 when it has a progress bar with an end. */
+  percent?: number
+}
+
 export type MediaAction = 'play' | 'pause' | 'next' | 'prev' | 'volume_up' | 'volume_down'
 
 export interface PhoneApp {
@@ -313,6 +326,8 @@ export interface PhoneEvents {
   'link.open': { url: string }
   'device.status': DeviceStatus
   'media.state': MediaState
+  /** The whole list on every change, in the phone's order. Part of `notifications`. */
+  'live.state': { items: LiveUpdate[] }
   'deep.state': DeepState
   'profile.state': ProfileState
   'sync.changed': { kind: SyncKind }

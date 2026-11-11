@@ -62,6 +62,7 @@ export function emptyLive(phone: PairedPhone): LivePhone {
     appearance: null,
     device: null,
     media: null,
+    liveUpdates: [],
     deep: null,
     profile: null,
     call: null,
@@ -88,6 +89,9 @@ export function reduceLive(live: LivePhone, message: Wire): boolean {
       return true
     case 'media.state':
       live.media = message.title || message.playing ? (fields as unknown as LivePhone['media']) : null
+      return true
+    case 'live.state':
+      live.liveUpdates = Array.isArray(message.items) ? (message.items as LivePhone['liveUpdates']) : []
       return true
     case 'deep.state':
       live.deep = fields as unknown as LivePhone['deep']
@@ -239,7 +243,7 @@ export class PhoneLink {
       this.hooks.onDisconnected(this, peer)
       this.phone = { ...this.phone, lastSeen: Date.now() }
       this.hooks.onPhoneUpdated(this.phone)
-      this.live = { ...this.live, connected: false, call: null, media: null }
+      this.live = { ...this.live, connected: false, call: null, media: null, liveUpdates: [] }
       this.hooks.onChange()
       if (!this.stopped) this.schedule(MIN_RETRY_MS)
     }

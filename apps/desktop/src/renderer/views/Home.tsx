@@ -17,7 +17,7 @@ import type { MediaAction, Ringer } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useNow, useSnapshot } from '../lib/calm'
 import { bytesLabel, pathLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
-import { Empty, Group, GroupLabel, Icon, Page, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
+import { Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
 
 export function Home() {
   const snap = useSnapshot()
@@ -41,6 +41,7 @@ export function Home() {
         <div>
           <DeepMode />
           <Otp />
+          <LiveUpdates />
           <NowPlaying />
         </div>
         <div>
@@ -164,6 +165,25 @@ function Otp() {
         />
       </Group>
     </section>
+  )
+}
+
+/** The phone's live notifications, as its home line shows them: rides and orders first. */
+function LiveUpdates() {
+  const items = useSnapshot().phone?.liveUpdates
+  const has = useHasFeature('notifications')
+  if (!has || !items?.length) return null
+  return (
+    <Group label="Live">
+      {items.map((item) => (
+        <Row
+          key={item.key}
+          leading={<PhoneImage kind="icon" id={item.pkg} className="h-8 w-8 shrink-0 rounded-[9px]" />}
+          title={item.title}
+          sub={[item.status, item.percent == null ? null : `${item.percent}%`, item.appName].filter(Boolean).join(' · ')}
+        />
+      ))}
+    </Group>
   )
 }
 
