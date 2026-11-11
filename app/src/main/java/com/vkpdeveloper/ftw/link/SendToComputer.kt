@@ -18,7 +18,8 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 
 /**
  * Phone to computer, the ways Android allows: the share sheet ("Send to
- * computer": text, links and files), and the quick settings tile, which opens
+ * computer": text, links and files), and the quick settings tile or the
+ * connection notification's "Send clipboard", which open
  * this see-through screen for a moment because only the focused app may read
  * the clipboard.
  */

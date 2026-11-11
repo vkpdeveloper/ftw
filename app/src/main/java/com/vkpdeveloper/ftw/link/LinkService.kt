@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -115,9 +116,19 @@ class LinkService : Service() {
                 1 -> names[0]
                 else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
             }
+            // Opens the see-through screen the tile uses: only a focused app may read the clipboard.
+            val sendClipboard = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, SendToComputerActivity::class.java)
+                    .setAction(SendToComputerActivity.ACTION_CLIPBOARD)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
             return NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_computer_tile)
                 .setContentTitle("Connected to $who")
+                .addAction(0, "Send clipboard", sendClipboard)
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setSilent(true)
                 .setOngoing(true)
