@@ -8,7 +8,7 @@ import { Dock } from './ui/Dock'
 import { softSpring, ToastHost, useToast } from './ui/kit'
 import { Home } from './views/Home'
 import { Notifications } from './views/Notifications'
-import { Messages } from './views/Messages'
+import { Messages, textBack } from './views/Messages'
 import { Calls } from './views/Calls'
 import { Photos } from './views/Photos'
 import { Files } from './views/Files'
@@ -54,6 +54,10 @@ function Shell() {
   const toast = useToast()
   usePush((event) => {
     if (event.type === 'navigate') setView(event.view)
+    if (event.type === 'compose') {
+      textBack(event.address, event.name)
+      setView('messages')
+    }
     if (event.type === 'otp') toast(`${event.code} copied, from ${event.appName}`)
   })
   useEffect(() => {

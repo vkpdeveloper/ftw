@@ -6,7 +6,16 @@ import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot
 import { threadMarks } from '../lib/format'
 import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, Skeleton, softSpring, useToast } from '../ui/kit'
 
-type Open = { threadId: string; address: string; name?: string } | { threadId: null; address: string; name?: string }
+/** [compose]: opened by Text back, so the number is set and the text field takes focus. */
+type Open = { threadId: string | null; address: string; name?: string; compose?: boolean }
+
+/** A number Text back wants open. Messages takes it once its threads load, mounted already or not. */
+let textTo: { address: string; name?: string } | null = null
+const wanting = new Set<() => void>()
+export function textBack(address: string, name?: string) {
+  textTo = { address, name }
+  wanting.forEach((wake) => wake())
+}
 
 /**
  * The phone takes a text at once but stores it a moment later, and says nothing
@@ -33,6 +42,21 @@ export function Messages() {
     setOpen(thread)
     setSentTo(null)
   }, [threads, sentTo])
+  const [wanted, setWanted] = useState(textTo)
+  useEffect(() => {
+    const wake = () => setWanted(textTo)
+    wanting.add(wake)
+    return () => {
+      wanting.delete(wake)
+    }
+  }, [])
+  useEffect(() => {
+    if (!wanted || threads.state !== 'ready') return
+    const thread = threads.data.threads.find((t) => sameNumber(t.address, wanted.address))
+    setOpen({ ...(thread ?? { threadId: null, ...wanted }), compose: true })
+    textTo = null
+    setWanted(null)
+  }, [threads, wanted])
 
   const away = !phone?.connected
   // Away, the last copy of the texts still shows, read only.
@@ -146,7 +170,7 @@ function Conversation({
   const [outbox, setOutbox] = useState<{ id: string; body: string; time: number }[]>([])
   const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null)
   const end = useRef<HTMLDivElement>(null)
-  const choosing = !open.threadId && !open.name
+  const choosing = !open.threadId && !open.name && !open.compose
   const { contacts, denied } = useContactSearch(address, choosing)
   const stored = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
   const waiting = outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000))
@@ -248,6 +272,7 @@ function Conversation({
           onChange={setText}
           onSubmit={() => void send()}
           disabled={sending}
+          autoFocus={open.compose}
           placeholder="Text message"
           trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void send()} />}
         />

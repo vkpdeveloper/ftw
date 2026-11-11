@@ -208,7 +208,8 @@ function applyLook(snap: Snapshot) {
 
 // ---- windows -------------------------------------------------------------
 
-function showMain(view?: View) {
+/** [then] follows the navigate, for a view that should open on something in particular. */
+function showMain(view?: View, then?: PushEvent) {
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = createMainWindow(true)
     mainWindow.on('close', (event) => {
@@ -217,12 +218,16 @@ function showMain(view?: View) {
       mainWindow?.hide()
       dockToBackground()
     })
-    if (view) mainWindow.webContents.once('did-finish-load', () => push({ type: 'navigate', view }))
+    mainWindow.webContents.once('did-finish-load', () => {
+      if (view) push({ type: 'navigate', view })
+      if (then) push(then)
+    })
   } else {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
     if (view) push({ type: 'navigate', view })
+    if (then) push(then)
   }
   if (process.platform === 'darwin') void app.dock?.show()
   usage.opened()
@@ -1113,6 +1118,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async openMain(view) {
     barWindow?.hide()
     showMain(view)
+  },
+  async textBack(address, name) {
+    used('text_back', 'call')
+    showMain('messages', { type: 'compose', address, name })
   },
   async openExternal(url) {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url)

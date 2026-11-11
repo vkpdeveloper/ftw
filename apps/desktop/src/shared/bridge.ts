@@ -214,6 +214,8 @@ export interface Actions {
   hideBar(): Promise<void>
   resizeBar(height: number): Promise<void>
   openMain(view?: View): Promise<void>
+  /** From the call popup: Messages on [address] with the text field ready. */
+  textBack(address: string, name?: string): Promise<void>
   openExternal(url: string): Promise<void>
   openExtensionFolder(): Promise<void>
   desktopTime(days: number): Promise<DesktopDay[]>
@@ -244,6 +246,7 @@ export type PushEvent =
   | { type: 'delta'; tag: string; text: string; bubble?: boolean }
   | { type: 'step'; tag: string; stepId: string; step: ChatStep }
   | { type: 'navigate'; view: View }
+  | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
   | { type: 'otp'; code: string; appName: string }
