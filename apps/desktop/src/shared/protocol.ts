@@ -7,6 +7,7 @@ export const FEATURES = [
   'sms',
   'calls',
   'clipboard',
+  'clipimage',
   'files',
   'links',
   'photos',
@@ -92,6 +93,8 @@ export interface FileOffer {
   name: string
   size: number
   mime: string
+  /** An image for the clipboard rather than a file to save. Only sent to a side with `clipimage`. */
+  clip?: boolean
 }
 
 export interface Photo {
