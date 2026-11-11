@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { awayLine, barLabel, dayLabel, sinceLabel, threadMarks } from '../src/renderer/lib/format'
+import { awayLine, barLabel, dayLabel, shortDate, sinceLabel, threadMarks } from '../src/renderer/lib/format'
 
 const now = new Date(2026, 10, 11, 21, 41).getTime()
 
@@ -44,4 +44,12 @@ test('bar values stay short', () => {
   expect(barLabel(0)).toBe('')
   expect(barLabel(45)).toBe('45 min')
   expect(barLabel(126)).toBe('2.1 h')
+})
+
+test('row dates keep the clock only for today and the year only for other years', () => {
+  expect(shortDate(new Date(2026, 10, 11, 12, 31).getTime(), now)).toBe('Today, 12:31 PM')
+  expect(shortDate(new Date(2026, 10, 10, 9, 0).getTime(), now)).toBe('Yesterday')
+  expect(shortDate(new Date(2026, 10, 9, 9, 0).getTime(), now)).toBe('Mon')
+  expect(shortDate(new Date(2026, 9, 2).getTime(), now)).toBe('Oct 2')
+  expect(shortDate(new Date(2025, 9, 2).getTime(), now)).toBe('Oct 2, 2025')
 })

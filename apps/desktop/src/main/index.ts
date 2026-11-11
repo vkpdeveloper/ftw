@@ -43,7 +43,8 @@ import { DiskCache } from './cache'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
-import type { Actions, Pairing, PhoneItem, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import type { Actions, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import { addRecent } from './recentCalls'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
 import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
 import {
@@ -111,6 +112,14 @@ let pairAttempt: PairingAttempt | null = null
 const notes: Snapshot['notes'] = {}
 type SyncCache = Record<string, Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>>
 const syncCache = readJson<SyncCache>('sync-cache.json', {})
+/** Recent calls per phone id. */
+const recentCalls = readJson<Record<string, RecentCall[]>>('calls.json', {})
+
+function rememberCall(phoneId: string, call: { number: string; name?: string }) {
+  recentCalls[phoneId] = addRecent(recentCalls[phoneId] ?? [], call, Date.now())
+  writeJson('calls.json', recentCalls)
+  changed()
+}
 
 let mainWindow: BrowserWindow | null = null
 let barWindow: BrowserWindow | null = null
@@ -169,7 +178,7 @@ function snapshot(): Snapshot {
     })),
     candidates: discovery.candidates(pairedIds, pairedTail),
     pairing,
-    phone: link ? { ...link.live, sync: syncCache[link.phone.id] ?? {} } : null,
+    phone: link ? { ...link.live, sync: syncCache[link.phone.id] ?? {}, recentCalls: recentCalls[link.phone.id] ?? [] } : null,
     settings,
     transfers: transfers.list,
     notes,
@@ -612,6 +621,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       if (typeof message.code === 'string') handleOtp(message as unknown as Otp)
       return
     case 'call.state':
+      if (link.live.call?.state === 'ringing' && link.live.call.number) rememberCall(link.phone.id, { number: link.live.call.number, name: link.live.call.name })
       showCall()
       return
     case 'deep.state': {
@@ -699,6 +709,8 @@ function removePhone(id: string) {
   delete syncCache[id]
   writeJson('sync-cache.json', syncCache)
   diskCache.dropPhone(id)
+  delete recentCalls[id]
+  writeJson('calls.json', recentCalls)
   usage.phoneForgotten(id)
   persistPhones()
   changed()
@@ -858,6 +870,12 @@ function pushProgress(message: Wire, tag: string, win: BrowserWindow | null) {
 
 const actions = (event: IpcMainInvokeEvent): Actions => ({
   request: (t, params, tag) => requestFor(event, t, params, tag),
+  async dial(number, name) {
+    const outcome = await requestFor(event, 'call.dial', { number })
+    const id = focused()?.phone.id
+    if (outcome.ok && id) rememberCall(id, { number, name })
+    return outcome
+  },
   async event(t, fields) {
     const link = focused()
     link?.peer?.send({ t, ...fields })

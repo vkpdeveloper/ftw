@@ -1,6 +1,7 @@
 import { Call02Icon, CallEnd01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useState } from 'react'
-import { request, RequestError, useContactSearch, useHasFeature, useSnapshot } from '../lib/calm'
+import { calm, request, RequestError, useContactSearch, useHasFeature, useSnapshot } from '../lib/calm'
+import { shortDate } from '../lib/format'
 import { AwayNote, Empty, Group, Icon, Page, PillField, RoundButton, Rise, Row, SolidButton, useToast } from '../ui/kit'
 
 export function Calls() {
@@ -12,7 +13,11 @@ export function Calls() {
 
   const fail = (error: unknown) =>
     toast(error instanceof RequestError && error.code === 'denied' ? 'Allow calls for CalmOS on the phone first' : 'The phone could not do that')
-  const dial = (number: string) => void request('call.dial', { number }).then(() => toast(`Calling ${number} on the phone`), fail)
+  const dial = async (number: string, name?: string) => {
+    const outcome = await calm.invoke('dial', number, name)
+    if (outcome.ok) toast(`Calling ${name || number} on the phone`)
+    else fail(new RequestError(outcome.code, outcome.msg))
+  }
   const looksLikeNumber = /^[+\d][\d\s()-]{2,}$/.test(query.trim())
 
   if (!phone?.connected) return <Page title="Calls"><AwayNote /></Page>
@@ -41,11 +46,25 @@ export function Calls() {
           icon={Search01Icon}
           value={query}
           onChange={setQuery}
-          onSubmit={() => (looksLikeNumber ? dial(query.trim()) : undefined)}
+          onSubmit={() => (looksLikeNumber ? void dial(query.trim()) : undefined)}
           placeholder="Search contacts or type a number"
-          trailing={looksLikeNumber ? <RoundButton icon={Call02Icon} label="Call" size={38} active onClick={() => dial(query.trim())} /> : null}
+          trailing={looksLikeNumber ? <RoundButton icon={Call02Icon} label="Call" size={38} active onClick={() => void dial(query.trim())} /> : null}
         />
       </div>
+      {contacts === null && phone.recentCalls.length ? (
+        <Group label="Recent">
+          {phone.recentCalls.map((recent, index) => (
+            <Rise key={recent.number} index={index}>
+              <Row
+                title={recent.name || recent.number}
+                sub={shortDate(recent.time)}
+                onClick={() => void dial(recent.number, recent.name)}
+                trailing={<span className="text-[13.5px] text-ink/50">Call</span>}
+              />
+            </Rise>
+          ))}
+        </Group>
+      ) : null}
       {contacts === null ? (
         <div className="px-2 pt-6 text-[13.5px] text-ink/45">The call rings on your phone. Answer it there, or use a headset paired with the phone.</div>
       ) : denied ? (
@@ -60,7 +79,7 @@ export function Calls() {
                 <Row
                   title={contact.name}
                   sub={number}
-                  onClick={() => dial(number)}
+                  onClick={() => void dial(number, contact.name)}
                   trailing={<Icon icon={Call02Icon} size={18} className="text-ink/50" />}
                 />
               </Rise>

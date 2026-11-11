@@ -57,6 +57,15 @@ export function dayLabel(time: number, now = Date.now()): string {
   return date.toLocaleDateString([], sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
+/** For a row: "Today, 12:31 PM", "Yesterday", "Mon" this past week, else as dayLabel. */
+export function shortDate(time: number, now = Date.now()): string {
+  const day = dayLabel(time, now)
+  if (day === 'Today') return `Today, ${new Date(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+  const days = Math.round((startOfDay(now) - startOfDay(time)) / DAY_MS)
+  if (days > 1 && days < 7) return new Date(time).toLocaleDateString([], { weekday: 'short' })
+  return day
+}
+
 /** A new run starts on a change of side, a new day or a quiet gap this long. */
 const RUN_GAP_MS = 15 * 60_000
 

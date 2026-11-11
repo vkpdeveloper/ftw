@@ -90,6 +90,14 @@ export interface LivePhone {
   otp: Otp | null
   notifications: Notif[]
   sync: Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>
+  /** Calls this computer saw ring or placed, newest first. The phone has no call log to share. */
+  recentCalls: RecentCall[]
+}
+
+export interface RecentCall {
+  number: string
+  name?: string
+  time: number
 }
 
 export interface Snapshot {
@@ -170,6 +178,8 @@ export interface OpenWithApp {
 /** Local actions handled in the main process. */
 export interface Actions {
   request<K extends RequestType>(t: K, params: RequestParams<K>, tag?: string): Promise<RequestOutcome<K>>
+  /** call.dial that also keeps [name] for Recent in Calls. */
+  dial(number: string, name?: string): Promise<RequestOutcome<'call.dial'>>
   event(t: 'notif.dismiss' | 'clip.set' | 'link.open', fields: Record<string, string>): Promise<void>
   /** Pairs a found phone, or a typed address as `addr:host[:port]`. False when there is nothing to dial. */
   pair(candidateKey: string): Promise<boolean>

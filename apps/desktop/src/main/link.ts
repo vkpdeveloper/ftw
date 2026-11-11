@@ -71,6 +71,7 @@ export function emptyLive(phone: PairedPhone): LivePhone {
     otp: null,
     notifications: [],
     sync: {},
+    recentCalls: [],
   }
 }
 
