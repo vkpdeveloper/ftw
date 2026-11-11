@@ -1190,13 +1190,14 @@ fun HomeScreen(
                 goal = prefs.deepModeGoal,
                 note = deepNoteDraft,
                 onNoteChange = { deepNoteDraft = it },
-                ghost = "Keep going",
-                solid = "End",
-                onGhost = { deepEndSheet = false },
-                onSolid = {
+                // Keeping on is the easy tap; ending early is the quiet one.
+                ghost = "End",
+                solid = "Keep going",
+                onGhost = {
                     deepEndSheet = false
                     deepModeSaved(DeepModeManager.endNow(context, deepNoteDraft))
                 },
+                onSolid = { deepEndSheet = false },
                 onDismiss = { deepEndSheet = false },
             )
         } else if (deepModeTimeUp != null && !deepModeActive) {
@@ -1325,10 +1326,11 @@ fun HomeScreen(
                             style = FtwTheme.typography.appName,
                             textAlign = textAlign,
                         )
-                        // Hangs left of the name (in the row's side padding) so the
-                        // name itself stays lined up with the rows that have no dot.
+                        // Hangs left of the name, out in the row's 18dp side padding
+                        // with an 8dp gap, so the name stays lined up with the rows
+                        // that have no dot. Alignment alone would put it on the first letter.
                         if (app.pkg in notified && !editingHome) {
-                            NotificationDot(Modifier.align(Alignment.CenterStart))
+                            NotificationDot(Modifier.align(Alignment.CenterStart).offset(x = (-14).dp))
                         }
                     }
                 }
