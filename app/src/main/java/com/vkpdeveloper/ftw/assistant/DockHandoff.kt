@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane
 
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
@@ -30,6 +31,20 @@ object DockHandoff {
 
     /** Extra on a MainActivity intent naming the [HomeView] to open, e.g. "NOTIFICATIONS". */
     const val EXTRA_HOME_VIEW = "com.vkpdeveloper.ftw.extra.HOME_VIEW"
+
+    /**
+     * Extra naming a Settings page to open, from another app (CalmOS Link's
+     * Computers row). Only [OPENABLE_PANES] are honoured, so no outside app
+     * can land on a page that must ask for the screen lock first.
+     */
+    const val EXTRA_SETTINGS_PANE = "com.vkpdeveloper.ftw.extra.SETTINGS_PANE"
+    private val OPENABLE_PANES = setOf(SettingsPane.COMPUTERS)
+
+    /** The Settings page [intent] asks for, when it is one an outside app may open. */
+    fun requestedPane(intent: Intent?): SettingsPane? {
+        val asked = intent?.getStringExtra(EXTRA_SETTINGS_PANE) ?: return null
+        return OPENABLE_PANES.firstOrNull { it.name == asked }
+    }
 
     /** Brings home to the front on [view], from anywhere. */
     fun openHome(context: Context, view: HomeView) {
