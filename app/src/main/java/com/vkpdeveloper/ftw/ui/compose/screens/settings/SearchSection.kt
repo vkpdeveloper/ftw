@@ -83,7 +83,7 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
             }
         }
         if (enabled && apps.isNotEmpty()) {
-            settingsCardItems(ordered, key = { it.appPackage }, label = "Apps", animate = true) { app ->
+            settingsCardItems(ordered, key = { it.appPackage }, label = "Show shortcuts from", animate = true) { app ->
                 // Keyed on scope: the same switch means "hidden" under all
                 // apps and "picked" under apps I pick.
                 var allowed by remember(scope) { mutableStateOf(prefs.isDrawerShortcutAllowed(app.appPackage)) }
