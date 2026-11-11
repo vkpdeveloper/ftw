@@ -484,7 +484,7 @@ fun AppDrawerScreen(
                     },
                     hint = when {
                         sentToAi -> ""
-                        flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP -> "Search apps"
+                        flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP -> "Search"
                         else -> "Choose an app"
                     },
                     focusRequester = focusRequester,

@@ -174,7 +174,7 @@ fun HomeDock(
             pillIcon = if (taskField.editing) R.drawable.ic_hi_rename else R.drawable.ic_hi_plus,
             viewIcon = current.icon,
         )
-        else -> DockFace("Search apps", R.drawable.ic_hi_search, current.icon)
+        else -> DockFace("Search", R.drawable.ic_hi_search, current.icon)
     }
     DisposableEffect(face) {
         DockHandoff.face = face
@@ -300,7 +300,7 @@ private fun SearchShape(
             .clip(CircleShape)
             .background(dockSurface())
             .combinedClickable(
-                onClickLabel = if (expanded) "Close" else "Search apps",
+                onClickLabel = if (expanded) "Close" else "Search",
                 role = Role.Button,
                 onLongClickLabel = onLongClick?.let { "Capture" },
                 onLongClick = onLongClick,
@@ -345,7 +345,7 @@ private fun SearchShape(
             }
             Spacer(Modifier.width(10.dp))
             FtwText(
-                text = "Search apps",
+                text = "Search",
                 style = searchLabelStyle(),
                 alpha = 0.55f * (1f - progress),
                 maxLines = 1,
@@ -376,7 +376,7 @@ private fun TaskFieldShape(
         animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium),
         label = "taskFieldHeight",
     )
-    // Same size as the "Search apps" label it stands in for.
+    // Same size as the "Search" label it stands in for.
     val textStyle = searchLabelStyle().copy(color = FtwTheme.colors.primary)
     val iconStart = (DOCK_HEIGHT - SEARCH_ICON_SIZE) / 2
     // Held as a TextFieldValue so a draft set from outside (a task put in for
