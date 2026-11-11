@@ -181,6 +181,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.assistant.DockHandoff
 import com.vkpdeveloper.ftw.analytics.Analytics
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
@@ -320,6 +321,15 @@ fun HomeScreen(
     var editingHome by rememberSaveable { mutableStateOf(false) }
     // The same long-press, pill and Done on the Widgets view (Settings > Labs).
     var editingWidgets by rememberSaveable { mutableStateOf(false) }
+    // Home was pressed while search or chat was on top: come back to Essentials, not the saved view.
+    remember {
+        if (DockHandoff.homePressPending) {
+            DockHandoff.homePressPending = false
+            homeView = HomeView.ESSENTIALS
+            editingHome = false
+            editingWidgets = false
+        }
+    }
     // On Tasks the dock's pill is a field for a new task; typing is its focus.
     // Read only in TaskDraftScope and in callbacks, so typing recomposes the dock alone.
     val taskDraftState = rememberSaveable { mutableStateOf("") }
@@ -384,6 +394,7 @@ fun HomeScreen(
             // Android redelivers HOME after some permission grants; that
             // must not throw the user out of Setup.
             if (PermissionFlowGuard.isActive) return@Consumer
+            DockHandoff.homePressPending = false
             focusManager.clearFocus()
             homeView = HomeView.ESSENTIALS
             dockExpanded = false
@@ -1601,7 +1612,17 @@ fun HomeScreen(
             enter = fadeIn(tween(VIEW_FADE_MS)),
             exit = fadeOut(tween(VIEW_FADE_MS)),
         ) {
-            settings(PaddingValues(top = statusTop, bottom = dockTop + 8.dp), showTour)
+            Box(Modifier.fillMaxSize()) {
+                settings(PaddingValues(top = statusTop, bottom = dockTop + 8.dp), showTour)
+                // The dock is see-through; rows scrolling under it would print through.
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(dockTop + 8.dp)
+                        .background(Color.Black),
+                )
+            }
         }
 
         // Essentials only: Tasks and Notifications already use this slot.
