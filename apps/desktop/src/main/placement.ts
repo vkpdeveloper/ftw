@@ -17,3 +17,12 @@ export function restorable(saved: Rect | undefined, screens: Rect[]): Rect | und
   const onScreen = screens.some((s) => grabX >= s.x && grabX < s.x + s.width && grabY >= s.y && grabY < s.y + s.height)
   return onScreen ? saved : undefined
 }
+
+/**
+ * Where a corner window goes in [area]: top right, or bottom right on Windows,
+ * where the system shows its own notifications.
+ */
+export function corner(area: Rect, width: number, height: number, bottom: boolean, margin = 0): { x: number; y: number } {
+  const x = area.x + area.width - width - margin
+  return { x, y: bottom ? area.y + area.height - height - margin : area.y + margin }
+}

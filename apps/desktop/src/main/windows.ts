@@ -1,7 +1,10 @@
 import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
-import { restorable, type Rect } from './placement'
+import { corner, restorable, type Rect } from './placement'
+
+/** Windows shows notifications bottom right, so banners and the call card go there too. */
+const bottomCorner = process.platform === 'win32'
 import { readJson, writeJson } from './store'
 
 type Kind = CalmBridge['windowKind']
@@ -128,8 +131,8 @@ export function createCallWindow(): BrowserWindow {
     webPreferences: webPreferences('call'),
   })
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  const { x, y, width } = screen.getPrimaryDisplay().workArea
-  win.setPosition(x + width - 380 - 16, y + 16)
+  const { x, y } = corner(screen.getPrimaryDisplay().workArea, 380, 128, bottomCorner, 16)
+  win.setPosition(x, y)
   load(win)
   return win
 }
@@ -191,9 +194,10 @@ export function createBannerWindow(): BrowserWindow {
   return win
 }
 
-/** Top right of the display the pointer is on. */
+/** The corner of the display the pointer is on. */
 export function placeBanners(win: BrowserWindow, height: number) {
-  const { x, y, width, height: room } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
   // A long stack (Show more) scrolls inside the window instead of running off the screen.
-  win.setBounds({ x: x + width - BANNER_WIDTH, y, width: BANNER_WIDTH, height: Math.max(1, Math.min(room, Math.round(height))) })
+  const fit = Math.max(1, Math.min(area.height, Math.round(height)))
+  win.setBounds({ ...corner(area, BANNER_WIDTH, fit, bottomCorner), width: BANNER_WIDTH, height: fit })
 }
