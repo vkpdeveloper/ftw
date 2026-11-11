@@ -88,7 +88,9 @@ const valueLabel = (id: string) =>
 
 // --- Pieces -----------------------------------------------------------------
 
-const FONT = `Roboto, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+// Figtree, the app's font, served from /fonts so the page loads nothing from other hosts.
+const FONT = `Figtree, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+const FONT_FACE = `@font-face{font-family:Figtree;font-style:normal;font-weight:300 900;font-display:swap;src:url(/fonts/figtree-latin.woff2) format("woff2")}`;
 
 const shell = (title: string, body: string, scripts = "") => `<!doctype html>
 <html lang="en">
@@ -99,6 +101,8 @@ const shell = (title: string, body: string, scripts = "") => `<!doctype html>
     <meta name="theme-color" content="#000000" />
     <meta name="robots" content="noindex, nofollow" />
     <title>${esc(title)}</title>
+    <link rel="preload" href="/fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <style>${FONT_FACE}</style>
     <link rel="stylesheet" href="/styles.css" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
   </head>
