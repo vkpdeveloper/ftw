@@ -15,7 +15,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState } from 'react'
 import type { MediaAction, Ringer } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useNow, useSnapshot } from '../lib/calm'
-import { bytesLabel, pathLabel } from '../lib/format'
+import { bytesLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
 import { openAddPhoneNext } from './Settings'
 import { AwayNote, Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
@@ -54,10 +54,10 @@ export function Home() {
           <Otp />
           <LiveUpdates />
           <NowPlaying />
+          <SendToPhone />
         </div>
         <div>
           <PhoneControls />
-          <SendToPhone />
         </div>
       </div>
       ) : null}
@@ -243,7 +243,6 @@ function PhoneControls() {
       <Group>
         {has && device ? (
           <>
-            <Row title="Battery" trailing={<span className="text-ink/60">{device.battery}%{device.charging ? ', charging' : ''}</span>} />
             <div className="px-[18px] py-3">
               <Segmented
                 options={RINGERS}
@@ -296,7 +295,6 @@ function PhoneControls() {
             }
           />
         ) : null}
-        <Row title="Connection" trailing={<span className="text-ink/60">{pathLabel(phone.path)}</span>} />
       </Group>
     </section>
   )
