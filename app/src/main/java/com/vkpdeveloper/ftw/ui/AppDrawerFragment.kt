@@ -48,6 +48,7 @@ import com.vkpdeveloper.ftw.helper.ContactsHelper
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
+import com.vkpdeveloper.ftw.link.LinkClipboard
 import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkOpener
 import com.vkpdeveloper.ftw.links.LinkUrls
@@ -441,7 +442,12 @@ class AppDrawerFragment : Fragment() {
         if (image == null) {
             copyClipboardItem(item.text)
         } else if (ClipImages.file(requireContext(), image).exists()) {
-            ClipImages.setClip(requireContext(), image, "clip")
+            val context = requireContext().applicationContext
+            LinkClipboard.markHistoryImage(image)
+            ClipImages.setClip(context, image, "clip")
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                LinkClipboard.sendHistoryImage(context, image)
+            }
             requireContext().showToast("Copied image")
         } else {
             // Lost with a restore, which leaves images out of the backup.

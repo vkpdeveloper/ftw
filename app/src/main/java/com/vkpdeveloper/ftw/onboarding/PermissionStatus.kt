@@ -73,7 +73,11 @@ object PermissionStatus {
         Capability.DND_ACCESS -> isDndAccessGranted(context)
         Capability.CALENDAR -> isPermissionGranted(context, Manifest.permission.READ_CALENDAR)
         Capability.MICROPHONE -> isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
-        Capability.PHONE_CALLS -> runtimePermissions(capability).all { isPermissionGranted(context, it) }
+        // Dialing (CALL_PHONE) is asked for with the rest, but only the ringing side gates
+        // Calls, so people who turned Calls on before dialing existed keep it.
+        Capability.PHONE_CALLS -> runtimePermissions(capability)
+            .filter { it != Manifest.permission.CALL_PHONE }
+            .all { isPermissionGranted(context, it) }
         Capability.PHOTOS -> isPhotosGranted(context)
         Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.granted(context)
     }
@@ -160,8 +164,8 @@ object PermissionStatus {
         Capability.MICROPHONE -> arrayOf(Manifest.permission.RECORD_AUDIO)
         Capability.PHONE_CALLS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS)
-            else arrayOf(Manifest.permission.READ_PHONE_STATE)
+                arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.CALL_PHONE)
+            else arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE)
         Capability.PHOTOS -> when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
                 arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
