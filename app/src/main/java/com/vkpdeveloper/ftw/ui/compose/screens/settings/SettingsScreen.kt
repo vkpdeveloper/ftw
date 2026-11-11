@@ -229,7 +229,7 @@ fun SettingsScreen(
                     SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
                     SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onEnable = enable, onBack = up)
                     SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it })
-                    SettingsPane.SPENDING -> SpendingPage(viewModel, onBack = up)
+                    SettingsPane.SPENDING -> SpendingPage(onBack = up)
                     SettingsPane.BUDGET -> BudgetPage(
                         prefs = prefs,
                         onEnable = enable,
@@ -279,6 +279,7 @@ fun SettingsScreen(
                             pane = SettingsPane.PAUSED_APPS
                         },
                         onOpenAppLock = ::openAppLock,
+                        onRebuildMoney = viewModel::rebuildSpentsDatabase,
                     )
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(

@@ -96,6 +96,7 @@ object SettingsSearchIndex {
         Entry("Share anonymous usage", SettingsPane.SYSTEM, listOf("analytics", "usage data")),
         Entry("Folder", SettingsPane.SYSTEM, listOf("files", "storage", "config")),
         Entry("Load from files", SettingsPane.SYSTEM, listOf("reload config", "config.json", "import")),
+        Entry("Rebuild from files", SettingsPane.SYSTEM, listOf("rebuild money", "repair spends")),
         Entry("Hide notifications during Do Not Disturb", SettingsPane.SYSTEM, listOf("dnd", "do not disturb")),
     )
 }

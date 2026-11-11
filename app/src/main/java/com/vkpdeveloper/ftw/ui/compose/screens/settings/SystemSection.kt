@@ -27,7 +27,6 @@ import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.storage.FtwRoot
-import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import kotlinx.coroutines.launch
 
 @Composable
@@ -38,10 +37,10 @@ fun SystemPage(
     onBack: () -> Unit,
     onOpenPausedApps: () -> Unit,
     onOpenAppLock: () -> Unit,
+    onRebuildMoney: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val privacyMode = LocalPrivacyMode.current
     val pausedCount = remember { PausedAppsStore(context).packages.size }
     val appLockOn = remember { prefs.appLockEnabled && AppLock.hasScreenLock(context) }
     var customRoot by remember { mutableStateOf(FtwRoot.isCustom(context)) }
@@ -50,19 +49,11 @@ fun SystemPage(
     val rootPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         customRoot = FtwRoot.isCustom(context)
     }
-    var privacy by remember { mutableStateOf(prefs.privacyMode) }
     var tips by remember { mutableStateOf(prefs.tipsEnabled) }
     var shareUsage by remember { mutableStateOf(prefs.shareUsage) }
 
     SettingsPage(title = "System", onBack = onBack) {
         SettingsCard {
-            NavRow("Paused apps", value = if (pausedCount == 1) "1 app" else "$pausedCount apps", onClick = onOpenPausedApps)
-            NavRow("App lock", value = if (appLockOn) "On" else "Off", onClick = onOpenAppLock)
-            SwitchRow("Hide amounts", privacy, subtitle = "Blur money values until you tap them") {
-                prefs.privacyMode = it
-                privacyMode.value = it
-                privacy = it
-            }
             SwitchRow("Daily tip", tips) {
                 prefs.tipsEnabled = it
                 tips = it
@@ -78,6 +69,10 @@ fun SystemPage(
                 shareUsage = it
             }
         }
+        SettingsCard(label = "Apps") {
+            NavRow("Paused apps", value = if (pausedCount == 1) "1 app" else "$pausedCount apps", onClick = onOpenPausedApps)
+            NavRow("App lock", value = if (appLockOn) "On" else "Off", onClick = onOpenAppLock)
+        }
         SettingsCard(label = "Files") {
             NavRow(
                 "Folder",
@@ -86,17 +81,6 @@ fun SystemPage(
             ) {
                 rootPicker.launch(Intent(context, MoneyLogDirectoryPickerActivity::class.java))
             }
-            ActionRow("Reload config", "Reload", subtitle = "Read config.json again") {
-                scope.launch {
-                    val loaded = AppConfigStore.refresh(context)
-                    if (loaded == null) {
-                        context.showToast("config.json not found")
-                        return@launch
-                    }
-                    context.showToast("Config reloaded")
-                    applyLoadedLock(loaded) { (context as? Activity)?.recreate() }
-                }
-            }
             ActionRow("Load from files", "Load", subtitle = "Files win over what's in the app") {
                 scope.launch {
                     val loaded = AppConfigStore.refresh(context)
@@ -104,6 +88,10 @@ fun SystemPage(
                     context.showToast(if (ok) "Loaded from files" else "habit.json not found")
                     applyLoadedLock(loaded) { (context as? Activity)?.recreate() }
                 }
+            }
+            ActionRow("Rebuild from files", "Rebuild", subtitle = "Reads every money file again") {
+                onRebuildMoney()
+                context.showToast("Rebuilding")
             }
         }
     }

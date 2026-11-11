@@ -37,7 +37,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.BudgetData
 import com.vkpdeveloper.ftw.data.FixedPayment
 import com.vkpdeveloper.ftw.data.Prefs
@@ -145,15 +144,11 @@ fun FinancePage(
     val subs = remember { SubscriptionStore.read(context).filter { !it.deleted } }
     val plan = remember { Plan(prefs, subs) }
     val missing = TRACKER_CAPABILITIES.filterNot { PermissionStatus.isGranted(context, prefs, it) }
+    val privacyMode = LocalPrivacyMode.current
+    var privacy by remember { mutableStateOf(prefs.privacyMode) }
 
     SettingsPage(title = "Finance", onBack = onBack) {
-        if (plan.income <= 0.0) {
-            SettingsCard {
-                ActionRow("Monthly plan", "Set up", subtitle = "Add your income to see where it goes") {
-                    onOpen(SettingsPane.BUDGET)
-                }
-            }
-        } else {
+        if (plan.income > 0.0) {
             SnapshotCard(
                 month = SpentsCalendar.currentRange(SpentsCalendar.Period.MONTH).label,
                 spent = spent,
@@ -192,9 +187,13 @@ fun FinancePage(
         }
 
         SettingsCard {
+            // Before income is set, Budget is the one way in to the plan, so it leads with Set up.
+            if (plan.income <= 0.0) {
+                ActionRow("Budget", "Set up", subtitle = "Add your income to see where it goes") { onOpen(SettingsPane.BUDGET) }
+            }
             NavRow("Spending", value = "${formatAmount(weekSpent)} this week") { onOpen(SettingsPane.SPENDING) }
-            NavRow("Budget", value = if (plan.income > 0) "${formatAmount(plan.spendable)} free" else null) {
-                onOpen(SettingsPane.BUDGET)
+            if (plan.income > 0.0) {
+                NavRow("Budget", value = "${formatAmount(plan.spendable)} free") { onOpen(SettingsPane.BUDGET) }
             }
             NavRow(
                 "Subscriptions",
@@ -202,6 +201,14 @@ fun FinancePage(
             ) { onOpen(SettingsPane.SUBSCRIPTIONS) }
             NavRow("Currency", value = "${CurrencyController.symbol} ${CurrencyController.selected.code}") {
                 onOpen(SettingsPane.CURRENCY)
+            }
+        }
+
+        SettingsCard {
+            SwitchRow("Hide amounts", privacy, subtitle = "Blur money values until you tap them") {
+                prefs.privacyMode = it
+                privacyMode.value = it
+                privacy = it
             }
         }
     }
@@ -283,7 +290,7 @@ private val PERIODS = listOf(
 )
 
 @Composable
-fun SpendingPage(viewModel: MainViewModel, onBack: () -> Unit) {
+fun SpendingPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = remember { SpentsDatabase.getInstance(context).spentsDao() }
@@ -376,10 +383,6 @@ fun SpendingPage(viewModel: MainViewModel, onBack: () -> Unit) {
                         context.showToast("Saved ${result.fileName}")
                     }
                 }
-            }
-            ActionRow("Rebuild from files", "Rebuild", subtitle = "Reads every money file again") {
-                viewModel.rebuildSpentsDatabase()
-                context.showToast("Rebuilding")
             }
         }
     }
