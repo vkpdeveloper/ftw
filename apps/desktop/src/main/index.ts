@@ -200,7 +200,8 @@ function applyLook(snap: Snapshot) {
   const source = theme ?? 'system'
   if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source
   const dark = theme ? theme === 'dark' : nativeTheme.shouldUseDarkColors
-  mainWindow?.setBackgroundColor(dark ? '#000000' : '#ffffff')
+  // Quitting destroys the window before a state update queued with setImmediate runs.
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(dark ? '#000000' : '#ffffff')
 }
 
 // ---- windows -------------------------------------------------------------
