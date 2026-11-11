@@ -160,8 +160,8 @@ object PermissionStatus {
         Capability.MICROPHONE -> arrayOf(Manifest.permission.RECORD_AUDIO)
         Capability.PHONE_CALLS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS)
-            else arrayOf(Manifest.permission.READ_PHONE_STATE)
+                arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.CALL_PHONE)
+            else arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE)
         Capability.PHOTOS -> when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
                 arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
