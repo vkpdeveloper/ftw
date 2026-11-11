@@ -19,7 +19,8 @@ import java.io.File
  * background. Phone to computer is limited by Android 10+, which only lets
  * the focused app read the clipboard, so copies reach the computer from
  * ftw's own screens, the Send to computer share target, the quick settings
- * tile and the assistant.
+ * tile and the assistant. Copies ftw sees go on their own only to a
+ * computer whose Share clipboard switch is on.
  */
 object LinkClipboard {
     private val main = Handler(Looper.getMainLooper())
@@ -31,6 +32,9 @@ object LinkClipboard {
 
     /** `hello.features` name for images on the clipboard; computers without it never get one. */
     const val IMAGE_FEATURE = "clipimage"
+
+    /** A computer lists this only while its Share clipboard switch is on. */
+    private const val SHARING_FEATURE = "clipboard"
 
     fun set(context: Context, text: String) {
         if (text.isEmpty()) return
@@ -49,8 +53,9 @@ object LinkClipboard {
 
     /** ftw saw an image copied while it had focus. */
     fun onLocalImage(context: Context, name: String) {
-        if (!Link.hasReady || name == imageFromComputer) return
-        sendImage(ClipImages.file(context, name))
+        if (name == imageFromComputer) return
+        val sharing = sharing()
+        if (sharing.isNotEmpty()) sendImage(ClipImages.file(context, name), sharing)
     }
 
     /**
@@ -58,24 +63,26 @@ object LinkClipboard {
      * how many got it. Reads [png] right away, so it may be deleted after.
      * Blocking.
      */
-    fun sendImage(png: File): Int {
-        val connections = Link.readyConnections.filter { IMAGE_FEATURE in it.remoteFeatures }
+    fun sendImage(png: File, to: List<LinkConnection> = Link.readyConnections): Int {
+        val connections = to.filter { IMAGE_FEATURE in it.remoteFeatures }
         if (connections.isNotEmpty()) LinkFiles.sendClipImage(png.readBytes(), connections)
         return connections.size
     }
 
     /** ftw saw a copy while it had focus. */
     fun onLocalCopy(text: String) {
-        if (!Link.hasReady || text == fromComputer) return
-        send(text)
+        if (text == fromComputer) return
+        send(text, sharing())
     }
 
     /** Sends [text] to every connected computer; how many got it. */
-    fun send(text: String): Int {
-        val connections = Link.readyConnections
-        connections.forEach { it.send(JSONObject().put("t", "clip.set").put("text", text)) }
-        return connections.size
+    fun send(text: String, to: List<LinkConnection> = Link.readyConnections): Int {
+        to.forEach { it.send(JSONObject().put("t", "clip.set").put("text", text)) }
+        return to.size
     }
+
+    /** Copies go on their own only to computers sharing their clipboard; sends on purpose go to all. */
+    private fun sharing() = Link.readyConnections.filter { SHARING_FEATURE in it.remoteFeatures }
 
     fun sendLink(url: String): Int {
         val connections = Link.readyConnections
