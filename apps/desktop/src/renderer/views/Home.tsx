@@ -15,7 +15,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState } from 'react'
 import type { MediaAction, Ringer } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useNow, useSnapshot } from '../lib/calm'
-import { bytesLabel } from '../lib/format'
+import { bytesLabel, sendingLine } from '../lib/format'
 import { useNavigate } from '../lib/nav'
 import { openAddPhoneNext } from './Settings'
 import { AwayNote, Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
@@ -337,7 +337,10 @@ function SendToPhone() {
             hidden
             onChange={(e) => {
               const paths = [...(e.target.files ?? [])].map((f) => calm.pathForFile(f))
-              if (paths.length) void calm.invoke('sendFiles', paths)
+              if (paths.length) {
+                void calm.invoke('sendFiles', paths)
+                toast(sendingLine(paths.length, phone.name))
+              }
               e.target.value = ''
             }}
           />

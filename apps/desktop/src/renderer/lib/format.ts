@@ -12,6 +12,9 @@ export function barLabel(minutes: number): string {
   return `${(minutes / 60).toFixed(1)} h`
 }
 
+/** The toast for files sent by drop or by Send files. */
+export const sendingLine = (count: number, phone: string) => `Sending ${count === 1 ? '1 file' : `${count} files`} to ${phone}`
+
 export function bytesLabel(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`

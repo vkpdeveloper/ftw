@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { lazy, Suspense, useEffect, useState, type DragEvent } from 'react'
 import type { View } from '../shared/bridge'
 import { calm, usePush, useSnapshot, useNow } from './lib/calm'
-import { pathLabel } from './lib/format'
+import { pathLabel, sendingLine } from './lib/format'
 import { NavContext } from './lib/nav'
 import { Dock } from './ui/Dock'
 import { softSpring, ToastHost, useToast } from './ui/kit'
@@ -78,7 +78,7 @@ function Shell() {
     const paths = [...event.dataTransfer.files].map((f) => calm.pathForFile(f)).filter(Boolean)
     if (!paths.length) return
     void calm.invoke('sendFiles', paths)
-    toast(paths.length === 1 ? 'Sending 1 file' : `Sending ${paths.length} files`)
+    toast(sendingLine(paths.length, snap.phone?.name ?? 'the phone'))
   }
 
   return (
