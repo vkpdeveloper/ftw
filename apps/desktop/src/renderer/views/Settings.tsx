@@ -8,9 +8,19 @@ import { bytesLabel, pathLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
 import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
 
+let addOnOpen = false
+/** The next time Settings opens, it opens on the Add a phone sheet. */
+export function openAddPhoneNext() {
+  addOnOpen = true
+}
+
 export function Settings() {
   const snap = useSnapshot()
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(() => {
+    const add = addOnOpen
+    addOnOpen = false
+    return add
+  })
   // A pairing that finishes or starts elsewhere (tray, phone) should show the sheet.
   useEffect(() => {
     if (snap.pairing && snap.pairing.stage !== 'done') setAdding(true)

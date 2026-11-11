@@ -33,6 +33,9 @@ export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
   { view: 'settings', icon: Settings02Icon, label: 'Settings' },
 ]
 
+/** Views that work before any phone is paired. */
+const WITHOUT_PHONE = new Set<View>(['home', 'time', 'settings'])
+
 /**
  * The phone's dock, laid flat: an Ask pill (opens the assistant bar) and a
  * pill of view buttons whose selection bubble springs between them.
@@ -42,6 +45,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   const [hover, setHover] = useState<View | null>(null)
   const canAsk = !!snap.phone?.connected
   const unread = snap.phone?.notifications.length ?? 0
+  const noPhone = !snap.phones.length
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8">
       <div className="pointer-events-auto flex items-center gap-2.5">
@@ -59,13 +63,15 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
         <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Views">
           {VIEWS.map((item) => {
             const selected = item.view === current
+            const off = noPhone && !WITHOUT_PHONE.has(item.view)
             return (
               <button
                 key={item.view}
                 role="tab"
                 aria-selected={selected}
                 aria-label={item.label}
-                onClick={() => onSelect(item.view)}
+                aria-disabled={off || undefined}
+                onClick={() => (off ? undefined : onSelect(item.view))}
                 onMouseEnter={() => setHover(item.view)}
                 onMouseLeave={() => setHover((h) => (h === item.view ? null : h))}
                 className="relative grid h-11 w-11 place-items-center rounded-full"
@@ -73,7 +79,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                 {selected ? <motion.span layoutId="dock-bubble" className="absolute inset-0 rounded-full bg-surface-strong" transition={spring} /> : null}
                 <motion.span
                   className="relative"
-                  animate={{ opacity: selected ? 1 : 0.6, scale: selected ? 1 : 0.94 }}
+                  animate={{ opacity: selected ? 1 : off ? 0.25 : 0.6, scale: selected ? 1 : 0.94 }}
                   whileTap={{ scale: 0.86 }}
                   transition={spring}
                 >
@@ -89,7 +95,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                     transition={{ duration: 0.12 }}
                     className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white"
                   >
-                    {item.label}
+                    {off ? 'Pair a phone first' : item.label}
                   </motion.span>
                 ) : null}
               </button>

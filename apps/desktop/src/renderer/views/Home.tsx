@@ -17,6 +17,7 @@ import type { MediaAction, Ringer } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useNow, useSnapshot } from '../lib/calm'
 import { bytesLabel, pathLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
+import { openAddPhoneNext } from './Settings'
 import { AwayNote, Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
 
 export function Home() {
@@ -28,8 +29,17 @@ export function Home() {
       <Page title="CalmOS">
         <Empty
           title="Your phone, calmly, on this computer"
-          body="Notifications, codes, texts, files and deep mode on both screens. Pair your phone from Settings to start."
-          action={<SolidButton onClick={() => navigate('settings')}>Pair your phone</SolidButton>}
+          body="Notifications, codes, texts, files and deep mode on both screens."
+          action={
+            <SolidButton
+              onClick={() => {
+                openAddPhoneNext()
+                navigate('settings')
+              }}
+            >
+              Pair your phone
+            </SolidButton>
+          }
         />
       </Page>
     )

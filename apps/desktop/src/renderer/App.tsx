@@ -59,7 +59,7 @@ function Shell() {
   useEffect(() => {
     void calm.invoke('track', view)
   }, [view])
-  // Leaving a phone-only view when there is no phone yet goes to Settings to pair.
+  // With no phone paired, phone-only views (dimmed in the dock) fall back to Essentials.
   useEffect(() => {
     if (!snap.phones.length && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')
   }, [snap.phones.length, view])
