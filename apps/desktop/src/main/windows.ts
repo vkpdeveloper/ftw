@@ -163,7 +163,8 @@ export const BANNER_WIDTH = 400
 /**
  * The corner window for banners. It never takes focus on its own; main makes
  * it focusable only while a reply is typed. Linux keeps it focusable, as an
- * unfocusable window there drops out of the window manager.
+ * unfocusable window there drops out of the window manager, and marks it a
+ * notification so the window manager does not treat it as an app window.
  */
 export function createBannerWindow(): BrowserWindow {
   const mac = process.platform === 'darwin'
@@ -183,7 +184,7 @@ export function createBannerWindow(): BrowserWindow {
     focusable: process.platform === 'linux',
     acceptFirstMouse: true,
     hasShadow: false,
-    ...(mac ? { type: 'panel' as const } : {}),
+    ...(mac ? { type: 'panel' as const } : process.platform === 'linux' ? { type: 'notification' as const } : {}),
     // Cards arrive while the window is hidden; throttled frames would leave them stuck mid-slide.
     webPreferences: { ...webPreferences('banner'), backgroundThrottling: false },
   })
