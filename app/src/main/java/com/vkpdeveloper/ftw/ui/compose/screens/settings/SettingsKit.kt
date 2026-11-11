@@ -607,7 +607,7 @@ fun ChoiceRow(
 }
 
 @Composable
-fun OptionLine(text: String, selected: Boolean, style: TextStyle? = null, onClick: () -> Unit) {
+fun OptionLine(text: String, selected: Boolean, style: TextStyle? = null, sub: String? = null, onClick: () -> Unit) {
     val bg by animateColorAsState(if (selected) raisedColor() else Color.Transparent, label = "optionBg")
     Row(
         modifier = Modifier
@@ -616,10 +616,13 @@ fun OptionLine(text: String, selected: Boolean, style: TextStyle? = null, onClic
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 14.dp, vertical = if (sub != null) 10.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FtwText(text = text, style = style ?: rowStyle(), color = style?.color?.takeIf { it != Color.Unspecified } ?: FtwTheme.colors.primary, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            FtwText(text = text, style = style ?: rowStyle(), color = style?.color?.takeIf { it != Color.Unspecified } ?: FtwTheme.colors.primary)
+            if (sub != null) FtwText(text = sub, style = subStyle(), color = dimColor())
+        }
         if (selected) FtwText(text = "✓", style = rowStyle())
     }
 }
