@@ -18,6 +18,8 @@ export interface Local {
   name: string
   platform: Platform
   version: string
+  /** What this computer offers right now, for `hello.features`. */
+  features: () => readonly Feature[]
 }
 
 function dial(host: string, port: number): Promise<Socket> {
@@ -247,9 +249,14 @@ export class PhoneLink {
       this.hooks.onChange()
       if (!this.stopped) this.schedule(MIN_RETRY_MS)
     }
-    peer.send({ t: 'hello', v: 1, app: this.local.version, features: [...FEATURES] })
+    this.sayHello()
     for (const message of early) peer.onMessage(message)
     this.hooks.onChange()
+  }
+
+  /** Sends hello again, so the phone learns a feature changed. */
+  sayHello() {
+    this.peer?.send({ t: 'hello', v: 1, app: this.local.version, features: [...this.local.features()] })
   }
 
   /** Keeps lastSeen fresh while connected. */

@@ -551,6 +551,8 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
 
   switch (m.t) {
     case 'hello':
+      log(`${desktop.name} clipboard sync ${Array.isArray(m.features) && m.features.includes('clipboard') ? 'on' : 'off'}`)
+      return
     case 'pong':
       return
     case 'unpair':

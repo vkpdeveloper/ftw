@@ -44,7 +44,19 @@ import { fingerprint } from '../core/noise'
 import type { Actions, Pairing, PhoneItem, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
 import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
-import type { ChatStep, ChatUpload, FileOffer, Notif, Otp, Platform, RequestParams, RequestType, SyncItem, SyncKind } from '../shared/protocol'
+import {
+  FEATURES,
+  type ChatStep,
+  type ChatUpload,
+  type FileOffer,
+  type Notif,
+  type Otp,
+  type Platform,
+  type RequestParams,
+  type RequestType,
+  type SyncItem,
+  type SyncKind,
+} from '../shared/protocol'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
 import trayIconOther from '../../resources/tray.png?asset'
@@ -402,6 +414,9 @@ let lastImage = ''
 /** A watch tick or an image write is running; the next tick waits. */
 let clipBusy = false
 let clipTimer: ReturnType<typeof setInterval> | null = null
+
+/** With Share clipboard off the phone is told so, and sends only what the person sends on purpose. */
+const desktopFeatures = () => FEATURES.filter((f) => f !== 'clipboard' || settings.clipboardSync)
 
 function writeClipboard(text: string) {
   lastClip = text
@@ -906,6 +921,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       notes.shortcut = registerShortcut(settings.shortcut, barFromShortcut)
       used('shortcut_changed', sourceOf(event))
     }
+    if (patch.clipboardSync !== undefined && patch.clipboardSync !== before.clipboardSync) {
+      for (const link of links.values()) link.sayHello()
+    }
     if (patch.extensionToken) deep.dropExtensionClients()
     if (patch.hideDockInBackground !== undefined && process.platform === 'darwin') {
       if (patch.hideDockInBackground) dockToBackground()
@@ -1238,7 +1256,7 @@ app.on('will-quit', () => {
 void app.whenReady().then(async () => {
   settings = settingsStore.load()
   const key = loadIdentity()
-  if (key) local = { key, name: desktopName(), platform, version: app.getVersion() }
+  if (key) local = { key, name: desktopName(), platform, version: app.getVersion(), features: desktopFeatures }
   else notes.keys = keyUnavailableReason()
   usage.tick()
   setInterval(() => usage.tick(), 60 * 60 * 1000)
