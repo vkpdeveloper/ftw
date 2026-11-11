@@ -26,7 +26,7 @@ import type { PhoneItem } from '../../shared/bridge'
 import { previewOf } from '../../shared/items'
 import type { PhoneEntry, StorageRoot } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useRequest, useSnapshot, type Load } from '../lib/calm'
-import { bytesLabel } from '../lib/format'
+import { bytesLabel, shortDate } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/ContextMenu'
 import { OpenWithMenu, useCanCopyFiles, useItemActions } from '../ui/ItemMenu'
 import { AwayNote, Empty, Icon, Pill, PillField, RoundButton, Sheet, Skeleton, SolidButton, GhostButton, useToast } from '../ui/kit'
@@ -64,13 +64,7 @@ function iconOf(entry: PhoneEntry): IconSvgElement {
   }
 }
 
-const dayFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-function dateLabel(time: number): string {
-  if (!time) return ''
-  const date = new Date(time)
-  return new Date().toDateString() === date.toDateString() ? `Today, ${timeFormat.format(date)}` : `${dayFormat.format(date)}, ${timeFormat.format(date)}`
-}
+const dateLabel = (time: number) => (time ? shortDate(time) : '')
 
 /** "New folder", then "New folder 2" and so on. */
 function freeFolderName(entries: PhoneEntry[]): string {
