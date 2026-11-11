@@ -1,6 +1,8 @@
 import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
+import { restorable, type Rect } from './placement'
+import { readJson, writeJson } from './store'
 
 type Kind = CalmBridge['windowKind']
 
@@ -33,11 +35,35 @@ function keepLinksOutside(win: BrowserWindow) {
   })
 }
 
+const PLACES_FILE = 'window.json'
+type Placed = 'main' | 'mirror'
+
+/** Where [name] was last left, if that screen is still connected. */
+function savedPlace(name: Placed): Rect | undefined {
+  const saved = readJson<Partial<Record<Placed, Rect>>>(PLACES_FILE, {})[name]
+  return restorable(saved, screen.getAllDisplays().map((d) => d.workArea))
+}
+
+/** Saves the window's place a moment after it stops moving or resizing. */
+function rememberPlace(win: BrowserWindow, name: Placed) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const save = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return
+      writeJson(PLACES_FILE, { ...readJson(PLACES_FILE, {}), [name]: win.getNormalBounds() })
+    }, 500)
+  }
+  win.on('move', save)
+  win.on('resize', save)
+}
+
 export function createMainWindow(showOnReady: boolean): BrowserWindow {
   const mac = process.platform === 'darwin'
   const win = new BrowserWindow({
     width: 1080,
     height: 740,
+    ...savedPlace('main'),
     minWidth: 720,
     minHeight: 520,
     show: false,
@@ -48,6 +74,7 @@ export function createMainWindow(showOnReady: boolean): BrowserWindow {
     webPreferences: webPreferences('main'),
   })
   keepLinksOutside(win)
+  rememberPlace(win, 'main')
   if (showOnReady) win.once('ready-to-show', () => win.show())
   load(win)
   return win
@@ -111,6 +138,7 @@ export function createMirrorWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 420,
     height: 860,
+    ...savedPlace('mirror'),
     minWidth: 200,
     minHeight: 300,
     title: 'Phone screen',
@@ -120,6 +148,7 @@ export function createMirrorWindow(): BrowserWindow {
     webPreferences: webPreferences('mirror'),
   })
   keepLinksOutside(win)
+  rememberPlace(win, 'mirror')
   win.once('ready-to-show', () => win.show())
   load(win)
   return win
