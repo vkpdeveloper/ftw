@@ -46,6 +46,18 @@ import java.util.Locale
  *    `runtime` (on_device, cloud), `outcome` ([AiOutcome]), `tools` (tool
  *    names, never arguments), `tool_count`, `duration_ms`.
  *  - `deep_mode_ended`: `minutes`.
+ *  - `companion_setting`: a Settings > Computers switch changed: `setting`
+ *    ([CompanionSetting]), `on`.
+ *  - `computer_paired`: `computer_os` (macos, linux, windows).
+ *  - `computer_unpaired`: `by` (phone, computer).
+ *  - `feature_used` with source `computer`: a paired computer used a feature
+ *    group (`computer_*` in [Feature]), at most once per group per day.
+ *
+ * Every event carries `platform: "android"`. The desktop app sends to the
+ * same project with `platform: "desktop"` and, once paired, under this
+ * phone's id ([distinctId], sent in the companion `hello`), so one person's
+ * phone and computer line up. While this switch is off the phone sends no id
+ * and tells the computer to stay quiet too.
  */
 object Analytics {
 
@@ -54,14 +66,20 @@ object Analytics {
         DEVICE_SETTING, SYSTEM_COMMAND, APP_SHORTCUT, PINNED_SHORTCUT, LINK, CLIPBOARD,
         SUBSCRIPTIONS, QUICK_LOG, SPEND_LOG, WEB_SEARCH, APP_ALIAS, APP_RENAME, ESSENTIALS,
         CHAT, CHAT_HISTORY, ASSISTANT, CAPTURE, DEEP_MODE, HABIT_DONE, TASK_ADD, TASK_DONE,
-        PROFILE_SWITCH, NOW_PLAYING, OTP_COPY, DOUBLE_TAP_LOCK, NOTIFICATIONS_PULL, APP_LOCK;
+        PROFILE_SWITCH, NOW_PLAYING, OTP_COPY, DOUBLE_TAP_LOCK, NOTIFICATIONS_PULL, APP_LOCK,
+
+        // A paired computer asked for one of the companion feature groups.
+        COMPUTER_NOTIFICATIONS, COMPUTER_SMS, COMPUTER_CALLS, COMPUTER_PHOTOS, COMPUTER_PHONE_FILES,
+        COMPUTER_DEVICE, COMPUTER_MEDIA, COMPUTER_APPS, COMPUTER_DEEP, COMPUTER_PROFILES, COMPUTER_SYNC,
+        COMPUTER_SCREEN_TIME, COMPUTER_ASSISTANT, COMPUTER_CHATS, COMPUTER_SCREEN, COMPUTER_CLIPBOARD,
+        COMPUTER_LINKS, COMPUTER_FILES;
 
         val id = name.lowercase()
     }
 
     /** Where a feature was reached from. */
     enum class Source {
-        SEARCH, HOME, SETTINGS, ASSISTANT, CHAT, OVER_APPS, QUICK_TILE, NOTIFICATION;
+        SEARCH, HOME, SETTINGS, ASSISTANT, CHAT, OVER_APPS, QUICK_TILE, NOTIFICATION, COMPUTER;
 
         val id = name.lowercase()
     }
@@ -71,12 +89,21 @@ object Analytics {
     enum class AiRuntime { ON_DEVICE, CLOUD }
     enum class AiOutcome { SUCCESS, FAILED, TIMEOUT, CANCELLED, SIGNED_OUT, LIMIT }
 
+    /** The switches in Settings > Computers. */
+    enum class CompanionSetting {
+        ENABLED, NOTIFICATIONS, CALLS, PHOTOS, PHONE_FILES, SCREEN_TIME;
+
+        val id = name.lowercase()
+    }
+
     /** Where events go. Swapped in tests so nothing touches the network. */
     @VisibleForTesting
     internal interface Backend {
         fun start(context: Context)
         fun stop()
         fun capture(event: String, properties: Map<String, Any>)
+        /** The SDK's anonymous id, once started. */
+        fun distinctId(): String?
     }
 
     private object PostHogBackend : Backend {
@@ -116,6 +143,8 @@ object Analytics {
         override fun capture(event: String, properties: Map<String, Any>) {
             PostHog.capture(event = event, properties = properties)
         }
+
+        override fun distinctId(): String? = PostHog.distinctId().ifBlank { null }
     }
 
     private const val TAG = "Analytics"
@@ -125,7 +154,7 @@ object Analytics {
     private val PROPERTY_KEYS = setOf(
         "feature", "source", "first_use", "section",
         "surface", "input", "runtime", "outcome", "tools", "tool_count", "duration_ms",
-        "minutes",
+        "minutes", "setting", "on", "computer_os", "by", PLATFORM,
     ) + FeatureSnapshot.KEYS
 
     /** What the SDK adds that we keep: app and OS version, and the PostHog bookkeeping. */
@@ -136,11 +165,17 @@ object Analytics {
     )
 
     private const val GEOIP_DISABLE = "\$geoip_disable"
+    private const val PLATFORM = "platform"
+    private val COMPUTER_OS = setOf("macos", "linux", "windows")
 
     private val TOOL_NAME =Regex("^[a-z][a-z0-9_]{0,47}$")
 
     @VisibleForTesting
     internal var backend: Backend = PostHogBackend
+
+    /** Runs after the switch took effect. Tests swap it; the app tells connected computers. */
+    @VisibleForTesting
+    internal var onSwitchApplied: () -> Unit = { com.vkpdeveloper.ftw.link.Link.featuresChanged() }
 
     /** The switch as last applied. SDK calls follow it in order on [serial], off the main thread. */
     @Volatile private var running = false
@@ -176,6 +211,8 @@ object Analytics {
         scope.launch(serial) {
             runCatching { if (on) backend.start(app) else backend.stop() }
                 .onFailure { Log.w(TAG, "Could not ${if (on) "start" else "stop"} analytics", it) }
+            // Connected computers follow this switch; their next hello carries it (and the id, while on).
+            onSwitchApplied()
         }
     }
 
@@ -206,6 +243,16 @@ object Analytics {
         val first = feature.id !in seen
         if (first) prefs.analyticsFeaturesSeen = seen + feature.id
         send("feature_used", mapOf("feature" to feature.id, "source" to source.id, "first_use" to first))
+    }
+
+    private val computerUseDay = java.util.concurrent.ConcurrentHashMap<Feature, String>()
+
+    /** A paired computer used [feature]. Counted once per feature per day, however many requests it took. */
+    fun computerUse(context: Context, feature: Feature) {
+        if (!running) return
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        if (computerUseDay.put(feature, today) == today) return
+        use(context, feature, Source.COMPUTER)
     }
 
     fun settingsOpened(section: String) {
@@ -240,9 +287,30 @@ object Analytics {
         send("deep_mode_ended", mapOf("minutes" to minutes.coerceAtLeast(0)))
     }
 
+    /**
+     * What the companion `hello` says about usage stats: the switch, and this
+     * install's id while it is on, so the desktop sends as the same person.
+     */
+    fun companionUsage(): Pair<Boolean, String?> {
+        if (!running) return false to null
+        return true to runCatching { backend.distinctId() }.getOrNull()
+    }
+
+    fun companionSetting(setting: CompanionSetting, on: Boolean) {
+        send("companion_setting", mapOf("setting" to setting.id, "on" to on))
+    }
+
+    fun computerPaired(os: String) {
+        send("computer_paired", mapOf("computer_os" to (os.takeIf { it in COMPUTER_OS } ?: "other")))
+    }
+
+    fun computerUnpaired(byPhone: Boolean) {
+        send("computer_unpaired", mapOf("by" to if (byPhone) "phone" else "computer"))
+    }
+
     private fun send(event: String, properties: Map<String, Any>) {
         if (!running) return
-        val sent = allowed(properties)
+        val sent = allowed(properties + (PLATFORM to "android"))
         scope.launch(serial) {
             runCatching { backend.capture(event, sent) }
                 .onFailure { Log.w(TAG, "Capture failed", it) }

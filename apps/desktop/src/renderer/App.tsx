@@ -56,6 +56,9 @@ function Shell() {
     if (event.type === 'navigate') setView(event.view)
     if (event.type === 'otp') toast(`${event.code} copied, from ${event.appName}`)
   })
+  useEffect(() => {
+    void calm.invoke('track', view)
+  }, [view])
   // Leaving a phone-only view when there is no phone yet goes to Settings to pair.
   useEffect(() => {
     if (!snap.phones.length && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')

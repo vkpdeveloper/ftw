@@ -301,7 +301,7 @@ export type RequestResult<K extends RequestType> = Requests[K][1]
 
 /** Events the phone sends (no id, no reply). */
 export interface PhoneEvents {
-  hello: { v: number; app: string; features: string[] }
+  hello: { v: number; app: string; features: string[]; usage?: { share: boolean; id?: string } }
   appearance: Appearance
   'notif.posted': Notif
   'notif.removed': { key: string }

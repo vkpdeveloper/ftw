@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import android.util.Log
+import com.vkpdeveloper.ftw.analytics.Analytics
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -142,6 +143,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     fun acceptPairing() {
         val rs = remoteStatic ?: return
         LinkPeers.add(context, rs, peerName, platform)
+        Analytics.computerPaired(platform)
         send(JSONObject().put("t", "pair.ok").put("phoneName", Link.phoneName(context)))
         pairingCode = null
         startSession()
@@ -195,6 +197,8 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             }
             return
         }
+        // screen.stop also comes from the phone side when mirroring ends; only what the computer asks for counts.
+        if (type != "screen.stop") LinkFeatures.usageOf(type)?.let { Analytics.computerUse(context, it) }
         when (type) {
             "hello" -> {
                 val list = message.optJSONArray("features")
@@ -203,6 +207,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             "ping" -> send(JSONObject().put("t", "pong"))
             "pong" -> Unit
             "unpair" -> {
+                Analytics.computerUnpaired(byPhone = false)
                 LinkPeers.remove(context, fingerprint)
                 close()
             }

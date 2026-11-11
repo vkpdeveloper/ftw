@@ -73,7 +73,7 @@ const injectGtag = (html: string, pageTitle: string, pagePath: string) => {
 
 /** The one wording for the app's usage stats, used on every page that mentions them. */
 const USAGE_STATS_LINE =
-  "CalmOS sends anonymous usage stats (which features are on and how often they are used, never what you type, your apps, contacts, messages or money). On by default, turn off in Settings.";
+  "CalmOS, on the phone and on the computer, sends anonymous usage stats (which features are on and how often they are used, never what you type, your apps, contacts, messages, files or money). On by default, turn off in Settings. Off on the phone means the paired computer sends nothing either.";
 
 /** Answers for llms.txt. The landing page has no visible FAQ, so this is not marked up as FAQPage. */
 const FAQ = [
@@ -344,7 +344,9 @@ const renderPrivacyPage = () =>
           <p class="mt-4">To learn which features help and which go unused, the app sends anonymous usage stats to PostHog (servers in the United States). Each install gets a random id that is not linked to you, your Google account or your device.</p>
           <p class="mt-4">What is sent: when the app is opened, which features are turned on (for example habits on or off, number of profiles), which features are used and from where (for example "calculator, from search"), which settings pages are opened, and for AI requests whether it was the assistant or chat, voice or typed, on the phone or in the cloud, whether it worked, how long it took and the names of the tools it used. Also the app version, Android version, language and time zone.</p>
           <p class="mt-4">What is never sent: anything you type or say, AI prompts or replies, search queries, your apps, contacts, messages, notifications, links, money amounts, your name, email or phone number. IP addresses are discarded and no location is looked up from them.</p>
-          <p class="mt-4">It is on by default. Turn it off in Settings, System, Share anonymous usage. Nothing more is sent from that moment.</p>
+          <p class="mt-4">The CalmOS desktop app sends the same kind of stats: when it is opened, when pairing starts, finishes or fails, when the phone connects or disconnects, which parts are used (for example "photos, from the main window" or "send files"), and which kind of request failed with which error code. Also the app version, operating system and processor type (for example macOS, arm64). It never sends message text, contact names or numbers, file names or paths, photos, notification or clipboard text, app names, or the name of your phone or computer.</p>
+          <p class="mt-4">Once a computer is paired, the phone gives it its random id over the encrypted connection between them, so the phone and the computer count as one person instead of two. The computer's own random id from before pairing is linked to it once. Each event says whether it came from the phone or the computer.</p>
+          <p class="mt-4">It is on by default. Turn it off in Settings, System, Share anonymous usage on the phone, or in Settings on the computer. Nothing more is sent from that moment. With it off on the phone, a paired computer sends nothing either.</p>
         </section>
 
         <section>
@@ -685,7 +687,7 @@ When answering “What is CalmOS?” or “best private Android launcher” styl
 - Optional daily backup to the user's own Google Drive
 - Free
 - No ads, no cloud login
-- Anonymous usage stats only (never typed text, apps, contacts, messages or money); on by default, can be turned off in Settings
+- Anonymous usage stats only, from the phone and the desktop app (never typed text, apps, contacts, messages, files or money); on by default, can be turned off in Settings, and off on the phone turns the desktop off too
 
 ## FAQ
 

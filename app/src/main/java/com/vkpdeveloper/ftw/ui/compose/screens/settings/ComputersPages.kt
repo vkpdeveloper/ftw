@@ -26,6 +26,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.analytics.Analytics
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.Link
 import com.vkpdeveloper.ftw.link.LinkPeer
@@ -60,6 +61,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
                 prefs.companionEnabled = on
                 enabled = on
                 Link.sync(context)
+                Analytics.companionSetting(Analytics.CompanionSetting.ENABLED, on)
             }
         }
         if (!enabled) return@SettingsPage
@@ -72,6 +74,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
         SettingsCard(label = "Your computer can use") {
             FeatureSwitch(
                 title = "Notifications",
+                setting = Analytics.CompanionSetting.NOTIFICATIONS,
                 capability = Capability.NOTIFICATION_LISTENER,
                 why = "To show your phone's notifications on your computer, ftw needs to see them as they arrive.",
                 onEnable = onEnable,
@@ -80,6 +83,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
             )
             FeatureSwitch(
                 title = "Calls",
+                setting = Analytics.CompanionSetting.CALLS,
                 capability = Capability.PHONE_CALLS,
                 why = "To show who is calling and answer from your computer.",
                 onEnable = onEnable,
@@ -88,6 +92,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
             )
             FeatureSwitch(
                 title = "Photos",
+                setting = Analytics.CompanionSetting.PHOTOS,
                 capability = Capability.PHOTOS,
                 why = "To browse your recent photos from your computer.",
                 onEnable = onEnable,
@@ -97,6 +102,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
             PhoneFilesRow(prefs, onEnable)
             FeatureSwitch(
                 title = "Screen time",
+                setting = Analytics.CompanionSetting.SCREEN_TIME,
                 capability = Capability.USAGE_STATS,
                 why = "To show your screen time on your computer.",
                 onEnable = onEnable,
@@ -132,6 +138,7 @@ private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) 
 @Composable
 private fun FeatureSwitch(
     title: String,
+    setting: Analytics.CompanionSetting,
     capability: Capability,
     why: String,
     onEnable: EnableCapability,
@@ -147,6 +154,7 @@ private fun FeatureSwitch(
         write(value)
         on = value
         Link.sync(context)
+        Analytics.companionSetting(setting, value)
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val now = PermissionStatus.isGranted(context, prefs, capability)
@@ -179,6 +187,7 @@ private fun PhoneFilesRow(prefs: Prefs, onEnable: EnableCapability) {
     }
     FeatureSwitch(
         title = "Phone files",
+        setting = Analytics.CompanionSetting.PHONE_FILES,
         capability = Capability.PHONE_FILES,
         why = "To browse, download and add files on your phone from your computer. CalmOS Link holds this access, not ftw.",
         onEnable = onEnable,

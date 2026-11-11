@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.analytics.Analytics.Feature
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
@@ -60,5 +61,28 @@ object LinkFeatures {
     fun screenTime(context: Context): Boolean {
         val prefs = Prefs(context)
         return prefs.companionScreenTime && PermissionStatus.isGranted(context, prefs, Capability.USAGE_STATS)
+    }
+
+    /** The feature group a computer's message belongs to, for usage stats. Null for session messages. */
+    fun usageOf(type: String): Feature? = when (type.substringBefore('.')) {
+        "notif", "app" -> if (type == "app.open" || type == "app.shortcuts") Feature.COMPUTER_APPS else Feature.COMPUTER_NOTIFICATIONS
+        "sms" -> Feature.COMPUTER_SMS
+        "call", "contacts" -> Feature.COMPUTER_CALLS
+        "photos" -> Feature.COMPUTER_PHOTOS
+        "files" -> Feature.COMPUTER_PHONE_FILES
+        "device", "ringer", "dnd", "find" -> Feature.COMPUTER_DEVICE
+        "media" -> Feature.COMPUTER_MEDIA
+        "apps" -> Feature.COMPUTER_APPS
+        "deep" -> Feature.COMPUTER_DEEP
+        "profile" -> Feature.COMPUTER_PROFILES
+        "sync" -> Feature.COMPUTER_SYNC
+        "screentime" -> Feature.COMPUTER_SCREEN_TIME
+        "assistant" -> Feature.COMPUTER_ASSISTANT
+        "chats" -> Feature.COMPUTER_CHATS
+        "screen" -> Feature.COMPUTER_SCREEN
+        "clip" -> Feature.COMPUTER_CLIPBOARD
+        "link" -> Feature.COMPUTER_LINKS
+        "file" -> Feature.COMPUTER_FILES
+        else -> null
     }
 }

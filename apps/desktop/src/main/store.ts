@@ -52,6 +52,7 @@ export const defaultSettings = (): Settings => ({
   blockedSites: [],
   extensionToken: randomBytes(16).toString('hex'),
   hideDockInBackground: false,
+  shareUsage: true,
 })
 
 export const settingsStore = {

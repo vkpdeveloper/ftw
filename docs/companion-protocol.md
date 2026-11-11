@@ -54,10 +54,14 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 
 | t | From | Fields | Notes |
 |---|---|---|---|
-| `hello` | both | `v:1`, `app` (version string), `features: string[]` | First message after the handshake. `features` lists what this side can do right now, using the group names below (e.g. `"sms"` only if the CalmOS Link app is installed and allowed). |
+| `hello` | both | `v:1`, `app` (version string), `features: string[]`, `usage?` (phone only, below) | First message after the handshake. `features` lists what this side can do right now, using the group names below (e.g. `"sms"` only if the CalmOS Link app is installed and allowed). The phone sends it again whenever a feature or its Share anonymous usage switch changes. |
 | `ping` / `pong` | both | | Ping every 20 s. Drop the connection after 60 s with nothing received. |
 | `unpair` | both | | The other side forgets this device and closes. |
 | `appearance` | phone | `theme: "dark"\|"light"`, `ink: "#RRGGBB"`, `font: string` | Sent after hello and on change. The desktop matches the phone's look. `font` is the launcher font's id (`FtwFont.id`, such as `geist`, `figtree`, `jetbrains_mono`, `system`), never its display name. |
+
+#### Usage stats in `hello`
+
+`usage: {share: bool, id?: string}`. `share` is the phone's Settings > System > Share anonymous usage switch. While it is on, `id` is the phone's PostHog distinct id (an anonymous UUID). The desktop then sends its own usage stats under that id, aliasing its pre-pairing id to it once, so one person's phone and computer count as one. While `share` is false the desktop sends nothing, whatever its own switch says, and it remembers that across restarts until the phone says otherwise or is unpaired. A phone without `usage` (older builds) leaves the desktop on its own switch and its own id; a desktop that does not know the field ignores it.
 
 ### Feature group `notifications`
 

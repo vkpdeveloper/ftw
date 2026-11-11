@@ -17,6 +17,7 @@ import type {
   SyncItem,
   SyncKind,
 } from './protocol'
+import type { UsageFeature } from './analytics'
 
 export type PathKind = 'lan' | 'tailscale'
 export type OsName = 'darwin' | 'linux' | 'win32'
@@ -30,6 +31,8 @@ export interface Settings {
   extensionToken: string
   /** macOS: no Dock icon while only the tray is showing. */
   hideDockInBackground: boolean
+  /** Anonymous usage stats; see main/analytics.ts. */
+  shareUsage: boolean
 }
 
 export interface PhoneSummary {
@@ -104,6 +107,8 @@ export interface Snapshot {
   version: string
   fingerprint: string
   extensionConnected: boolean
+  /** A paired phone has Share anonymous usage off, so this computer sends nothing either. */
+  usagePhoneOff: boolean
 }
 
 export type View =
@@ -217,6 +222,8 @@ export interface Actions {
   bannerHeight(height: number): Promise<void>
   /** Lets the banner window take the keyboard while a reply is typed. */
   bannerFocus(on: boolean): Promise<void>
+  /** One usage feature from a window; see shared/analytics.ts. */
+  track(feature: UsageFeature): Promise<void>
 }
 
 export type ActionName = keyof Actions
