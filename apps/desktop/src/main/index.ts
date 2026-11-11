@@ -343,8 +343,8 @@ function closeShown(key: string) {
 
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
-  // The phone's Do not disturb quiets this computer too; the Notifications page still lists them.
-  if (link.live.device?.dnd) return
+  // The phone's Do not disturb and a pause from the tray quiet this computer; the Notifications page still lists them.
+  if (link.live.device?.dnd || Date.now() < bannersPausedUntil) return
   if (link.live.deep?.active) {
     heldBack++
     return
@@ -1183,15 +1183,30 @@ function trayImage() {
 }
 
 let lastTrayKey = ''
+/** Copy last code shows in the tray this long after the code came. */
+const CODE_FRESH_MS = 10 * 60_000
+const PAUSE_MS = 60 * 60_000
+/** Pause banners for 1 hour, from the tray. Not kept across restarts. */
+let bannersPausedUntil = 0
+let trayRefresh: ReturnType<typeof setTimeout> | undefined
+
 function updateTray(snap: Snapshot) {
   if (!tray) return
   const phone = snap.phone
+  const now = Date.now()
+  const code = phone?.otp && now - phone.otp.time < CODE_FRESH_MS ? phone.otp.code : null
+  const paused = now < bannersPausedUntil
+  const canDeep = !!phone?.connected && phone.features.includes('deep') && !phone.deep?.active
+  // The code and the pause run out on their own; rebuild the menu when they do.
+  clearTimeout(trayRefresh)
+  const ends = [code && phone?.otp ? phone.otp.time + CODE_FRESH_MS : 0, paused ? bannersPausedUntil : 0].filter((t) => t > now)
+  if (ends.length) trayRefresh = setTimeout(changed, Math.min(...ends) - now + 50)
   const status = !phone
     ? 'No phone paired'
     : phone.connected
       ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
       : `${phone.name} is away`
-  const key = JSON.stringify([status, phone?.connected, phone?.deep?.active])
+  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused])
   if (key === lastTrayKey) return
   lastTrayKey = key
   tray.setToolTip(`CalmOS: ${status}`)
@@ -1209,6 +1224,45 @@ function updateTray(snap: Snapshot) {
           toggleBar()
         },
       },
+      ...(code
+        ? [
+            {
+              label: `Copy last code, ${code}`,
+              click: () => {
+                used('otp_copy', 'tray')
+                writeClipboard(code)
+              },
+            },
+          ]
+        : []),
+      ...(canDeep
+        ? [
+            {
+              label: 'Start deep mode, 25 min',
+              click: () => {
+                used('deep_start', 'tray')
+                void focused()?.peer?.request('deep.start', { minutes: 25 }).catch(() => showNotice('Deep mode did not start', 'The phone did not respond.'))
+              },
+            },
+          ]
+        : []),
+      paused
+        ? {
+            label: 'Resume banners',
+            click: () => {
+              bannersPausedUntil = 0
+              changed()
+            },
+          }
+        : {
+            label: 'Pause banners for 1 hour',
+            click: () => {
+              used('banners_pause', 'tray')
+              bannersPausedUntil = Date.now() + PAUSE_MS
+              changed()
+            },
+          },
+      { type: 'separator' },
       { label: 'Phone screen', enabled: connected, click: () => void actions({ sender: mainWindow?.webContents } as IpcMainInvokeEvent).openMirror() },
       {
         label: 'Find my phone',
