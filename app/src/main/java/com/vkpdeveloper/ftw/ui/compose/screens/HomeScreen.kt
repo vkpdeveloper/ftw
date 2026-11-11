@@ -757,7 +757,12 @@ fun HomeScreen(
     // The assistant's Connect chip. Settings opens its AI page from here.
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
     LaunchedEffect(assistantHandoff) {
-        if (assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) homeView = HomeView.SETTINGS
+        if (
+            assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS ||
+            assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.COMPUTERS_SETTINGS
+        ) {
+            homeView = HomeView.SETTINGS
+        }
     }
     // Rules wait while a task is being typed.
     LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }

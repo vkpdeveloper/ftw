@@ -15,7 +15,10 @@ enum class AssistantHandoff {
     AI_SETTINGS,
 
     /** Home with the deep mode end card open. The note is still needed. */
-    DEEP_MODE_END;
+    DEEP_MODE_END,
+
+    /** Settings > Computers, from a tap on the phone's Connected notification. */
+    COMPUTERS_SETTINGS;
 
     companion object {
         private const val EXTRA = "com.vkpdeveloper.ftw.assistant.HANDOFF"
