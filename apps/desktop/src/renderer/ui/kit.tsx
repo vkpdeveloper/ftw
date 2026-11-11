@@ -365,17 +365,23 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   )
 }
 
-type Toast = { id: number; text: string }
-const ToastContext = createContext<(text: string) => void>(() => {})
+/** One optional button on a toast, such as Undo. */
+export type ToastAction = { label: string; run: () => void }
+type Toast = { id: number; text: string; action?: ToastAction }
+const ToastContext = createContext<(text: string, action?: ToastAction) => void>(() => {})
 export const useToast = () => useContext(ToastContext)
+
+/** How long a toast stays; one with a button stays a little longer. */
+export const TOAST_MS = 2600
+export const ACTION_TOAST_MS = 4000
 
 /** One dark pill above the dock, like FtwToast. */
 export function ToastHost({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<Toast | null>(null)
-  const show = useCallback((text: string) => setToast({ id: Date.now(), text }), [])
+  const show = useCallback((text: string, action?: ToastAction) => setToast({ id: Date.now(), text, action }), [])
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => setToast(null), 2600)
+    const timer = setTimeout(() => setToast(null), toast.action ? ACTION_TOAST_MS : TOAST_MS)
     return () => clearTimeout(timer)
   }, [toast])
   return (
@@ -390,9 +396,20 @@ export function ToastHost({ children }: { children: ReactNode }) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8 }}
               transition={spring}
-              className="max-w-md rounded-full bg-[#1c1c1e] px-[22px] py-3.5 text-[14px] text-white shadow-lg"
+              className="flex max-w-md items-center gap-5 rounded-full bg-[#1c1c1e] px-[22px] py-3.5 text-[14px] text-white shadow-lg"
             >
-              {toast.text}
+              <span className="min-w-0 truncate">{toast.text}</span>
+              {toast.action ? (
+                <button
+                  className="pointer-events-auto -my-1 shrink-0 font-semibold hover:opacity-80"
+                  onClick={() => {
+                    toast.action?.run()
+                    setToast(null)
+                  }}
+                >
+                  {toast.action.label}
+                </button>
+              ) : null}
             </motion.div>
           ) : null}
         </AnimatePresence>

@@ -3,14 +3,50 @@ import { AnimatePresence } from 'motion/react'
 import { useState } from 'react'
 import type { Notif } from '../../shared/protocol'
 import { calm, clock, request, RequestError, useNow, useSnapshot } from '../lib/calm'
-import { Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
+import { ACTION_TOAST_MS, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
+
+/**
+ * Dismissals wait out the Undo toast before reaching the phone. Kept outside
+ * the view so leaving the page does not lose or cancel them.
+ */
+const pending = new Map<string, ReturnType<typeof setTimeout>>()
+
+function useDismiss() {
+  const toast = useToast()
+  const [hidden, setHidden] = useState(() => new Set(pending.keys()))
+  const show = (keys: string[]) => {
+    for (const key of keys) {
+      clearTimeout(pending.get(key))
+      pending.delete(key)
+    }
+    setHidden(new Set(pending.keys()))
+  }
+  return {
+    hidden,
+    dismiss: (keys: string[], text: string) => {
+      for (const key of keys) {
+        pending.set(
+          key,
+          setTimeout(() => {
+            pending.delete(key)
+            void calm.invoke('event', 'notif.dismiss', { key })
+          }, ACTION_TOAST_MS),
+        )
+      }
+      setHidden(new Set(pending.keys()))
+      toast(text, { label: 'Undo', run: () => show(keys) })
+    },
+  }
+}
 
 export function Notifications() {
   const phone = useSnapshot().phone
   useNow(30_000)
-  const items = phone?.notifications ?? []
+  const { hidden, dismiss } = useDismiss()
+  const items = (phone?.notifications ?? []).filter((item) => !hidden.has(item.key))
+  const clearAll = () => dismiss(items.map((item) => item.key), items.length === 1 ? `Dismissed ${items[0].appName}` : `Cleared ${items.length} notifications`)
   return (
-    <Page title="Notifications">
+    <Page title="Notifications" trailing={phone?.connected && items.length ? <Pill onClick={clearAll}>Clear all</Pill> : null}>
       {!phone?.connected ? (
         <Empty title="Your phone is away" body="New notifications show here when it is back." />
       ) : !items.length ? (
@@ -20,7 +56,7 @@ export function Notifications() {
           <AnimatePresence initial={false}>
             {items.map((item, index) => (
               <Rise key={item.key} index={index}>
-                <Item item={item} />
+                <Item item={item} onDismiss={() => dismiss([item.key], `Dismissed ${item.appName}`)} />
               </Rise>
             ))}
           </AnimatePresence>
@@ -30,7 +66,7 @@ export function Notifications() {
   )
 }
 
-function Item({ item }: { item: Notif }) {
+function Item({ item, onDismiss }: { item: Notif; onDismiss: () => void }) {
   const toast = useToast()
   const [replying, setReplying] = useState(false)
   const [text, setText] = useState('')
@@ -76,7 +112,7 @@ function Item({ item }: { item: Notif }) {
             <div className="selectable mt-0.5 line-clamp-3 text-[13.5px] text-ink/70">{item.text}</div>
           ) : null}
         </div>
-        <RoundButton icon={Cancel01Icon} label="Dismiss" size={30} onClick={() => void calm.invoke('event', 'notif.dismiss', { key: item.key })} />
+        <RoundButton icon={Cancel01Icon} label="Dismiss" size={30} onClick={onDismiss} />
       </div>
       {item.canReply || item.actions.length ? (
         <div className="mt-3 flex flex-wrap gap-2 pl-10">
