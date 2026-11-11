@@ -58,7 +58,7 @@ export interface Candidate {
 
 export type Pairing =
   | { stage: 'connecting'; name: string }
-  | { stage: 'code'; name: string; code: string }
+  | { stage: 'code'; name: string; code: string; until: number }
   | { stage: 'done'; name: string }
   | { stage: 'failed'; name: string; message: string }
 
@@ -169,7 +169,8 @@ export interface OpenWithApp {
 export interface Actions {
   request<K extends RequestType>(t: K, params: RequestParams<K>, tag?: string): Promise<RequestOutcome<K>>
   event(t: 'notif.dismiss' | 'clip.set' | 'link.open', fields: Record<string, string>): Promise<void>
-  pair(candidateKey: string): Promise<void>
+  /** Pairs a found phone, or a typed address as `addr:host[:port]`. False when there is nothing to dial. */
+  pair(candidateKey: string): Promise<boolean>
   pairCancel(): Promise<void>
   unpair(phoneId: string): Promise<void>
   /** Dials away phones now instead of waiting out the backoff. */

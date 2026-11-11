@@ -309,7 +309,8 @@ export class PairingAttempt {
     readonly target: PairTarget,
   ) {}
 
-  async run(onCode: (code: string, phoneName: string) => void): Promise<PairResult> {
+  /** [until] is when the phone closes its pairing window, as far as the computer knows. */
+  async run(onCode: (code: string, phoneName: string, until: number) => void): Promise<PairResult> {
     const socket = await dial(this.target.host, this.target.port)
     this.socket = socket
     if (this.cancelled) {
@@ -327,7 +328,8 @@ export class PairingAttempt {
     const peer = new Peer(channel, 'desktop')
     this.peer = peer
     const phoneName = typeof phoneInfo.name === 'string' ? phoneInfo.name : this.target.name
-    onCode(pairingCode(channel.result.handshakeHash), phoneName)
+    const left = typeof phoneInfo.pairingLeftMs === 'number' && phoneInfo.pairingLeftMs > 0 ? Math.min(phoneInfo.pairingLeftMs, PAIR_WINDOW_MS) : PAIR_WINDOW_MS
+    onCode(pairingCode(channel.result.handshakeHash), phoneName, Date.now() + left)
 
     const remoteStatic = channel.result.remoteStatic
     const early: Wire[] = []

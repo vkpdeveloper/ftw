@@ -170,6 +170,9 @@ object Link {
 
     fun isPairingOpen(): Boolean = mutable.value.pairingUntil?.let { it > System.currentTimeMillis() } == true
 
+    /** How long the pairing window stays open, so the computer can count down with it. */
+    fun pairingLeftMs(): Long = mutable.value.pairingUntil?.let { (it - System.currentTimeMillis()).coerceAtLeast(0) } ?: 0
+
     /** The Pair a computer screen opened. Closes itself after two minutes. */
     @Synchronized
     fun openPairing() {

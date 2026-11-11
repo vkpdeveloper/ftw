@@ -25,7 +25,7 @@ import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
-import { Discovery } from './discovery'
+import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
 import { PairingAttempt, PhoneLink, type Local } from './link'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
@@ -865,9 +865,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
   },
   async pair(candidateKey) {
-    if (!local) return
-    const candidate = discovery.candidates(new Set(), new Set()).find((c) => c.key === candidateKey)
-    if (!candidate) return
+    if (!local) return false
+    const typed = candidateKey.startsWith(ADDRESS_KEY) ? addressTarget(candidateKey.slice(ADDRESS_KEY.length)) : null
+    const candidate = typed
+      ? { name: typed.host, host: typed.host, port: typed.port }
+      : discovery.candidates(new Set(), new Set()).find((c) => c.key === candidateKey)
+    if (!candidate) return false
     pairAttempt?.cancel()
     const attempt = new PairingAttempt(local, {
       name: candidate.name,
@@ -880,8 +883,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
     usage.track({ event: 'pairing_started' })
     try {
-      const result = await attempt.run((code, name) => {
-        pairing = { stage: 'code', name, code }
+      const result = await attempt.run((code, name, until) => {
+        pairing = { stage: 'code', name, code, until }
         changed()
       })
       phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
@@ -898,7 +901,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
         }
       }, 2500)
     } catch (error) {
-      if (pairAttempt !== attempt) return
+      if (pairAttempt !== attempt) return true
       const message = error instanceof Error ? error.message : 'Pairing failed'
       pairing = message === 'Cancelled' ? null : { stage: 'failed', name: candidate.name, message }
       changed()
@@ -906,6 +909,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     } finally {
       if (pairAttempt === attempt) pairAttempt = null
     }
+    return true
   },
   async pairCancel() {
     pairAttempt?.cancel()

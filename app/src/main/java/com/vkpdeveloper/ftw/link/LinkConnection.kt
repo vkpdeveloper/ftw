@@ -114,6 +114,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             .put("name", Link.phoneName(context))
             .put("platform", "android")
             .put("pairing", Link.isPairingOpen())
+            .put("pairingLeftMs", Link.pairingLeftMs())
         LinkWire.writeFrame(output, noise.writeMessage(hello.toString().toByteArray()))
         val third = JSONObject(String(noise.readMessage(LinkWire.readFrame(input)), Charsets.UTF_8))
         val rs = noise.remoteStatic ?: return false

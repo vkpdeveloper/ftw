@@ -23,7 +23,7 @@ Every connection runs **`Noise_XX_25519_AESGCM_SHA256`** exactly as in the Noise
 - Framing on TCP: every Noise message (handshake or transport) is sent as a 2-byte big-endian length followed by the message. Max message 65535 bytes.
 - Handshake payloads (JSON, UTF-8, inside the Noise messages):
   - msg 1 (desktop -> phone): empty.
-  - msg 2 (phone -> desktop): `{"name":"Pixel 9","platform":"android","pairing":true|false}`. `pairing` is true while the phone's pairing screen is open.
+  - msg 2 (phone -> desktop): `{"name":"Pixel 9","platform":"android","pairing":true|false,"pairingLeftMs":95000}`. `pairing` is true while the phone's pairing screen is open. `pairingLeftMs` (optional, newer phones) is how long that window stays open; the desktop counts down with it under the code. Without it the desktop counts down its own 2 minutes.
   - msg 3 (desktop -> phone): `{"name":"Vaibhav's MacBook","platform":"macos|linux|windows","mode":"pair"|"connect"}`.
 - After the handshake:
   - `mode:"connect"`: the phone closes the socket unless the desktop's static key is paired. The desktop closes unless the phone's static key matches the one it paired with.

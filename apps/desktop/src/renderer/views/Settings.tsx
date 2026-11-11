@@ -115,8 +115,11 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
             {pairing.stage === 'connecting' ? <div className="py-6 text-[15px] text-ink/60">Connecting</div> : null}
             {pairing.stage === 'code' ? (
               <div className="flex flex-col gap-4 py-2">
-                <div className="selectable font-mono text-[48px] font-light tracking-[0.2em] tabular-nums">
-                  {pairing.code.slice(0, 3)} {pairing.code.slice(3)}
+                <div>
+                  <div className="selectable font-mono text-[48px] font-light tracking-[0.2em] tabular-nums">
+                    {pairing.code.slice(0, 3)} {pairing.code.slice(3)}
+                  </div>
+                  <OpenFor until={pairing.until} />
                 </div>
                 <div className="text-[14.5px] leading-relaxed text-ink/60">Tap Pair on the phone if it shows the same code.</div>
                 <div>
@@ -137,9 +140,7 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
           </motion.div>
         ) : (
           <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="px-1 pb-3 text-[14px] leading-relaxed text-ink/60">
-              {'On your phone, open Settings > Computers, turn on Connect to computers, then tap Pair a computer. It shows up here when it is on the same Wi-Fi or Tailscale.'}
-            </div>
+            <div className="px-1 pb-3 text-[14px] leading-relaxed text-ink/60">{'On your phone: Settings > Computers > Pair a computer.'}</div>
             <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">
               {candidates.map((c, i) => (
                 <Rise key={c.key} index={i}>
@@ -154,6 +155,7 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
                   </motion.span>
                 }
               />
+              <TypedAddress />
             </div>
           </motion.div>
         )}
@@ -162,11 +164,42 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
   )
 }
 
+/** "Open for 1:42": the phone's pairing window, counting down under the code. */
+function OpenFor({ until }: { until: number }) {
+  const now = useNow(1000)
+  const left = Math.max(0, Math.ceil((until - now) / 1000))
+  return <div className="pt-1 text-[13.5px] tabular-nums text-ink/50">{`Open for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`}</div>
+}
+
+/** For a phone discovery does not see: its Wi-Fi or Tailscale address, typed in. */
+function TypedAddress() {
+  const toast = useToast()
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const pair = async () => {
+    if (!text.trim()) return
+    if (!(await calm.invoke('pair', `addr:${text.trim()}`))) toast('That is not an address')
+  }
+  if (!open) return <Row title="Not here? Type its address" onClick={() => setOpen(true)} />
+  return (
+    <div className="p-2.5">
+      <PillField
+        value={text}
+        onChange={setText}
+        onSubmit={() => void pair()}
+        autoFocus
+        placeholder="192.168.1.20 or pixel.tailnet.ts.net"
+        trailing={<SolidButton disabled={!text.trim()} onClick={() => void pair()}>Pair</SolidButton>}
+      />
+    </div>
+  )
+}
+
 function CandidateRow({ candidate }: { candidate: Candidate }) {
   return (
     <Row
       title={candidate.name}
-      sub={`${pathLabel(candidate.path)}, ${candidate.host}`}
+      sub={pathLabel(candidate.path)}
       onClick={() => void calm.invoke('pair', candidate.key)}
       trailing={<span className="text-[13.5px] text-ink/60">Pair</span>}
     />
