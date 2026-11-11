@@ -70,6 +70,8 @@ export interface Transfer {
   direction: 'in' | 'out'
   state: 'running' | 'done' | 'failed'
   path?: string
+  /** Why a failed transfer stopped, in plain words. */
+  reason?: string
 }
 
 export interface LivePhone {
@@ -180,6 +182,8 @@ export interface Actions {
   sendFiles(paths: string[]): Promise<void>
   sendText(text: string): Promise<'link' | 'clip'>
   openDownload(path: string): Promise<void>
+  /** Sends a stopped file to the phone again. */
+  retryTransfer(id: string): Promise<void>
   /** chats.send with photos and files from this computer; their bytes stream right after the request. */
   chatSend(params: { chatId?: string; text: string; paths: string[] }, tag: string): Promise<RequestOutcome<'chats.send'>>
   /** Opens a photo or file from a chat in its app on this computer. */

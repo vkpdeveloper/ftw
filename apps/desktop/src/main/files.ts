@@ -65,8 +65,11 @@ export interface Job {
   readonly id: string
   /** Total bytes moved so far for the whole job. */
   progress(done: number): void
-  finish(ok: boolean, done?: number): void
+  finish(ok: boolean, done?: number, reason?: string): void
 }
+
+/** Why a stream stopped: the phone dropped off, or it ended the stream itself. */
+const stopReason = (peer: Peer) => (peer.closed ? 'the phone went away' : 'the phone stopped it')
 
 export class Transfers {
   list: Transfer[] = []
@@ -94,7 +97,7 @@ export class Transfers {
         last = done
         this.patch(id, { done })
       },
-      finish: (ok, done) => this.patch(id, { done: ok ? size : (done ?? last), state: ok ? 'done' : 'failed' }),
+      finish: (ok, done, reason) => this.patch(id, { done: ok ? size : (done ?? last), state: ok ? 'done' : 'failed', reason: ok ? undefined : reason }),
     }
   }
 
@@ -105,7 +108,7 @@ export class Transfers {
     const stream = peer.allocStream()
     peer.send({ t: 'file.offer', stream, name, size, mime: mimeOf(name) })
     const ok = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), job.progress).catch(() => false)
-    job.finish(ok)
+    job.finish(ok, undefined, stopReason(peer))
   }
 
   async receive(peer: Peer, offer: FileOffer): Promise<string | null> {
@@ -118,8 +121,17 @@ export class Transfers {
       got = bytes
       job.progress(bytes)
     })
-    job.finish(ok, got)
+    job.finish(ok, got, stopReason(peer))
     return ok ? target : null
+  }
+
+  /** A stopped send, sent again as a new row. False when it cannot be. */
+  async retry(peer: Peer, id: string): Promise<boolean> {
+    const stopped = this.list.find((t) => t.id === id && t.direction === 'out' && t.state === 'failed')
+    if (!stopped?.path || !existsSync(stopped.path)) return false
+    this.list = this.list.filter((t) => t.id !== id)
+    await this.send(peer, stopped.path)
+    return true
   }
 
   /** A photo already in the cache, copied to Downloads. */

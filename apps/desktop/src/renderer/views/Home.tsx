@@ -349,7 +349,9 @@ function SendToPhone() {
 }
 
 function Transfers() {
-  const transfers = useSnapshot().transfers.slice(0, 5)
+  const snap = useSnapshot()
+  const transfers = snap.transfers.slice(0, 5)
+  const connected = !!snap.phone?.connected
   if (!transfers.length) return null
   return (
     <Group>
@@ -362,15 +364,18 @@ function Transfers() {
                 t.state === 'running'
                   ? `${t.direction === 'in' ? 'Receiving' : 'Sending'}, ${bytesLabel(t.done)} of ${bytesLabel(t.size)}`
                   : t.state === 'failed'
-                    ? 'Stopped'
+                    ? `Stopped, ${t.reason ?? 'the phone went away'}`
                     : `${t.direction === 'in' ? 'Saved in Downloads' : 'Sent'}, ${bytesLabel(t.size)}`
               }
-              onClick={t.path && t.direction === 'in' && t.state === 'done' ? () => void calm.invoke('openDownload', t.path!) : undefined}
               trailing={
                 t.state === 'running' ? (
                   <div className="h-1 w-20 overflow-hidden rounded-full bg-ink/10">
                     <motion.div className="h-full bg-ink/75" animate={{ width: `${t.size ? (t.done / t.size) * 100 : 0}%` }} transition={softSpring} />
                   </div>
+                ) : t.state === 'done' && t.direction === 'in' && t.path ? (
+                  <Pill onClick={() => void calm.invoke('openDownload', t.path!)}>Show in folder</Pill>
+                ) : t.state === 'failed' && t.direction === 'out' && connected ? (
+                  <Pill onClick={() => void calm.invoke('retryTransfer', t.id)}>Try again</Pill>
                 ) : null
               }
             />

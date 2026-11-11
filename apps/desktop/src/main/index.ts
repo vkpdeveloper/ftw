@@ -966,6 +966,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async openDownload(path) {
     shell.showItemInFolder(path)
   },
+  async retryTransfer(id) {
+    const peer = focused()?.peer
+    if (!peer) return
+    used('send_files', sourceOf(event))
+    await transfers.retry(peer, id).catch(() => false)
+  },
   async itemPrefetch(item) {
     return (await fetchItem(item)) !== null
   },
