@@ -17,6 +17,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.getAppsList
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +54,22 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
         apps.sortedBy { prefs.isDrawerShortcutAllowed(it.appPackage) != picking }
     }
 
+    var keyboard by remember { mutableStateOf(prefs.autoShowKeyboard) }
+
     LazySettingsPage(title = "Search", onBack = onBack) {
+        item(key = "keyboard") {
+            SettingsCard {
+                SwitchRow("Keyboard opens with search", keyboard) { on ->
+                    // Turning it off the first time explains what changes.
+                    if (!on && !prefs.keyboardMessageShown) {
+                        viewModel.showDialog.postValue(Constants.Dialog.KEYBOARD)
+                        prefs.keyboardMessageShown = true
+                    }
+                    prefs.autoShowKeyboard = on
+                    keyboard = on
+                }
+            }
+        }
         if (!contactsOn) {
             item(key = "contacts") {
                 SettingsCard {
