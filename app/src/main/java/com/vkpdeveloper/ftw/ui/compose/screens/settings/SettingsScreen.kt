@@ -41,6 +41,7 @@ import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.ScreenLockNeededSheet
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
@@ -118,7 +119,9 @@ fun SettingsScreen(
     // Opening App lock and every change to it asks for the fingerprint or
     // screen lock, every time. Its page closes whenever FTW goes to the
     // background or the screen turns off, so coming back asks again.
-    val appLock = remember(context) { AppLock.changes(context) }
+    var needsScreenLock by remember { mutableStateOf(false) }
+    if (needsScreenLock) ScreenLockNeededSheet(onDismiss = { needsScreenLock = false })
+    val appLock = remember(context) { AppLock.changes(context, onNoScreenLock = { needsScreenLock = true }) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (pane == SettingsPane.APP_LOCK) pane = SettingsPane.SYSTEM
     }
