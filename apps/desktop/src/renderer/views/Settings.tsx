@@ -1,4 +1,4 @@
-import { Add01Icon, Cancel01Icon, Copy01Icon, Refresh01Icon } from '@hugeicons/core-free-icons'
+import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, Refresh01Icon } from '@hugeicons/core-free-icons'
 import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
@@ -28,8 +28,8 @@ export function Settings() {
   return (
     <Page title="Settings">
       <Phones snap={snap} onAdd={() => setAdding(true)} />
-      <DeepSection snap={snap} />
       <General snap={snap} />
+      <DeepSection snap={snap} />
       <CallAudio />
       <Cache />
       <Group label="About">
@@ -233,14 +233,24 @@ function DeepSection({ snap }: { snap: Snapshot }) {
     setSite('')
   }
   const suggestions = known.filter((k) => !blockedApps.some((a) => a.toLowerCase() === k.toLowerCase())).slice(0, 8)
+  const [sheet, setSheet] = useState<'apps' | 'sites' | null>(null)
+  const listed = (items: string[]) => (items.length ? items.join(', ') : 'None yet')
 
   return (
     <>
       <Group label="Deep mode on this computer">
-        <div className="px-[18px] py-3.5">
-          <div className="pb-2 text-[15px]">Apps to close</div>
+        <Row title="Apps to close" sub={listed(blockedApps)} onClick={() => setSheet('apps')} trailing={<Icon icon={ArrowRight01Icon} size={16} className="text-ink/35" />} />
+        <Row
+          title="Sites to block"
+          sub={blockedSites.length || snap.extensionConnected ? listed(blockedSites) : 'None yet, needs the Chrome extension'}
+          onClick={() => setSheet('sites')}
+          trailing={<Icon icon={ArrowRight01Icon} size={16} className="text-ink/35" />}
+        />
+      </Group>
+      <Sheet open={sheet === 'apps'} onClose={() => setSheet(null)} title="Apps to close">
+        <div className="px-1 pb-2">
           <Chips items={blockedApps} onRemove={(a) => void calm.invoke('setSettings', { blockedApps: blockedApps.filter((x) => x !== a) })} />
-          <div className="pt-2.5">
+          <div className="pt-3">
             <PillField value={app} onChange={setApp} onSubmit={() => addApp(app)} placeholder="App name" trailing={<RoundButton icon={Add01Icon} label="Add app" size={38} active={!!app.trim()} onClick={() => addApp(app)} />} />
           </div>
           {suggestions.length ? (
@@ -253,45 +263,50 @@ function DeepSection({ snap }: { snap: Snapshot }) {
             </div>
           ) : null}
         </div>
-        <div className="px-[18px] py-3.5">
-          <div className="pb-2 text-[15px]">Sites to block</div>
+      </Sheet>
+      <Sheet open={sheet === 'sites'} onClose={() => setSheet(null)} title="Sites to block">
+        <div className="px-1 pb-3">
           <Chips items={blockedSites} onRemove={(s) => void calm.invoke('setSettings', { blockedSites: blockedSites.filter((x) => x !== s) })} />
-          <div className="pt-2.5">
+          <div className="pt-3">
             <PillField value={site} onChange={setSite} onSubmit={addSite} placeholder="example.com" trailing={<RoundButton icon={Add01Icon} label="Add site" size={38} active={!!site.trim()} onClick={addSite} />} />
           </div>
         </div>
-        <Row
-          title="Site blocker for Chrome"
-          sub={snap.extensionConnected ? 'Connected' : 'Load the extension folder in chrome://extensions, then paste the key in its options'}
-          trailing={<Pill onClick={() => void calm.invoke('openExtensionFolder')}>Show folder</Pill>}
-        />
-        <Row
-          title="Extension key"
-          sub={<span className="font-mono">{extensionToken.slice(0, 8)}...</span>}
-          trailing={
-            <div className="flex gap-2">
-              <RoundButton
-                icon={Copy01Icon}
-                label="Copy key"
-                size={34}
-                onClick={() => {
-                  void navigator.clipboard.writeText(extensionToken)
-                  toast('Key copied')
-                }}
-              />
-              <Pill
-                onClick={() => {
-                  const bytes = crypto.getRandomValues(new Uint8Array(16))
-                  void calm.invoke('setSettings', { extensionToken: [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') })
-                  toast('New key made, paste it in the extension again')
-                }}
-              >
-                New key
-              </Pill>
-            </div>
-          }
-        />
-      </Group>
+        <Group label="Site blocker for Chrome">
+          <Row
+            title={snap.extensionConnected ? 'Connected' : 'Not connected'}
+            trailing={<Pill onClick={() => void calm.invoke('openExtensionFolder')}>Show folder</Pill>}
+          />
+          <Row
+            title="Extension key"
+            sub={<span className="font-mono">{extensionToken.slice(0, 8)}...</span>}
+            trailing={
+              <div className="flex gap-2">
+                <RoundButton
+                  icon={Copy01Icon}
+                  label="Copy key"
+                  size={34}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(extensionToken)
+                    toast('Key copied')
+                  }}
+                />
+                <Pill
+                  onClick={() => {
+                    const bytes = crypto.getRandomValues(new Uint8Array(16))
+                    void calm.invoke('setSettings', { extensionToken: [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') })
+                    toast('New key made, paste it in the extension again')
+                  }}
+                >
+                  New key
+                </Pill>
+              </div>
+            }
+          />
+        </Group>
+        {snap.extensionConnected ? null : (
+          <div className="px-2 pb-2 pt-3 text-[13px] leading-relaxed text-ink/50">Load the extension folder in chrome://extensions, then paste the key in its options.</div>
+        )}
+      </Sheet>
     </>
   )
 }

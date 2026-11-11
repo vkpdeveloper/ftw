@@ -1120,7 +1120,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return tracker.days(days)
   },
   async desktopApps() {
-    return tracker.knownApps()
+    // Never suggest closing CalmOS itself (Electron in development).
+    const self = new Set([app.getName(), 'CalmOS', 'CalmOS Dev', 'Electron'].map((n) => n.toLowerCase()))
+    return tracker.knownApps().filter((name) => !self.has(name.toLowerCase()))
   },
   callAudioStatus,
   callAudioSetup,
