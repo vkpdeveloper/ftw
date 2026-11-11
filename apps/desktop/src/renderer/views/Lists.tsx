@@ -16,9 +16,16 @@ const KINDS: { value: SyncKind; label: string }[] = [
   { value: 'notes', label: 'Notes' },
 ]
 
+/** The tab last looked at, kept while the app runs. */
+let lastKind: SyncKind = 'tasks'
+
 export function Lists() {
   const phone = useSnapshot().phone
-  const [kind, setKind] = useState<SyncKind>('tasks')
+  const [kind, setKindState] = useState(lastKind)
+  const setKind = (next: SyncKind) => {
+    lastKind = next
+    setKindState(next)
+  }
   // Task days and "today" turn over while the view is open.
   useNow(60_000)
   const cache = phone?.sync[kind]
