@@ -16,6 +16,12 @@ object DockHandoff {
     /** Home's own page is MainActivity's page (not search or chat). */
     @Volatile var homePage = false
 
+    /**
+     * A Home press home's page hasn't handled yet. It came in while search
+     * or chat was on top, so home resets to Essentials when it comes back.
+     */
+    @Volatile var homePressPending = false
+
     /** Whether home's page is started, and when it last stopped. */
     @Volatile var homeStarted = false
     @Volatile var homeStoppedAt = 0L

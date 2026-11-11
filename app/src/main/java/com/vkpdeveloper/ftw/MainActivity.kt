@@ -268,11 +268,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        // Set before the listeners run: a live home clears it, otherwise home reads it when it comes back.
+        val goHome = !com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive
+        if (goHome) com.vkpdeveloper.ftw.assistant.DockHandoff.homePressPending = true
         super.onNewIntent(intent)
         setIntent(intent)
         // Setting FTW as default launcher redelivers a HOME intent here;
         // same guard keeps SetupFragment on screen.
-        if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
+        if (goHome) backToHomeScreen()
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
         openAssistantChat(intent)
     }
