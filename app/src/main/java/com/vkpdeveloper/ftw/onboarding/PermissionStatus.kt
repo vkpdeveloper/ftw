@@ -73,7 +73,11 @@ object PermissionStatus {
         Capability.DND_ACCESS -> isDndAccessGranted(context)
         Capability.CALENDAR -> isPermissionGranted(context, Manifest.permission.READ_CALENDAR)
         Capability.MICROPHONE -> isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
-        Capability.PHONE_CALLS -> runtimePermissions(capability).all { isPermissionGranted(context, it) }
+        // Dialing (CALL_PHONE) is asked for with the rest, but only the ringing side gates
+        // Calls, so people who turned Calls on before dialing existed keep it.
+        Capability.PHONE_CALLS -> runtimePermissions(capability)
+            .filter { it != Manifest.permission.CALL_PHONE }
+            .all { isPermissionGranted(context, it) }
         Capability.PHOTOS -> isPhotosGranted(context)
         Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.granted(context)
     }
