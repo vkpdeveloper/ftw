@@ -5,6 +5,13 @@ export function minutesLabel(minutes: number): string {
   return m ? `${h} h ${m} min` : `${h} h`
 }
 
+/** Short value over a bar: "45 min", "2.1 h", nothing for an empty day. */
+export function barLabel(minutes: number): string {
+  if (minutes < 1) return ''
+  if (minutes < 60) return `${Math.round(minutes)} min`
+  return `${(minutes / 60).toFixed(1)} h`
+}
+
 export function bytesLabel(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`

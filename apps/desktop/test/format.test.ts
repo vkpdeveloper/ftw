@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { awayLine, dayLabel, sinceLabel, threadMarks } from '../src/renderer/lib/format'
+import { awayLine, barLabel, dayLabel, sinceLabel, threadMarks } from '../src/renderer/lib/format'
 
 const now = new Date(2026, 10, 11, 21, 41).getTime()
 
@@ -38,4 +38,10 @@ test('a conversation gets a day label per day and a time per run', () => {
   )
   expect(marks.map((m) => m.day)).toEqual(['Yesterday', 'Today', null, null, null])
   expect(marks.map((m) => m.time)).toEqual(['8:00 PM', null, '8:02 PM', '8:06 PM', '8:49 PM'])
+})
+
+test('bar values stay short', () => {
+  expect(barLabel(0)).toBe('')
+  expect(barLabel(45)).toBe('45 min')
+  expect(barLabel(126)).toBe('2.1 h')
 })

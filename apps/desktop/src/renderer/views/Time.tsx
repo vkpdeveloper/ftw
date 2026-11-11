@@ -2,7 +2,7 @@ import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import type { DesktopDay } from '../../shared/bridge'
 import { calm, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
-import { minutesLabel } from '../lib/format'
+import { barLabel, minutesLabel } from '../lib/format'
 import { Group, Page, Row, softSpring } from '../ui/kit'
 
 const DAYS = 7
@@ -44,18 +44,22 @@ export function Time() {
     const c = desk.find((d) => d.date === date)?.apps.reduce((s, a) => s + a.minutes, 0) ?? 0
     return { date, phone: p, computer: c }
   })
-  const max = Math.max(60, ...rows.map((r) => r.phone + r.computer))
+  // Headroom over the tallest day for the value above its bar.
+  const max = Math.max(60, ...rows.map((r) => r.phone + r.computer)) * 1.25
   const phoneTotal = rows.reduce((s, r) => s + r.phone, 0)
   const deskTotal = rows.reduce((s, r) => s + r.computer, 0)
+  const today = rows[rows.length - 1]
+  const week = [`${minutesLabel(Math.round(deskTotal))} on the computer`, ...(snap.phones.length ? [`${minutesLabel(Math.round(phoneTotal))} on the phone`] : [])]
   const phoneTop = top(phoneList.flatMap((d) => d.apps.map((a) => ({ name: a.label, minutes: a.minutes }))))
   const deskTop = top(desk.flatMap((d) => d.apps))
   const showPhone = !!snap.phones.length
 
   return (
     <Page title="Screen time">
-      <div className="flex gap-8 pt-2">
-        <Total label="Computer" minutes={deskTotal} dot="bg-ink/40" />
-        {showPhone ? <Total label="Phone" minutes={phoneTotal} dot="bg-ink" /> : null}
+      <div className="flex flex-wrap items-end gap-x-8 gap-y-2 pt-2">
+        <Total label="Computer" minutes={today.computer} dot="bg-ink/40" />
+        {showPhone ? <Total label="Phone" minutes={today.phone} dot="bg-ink" /> : null}
+        <div className="pb-1.5 text-[13.5px] text-ink/45">This week: {week.join(', ')}</div>
       </div>
       <div className="mt-5 flex h-[180px] items-end gap-2.5 rounded-[20px] bg-ink/[0.07] px-4 pb-3 pt-5">
         {rows.map((r, i) => {
@@ -64,6 +68,7 @@ export function Time() {
           return (
             <div key={r.date} className="flex h-full min-w-0 flex-1 flex-col items-center gap-2" title={`${r.date}: phone ${minutesLabel(r.phone)}, computer ${minutesLabel(r.computer)}`}>
               <div className="flex w-full max-w-[38px] flex-1 flex-col justify-end gap-[3px]">
+                <div className="pb-1 text-center text-[11.5px] tabular-nums text-ink/50">{barLabel(r.phone + r.computer)}</div>
                 <motion.div
                   className="w-full rounded-[6px] bg-ink"
                   initial={{ height: 0 }}
@@ -71,7 +76,8 @@ export function Time() {
                   transition={{ ...softSpring, delay: i * 0.03 }}
                 />
                 <motion.div
-                  className="w-full rounded-[6px] bg-ink/40"
+                  // A few minutes on the computer still shows as a sliver.
+                  className={`w-full rounded-[6px] bg-ink/40 ${r.computer > 0 ? 'min-h-[4px]' : ''}`}
                   initial={{ height: 0 }}
                   animate={{ height: `${(r.computer / max) * 100}%` }}
                   transition={{ ...softSpring, delay: i * 0.03 + 0.02 }}
@@ -99,7 +105,7 @@ function Total({ label, minutes, dot }: { label: string; minutes: number; dot: s
     <div>
       <div className="flex items-center gap-2 text-[13px] text-ink/50">
         <span className={`h-2 w-2 rounded-full ${dot}`} />
-        {label}, this week
+        {label}, today
       </div>
       <div className="display text-[28px] tabular-nums">{minutesLabel(Math.round(minutes))}</div>
     </div>
