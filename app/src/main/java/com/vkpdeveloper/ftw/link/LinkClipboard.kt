@@ -58,6 +58,16 @@ object LinkClipboard {
         if (sharing.isNotEmpty()) sendImage(ClipImages.file(context, name), sharing)
     }
 
+    /** Suppress the clipboard listener while an explicit history copy is sent. */
+    fun markHistoryImage(name: String) {
+        imageFromComputer = name
+    }
+
+    fun sendHistoryImage(context: Context, name: String) {
+        val sharing = sharing()
+        if (sharing.isNotEmpty()) sendImage(ClipImages.file(context, name), sharing)
+    }
+
     /**
      * Sends a PNG to every connected computer that takes clipboard images;
      * how many got it. Reads [png] right away, so it may be deleted after.
