@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -544,7 +545,14 @@ fun BudgetPage(
                     onEnable(Capability.POST_NOTIFICATIONS, "So ftw can send your monthly reminder to invest.")
                 }
             }
-            ValueRow("Day of month", prefs.budgetReminderDay.toString()) { edit = BudgetEdit.ReminderDay }
+            // Only matters while the reminder is on, so it stays dim and still until then.
+            Box(Modifier.alpha(if (reminderOn) 1f else 0.4f)) {
+                ValueRow(
+                    "Day of month",
+                    prefs.budgetReminderDay.toString(),
+                    onClick = if (reminderOn) ({ edit = BudgetEdit.ReminderDay }) else null,
+                )
+            }
         }
     }
 
