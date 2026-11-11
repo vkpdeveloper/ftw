@@ -25,7 +25,9 @@ import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.analytics.Analytics
+import com.vkpdeveloper.ftw.clipboard.ClipImages
 import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
+import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
@@ -435,13 +437,24 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onClipboardItemClick(item: SearchResult.ClipboardItem) {
-        copyClipboardItem(item.text)
+        val image = item.image
+        if (image == null) {
+            copyClipboardItem(item.text)
+        } else if (ClipImages.file(requireContext(), image).exists()) {
+            ClipImages.setClip(requireContext(), image, "clip")
+            requireContext().showToast("Copied image")
+        } else {
+            // Lost with a restore, which leaves images out of the backup.
+            requireContext().showToast("That image is gone")
+            onClipboardItemDelete(item)
+        }
         exitClipboardMode()
     }
 
     private fun onClipboardItemDelete(item: SearchResult.ClipboardItem) {
+        val context = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            ClipboardDatabase.getInstance(requireContext()).clipboardDao().deleteById(item.id)
+            ClipboardHistory.delete(context, item.id)
         }
     }
 
@@ -760,7 +773,7 @@ class AppDrawerFragment : Fragment() {
             ClipboardDatabase.getInstance(requireContext()).clipboardDao().observeAll()
                 .collectLatest { rows ->
                     drawerState.clipboardEntries = rows.map {
-                        SearchResult.ClipboardItem(id = it.id, text = it.text, timestamp = it.timestamp)
+                        SearchResult.ClipboardItem(id = it.id, text = it.text, timestamp = it.timestamp, image = it.image)
                     }
                 }
         }

@@ -142,6 +142,8 @@ sealed class SearchResult {
         val id: Long,
         val text: String,
         val timestamp: Long,
+        /** File name in ClipImages for an image, null for text. */
+        val image: String? = null,
     ) : SearchResult() {
         override val label: String = text
     }

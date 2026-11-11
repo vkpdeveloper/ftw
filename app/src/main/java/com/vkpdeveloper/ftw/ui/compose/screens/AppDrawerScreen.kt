@@ -123,6 +123,7 @@ import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CalculatorRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ContactRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CurrencyRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.SettingsRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ClipboardImageRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.TwoLineRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.formatRelative
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.backBeforeKeyboard
@@ -815,13 +816,22 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = { onClipboardBackClick() },
         )
-        is SearchResult.ClipboardItem -> TwoLineRow(
-            title = item.text.replace('\n', ' ').trim().take(120),
-            subtitle = formatRelative(item.timestamp),
-            appLabelGravity = appLabelGravity,
-            onClick = { onClipboardItemClick(item) },
-            onLongClick = { onClipboardItemDelete(item) },
-        )
+        is SearchResult.ClipboardItem -> if (item.image != null) {
+            ClipboardImageRow(
+                item = item,
+                appLabelGravity = appLabelGravity,
+                onClick = { onClipboardItemClick(item) },
+                onLongClick = { onClipboardItemDelete(item) },
+            )
+        } else {
+            TwoLineRow(
+                title = item.text.replace('\n', ' ').trim().take(120),
+                subtitle = formatRelative(item.timestamp),
+                appLabelGravity = appLabelGravity,
+                onClick = { onClipboardItemClick(item) },
+                onLongClick = { onClipboardItemDelete(item) },
+            )
+        }
         is SearchResult.ChatGptNewChat -> TwoLineRow(
             title = "Chat with ${Prefs(LocalContext.current).chatGptBotName}",
             subtitle = "AI · new chat",
