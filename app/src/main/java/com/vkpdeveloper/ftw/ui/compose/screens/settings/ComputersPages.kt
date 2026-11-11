@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.content.Intent
+import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -204,7 +206,7 @@ private fun PhoneFilesRow(prefs: Prefs, onEnable: EnableCapability) {
     var installed by remember { mutableStateOf(LinkSms.installed(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = LinkSms.installed(context) }
     if (!installed) {
-        ValueRow("Phone files", "Needs CalmOS Link")
+        GetLinkRow("Phone files")
         return
     }
     FeatureSwitch(
@@ -229,7 +231,19 @@ private fun TextMessagesRow() {
             context.packageManager.getLaunchIntentForPackage(BuildConfig.LINK_PACKAGE)?.let(context::startActivity)
         }
     } else {
-        ValueRow("Text messages", "Needs CalmOS Link")
+        GetLinkRow("Text messages")
+    }
+}
+
+/** A feature that lives in CalmOS Link: opens Link's store page to install it. */
+@Composable
+private fun GetLinkRow(title: String) {
+    val context = LocalContext.current
+    NavRow(title, value = "Get CalmOS Link") {
+        // The release id, also from debug builds: only the release is in the store.
+        val id = BuildConfig.LINK_PACKAGE.removeSuffix(".debug")
+        val page = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$id"))
+        runCatching { context.startActivity(page) }
     }
 }
 
