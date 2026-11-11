@@ -143,13 +143,19 @@ private fun rememberSpendDraft(pending: PendingMoneyTransaction): SpendDraft {
         val loaded = AppConfigStore.loadCategories(context).ifEmpty { AppConfig.DEFAULT_CATEGORIES }
         val mapped = AppConfigStore.loadMerchantCategory(context, pending.merchant)
         draft.categories = loaded
-        // A typed-in spend's "merchant" is the word typed after the amount, often a category.
-        draft.category = mapped?.takeIf { it in loaded }
-            ?: loaded.firstOrNull { it.equals(pending.merchant.trim(), ignoreCase = true) }
-            ?: if (pending.isDayEndCheck) loaded.lastOrNull { it.equals("Other", ignoreCase = true) } ?: loaded.first() else loaded.first()
+        draft.category = suggestedCategory(loaded, mapped, pending.merchant)
     }
     return draft
 }
+
+/**
+ * The category to start a spend on, or null when there is no real guess:
+ * a pre-filled first chip made an unknown shop look already sorted.
+ * A typed-in spend's "merchant" is the word typed after the amount, often a category.
+ */
+internal fun suggestedCategory(categories: List<String>, mapped: String?, merchant: String): String? =
+    mapped?.takeIf { it in categories }
+        ?: categories.firstOrNull { it.equals(merchant.trim(), ignoreCase = true) }
 
 /** Saves the draft. [amountOverride] is the day-end check's "Nothing" (0). */
 private suspend fun SpendDraft.save(context: Context, amountOverride: Double? = null): Boolean {
@@ -162,7 +168,13 @@ private suspend fun SpendDraft.save(context: Context, amountOverride: Double? = 
         context.showToast("Add the bank account")
         return false
     }
-    val chosen = category ?: categories.first()
+    // "Nothing" on the day-end check saves no money, so any category will do.
+    val chosen = category
+        ?: if (amount == 0.0) categories.lastOrNull { it.equals("Other", ignoreCase = true) } ?: categories.first() else null
+    if (chosen == null) {
+        context.showToast("Pick a category")
+        return false
+    }
     // Saving removes the spend, which takes this card (and its scope) off screen.
     // Finish regardless, or the category memory and the toast are lost.
     return withContext(NonCancellable) { finishSave(context, amount, chosen) }
