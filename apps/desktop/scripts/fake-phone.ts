@@ -22,7 +22,7 @@ import { Bonjour } from 'bonjour-service'
 import { respond } from '../src/core/channel'
 import { fingerprint, generateKeyPair, keyPairFromPrivate, pairingCode, type KeyPair } from '../src/core/noise'
 import { Peer, type Wire } from '../src/core/peer'
-import { FEATURES, type ChatAttachment, type ChatMessage, type ChatUpload, type Notif, type PhoneEntry, type SmsMessage, type SmsThread, type SyncItem, type SyncKind } from '../src/shared/protocol'
+import { FEATURES, type ChatAttachment, type ChatMessage, type ChatUpload, type LiveUpdate, type Notif, type PhoneEntry, type SmsMessage, type SmsThread, type SyncItem, type SyncKind } from '../src/shared/protocol'
 import { FLAG_CONFIG, FLAG_KEY, nalUnits, packAccessUnit } from '../src/shared/video'
 import { png, type Rgba } from './png'
 
@@ -82,6 +82,9 @@ let media: Wire | null = {
   duration: 480_000,
   art: null,
 }
+let liveUpdates: LiveUpdate[] = []
+const ORDER_STAGES = ['Preparing your order', 'On the way, 12 min', 'Arriving in 2 min']
+let orderStage = -1
 let deep: { active: boolean; goal?: string; endsAt?: number } = { active: false }
 let deepTimer: ReturnType<typeof setTimeout> | null = null
 const profiles = [
@@ -453,6 +456,7 @@ function startSession(peer: Peer, desktop: Desktop) {
   peer.send({ t: 'appearance', ...appearance })
   peer.send({ t: 'device.status', ...device })
   if (media) peer.send(media)
+  peer.send({ t: 'live.state', items: liveUpdates })
   peer.send({ t: 'deep.state', ...deep })
   peer.send({ t: 'profile.state', id: profileId, name: profiles.find((p) => p.id === profileId)!.name, profiles })
   if (call.state !== 'idle') peer.send({ t: 'call.state', ...call })
@@ -992,6 +996,8 @@ const HELP = `commands:
   link <url>           open a link on the computer
   file                 send a 2 MB file to the computer
   files on|off         turn Phone files on or off (files live in ${STORAGE_DIR})
+  order                a Zomato order: each call moves it a stage, then it ends
+  upload <n>|done      a Drive upload at n percent, or finished
   deep on|off          start or end deep mode
   battery <n>          set the battery level
   theme dark|light     change appearance
@@ -1006,6 +1012,14 @@ function postNotif(fields: Omit<Notif, 'key' | 'time' | 'silent'> & { silent?: b
   notifications.unshift(notif)
   log(`posted ${notif.key} from ${notif.appName}${notif.silent ? ' (silent)' : ''}`)
   broadcast({ t: 'notif.posted', ...notif })
+}
+
+function setLive(item: LiveUpdate | null, key: string) {
+  const rest = liveUpdates.filter((u) => u.key !== key)
+  // Like the phone: rides and orders first.
+  liveUpdates = item ? (item.trip ? [item, ...rest] : [...rest.filter((u) => u.trip), item, ...rest.filter((u) => !u.trip)]) : rest
+  log(`live: ${liveUpdates.map((u) => `${u.appName} ${u.status}`).join(', ') || 'none'}`)
+  broadcast({ t: 'live.state', items: liveUpdates })
 }
 
 function command(line: string) {
@@ -1048,6 +1062,17 @@ function command(line: string) {
       const i = notifications.findIndex((n) => n.key === text)
       if (i >= 0) notifications.splice(i, 1)
       return broadcast({ t: 'notif.removed', key: text })
+    }
+    case 'order': {
+      orderStage = orderStage + 1 < ORDER_STAGES.length ? orderStage + 1 : -1
+      const item = { key: 'live-zomato', pkg: 'com.application.zomato', appName: 'Zomato', title: 'Paneer tikka from Haldiram', status: ORDER_STAGES[orderStage], trip: true }
+      return setLive(orderStage < 0 ? null : item, item.key)
+    }
+    case 'upload': {
+      const key = 'live-drive'
+      if (text === 'done') return setLive(null, key)
+      const percent = Math.max(0, Math.min(100, Number(text) || 0))
+      return setLive({ key, pkg: 'com.google.android.apps.docs', appName: 'Drive', title: 'Uploading 3 photos', status: '', trip: false, percent }, key)
     }
     case 'otp':
       return broadcast({ t: 'otp', code: String(100000 + Math.floor(Math.random() * 900000)), appName: 'HDFC Bank', time: Date.now() })

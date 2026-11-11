@@ -15,6 +15,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.homeline.LiveLines
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -29,7 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  * cancels held ads and Do Not Disturb hiding snoozes notifications as they
  * arrive, so each one is forwarded a moment later and only if it is still in
  * the shade. Deep mode's blocked apps stay back while a session runs.
- * Ongoing and media notifications never go (media has `media.*`).
+ * Ongoing, live and media notifications never go this way (live ones have
+ * [LinkLive], media has `media.*`).
  */
 object LinkNotifications {
     private const val SETTLE_MS = 400L
@@ -123,6 +125,7 @@ object LinkNotifications {
         val n = sbn.notification ?: return false
         if (sbn.packageName == context.packageName) return false
         if (sbn.isOngoing || !sbn.isClearable) return false
+        if (sbn.key in LiveLines.lines.value) return false
         if (n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return false
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
         if (n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_CALL) return false

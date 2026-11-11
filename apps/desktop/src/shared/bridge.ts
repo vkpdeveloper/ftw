@@ -5,6 +5,7 @@ import type {
   DeepState,
   DeviceStatus,
   Feature,
+  LiveUpdate,
   MediaState,
   Notif,
   PhoneEntry,
@@ -78,6 +79,7 @@ export interface LivePhone {
   appearance: Appearance | null
   device: DeviceStatus | null
   media: MediaState | null
+  liveUpdates: LiveUpdate[]
   deep: DeepState | null
   profile: ProfileState | null
   call: CallState | null

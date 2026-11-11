@@ -6,9 +6,11 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.homeline.LiveLines
 import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -41,6 +43,7 @@ object LinkWatchers {
         connection.send(LinkCalm.deepState(app))
         connection.send(LinkCalm.profileState(app))
         if (LinkFeatures.calls(app)) connection.send(LinkCalls.stateJson())
+        connection.send(LinkLive.state(app))
         if (!first && "media" in LinkFeatures.current(app)) connection.send(LinkMedia.state(app))
     }
 
@@ -56,6 +59,7 @@ object LinkWatchers {
         habitsListener = null
         LinkDevice.stop(app)
         LinkMedia.stop()
+        LinkLive.reset()
         LinkCalls.stop(app)
         LinkSms.unbind(app)
         LinkPhoneFiles.unbind(app)
@@ -71,6 +75,7 @@ object LinkWatchers {
         LinkSms.bind(app)
         if (LinkPhoneFiles.enabled(app)) LinkPhoneFiles.bind(app) else LinkPhoneFiles.unbind(app)
         Link.featuresChanged()
+        LinkLive.publish(app)
     }
 
     private fun start(app: Context) {
@@ -82,6 +87,8 @@ object LinkWatchers {
         val scope = Link.scope
         jobs = listOf(
             scope.launch { DeepModeManager.changes.drop(1).collect { Link.broadcast(LinkCalm.deepState(app)) } },
+            // Deep mode holds blocked apps' live updates back, so it counts as a change too.
+            scope.launch { LiveLines.lines.combine(DeepModeManager.changes) { _, _ -> }.collect { LinkLive.publish(app) } },
             scope.launch {
                 ProfileStore.state.map { it.activeId to it.profiles.map { p -> p.id to p.name } }
                     .distinctUntilChanged().drop(1)
