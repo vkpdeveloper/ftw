@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,7 +68,9 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
         if (!enabled) return@SettingsPage
         SettingsCard(label = "Paired") {
             peers.forEach { peer ->
-                PeerRow(peer, state.connected[peer.fingerprint]) { Link.unpair(context, peer.fingerprint) }
+                key(peer.fingerprint) {
+                    PeerRow(peer, state.connected[peer.fingerprint]) { Link.unpair(context, peer.fingerprint) }
+                }
             }
             AddRow("Pair a computer", onPair)
         }
@@ -124,9 +127,20 @@ private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) 
             DateUtils.MINUTE_IN_MILLIS,
         )
     }
+    // A computer needs a full pairing again after this, so the first tap only asks.
+    var confirming by remember { mutableStateOf(false) }
+    if (confirming) {
+        SettingsItem(title = "Unpair ${peer.name}?", subtitle = "It has to pair again to connect") {
+            Spacer(Modifier.width(12.dp))
+            PillButton("Keep") { confirming = false }
+            Spacer(Modifier.width(8.dp))
+            PillButton("Unpair", onClick = onUnpair)
+        }
+        return
+    }
     SettingsItem(title = peer.name, subtitle = "${peer.platformLabel} · $where") {
         Spacer(Modifier.width(12.dp))
-        PillButton("Unpair", onClick = onUnpair)
+        PillButton("Unpair") { confirming = true }
     }
 }
 
