@@ -55,11 +55,12 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
         <button
           onClick={() => void calm.invoke('openBar')}
           disabled={!canAsk}
-          className="dock-surface flex h-[52px] shrink-0 items-center gap-2.5 rounded-full pl-5 pr-4 text-left transition-opacity hover:opacity-90 disabled:opacity-50 max-[920px]:hidden"
+          aria-label="Ask your phone"
+          className="dock-surface flex h-[52px] shrink-0 items-center gap-2.5 rounded-full pl-5 pr-4 text-left transition-opacity hover:opacity-90 disabled:opacity-50 max-[920px]:w-[52px] max-[920px]:justify-center max-[920px]:p-0"
         >
           <Icon icon={AiBrain01Icon} size={20} className="text-ink/60" />
-          <span className="whitespace-nowrap text-[14px] text-ink/55">Ask your phone</span>
-          <span className="pl-2">
+          <span className="whitespace-nowrap text-[14px] text-ink/55 max-[920px]:hidden">Ask your phone</span>
+          <span className="pl-2 max-[920px]:hidden">
             <Keys accelerator={snap.settings.shortcut} quiet />
           </span>
         </button>

@@ -366,6 +366,15 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
           </div>
         </div>
 
+        {/* Narrow windows hide the side list; its places stay reachable as pills. */}
+        <div className="hidden gap-2 overflow-x-auto pb-2 max-[880px]:flex [&>*]:shrink-0">
+          {places(roots).map((place) => (
+            <Pill key={place.path} active={path === place.path} onClick={() => go(place.path)}>
+              {place.label}
+            </Pill>
+          ))}
+        </div>
+
         <div className="flex min-h-10 items-center gap-2">
           <nav className="flex min-w-0 flex-1 items-center gap-0.5 text-[13.5px]" aria-label="Folder path">
             {crumbs.map((c, i) => (
@@ -477,6 +486,12 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
       </Sheet>
     </div>
   )
+}
+
+/** Each storage root, then the main one's common folders. */
+function places(roots: StorageRoot[]): { path: string; label: string }[] {
+  const main = roots[0]
+  return [...roots.map((r) => ({ path: r.path, label: r.name })), ...(main ? QUICK.map((name) => ({ path: `${main.path}/${name}`, label: name })) : [])]
 }
 
 function SideItem({ icon, label, active, onClick }: { icon: IconSvgElement; label: string; active: boolean; onClick: () => void }) {
