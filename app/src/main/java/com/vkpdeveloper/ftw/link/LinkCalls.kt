@@ -28,7 +28,7 @@ import java.util.concurrent.Executor
  *
  * Android only gives the caller's number to apps with the call log
  * permission, which the launcher does not hold (Play's Call Log policy), so
- * the name and number come from the phone app's own call notification.
+ * the name and number come from the call notification on the phone.
  */
 object LinkCalls {
     private val handler = Handler(Looper.getMainLooper())
@@ -94,22 +94,43 @@ object LinkCalls {
             callerName?.let { put("name", it) }
         }
 
-    /** The phone app's call notification: its title is the caller, its person may carry the number. */
+    /** The newest call notification names the caller. */
     fun onNotification(context: Context, sbn: StatusBarNotification) {
-        val n = sbn.notification ?: return
-        if (n.category != Notification.CATEGORY_CALL) return
-        if (sbn.packageName != LinkNotifications.dialerPackage(context)) return
-        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-        val number = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            BundleCompat.getParcelable(n.extras, Notification.EXTRA_CALL_PERSON, Person::class.java)
-                ?.uri?.takeIf { it.startsWith("tel:") }?.removePrefix("tel:")?.let(Uri::decode)
-        } else null
-        val looksLikeNumber = title?.matches(Regex("[+\\d\\s()-]{5,}")) == true
-        val changed = title != callerName || number != callerNumber
-        callerName = title?.takeIf { it.isNotBlank() && !looksLikeNumber }
-        callerNumber = number ?: title?.takeIf { looksLikeNumber }
+        val caller = callerOf(sbn.notification ?: return, sbn.packageName, context.packageName) ?: return
+        val changed = caller.name != callerName || caller.number != callerNumber
+        callerName = caller.name
+        callerNumber = caller.number
         if (changed && state != "idle") Link.broadcast(stateJson())
     }
+
+    data class Caller(val name: String?, val number: String?)
+
+    private val NUMBER = Regex("[+\\d\\s().-]{5,}")
+
+    /**
+     * Who is calling, from any app's call notification: the phone app (which
+     * on many phones is not the default dialer package, the call screen posts
+     * it) or a calling app like WhatsApp. The call person comes first, then
+     * the title. Null when it isn't a call notification.
+     */
+    internal fun callerOf(n: Notification, packageName: String, ownPackage: String): Caller? {
+        if (n.category != Notification.CATEGORY_CALL || packageName == ownPackage) return null
+        val person = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            BundleCompat.getParcelable(n.extras, Notification.EXTRA_CALL_PERSON, Person::class.java)
+        } else null
+        val personNumber = person?.uri?.takeIf { it.startsWith("tel:") }?.removePrefix("tel:")?.let(Uri::decode)?.let(::clean)
+        val label = clean(person?.name?.toString()) ?: clean(n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        val labelIsNumber = label?.matches(NUMBER) == true
+        val caller = Caller(
+            name = label?.takeUnless { labelIsNumber },
+            number = personNumber ?: label?.takeIf { labelIsNumber },
+        )
+        return caller.takeIf { it.name != null || it.number != null }
+    }
+
+    /** Phone apps wrap numbers in direction marks (U+202A..U+202C), which hide them from a number match. */
+    private fun clean(text: String?): String? =
+        text?.filterNot { Character.getType(it) == Character.FORMAT.toInt() }?.trim()?.takeIf { it.isNotEmpty() }
 
     fun onNotificationRemoved(sbn: StatusBarNotification) = Unit
 

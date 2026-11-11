@@ -12,7 +12,6 @@ import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.telecom.TelecomManager
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import com.vkpdeveloper.ftw.helper.DeepModeManager
@@ -185,8 +184,4 @@ object LinkNotifications {
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(pkg)
     }
-
-    /** The phone app's package, whose call notification names the caller. */
-    fun dialerPackage(context: Context): String? =
-        runCatching { context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull()
 }
