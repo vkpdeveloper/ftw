@@ -34,6 +34,7 @@ import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
+import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { DiskCache } from './cache'
@@ -396,6 +397,10 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
 // ---- otp + clipboard -----------------------------------------------------
 
 let lastClip = ''
+/** Fingerprint of the image last seen on, or written to, the clipboard; '' when it holds none. */
+let lastImage = ''
+/** A watch tick or an image write is running; the next tick waits. */
+let clipBusy = false
 let clipTimer: ReturnType<typeof setInterval> | null = null
 
 function writeClipboard(text: string) {
@@ -413,27 +418,100 @@ function handleOtp(otp: Otp) {
   }, 60_000)
 }
 
+/**
+ * Text first, as before. Images only when there is no text, and only once
+ * the cheap raw fingerprint changes: reading `image/png` re-encodes it.
+ */
+async function imageFingerprint(item: ClipboardItem | undefined): Promise<string> {
+  if (!item?.types.includes('image/png')) return ''
+  const blob = await item.getType(rawImageType(item.types) ?? 'image/png')
+  if (!(blob instanceof Blob)) return ''
+  return sampledHash(new Uint8Array(await blob.arrayBuffer()))
+}
+
+async function sendClipImage(item: ClipboardItem) {
+  const targets = [...links.values()].filter((link) => link.live.features.includes('clipboard') && link.live.features.includes('clipimage'))
+  if (targets.length === 0) return
+  const original = Buffer.from(await (await item.getType('image/png')).arrayBuffer())
+  const image = nativeImage.createFromBuffer(original)
+  if (image.isEmpty()) return
+  const { width, height } = image.getSize()
+  const fit = fitWithin(width, height)
+  const png = fit ? image.resize(fit).toPNG() : original
+  if (png.length > MAX_BYTES) return
+  for (const link of targets) {
+    const peer = link.peer
+    if (!peer) continue
+    const stream = peer.allocStream()
+    peer.send({ t: 'file.offer', stream, name: 'Clipboard.png', size: png.length, mime: 'image/png', clip: true })
+    void peer.sendStream(stream, [png]).catch(() => false)
+  }
+  used('clipboard_sync', 'computer')
+}
+
+/** An image the phone copied, put on the clipboard so Cmd/Ctrl+V pastes it. */
+function receiveClipImage(peer: Peer, offer: FileOffer) {
+  if (offer.size > MAX_BYTES) {
+    peer.send({ t: 'stream.cancel', stream: offer.stream })
+    return
+  }
+  const chunks: Buffer[] = []
+  let size = 0
+  peer.acceptStream(offer.stream, {
+    data: (chunk) => {
+      size += chunk.length
+      if (size <= MAX_BYTES) chunks.push(chunk)
+    },
+    end: async (ok) => {
+      const png = Buffer.concat(chunks)
+      if (!ok || size > MAX_BYTES || nativeImage.createFromBuffer(png).isEmpty()) return
+      while (clipBusy) await new Promise((resolve) => setTimeout(resolve, 50))
+      clipBusy = true
+      try {
+        await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
+        // Seen already, so the watch does not send it straight back.
+        lastClip = ''
+        lastImage = await imageFingerprint((await clipboard.read())[0])
+      } finally {
+        clipBusy = false
+      }
+    },
+  })
+}
+
 function startClipboardWatch() {
   void clipboard.readText().then((text) => (lastClip = text))
-  let reading = false
   let wasOn = settings.clipboardSync
   clipTimer = setInterval(async () => {
     // With sync off there is nothing to watch; turning it on takes what is
     // on the clipboard then as the starting point, not as a new copy.
     const on = settings.clipboardSync && links.size > 0
-    if (!on || reading) {
+    if (!on || clipBusy) {
       wasOn = on && wasOn
       return
     }
-    reading = true
-    const text = await clipboard.readText().finally(() => (reading = false))
-    const fresh = wasOn
-    wasOn = true
-    if (text === lastClip) return
-    lastClip = text
-    if (!fresh || !text || text.length > 1_000_000) return
-    for (const link of links.values()) if (link.live.features.includes('clipboard')) link.peer?.send({ t: 'clip.set', text })
-    used('clipboard_sync', 'computer')
+    clipBusy = true
+    try {
+      const fresh = wasOn
+      wasOn = true
+      const text = await clipboard.readText()
+      if (text !== lastClip) {
+        lastClip = text
+        if (fresh && text && text.length <= 1_000_000) {
+          for (const link of links.values()) if (link.live.features.includes('clipboard')) link.peer?.send({ t: 'clip.set', text })
+          used('clipboard_sync', 'computer')
+        }
+      }
+      const item = text ? undefined : (await clipboard.read())[0]
+      const image = await imageFingerprint(item)
+      if (image === lastImage) return
+      lastImage = image
+      if (fresh && item && image) await sendClipImage(item)
+    } catch {
+      // The clipboard changed mid-read; the next tick looks again.
+    } finally {
+      clipBusy = false
+    }
   }, 1000)
 }
 
@@ -531,8 +609,13 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'file.offer': {
       if (!peer) return
-      used('receive_file', 'phone')
       const offer = message as unknown as FileOffer
+      if (offer.clip === true) {
+        receiveClipImage(peer, offer)
+        used('clipboard_sync', 'phone')
+        return
+      }
+      used('receive_file', 'phone')
       void transfers.receive(peer, offer).then((path) => {
         if (path) showNotice(`Saved ${offer.name}`, 'In Downloads', () => shell.showItemInFolder(path))
       })

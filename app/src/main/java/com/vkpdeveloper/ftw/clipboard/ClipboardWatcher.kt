@@ -3,16 +3,17 @@ package com.vkpdeveloper.ftw.clipboard
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.util.Log
+import com.vkpdeveloper.ftw.link.LinkClipboard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.util.concurrent.TimeUnit
 
 /**
  * Listens for primary-clip changes while the launcher process holds focus and
- * mirrors them into [ClipboardDatabase].
+ * mirrors them into [ClipboardDatabase]: text, and images through [ClipImages].
  *
  * Android 10+ restricts clipboard reads to the foreground app, IME, or default
  * launcher — so capture is best-effort. We also poll on [captureNow] which the
@@ -22,8 +23,6 @@ import java.util.concurrent.TimeUnit
 object ClipboardWatcher {
 
     private const val TAG = "ClipboardWatcher"
-    private const val MAX_ENTRIES = 100
-    private val EXPIRY_MS = TimeUnit.DAYS.toMillis(7)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
@@ -51,24 +50,36 @@ object ClipboardWatcher {
                 if (isSensitive(description)) return@launch
                 val clip = cm.primaryClip ?: return@launch
                 if (clip.itemCount == 0) return@launch
+                val image = ClipImages.imageUri(clip)
+                if (image != null) {
+                    captureImage(context, image)
+                    return@launch
+                }
                 val text = clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
                 if (text.isBlank() || text.length > 10_000) return@launch
 
                 val dao = ClipboardDatabase.getInstance(context).clipboardDao()
-                if (dao.latestText() == text) return@launch
+                val latest = dao.latest()
+                if (latest?.image == null && latest?.text == text) return@launch
                 dao.insert(ClipboardEntry(text = text, timestamp = System.currentTimeMillis()))
                 // Copied while ftw had focus: connected computers get it too.
-                com.vkpdeveloper.ftw.link.LinkClipboard.onLocalCopy(text)
-                dao.pruneOlderThan(System.currentTimeMillis() - EXPIRY_MS)
-                dao.pruneToCap(MAX_ENTRIES)
+                LinkClipboard.onLocalCopy(text)
+                ClipboardHistory.prune(context)
             } catch (e: Exception) {
                 Log.w(TAG, "Clipboard capture failed", e)
             }
         }
     }
 
+    private suspend fun captureImage(context: Context, uri: Uri) {
+        val prepared = ClipImages.prepare(context, uri) ?: return
+        val name = ClipboardHistory.addImage(context, prepared) ?: return
+        LinkClipboard.onLocalImage(context, name)
+        ClipboardHistory.prune(context)
+    }
+
     // Read on every version: the system only acts on it from 13, but FTW's own
     // codes set it everywhere so they never land in history.
-    private fun isSensitive(description: ClipDescription): Boolean =
+    internal fun isSensitive(description: ClipDescription): Boolean =
         description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
 }

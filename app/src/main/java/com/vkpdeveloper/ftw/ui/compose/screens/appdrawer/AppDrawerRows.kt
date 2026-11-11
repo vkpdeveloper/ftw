@@ -1,6 +1,18 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
 
 import android.view.Gravity
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.vkpdeveloper.ftw.clipboard.ClipImages
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -383,6 +395,47 @@ fun TwoLineRow(
         IconTitle(title = title, iconRes = iconRes, appLabelGravity = appLabelGravity)
         if (subtitle.isNotBlank()) {
             Subtitle(text = if (copied) "copied" else subtitle, appLabelGravity = appLabelGravity)
+        }
+    }
+}
+
+/** A copied image in clipboard history: its thumbnail just before the label, like an icon. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ClipboardImageRow(
+    item: SearchResult.ClipboardItem,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val name = item.image.orEmpty()
+    val thumb by produceState<ImageBitmap?>(null, name) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(ClipImages.thumb(context, name).path)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = when (gravityToAlignment(appLabelGravity)) {
+            Alignment.End -> Arrangement.End
+            Alignment.CenterHorizontally -> Arrangement.Center
+            else -> Arrangement.Start
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    ) {
+        // The tile shows through transparent and dark images, and stands in while loading.
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(FtwTheme.colors.primary.copy(alpha = 0.12f))) {
+            thumb?.let { Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(horizontalAlignment = gravityToAlignment(appLabelGravity), modifier = Modifier.weight(1f, fill = false)) {
+            IconTitle(title = item.text, iconRes = 0, appLabelGravity = appLabelGravity)
+            Subtitle(text = formatRelative(item.timestamp), appLabelGravity = appLabelGravity)
         }
     }
 }

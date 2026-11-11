@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -13,15 +14,21 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
 import androidx.core.content.IntentCompat
+import com.vkpdeveloper.ftw.clipboard.ClipImages
+import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
+import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Phone to computer, the ways Android allows: the share sheet ("Send to
  * computer": text, links and files), and the quick settings tile or the
  * connection notification's "Send clipboard", which open
  * this see-through screen for a moment because only the focused app may read
- * the clipboard.
+ * the clipboard. A copied image goes as an image, ready to paste.
  */
 class SendToComputerActivity : Activity() {
     private var clipPending = false
@@ -42,12 +49,46 @@ class SendToComputerActivity : Activity() {
         if (!hasFocus || !clipPending) return
         clipPending = false
         val clip = getSystemService(ClipboardManager::class.java).primaryClip
+        val image = clip?.let { ClipImages.imageUri(it) }
+        if (clip != null && image != null) {
+            sendImage(clip, image)
+            finish()
+            return
+        }
         val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
         when {
             text.isEmpty() -> say("Nothing copied")
             else -> sent(LinkClipboard.send(text))
         }
         finish()
+    }
+
+    /**
+     * Read and converted off the main thread; the read grant lasts while the
+     * clip stays on the clipboard. Kept in history like any copy, unless the
+     * clip is marked sensitive.
+     */
+    private fun sendImage(clip: ClipData, uri: Uri) {
+        val app = applicationContext
+        val sensitive = ClipboardWatcher.isSensitive(clip.description)
+        Link.scope.launch {
+            val prepared = ClipImages.prepare(app, uri)
+            val count = when {
+                prepared == null -> null
+                sensitive -> LinkClipboard.sendImage(prepared.file).also { prepared.file.delete() }
+                else -> {
+                    ClipboardHistory.addImage(app, prepared)
+                    LinkClipboard.sendImage(ClipImages.file(app, prepared.name)).also { ClipboardHistory.prune(app) }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                when {
+                    count == null -> say("Could not read that image")
+                    count == 0 && Link.hasReady -> say("Update CalmOS on your computer to send images")
+                    else -> sent(count)
+                }
+            }
+        }
     }
 
     private fun handleShare(intent: Intent) {

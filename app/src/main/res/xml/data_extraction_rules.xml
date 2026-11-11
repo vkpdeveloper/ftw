@@ -9,6 +9,8 @@
         <exclude domain="file" path="drive_credentials.enc" />
         <!-- Chat photos and files would eat the 25 MB cloud backup quota. -->
         <exclude domain="file" path="chat_attachments/" />
+        <!-- Copied images, for the same reason; their history rows show a blank thumbnail. -->
+        <exclude domain="file" path="clipboard/" />
         <!-- Placed widgets: appWidgetIds only mean something on this device. -->
         <exclude domain="sharedpref" path="widgets_lab.xml" />
         <!-- Computers: the key only opens on this phone's Keystore, and pairings belong to it. -->

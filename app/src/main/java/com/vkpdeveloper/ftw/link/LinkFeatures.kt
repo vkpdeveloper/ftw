@@ -23,6 +23,7 @@ object LinkFeatures {
             if (LinkSms.ready(context)) add("sms")
             if (calls(context)) add("calls")
             add("clipboard")
+            add(LinkClipboard.IMAGE_FEATURE)
             add("files")
             add("links")
             if (photos(context)) add("photos")

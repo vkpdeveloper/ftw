@@ -7,11 +7,14 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import com.vkpdeveloper.ftw.clipboard.ClipImages
 import org.json.JSONObject
+import java.io.File
 
 /**
  * `clipboard` and `links`.
  *
+ * Text goes as `clip.set`, images as a `file.offer` with `clip: true`.
  * Computer to phone always works: setting the clipboard is allowed from the
  * background. Phone to computer is limited by Android 10+, which only lets
  * the focused app read the clipboard, so copies reach the computer from
@@ -23,6 +26,12 @@ object LinkClipboard {
     /** The last text a computer set, so it is not sent straight back when ftw sees it. */
     @Volatile private var fromComputer: String? = null
 
+    /** The same for images, by [ClipImages] file name. */
+    @Volatile private var imageFromComputer: String? = null
+
+    /** `hello.features` name for images on the clipboard; computers without it never get one. */
+    const val IMAGE_FEATURE = "clipimage"
+
     fun set(context: Context, text: String) {
         if (text.isEmpty()) return
         fromComputer = text
@@ -30,6 +39,29 @@ object LinkClipboard {
             val cm = context.getSystemService(ClipboardManager::class.java)
             runCatching { cm.setPrimaryClip(ClipData.newPlainText("From computer", text)) }
         }
+    }
+
+    /** An image a computer sent, already stored, goes on the clipboard. */
+    fun setImage(context: Context, name: String) {
+        imageFromComputer = name
+        main.post { runCatching { ClipImages.setClip(context, name, "From computer") } }
+    }
+
+    /** ftw saw an image copied while it had focus. */
+    fun onLocalImage(context: Context, name: String) {
+        if (!Link.hasReady || name == imageFromComputer) return
+        sendImage(ClipImages.file(context, name))
+    }
+
+    /**
+     * Sends a PNG to every connected computer that takes clipboard images;
+     * how many got it. Reads [png] right away, so it may be deleted after.
+     * Blocking.
+     */
+    fun sendImage(png: File): Int {
+        val connections = Link.readyConnections.filter { IMAGE_FEATURE in it.remoteFeatures }
+        if (connections.isNotEmpty()) LinkFiles.sendClipImage(png.readBytes(), connections)
+        return connections.size
     }
 
     /** ftw saw a copy while it had focus. */

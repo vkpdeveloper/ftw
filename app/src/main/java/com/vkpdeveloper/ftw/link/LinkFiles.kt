@@ -17,6 +17,9 @@ import android.util.Size
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.clipboard.ClipImages
+import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -34,6 +37,7 @@ object LinkFiles {
 
     /** A sink for an offered file, or null after replying why not. Runs on the reader thread. */
     fun receive(context: Context, connection: LinkConnection, offer: JSONObject): LinkStreamSink? {
+        if (offer.optBoolean("clip")) return receiveClipImage(context, connection, offer)
         val stream = offer.optInt("stream")
         val name = safeName(offer.optString("name"))
         val mime = offer.optString("mime").ifBlank { "application/octet-stream" }
@@ -63,6 +67,51 @@ object LinkFiles {
             override fun cancel() {
                 runCatching { output.close() }
                 discard(context, uri)
+            }
+        }
+    }
+
+    /**
+     * `clip: true`: an image for the clipboard, not for Downloads. It is
+     * kept in clipboard history and set as the clip, so any app can paste it.
+     */
+    private fun receiveClipImage(context: Context, connection: LinkConnection, offer: JSONObject): LinkStreamSink? {
+        val stream = offer.optInt("stream")
+        val temp = runCatching { ClipImages.tempFile(context) }.getOrNull()
+        if (temp == null || offer.optLong("size") > ClipImages.MAX_BYTES) {
+            temp?.delete()
+            connection.send(JSONObject().put("t", "stream.cancel").put("stream", stream))
+            return null
+        }
+        val output = temp.outputStream().buffered()
+        val digest = MessageDigest.getInstance("SHA-256")
+        var received = 0L
+        return object : LinkStreamSink {
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                received += length
+                if (received > ClipImages.MAX_BYTES) return
+                digest.update(bytes, offset, length)
+                output.write(bytes, offset, length)
+            }
+
+            override fun end(sha256: String?) {
+                runCatching { output.close() }
+                val intact = sha256 == null || sha256.equals(LinkWire.hex(digest.digest()), ignoreCase = true)
+                if (!intact || received > ClipImages.MAX_BYTES) {
+                    temp.delete()
+                    return
+                }
+                Link.scope.launch {
+                    val prepared = ClipImages.prepare(context, temp) ?: return@launch
+                    ClipboardHistory.addImage(context, prepared)
+                    LinkClipboard.setImage(context, prepared.name)
+                    ClipboardHistory.prune(context)
+                }
+            }
+
+            override fun cancel() {
+                runCatching { output.close() }
+                temp.delete()
             }
         }
     }
@@ -151,6 +200,18 @@ object LinkFiles {
             }
         }
         return connections.size
+    }
+
+    /** Offers a clipboard image to [connections] and streams it in the background. */
+    fun sendClipImage(png: ByteArray, connections: List<LinkConnection>) {
+        connections.forEach { connection ->
+            val stream = connection.newStreamId()
+            connection.send(
+                JSONObject().put("t", "file.offer").put("stream", stream).put("name", "Clipboard.png")
+                    .put("size", png.size).put("mime", "image/png").put("clip", true),
+            )
+            senders.execute { connection.sendStream(stream, png.inputStream()) }
+        }
     }
 
     // Photos
