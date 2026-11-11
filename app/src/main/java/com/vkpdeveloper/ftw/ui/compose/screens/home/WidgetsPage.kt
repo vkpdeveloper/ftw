@@ -106,7 +106,7 @@ private val PICKER_CHROME = 200.dp
 private val PICKER_MIN_LIST = 240.dp
 
 /**
- * The Widgets view (Settings > Labs). Blank until widgets are added; while
+ * The Widgets view (Settings > Labs). Says so until widgets are added; while
  * [editing], widgets drag into a new order and a tap opens one's look, size
  * and Remove. Widgets are real app widgets hosted by [WidgetsLab].
  */
@@ -130,7 +130,13 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cell = (maxWidth - PAGE_PADDING * 2) / WidgetLook.COLUMNS
         if (placements.isEmpty()) {
-            if (editing) EditHomePrompt(onClick = { picking = true }, text = "Add widget", modifier = Modifier.align(Alignment.Center))
+            HomeEmptyState(
+                icon = R.drawable.ic_hi_widgets,
+                title = "No widgets yet",
+                action = "Add widget",
+                onAction = { picking = true },
+                modifier = Modifier.align(Alignment.Center),
+            )
         } else {
             val scroll = rememberScrollState()
             Column(
