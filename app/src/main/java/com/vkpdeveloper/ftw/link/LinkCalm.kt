@@ -81,6 +81,7 @@ object LinkCalm {
 
     fun profileSet(context: Context, id: String) {
         ProfileStore.find(context, id) ?: throw LinkError.notFound("That profile is gone")
+        if (ProfileStore.activeId(context) == id) return
         if (!ProfileStore.switchTo(context, id, auto = false)) throw LinkError.failed("Could not switch")
     }
 
