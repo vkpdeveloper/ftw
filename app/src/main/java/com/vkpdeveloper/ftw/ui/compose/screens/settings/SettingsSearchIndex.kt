@@ -1,0 +1,101 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.settings
+
+/**
+ * ftw's own settings, as drawer search finds them: every page and its main
+ * rows, each opening the page it lives on. Keep in step with the pages when
+ * a row is added, renamed or moved.
+ */
+object SettingsSearchIndex {
+    class Entry(val label: String, val pane: SettingsPane, val keywords: List<String> = emptyList()) {
+        /** Where the row lives, shown under it: "Settings › Appearance". */
+        val place: String get() = trail(pane)
+    }
+
+    private fun trail(pane: SettingsPane): String =
+        generateSequence(pane) { it.parent }.toList().asReversed().joinToString(" › ") { TITLES[it] ?: "" }
+
+    private val TITLES = mapOf(
+        SettingsPane.MAIN to "Settings",
+        SettingsPane.PROFILES to "Profiles",
+        SettingsPane.APPEARANCE to "Appearance",
+        SettingsPane.SEARCH to "Search",
+        SettingsPane.HABITS to "Habits",
+        SettingsPane.NEW_HABIT to "New habit",
+        SettingsPane.FINANCE to "Finance",
+        SettingsPane.SPENDING to "Spending",
+        SettingsPane.BUDGET to "Budget",
+        SettingsPane.SUBSCRIPTIONS to "Subscriptions",
+        SettingsPane.CURRENCY to "Currency",
+        SettingsPane.AI to "AI",
+        SettingsPane.AI_SCOPES to "What AI can use",
+        SettingsPane.SETUP to "Setup",
+        SettingsPane.BACKUP to "Backup",
+        SettingsPane.OFFERS to "Offers",
+        SettingsPane.COMPUTERS to "Computers",
+        SettingsPane.SYSTEM to "System",
+        SettingsPane.PAUSED_APPS to "Paused apps",
+    )
+
+    val ENTRIES = listOf(
+        // Pages, found from Settings itself.
+        Entry("Profiles", SettingsPane.PROFILES, listOf("profile", "work", "focus")),
+        Entry("Appearance", SettingsPane.APPEARANCE, listOf("look", "style")),
+        Entry("Search settings", SettingsPane.SEARCH),
+        Entry("Double-tap to lock", SettingsPane.MAIN, listOf("double tap", "lock screen", "gesture")),
+        Entry("Habits", SettingsPane.HABITS, listOf("habit", "routine", "streak")),
+        Entry("Finance", SettingsPane.FINANCE, listOf("money", "expenses")),
+        Entry("AI", SettingsPane.AI, listOf("chatgpt", "assistant", "bot")),
+        Entry("Setup", SettingsPane.SETUP, listOf("permissions")),
+        Entry("Backup", SettingsPane.BACKUP, listOf("google drive", "restore", "back up")),
+        Entry("Offers", SettingsPane.OFFERS, listOf("ads", "sales", "promotions")),
+        Entry("Computers", SettingsPane.COMPUTERS, listOf("desktop", "laptop", "mac", "pc", "pair")),
+        Entry("System", SettingsPane.SYSTEM),
+        Entry("Widgets", SettingsPane.MAIN, listOf("labs", "widget")),
+        // Appearance
+        Entry("Font", SettingsPane.APPEARANCE, listOf("typeface", "letters")),
+        Entry("Ink", SettingsPane.APPEARANCE, listOf("text color", "text colour", "color", "colour")),
+        Entry("Theme", SettingsPane.APPEARANCE, listOf("dark mode", "light mode")),
+        Entry("Text size", SettingsPane.APPEARANCE, listOf("font size", "bigger text", "smaller text")),
+        Entry("Status bar", SettingsPane.APPEARANCE, listOf("clock", "battery icon")),
+        Entry("Now playing", SettingsPane.APPEARANCE, listOf("music", "song")),
+        Entry("Next event", SettingsPane.APPEARANCE, listOf("calendar", "meeting")),
+        Entry("Orders and rides", SettingsPane.APPEARANCE, listOf("delivery", "cab", "uber")),
+        Entry("Live updates", SettingsPane.APPEARANCE, listOf("download", "progress")),
+        Entry("Sign-in codes", SettingsPane.APPEARANCE, listOf("otp", "code", "verification")),
+        // Search
+        Entry("Keyboard opens with search", SettingsPane.SEARCH, listOf("keyboard", "auto keyboard")),
+        Entry("Find people", SettingsPane.SEARCH, listOf("contacts", "people")),
+        Entry("App shortcuts", SettingsPane.SEARCH, listOf("shortcuts")),
+        // Habits
+        Entry("New habit", SettingsPane.NEW_HABIT, listOf("add habit")),
+        // Finance
+        Entry("Spending", SettingsPane.SPENDING, listOf("spends", "expenses", "spent")),
+        Entry("Last month's report", SettingsPane.SPENDING, listOf("monthly report")),
+        Entry("Budget", SettingsPane.BUDGET, listOf("monthly plan", "income", "rent", "savings goal")),
+        Entry("Investment reminder", SettingsPane.BUDGET, listOf("invest", "sip")),
+        Entry("Subscriptions", SettingsPane.SUBSCRIPTIONS, listOf("netflix", "renewals")),
+        Entry("Currency", SettingsPane.CURRENCY, listOf("rupee", "dollar", "euro", "money symbol")),
+        Entry("Hide amounts", SettingsPane.FINANCE, listOf("privacy", "blur")),
+        // AI
+        Entry("Phone assistant", SettingsPane.AI, listOf("assistant", "voice")),
+        Entry("Assistant model", SettingsPane.AI),
+        Entry("What AI can use", SettingsPane.AI_SCOPES, listOf("ai access", "ai permissions")),
+        Entry("Bot name", SettingsPane.AI, listOf("meet your bot")),
+        // Setup
+        Entry("Home app", SettingsPane.SETUP, listOf("default launcher", "launcher")),
+        Entry("Bank SMS", SettingsPane.SETUP, listOf("sms", "bank texts")),
+        Entry("Show over apps", SettingsPane.SETUP, listOf("overlay", "pop-up")),
+        Entry("Run in background", SettingsPane.SETUP, listOf("battery optimization")),
+        Entry("Show the tour again", SettingsPane.SETUP, listOf("tour", "tips", "help")),
+        // Backup
+        Entry("Back up now", SettingsPane.BACKUP),
+        Entry("Daily backup", SettingsPane.BACKUP),
+        // System
+        Entry("Paused apps", SettingsPane.PAUSED_APPS, listOf("pause", "block apps")),
+        Entry("Daily tip", SettingsPane.SYSTEM, listOf("tips")),
+        Entry("Share anonymous usage", SettingsPane.SYSTEM, listOf("analytics", "usage data")),
+        Entry("Folder", SettingsPane.SYSTEM, listOf("files", "storage", "config")),
+        Entry("Load from files", SettingsPane.SYSTEM, listOf("reload config", "config.json", "import")),
+        Entry("Hide notifications during Do Not Disturb", SettingsPane.SYSTEM, listOf("dnd", "do not disturb")),
+    )
+}

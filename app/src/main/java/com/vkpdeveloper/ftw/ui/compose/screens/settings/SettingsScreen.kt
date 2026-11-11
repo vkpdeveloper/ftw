@@ -135,6 +135,12 @@ fun SettingsScreen(
         pane = SettingsPane.SYSTEM
         openAppLock()
     }
+    val paneRequested by viewModel.openSettingsPane.collectAsStateWithLifecycle()
+    LaunchedEffect(paneRequested) {
+        val requested = paneRequested ?: return@LaunchedEffect
+        viewModel.openSettingsPane.value = null
+        pane = requested
+    }
     // A config.json load or a restore applies everything except App lock.
     // If it changes App lock, a successful prompt applies that part too;
     // [then] runs either way.
