@@ -120,6 +120,9 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.Role
+import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1268,6 +1271,38 @@ fun HomeScreen(
                     horizontalAlignment = horizontalAlignment,
                     // The pill drawn while editing takes 6dp of the gap above and below each name.
                     rowSpacing = APP_ROW_PADDING - 6.dp,
+                    header = {
+                        if (editingHome) {
+                            FtwText(
+                                text = "Drag to reorder",
+                                style = FtwTheme.typography.textSmall,
+                                alpha = 0.55f,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                        }
+                    },
+                    footer = {
+                        if (editingHome && essentials.size < Essentials.MAX) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .padding(vertical = APP_ROW_PADDING - 6.dp)
+                                    .clip(CircleShape)
+                                    .background(dockSurface())
+                                    .clickable(role = Role.Button) { pickingApps = true }
+                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_hi_plus),
+                                    contentDescription = null,
+                                    tint = FtwTheme.colors.primary.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                FtwText(text = "Add app", style = FtwTheme.typography.textSmallBold)
+                            }
+                        }
+                    },
                 ) { app, index, rowModifier ->
                     Box(
                         modifier = rowModifier
@@ -1325,12 +1360,30 @@ fun HomeScreen(
                             ))
                             .padding(horizontal = 18.dp, vertical = 6.dp),
                     ) {
-                        FtwText(
-                            text = app.label,
-                            glow = true,
-                            style = FtwTheme.typography.appName,
-                            textAlign = textAlign,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FtwText(
+                                text = app.label,
+                                glow = true,
+                                style = FtwTheme.typography.appName,
+                                textAlign = textAlign,
+                            )
+                            if (editingHome) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_hi_close),
+                                    contentDescription = "Remove ${app.label}",
+                                    tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .padding(start = 10.dp)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button) {
+                                            Essentials.remove(prefs, app.slot)
+                                            viewModel.refreshHome(false)
+                                        }
+                                        .padding(4.dp)
+                                        .size(18.dp),
+                                )
+                            }
+                        }
                         // Hangs left of the name, out in the row's 18dp side padding
                         // with an 8dp gap, so the name stays lined up with the rows
                         // that have no dot. Alignment alone would put it on the first letter.
