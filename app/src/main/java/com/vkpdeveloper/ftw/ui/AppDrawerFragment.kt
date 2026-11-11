@@ -235,6 +235,10 @@ class AppDrawerFragment : Fragment() {
                             onOverScrollExit = ::checkMessageAndExit,
                             onKeyboardHidden = {},
                             onAiSend = ::sendToAi,
+                            onWebSearch = { q ->
+                                used(Analytics.Feature.WEB_SEARCH)
+                                requireContext().openSearch(q)
+                            },
                             chat = if (chatOpen) {
                                 { SearchChat() }
                             } else null,
