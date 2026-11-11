@@ -108,11 +108,19 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | t | From | Fields |
 |---|---|---|
 | `clip.set` | both | `text` |
-| `file.offer` | both | `stream`, `name`, `size`, `mime` | Receiver saves to Downloads (phone: MediaStore Downloads/CalmOS; desktop: ~/Downloads). Sender starts streaming right away. |
+| `file.offer` | both | `stream`, `name`, `size`, `mime`, `clip?` | Receiver saves to Downloads (phone: MediaStore Downloads/CalmOS; desktop: ~/Downloads). Sender starts streaming right away. With `clip: true` (see below) it goes on the clipboard instead. |
 | `link.open` | both | `url` |
 | `photos.recent` | desktop, request | `limit?`, `before?` (a `time`) -> `photos: [{id, name, time, added, width, height, size}]`, newest first |
 | `photos.thumb` | desktop, request | `photoId` -> `data` (JPEG base64, 256 px long side) |
 | `photos.get` | desktop, request | `photoId` -> `stream`, `name`, `size`, `mime`, then the stream |
+
+Clipboard images (`clipimage`): a copied image travels as a `file.offer`
+with `clip: true`, `mime: "image/png"`, PNG bytes at most 4096 px on the long
+side and 40 MB. The receiver puts it on its clipboard so any app can paste
+it (the phone also keeps it in clipboard history) and does not send it back.
+Either side sends one only to a peer whose `hello.features` has
+`clipimage`, so older apps never see the flag and never save a clipboard
+image to Downloads. The same switches as `clip.set` apply.
 
 ### `device`, `media`, `apps`
 
@@ -215,4 +223,4 @@ Play: All files access (`MANAGE_EXTERNAL_STORAGE`) lives only in CalmOS Link, so
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `files`, `links`, `photos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.
