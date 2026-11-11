@@ -157,8 +157,8 @@ function Header() {
             {phone.name}
             {phone.connected ? `, ${pathLabel(phone.path)}` : ', away'}
             {phone.connected && phone.device ? `, ${phone.device.battery}%${phone.device.charging ? ' charging' : ''}` : ''}
+            {phone.profile ? `, ${phone.profile.name}` : ''}
           </span>
-          {phone.profile ? <span className="text-ink/40">· {phone.profile.name}</span> : null}
         </div>
       ) : null}
     </header>

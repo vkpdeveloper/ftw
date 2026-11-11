@@ -85,7 +85,7 @@ export function Files() {
   const has = useHasFeature('phonefiles')
   const [roots] = useRequest('files.roots', has ? {} : null)
   if (!phone?.connected) return <Shell><AwayNote /></Shell>
-  if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="In ftw, open Settings > Computers > Phone files." /></Shell>
+  if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="On your phone, open Settings > Computers > Phone files." /></Shell>
   if (roots.state === 'error') return <Shell><Empty title={roots.code === 'denied' ? 'Turn on Phone files on your phone' : 'Could not open phone files'} body={roots.message} /></Shell>
   if (roots.state === 'loading') return <Shell><Skeleton count={8} /></Shell>
   return <Browser roots={roots.data.roots} />

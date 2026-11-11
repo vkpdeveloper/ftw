@@ -21,7 +21,7 @@ export function Calls() {
   const looksLikeNumber = /^[+\d][\d\s()-]{2,}$/.test(query.trim())
 
   if (!phone?.connected) return <Page title="Calls"><AwayNote /></Page>
-  if (!has) return <Page title="Calls"><Empty title="Calls are off on the phone" body="Turn on calls in the phone's CalmOS settings for this computer." /></Page>
+  if (!has) return <Page title="Calls"><Empty title="Calls are off on the phone" body="On your phone, open Settings > Computers > Calls." /></Page>
 
   const call = phone.call
   return (
