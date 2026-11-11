@@ -137,6 +137,12 @@ export interface LinkHooks {
 export class PhoneLink {
   peer: Peer | null = null
   live: LivePhone
+  /** How the current session began, for the connect notice. */
+  session = { justPaired: false, awaySince: null as number | null }
+  /** When the last session in this run ended. */
+  private lostAt: number | null = null
+  /** When the next dial is due while away; null while connected or dialing. */
+  nextTry: number | null = null
   private retryMs = MIN_RETRY_MS
   private timer: ReturnType<typeof setTimeout> | null = null
   private attempting = false
@@ -170,7 +176,12 @@ export class PhoneLink {
 
   private schedule(delay: number) {
     if (this.timer) clearTimeout(this.timer)
-    this.timer = setTimeout(() => void this.attempt(), delay)
+    this.nextTry = Date.now() + delay
+    this.timer = setTimeout(() => {
+      this.nextTry = null
+      void this.attempt()
+    }, delay)
+    if (delay > 0) this.hooks.onChange()
   }
 
   private hosts(): string[] {
@@ -219,8 +230,10 @@ export class PhoneLink {
   }
 
   /** Takes over a connected peer, from a dial or straight from pairing. */
-  adopt(peer: Peer, host: string, early: Wire[] = []) {
+  adopt(peer: Peer, host: string, early: Wire[] = [], justPaired = false) {
     this.peer = peer
+    this.session = { justPaired, awaySince: this.lostAt }
+    this.nextTry = null
     this.retryMs = MIN_RETRY_MS
     const path = pathOf(host)
     this.phone = {
@@ -242,6 +255,7 @@ export class PhoneLink {
     }
     peer.onClose = () => {
       this.peer = null
+      this.lostAt = Date.now()
       this.hooks.onDisconnected(this, peer)
       this.phone = { ...this.phone, lastSeen: Date.now() }
       this.hooks.onPhoneUpdated(this.phone)

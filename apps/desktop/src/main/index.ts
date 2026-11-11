@@ -30,6 +30,7 @@ import { PairingAttempt, PhoneLink, type Local } from './link'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
 import { Banners } from './banners'
+import { connectNotice } from './notices'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
@@ -556,6 +557,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   if (!sessionStart.has(peer)) {
     sessionStart.set(peer, Date.now())
     usage.track({ event: 'phone_connected', path: link.live.path ?? 'lan' })
+    const notice = connectNotice(link.phone.name, link.live.path, { ...link.session, quietBefore: lastResume, now: Date.now() })
+    if (notice) showNotice(notice.title, notice.body)
   }
   const has = (f: string) => link.live.features.includes(f as never)
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
@@ -579,7 +582,6 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     })
   }
   if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) void refreshSync(link, kind)
-  showNotice(`${link.phone.name} connected`, link.live.path === 'tailscale' ? 'Over Tailscale' : 'On the same Wi-Fi')
 }
 
 function onPhoneMessage(link: PhoneLink, message: Wire) {
@@ -879,7 +881,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
       persistPhones()
       links.get(result.phone.id)?.stop()
-      addLink(result.phone).adopt(result.peer, result.host, result.early)
+      addLink(result.phone).adopt(result.peer, result.host, result.early, true)
       pairing = { stage: 'done', name: result.phone.name }
       changed()
       usage.track({ event: 'pairing_finished' })
@@ -1212,6 +1214,9 @@ function updateTray(snap: Snapshot) {
 
 // ---- lifecycle -----------------------------------------------------------
 
+/** When the computer last woke; a phone that dropped while it slept is not news. */
+let lastResume = 0
+
 function watchNetwork() {
   const signature = () =>
     JSON.stringify(
@@ -1229,6 +1234,7 @@ function watchNetwork() {
     for (const link of links.values()) link.kick()
   }, 5000)
   powerMonitor.on('resume', () => {
+    lastResume = Date.now()
     void discovery.refresh()
     for (const link of links.values()) link.kick()
   })
