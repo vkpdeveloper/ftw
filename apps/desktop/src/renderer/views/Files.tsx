@@ -206,12 +206,10 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
     e.preventDefault()
     const files = (selected.has(entry.path) ? picked : [entry]).filter((x) => !x.dir)
     if (!files.length) return toast('Use Download for folders')
-    if (files.some((x) => !ready.has(x.path))) {
-      toast('Getting the file, try again in a moment')
-      files.forEach(prefetch)
-      return
-    }
-    void calm.invoke('itemDrag', files.map(fileItem))
+    if (files.some((x) => x.size > PREFETCH_MAX)) return toast('Use Download for files this big')
+    void calm.invoke('itemDrag', files.map(fileItem)).then((dragged) => {
+      if (!dragged) toast('Getting the file, try again in a moment')
+    })
   }
 
   const download = async (entries: PhoneEntry[]) => {

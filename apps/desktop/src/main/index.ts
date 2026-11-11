@@ -756,6 +756,9 @@ function pairFailReason(message: string): PairFailReason {
   return 'other'
 }
 
+/** How long a drag waits for a photo or file that is still coming from the phone. */
+const DRAG_WAIT_MS = 1500
+
 const requestTimeout = (t: string) =>
   t === 'assistant.ask' || t === 'chats.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
 
@@ -999,10 +1002,14 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return (await fetchItem(item)) !== null
   },
   async itemDrag(list) {
-    const files = list.map((item) => items.get(item)).filter((f): f is string => !!f)
-    if (!files.length) return
+    // The hover prefetch is usually done by now; the pointer is still down, so a short wait still drags.
+    const wait = new Promise<null>((resolve) => setTimeout(() => resolve(null), DRAG_WAIT_MS))
+    const found = await Promise.all(list.map((item) => items.get(item) ?? Promise.race([fetchItem(item), wait])))
+    const files = found.filter((f): f is string => !!f)
+    if (files.length < list.length) return false
     const icon = nativeImage.createFromPath(files[0]).resize({ width: 96 })
     event.sender.startDrag({ file: files[0], files, icon: icon.isEmpty() ? nativeImage.createFromPath(appIcon).resize({ width: 64 }) : icon })
+    return true
   },
   async itemSave(item) {
     const file = await fetchItem(item)

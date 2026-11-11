@@ -115,12 +115,9 @@ function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
       draggable
       onDragStart={(e) => {
         e.preventDefault()
-        if (!ready) {
-          toast('Getting the full photo, try again in a moment')
-          prefetch()
-          return
-        }
-        void calm.invoke('itemDrag', [item])
+        void calm.invoke('itemDrag', [item]).then((dragged) => {
+          if (!dragged) toast('Getting the full photo, try again in a moment')
+        })
       }}
     >
       <PhoneImage kind="photo" id={photo.id} className="h-full w-full" />

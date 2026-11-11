@@ -200,8 +200,8 @@ export interface Actions {
   chatOpenFile(attachmentId: string, name: string): Promise<boolean>
   /** Fetches the full item to disk, so a drag can start right away. */
   itemPrefetch(item: PhoneItem): Promise<boolean>
-  /** Starts a drag of items already fetched. */
-  itemDrag(items: PhoneItem[]): Promise<void>
+  /** Waits a moment for items still on their way. False when they did not arrive in time. */
+  itemDrag(items: PhoneItem[]): Promise<boolean>
   /** Copies the full item into Downloads. */
   itemSave(item: PhoneItem): Promise<boolean>
   itemCopyImage(item: PhoneItem): Promise<boolean>
