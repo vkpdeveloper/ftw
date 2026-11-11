@@ -3,7 +3,8 @@ import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import type { ImageKind } from '../../shared/items'
-import { useImageUrl, useSnapshot } from '../lib/calm'
+import { calm, useImageUrl, useNow, useSnapshot } from '../lib/calm'
+import { awayLine } from '../lib/format'
 import { shortcutKeys } from '../lib/shortcut'
 
 export const spring = { type: 'spring', stiffness: 520, damping: 38, mass: 0.9 } as const
@@ -310,9 +311,21 @@ export function Skeleton({ kind = 'rows', count = 6 }: { kind?: 'rows' | 'tiles'
   )
 }
 
-/** One quiet line over a screen showing the last copy while the phone is away. */
-export function AwayNote({ name }: { name: string }) {
-  return <div className="pb-2 text-[13px] text-ink/45">{name} is away. This is the last copy, read only.</div>
+/**
+ * The one away line every page shows over its last copy, with a Try now that
+ * skips the backoff. Ticks each second only while the phone is away.
+ */
+export function AwayNote() {
+  const snap = useSnapshot()
+  const summary = snap.phones.find((p) => p.id === snap.phone?.id)
+  const now = useNow(1000)
+  if (!snap.phone || snap.phone.connected) return null
+  return (
+    <div className="mb-3 flex items-center gap-4 rounded-[18px] bg-ink/[0.06] py-2.5 pl-[18px] pr-2.5">
+      <div className="min-w-0 flex-1 text-[13.5px] text-ink/70">{awayLine(snap.phone.name, summary?.lastSeen ?? null, summary?.nextTry ?? null, now)}</div>
+      <Pill onClick={() => void calm.invoke('tryNow')}>Try now</Pill>
+    </div>
+  )
 }
 
 /** List items rise in, a little staggered, then stay put. */

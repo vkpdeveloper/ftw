@@ -42,6 +42,8 @@ export interface PhoneSummary {
   path: PathKind | null
   lastSeen: number | null
   connected: boolean
+  /** While away: when the next dial is due; null while one is under way. */
+  nextTry: number | null
 }
 
 export interface Candidate {
@@ -170,6 +172,8 @@ export interface Actions {
   pair(candidateKey: string): Promise<void>
   pairCancel(): Promise<void>
   unpair(phoneId: string): Promise<void>
+  /** Dials away phones now instead of waiting out the backoff. */
+  tryNow(): Promise<void>
   refreshCandidates(): Promise<void>
   setSettings(patch: Partial<Settings>): Promise<void>
   sendFiles(paths: string[]): Promise<void>

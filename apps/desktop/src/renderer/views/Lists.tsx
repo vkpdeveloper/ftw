@@ -1,8 +1,8 @@
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { SyncKind } from '../../shared/protocol'
-import { timeAgo, useNow, useSnapshot } from '../lib/calm'
-import { Empty, Page, Segmented, softSpring } from '../ui/kit'
+import { useNow, useSnapshot } from '../lib/calm'
+import { AwayNote, Empty, Page, Segmented, softSpring } from '../ui/kit'
 import { NoticeHost } from './lists/common'
 import { HabitsList } from './lists/Habits'
 import { NotesList } from './lists/Notes'
@@ -40,14 +40,11 @@ export function Lists() {
   return (
     <NoticeHost>
       <Page title="Lists">
+        <AwayNote />
         <div className="pb-2 pt-1">
           <Segmented options={KINDS} value={kind} onChange={setKind} />
         </div>
-        {!editable && cache ? (
-          <div className="px-1.5 pb-1 pt-2 text-[13px] text-ink/45">
-            {phone?.connected ? 'The phone does not share lists.' : `Phone away. Last copy from ${timeAgo(cache.at).toLowerCase()}, read only.`}
-          </div>
-        ) : null}
+        {phone?.connected && !editable && cache ? <div className="px-1.5 pb-1 pt-2 text-[13px] text-ink/45">The phone does not share lists.</div> : null}
         <motion.div key={kind} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={softSpring}>
           {body}
         </motion.div>

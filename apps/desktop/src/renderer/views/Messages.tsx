@@ -35,7 +35,7 @@ export function Messages() {
 
   const away = !phone?.connected
   // Away, the last copy of the texts still shows, read only.
-  if (away && threads.state !== 'ready') return <Shell><Empty title="Your phone is away" body="Texts show here when it is back." /></Shell>
+  if (away && threads.state !== 'ready') return <Shell><AwayNote /></Shell>
   if (threads.state === 'error' && threads.code === 'unsupported') {
     return (
       <Shell>
@@ -67,7 +67,7 @@ export function Messages() {
         </div>
         {away ? (
           <div className="px-2">
-            <AwayNote name={phone?.name ?? 'Your phone'} />
+            <AwayNote />
           </div>
         ) : null}
         <div className="px-1 pb-2">

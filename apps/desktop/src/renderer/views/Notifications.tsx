@@ -3,7 +3,7 @@ import { AnimatePresence } from 'motion/react'
 import { useState } from 'react'
 import type { Notif } from '../../shared/protocol'
 import { calm, clock, request, RequestError, useNow, useSnapshot } from '../lib/calm'
-import { ACTION_TOAST_MS, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
+import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
 
 /**
  * Dismissals wait out the Undo toast before reaching the phone. Kept outside
@@ -47,16 +47,15 @@ export function Notifications() {
   const clearAll = () => dismiss(items.map((item) => item.key), items.length === 1 ? `Dismissed ${items[0].appName}` : `Cleared ${items.length} notifications`)
   return (
     <Page title="Notifications" trailing={phone?.connected && items.length ? <Pill onClick={clearAll}>Clear all</Pill> : null}>
-      {!phone?.connected ? (
-        <Empty title="Your phone is away" body="New notifications show here when it is back." />
-      ) : !items.length ? (
+      <AwayNote />
+      {!items.length ? (
         <Empty title="Nothing waiting" />
       ) : (
         <div className="flex flex-col gap-2.5 pt-2">
           <AnimatePresence initial={false}>
             {items.map((item, index) => (
               <Rise key={item.key} index={index}>
-                <Item item={item} onDismiss={() => dismiss([item.key], `Dismissed ${item.appName}`)} />
+                <Item item={item} away={!phone?.connected} onDismiss={() => dismiss([item.key], `Dismissed ${item.appName}`)} />
               </Rise>
             ))}
           </AnimatePresence>
@@ -66,7 +65,7 @@ export function Notifications() {
   )
 }
 
-function Item({ item, onDismiss }: { item: Notif; onDismiss: () => void }) {
+function Item({ item, away, onDismiss }: { item: Notif; away: boolean; onDismiss: () => void }) {
   const toast = useToast()
   const [replying, setReplying] = useState(false)
   const [text, setText] = useState('')
@@ -90,7 +89,7 @@ function Item({ item, onDismiss }: { item: Notif; onDismiss: () => void }) {
 
   const lines = item.messages?.length ? item.messages.slice(-3) : null
   return (
-    <div className="group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5">
+    <div className={`group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5 ${away ? 'opacity-55' : ''}`}>
       <div className="flex items-start gap-3">
         <PhoneImage kind="icon" id={item.pkg} className="mt-0.5 h-7 w-7 shrink-0 rounded-lg" />
         <div className="min-w-0 flex-1">
@@ -112,9 +111,9 @@ function Item({ item, onDismiss }: { item: Notif; onDismiss: () => void }) {
             <div className="selectable mt-0.5 line-clamp-3 text-[13.5px] text-ink/70">{item.text}</div>
           ) : null}
         </div>
-        <RoundButton icon={Cancel01Icon} label="Dismiss" size={30} onClick={onDismiss} />
+        {away ? null : <RoundButton icon={Cancel01Icon} label="Dismiss" size={30} onClick={onDismiss} />}
       </div>
-      {item.canReply || item.actions.length ? (
+      {!away && (item.canReply || item.actions.length) ? (
         <div className="mt-3 flex flex-wrap gap-2 pl-10">
           {item.canReply && !replying ? <Pill onClick={() => setReplying(true)}>Reply</Pill> : null}
           {item.actions.map((action) => (

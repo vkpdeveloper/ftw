@@ -12,7 +12,7 @@ export function Apps() {
   // Away, the last copy still shows; the phone is asked again when it is back.
   const [apps] = useRequest('apps.list', has || away ? {} : null)
   const [query, setQuery] = useState('')
-  if (away && apps.state !== 'ready') return <Page title="Apps"><Empty title="Your phone is away" /></Page>
+  if (away && apps.state !== 'ready') return <Page title="Apps"><AwayNote /></Page>
   if (!has && !away) return <Page title="Apps"><Empty title="Opening apps is off on the phone" /></Page>
   if (apps.state === 'error') return <Page title="Apps"><Empty title="Could not load apps" body={apps.message} /></Page>
   const q = query.trim().toLowerCase()
@@ -20,7 +20,7 @@ export function Apps() {
   const shown = q ? list.filter((a) => a.label.toLowerCase().includes(q)) : list
   return (
     <Page title="Apps">
-      {away ? <AwayNote name={phone?.name ?? 'Your phone'} /> : null}
+      {away ? <AwayNote /> : null}
       <div className="pb-1 pt-1">
         <PillField icon={Search01Icon} value={query} onChange={setQuery} placeholder="Open an app on the phone" autoFocus />
       </div>

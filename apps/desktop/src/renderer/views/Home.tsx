@@ -17,7 +17,7 @@ import type { MediaAction, Ringer } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useNow, useSnapshot } from '../lib/calm'
 import { bytesLabel, pathLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
-import { Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
+import { AwayNote, Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
 
 export function Home() {
   const snap = useSnapshot()
@@ -36,7 +36,8 @@ export function Home() {
   }
   return (
     <Page title="Essentials" wide>
-      {!phone.connected ? <Away /> : null}
+      <AwayNote />
+      {phone.connected ? (
       <div className="grid gap-x-6 lg:grid-cols-2">
         <div>
           <DeepMode />
@@ -49,18 +50,8 @@ export function Home() {
           <SendToPhone />
         </div>
       </div>
+      ) : null}
     </Page>
-  )
-}
-
-function Away() {
-  const snap = useSnapshot()
-  const summary = snap.phones.find((p) => p.id === snap.phone?.id)
-  const ago = summary?.lastSeen ? new Date(summary.lastSeen).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : null
-  return (
-    <div className="rounded-[20px] bg-ink/[0.07] px-5 py-4 text-[14px] leading-relaxed">
-      {snap.phone?.name} is away{ago ? `, last seen ${ago}` : ''}. Tasks and notes below are the last copy; they update when the phone is back.
-    </div>
   )
 }
 

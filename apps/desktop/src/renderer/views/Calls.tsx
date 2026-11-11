@@ -1,7 +1,7 @@
 import { Call02Icon, CallEnd01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useState } from 'react'
 import { request, RequestError, useContactSearch, useHasFeature, useSnapshot } from '../lib/calm'
-import { Empty, Group, Icon, Page, PillField, RoundButton, Rise, Row, SolidButton, useToast } from '../ui/kit'
+import { AwayNote, Empty, Group, Icon, Page, PillField, RoundButton, Rise, Row, SolidButton, useToast } from '../ui/kit'
 
 export function Calls() {
   const phone = useSnapshot().phone
@@ -15,7 +15,7 @@ export function Calls() {
   const dial = (number: string) => void request('call.dial', { number }).then(() => toast(`Calling ${number} on the phone`), fail)
   const looksLikeNumber = /^[+\d][\d\s()-]{2,}$/.test(query.trim())
 
-  if (!phone?.connected) return <Page title="Calls"><Empty title="Your phone is away" /></Page>
+  if (!phone?.connected) return <Page title="Calls"><AwayNote /></Page>
   if (!has) return <Page title="Calls"><Empty title="Calls are off on the phone" body="Turn on calls in the phone's CalmOS settings for this computer." /></Page>
 
   const call = phone.call

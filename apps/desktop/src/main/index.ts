@@ -164,6 +164,7 @@ function snapshot(): Snapshot {
       path: l.peer ? l.live.path : l.phone.lastPath,
       lastSeen: l.phone.lastSeen,
       connected: !!l.peer,
+      nextTry: l.peer ? null : l.nextTry,
     })),
     candidates: discovery.candidates(pairedIds, pairedTail),
     pairing,
@@ -857,6 +858,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       closeShown(fields.key)
       changed()
     }
+  },
+  async tryNow() {
+    for (const link of links.values()) link.kick()
+    changed()
   },
   async pair(candidateKey) {
     if (!local) return

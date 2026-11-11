@@ -29,7 +29,7 @@ import { calm, request, RequestError, useHasFeature, useRequest, useSnapshot, ty
 import { bytesLabel } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/ContextMenu'
 import { OpenWithMenu, useCanCopyFiles, useItemActions } from '../ui/ItemMenu'
-import { Empty, Icon, Pill, PillField, RoundButton, Sheet, Skeleton, SolidButton, GhostButton, useToast } from '../ui/kit'
+import { AwayNote, Empty, Icon, Pill, PillField, RoundButton, Sheet, Skeleton, SolidButton, GhostButton, useToast } from '../ui/kit'
 import { Viewer, type ViewerEntry } from '../ui/Viewer'
 
 type SortKey = 'name' | 'modified' | 'size'
@@ -84,7 +84,7 @@ export function Files() {
   const phone = useSnapshot().phone
   const has = useHasFeature('phonefiles')
   const [roots] = useRequest('files.roots', has ? {} : null)
-  if (!phone?.connected) return <Shell><Empty title="Your phone is away" /></Shell>
+  if (!phone?.connected) return <Shell><AwayNote /></Shell>
   if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="In ftw, open Settings > Computers > Phone files." /></Shell>
   if (roots.state === 'error') return <Shell><Empty title={roots.code === 'denied' ? 'Turn on Phone files on your phone' : 'Could not open phone files'} body={roots.message} /></Shell>
   if (roots.state === 'loading') return <Shell><Skeleton count={8} /></Shell>
