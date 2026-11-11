@@ -343,6 +343,8 @@ function closeShown(key: string) {
 
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
+  // The phone's Do not disturb quiets this computer too; the Notifications page still lists them.
+  if (link.live.device?.dnd) return
   if (link.live.deep?.active) {
     heldBack++
     return

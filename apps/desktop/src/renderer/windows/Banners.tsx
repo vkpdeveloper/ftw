@@ -7,6 +7,7 @@ import { Icon, Pill, PillField, RoundButton, spring } from '../ui/kit'
 import calmIcon from '../../../resources/icon.png'
 
 const VISIBLE = 3
+const STACK_PILL = 'rounded-full bg-bg px-3.5 py-1.5 text-[13px] text-ink/80 shadow-[0_0_0_1px_var(--surface-strong)] hover:text-ink'
 const SHOW_MS = 6000
 /** Long enough for a card's exit and the stack closing up, so the shrinking window never clips them. */
 const SHRINK_DELAY_MS = 420
@@ -15,7 +16,8 @@ const SHRINK_DELAY_MS = 420
 type Shown = Banner & { at: number }
 
 /**
- * The banner window: newest card on top, three at most, the rest as a count.
+ * The banner window: newest card on top, three at most until Show more.
+ * Clear all closes the stack here only; the phone keeps them.
  * Each banner leaves a few seconds after it came; hovering the stack or
  * typing a reply holds them all, and letting go gives each its full time again.
  */
@@ -23,6 +25,8 @@ export function Banners() {
   const [list, setList] = useState<Shown[]>([])
   const [hover, setHover] = useState(false)
   const [replying, setReplying] = useState<string | null>(null)
+  // Show N more opens the whole stack until it empties.
+  const [expanded, setExpanded] = useState(false)
   const stack = useRef<HTMLDivElement>(null)
   const count = useRef(0)
   count.current = list.length
@@ -65,10 +69,10 @@ export function Banners() {
       void calm.invoke('bannerHeight', height)
     }
     const observer = new ResizeObserver(() => {
-      const height = count.current ? el.offsetHeight : 0
+      const height = count.current ? el.scrollHeight : 0
       clearTimeout(shrink)
       if (height >= reported) report(height)
-      else shrink = setTimeout(() => report(count.current ? el.offsetHeight : 0), SHRINK_DELAY_MS)
+      else shrink = setTimeout(() => report(count.current ? el.scrollHeight : 0), SHRINK_DELAY_MS)
     })
     observer.observe(el)
     return () => observer.disconnect()
@@ -79,12 +83,21 @@ export function Banners() {
     void calm.invoke('banner', id, what)
   }
 
-  const hidden = list.length - VISIBLE
+  useEffect(() => {
+    if (!list.length) setExpanded(false)
+  }, [list.length])
+
+  const clearAll = () => {
+    for (const b of list) void calm.invoke('banner', b.id, { type: 'close' })
+    setList([])
+  }
+  const visible = expanded ? list.length : VISIBLE
+  const hidden = list.length - visible
   return (
-    <div ref={stack} className="relative flex flex-col items-stretch gap-2 px-4 pb-5 pt-3" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+    <div ref={stack} className="relative flex max-h-screen flex-col items-stretch gap-2 overflow-y-auto px-4 pb-5 pt-3" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
       {/* popLayout takes a leaving card out of the flow at once, so the rest close up while it slides away. */}
       <AnimatePresence initial={false} mode="popLayout">
-        {list.slice(0, VISIBLE).map((banner) => (
+        {list.slice(0, visible).map((banner) => (
           <motion.div
             key={banner.id}
             layout
@@ -104,17 +117,16 @@ export function Banners() {
             />
           </motion.div>
         ))}
-        {hidden > 0 ? (
-          <motion.div
-            key="more"
-            layout
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={spring}
-            className="self-end rounded-full bg-bg px-3 py-1 text-[12.5px] text-ink/60 shadow-[0_0_0_1px_var(--surface-strong)]"
-          >
-            {hidden} more
+        {list.length > 1 ? (
+          <motion.div key="more" layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring} className="flex justify-end gap-2">
+            <button className={STACK_PILL} onClick={clearAll}>
+              Clear all
+            </button>
+            {hidden > 0 ? (
+              <button className={STACK_PILL} onClick={() => setExpanded(true)}>
+                Show {hidden} more
+              </button>
+            ) : null}
           </motion.div>
         ) : null}
       </AnimatePresence>

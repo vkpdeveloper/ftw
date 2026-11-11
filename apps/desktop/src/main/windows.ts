@@ -164,6 +164,7 @@ export function createBannerWindow(): BrowserWindow {
 
 /** Top right of the display the pointer is on. */
 export function placeBanners(win: BrowserWindow, height: number) {
-  const { x, y, width } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-  win.setBounds({ x: x + width - BANNER_WIDTH, y, width: BANNER_WIDTH, height: Math.max(1, Math.round(height)) })
+  const { x, y, width, height: room } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  // A long stack (Show more) scrolls inside the window instead of running off the screen.
+  win.setBounds({ x: x + width - BANNER_WIDTH, y, width: BANNER_WIDTH, height: Math.max(1, Math.min(room, Math.round(height))) })
 }
