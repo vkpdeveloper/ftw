@@ -34,6 +34,10 @@ export function Bar() {
   const stream = useAssistantStream()
   const box = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
+  const [copied, setCopied] = useState(false)
+  // The bar hides rather than closes; reopening it brings back the last question, selected.
+  const last = useRef<string | null>(null)
+  last.current = asked
 
   useLayoutEffect(() => {
     const el = box.current
@@ -44,7 +48,15 @@ export function Bar() {
   }, [])
 
   useEffect(() => {
-    const focus = () => input.current?.focus()
+    const focus = () => {
+      const field = input.current
+      if (!field) return
+      if (!field.value && last.current) {
+        setText(last.current)
+        requestAnimationFrame(() => field.select())
+      }
+      field.focus()
+    }
     window.addEventListener('focus', focus)
     focus()
     return () => window.removeEventListener('focus', focus)
@@ -131,7 +143,20 @@ export function Bar() {
                     ))}
                   </div>
                 ) : null}
-                <div className="flex justify-end pt-2">
+                <div className="flex justify-end gap-4 pt-2">
+                  {shown ? (
+                    <button
+                      onClick={() => {
+                        void navigator.clipboard.writeText(shown).then(() => {
+                          setCopied(true)
+                          setTimeout(() => setCopied(false), 1500)
+                        })
+                      }}
+                      className="text-[12.5px] text-ink/45 hover:text-ink"
+                    >
+                      {copied ? 'Copied' : 'Copy'}
+                    </button>
+                  ) : null}
                   <button onClick={() => void calm.invoke('openMain', 'chats')} className="text-[12.5px] text-ink/45 hover:text-ink">
                     Open chats
                   </button>
