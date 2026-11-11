@@ -95,6 +95,9 @@ fun <T : Any> ReorderableColumn(
     modifier: Modifier = Modifier,
     /** Shape of a row's edit surface: a pill for names, a rounded card for widgets. */
     rowShape: Shape = CircleShape,
+    /** Above the first row and after the last, in the same column, so they follow its alignment. */
+    header: @Composable () -> Unit = {},
+    footer: @Composable () -> Unit = {},
     row: @Composable (item: T, index: Int, rowModifier: Modifier) -> Unit,
 ) {
     val context = LocalContext.current
@@ -110,6 +113,7 @@ fun <T : Any> ReorderableColumn(
         verticalArrangement = verticalArrangement,
         horizontalAlignment = horizontalAlignment,
     ) {
+        header()
         order.forEachIndexed { index, item ->
             val k = keyOf(item)
             // Keyed so a row keeps its state and its running drag when it changes place.
@@ -126,7 +130,7 @@ fun <T : Any> ReorderableColumn(
                     scaleY = 1f + 0.06f * lift
                 }
                 .clip(rowShape)
-                .background(dockSurface().copy(alpha = dockSurface().alpha * (0.5f + 0.5f * lift)))
+                .background(dockSurface())
                 .pointerInput(k, items) {
                     detectDragGestures(
                         onDragStart = {
@@ -180,5 +184,6 @@ fun <T : Any> ReorderableColumn(
             row(item, index, placed.padding(vertical = rowSpacing).then(editModifier))
             }
         }
+        footer()
     }
 }

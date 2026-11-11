@@ -133,7 +133,21 @@ object CurrencyController {
     }
 
     fun select(prefs: Prefs, currency: AppCurrency) {
+        prefs.appCurrencySettled = true
         if (selected.code == currency.code) return
+        prefs.appCurrency = currency.code
+        selected = currency
+    }
+
+    /**
+     * The phone's language guesses the currency, so an English (US) phone in
+     * India shows dollars. Until the user picks one, the first bank text's
+     * currency wins.
+     */
+    fun adoptFromBank(prefs: Prefs, code: String) {
+        if (prefs.appCurrencySettled) return
+        val currency = AppCurrency.fromCode(code) ?: return
+        prefs.appCurrencySettled = true
         prefs.appCurrency = currency.code
         selected = currency
     }

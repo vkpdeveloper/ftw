@@ -47,7 +47,8 @@ sealed class SearchResult {
 
     data class Settings(
         val settingsLabel: String,
-        val intent: android.content.Intent
+        val intent: android.content.Intent,
+        val place: String? = null,
     ) : SearchResult() {
         override val label: String = settingsLabel
     }

@@ -69,6 +69,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     val openAppLock = MutableStateFlow(false)
 
+    /** Set by one of ftw's own settings in drawer search; Settings opens that page and clears it. */
+    val openSettingsPane = MutableStateFlow<com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane?>(null)
+
     // Undo auto-launch: stores query + timestamp so the drawer can restore it
     var autoLaunchUndoQuery: String? = null
     var autoLaunchUndoTimestamp: Long = 0L

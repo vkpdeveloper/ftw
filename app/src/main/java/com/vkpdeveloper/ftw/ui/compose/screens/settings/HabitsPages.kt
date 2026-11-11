@@ -210,7 +210,7 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
     val existing = remember { HabitsRegistry.snapshot() }
     val nameProblem = when {
         parsed.name.isBlank() -> "Add a name"
-        !HabitDefinition.isValidName(parsed.name) -> "Up to 24 letters"
+        !HabitDefinition.isValidName(parsed.name) -> "Too long, 24 max"
         existing.any { it.name.equals(parsed.name, ignoreCase = true) } -> "Already a habit"
         else -> null
     }
@@ -400,8 +400,9 @@ private fun PreviewRow(label: String, value: String, dim: Boolean = false, warn:
         FtwText(text = label, style = rowStyle(), color = dimColor(), maxLines = 1, modifier = Modifier.weight(1f))
         FtwText(
             text = value,
-            style = if (warn) rowStyle().copy(fontWeight = FontWeight.SemiBold) else rowStyle(),
-            color = if (dim) dimColor() else FtwTheme.colors.primary,
+            // A problem reads as a hint in the value's place, never as the value itself.
+            style = rowStyle(),
+            color = if (dim || warn) dimColor() else FtwTheme.colors.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.End,
@@ -598,7 +599,7 @@ private fun Snapshot(data: HabitData) {
         if (first == null) {
             val line = when {
                 habit.startDate > data.today -> "Starts ${HabitLine.startLabel(habit.startDate, data.today)}."
-                habit.enabled -> "Starts today. Mark it on home."
+                habit.enabled -> "Starts today. Tap it in Tasks."
                 else -> "Turn on Show on home to start."
             }
             FtwText(text = line, style = subStyle(), color = dimColor())

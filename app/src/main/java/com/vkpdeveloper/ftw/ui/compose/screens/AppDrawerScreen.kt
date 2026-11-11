@@ -183,6 +183,7 @@ fun AppDrawerScreen(
     onOverScrollExit: () -> Unit,
     onKeyboardHidden: () -> Unit,
     onAiSend: (String) -> Unit,
+    onWebSearch: (String) -> Unit,
     // Set once a message was sent to the AI: the chat takes over the page.
     chat: (@Composable () -> Unit)?,
 ) {
@@ -463,6 +464,14 @@ fun AppDrawerScreen(
                             }
                         }
                     }
+                    // Nothing matched and the AI isn't offered: say so, rather than a blank page.
+                    val typed = textFieldValue.text
+                    if (keyedResults.isEmpty() && typed.isNotBlank() && !aiPromptReady && !sentToAi &&
+                        flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP &&
+                        !state.clipboardMode && !state.subscriptionsMode
+                    ) {
+                        NoMatch(onWebSearch = { onWebSearch(typed.trim()) }, modifier = Modifier.align(Alignment.BottomCenter))
+                    }
                 }
 
                 SearchBar(
@@ -475,7 +484,7 @@ fun AppDrawerScreen(
                     },
                     hint = when {
                         sentToAi -> ""
-                        flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP -> "Search apps"
+                        flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP -> "Search"
                         else -> "Choose an app"
                     },
                     focusRequester = focusRequester,
@@ -978,3 +987,29 @@ internal fun Modifier.fadingEdge(layer: GraphicsLayerScope.() -> Unit = {}): Mod
             blendMode = BlendMode.DstIn,
         )
     }
+
+@Composable
+private fun NoMatch(onWebSearch: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.fillMaxWidth().padding(bottom = 24.dp),
+    ) {
+        FtwText(text = "Nothing on this phone", style = FtwTheme.typography.textSmall, alpha = 0.5f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onWebSearch)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            FtwText(text = "Search the web", style = FtwTheme.typography.appName)
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_up_right),
+                contentDescription = null,
+                tint = FtwTheme.colors.primary,
+                modifier = Modifier.padding(start = 6.dp).size(20.dp),
+            )
+        }
+    }
+}

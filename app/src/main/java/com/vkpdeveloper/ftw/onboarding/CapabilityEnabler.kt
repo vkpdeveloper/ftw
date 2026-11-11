@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
 import com.vkpdeveloper.ftw.helper.openHomeSettings
@@ -148,6 +149,22 @@ fun AccessibilityOffSheet(onDismiss: () -> Unit) {
         onContinue = {
             onDismiss()
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        },
+        onDismiss = onDismiss,
+    )
+}
+
+/** App lock checks the fingerprint or screen lock, so a phone with neither can't turn it on. */
+@Composable
+fun ScreenLockNeededSheet(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    PermissionSheet(
+        title = "App lock needs a screen lock",
+        lines = listOf("Set a PIN, pattern or password on the phone first, then come back."),
+        action = "Set screen lock",
+        onContinue = {
+            onDismiss()
+            AppLock.openScreenLockSettings(context)
         },
         onDismiss = onDismiss,
     )

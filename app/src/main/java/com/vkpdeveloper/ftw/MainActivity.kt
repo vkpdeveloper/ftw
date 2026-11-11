@@ -197,6 +197,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
+        // Only on a fresh start: a recreate redelivers the same intent.
+        if (savedInstanceState == null) {
+            com.vkpdeveloper.ftw.assistant.DockHandoff.requestedPane(intent)?.let { viewModel.openSettingsPane.value = it }
+        }
         // After the nav host has made its graph.
         binding.root.post { openAssistantChat(intent) }
         initClickListeners()
@@ -268,11 +272,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        // Set before the listeners run: a live home clears it, otherwise home reads it when it comes back.
+        val goHome = !com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive
+        if (goHome) {
+            val pane = com.vkpdeveloper.ftw.assistant.DockHandoff.requestedPane(intent)
+            val asked = intent.getStringExtra(com.vkpdeveloper.ftw.assistant.DockHandoff.EXTRA_HOME_VIEW)
+            com.vkpdeveloper.ftw.assistant.DockHandoff.pendingHomeView = when {
+                pane != null -> com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.SETTINGS
+                else -> com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.entries.firstOrNull { it.name == asked }
+                    ?: com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.ESSENTIALS
+            }
+            if (pane != null) viewModel.openSettingsPane.value = pane
+        }
         super.onNewIntent(intent)
         setIntent(intent)
         // Setting FTW as default launcher redelivers a HOME intent here;
         // same guard keeps SetupFragment on screen.
-        if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
+        if (goHome) backToHomeScreen()
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
         openAssistantChat(intent)
     }

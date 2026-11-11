@@ -35,12 +35,14 @@ import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.ScreenLockNeededSheet
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
@@ -118,7 +120,9 @@ fun SettingsScreen(
     // Opening App lock and every change to it asks for the fingerprint or
     // screen lock, every time. Its page closes whenever FTW goes to the
     // background or the screen turns off, so coming back asks again.
-    val appLock = remember(context) { AppLock.changes(context) }
+    var needsScreenLock by remember { mutableStateOf(false) }
+    if (needsScreenLock) ScreenLockNeededSheet(onDismiss = { needsScreenLock = false })
+    val appLock = remember(context) { AppLock.changes(context, onNoScreenLock = { needsScreenLock = true }) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         if (pane == SettingsPane.APP_LOCK) pane = SettingsPane.SYSTEM
     }
@@ -134,6 +138,12 @@ fun SettingsScreen(
         viewModel.openAppLock.value = false
         pane = SettingsPane.SYSTEM
         openAppLock()
+    }
+    val paneRequested by viewModel.openSettingsPane.collectAsStateWithLifecycle()
+    LaunchedEffect(paneRequested) {
+        val requested = paneRequested ?: return@LaunchedEffect
+        viewModel.openSettingsPane.value = null
+        pane = requested
     }
     // A config.json load or a restore applies everything except App lock.
     // If it changes App lock, a successful prompt applies that part too;
@@ -200,6 +210,7 @@ fun SettingsScreen(
                         enable = enable,
                         aiName = prefs.aiMode.let { if (it == AiMode.ON) chatGptState.persona.botName else it.label },
                         onOpen = { pane = it },
+                        onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
                     )
                     SettingsPane.HABITS -> HabitsPage(
                         onBack = up,
@@ -220,7 +231,7 @@ fun SettingsScreen(
                     SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
                     SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onEnable = enable, onBack = up)
                     SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it })
-                    SettingsPane.SPENDING -> SpendingPage(viewModel, onBack = up)
+                    SettingsPane.SPENDING -> SpendingPage(onBack = up)
                     SettingsPane.BUDGET -> BudgetPage(
                         prefs = prefs,
                         onEnable = enable,
@@ -270,6 +281,7 @@ fun SettingsScreen(
                             pane = SettingsPane.PAUSED_APPS
                         },
                         onOpenAppLock = ::openAppLock,
+                        onRebuildMoney = viewModel::rebuildSpentsDatabase,
                     )
                     SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
                     SettingsPane.APP_LOCK -> AppLockPage(
@@ -299,6 +311,7 @@ private fun SettingsRoot(
     enable: EnableCapability,
     aiName: String,
     onOpen: (SettingsPane) -> Unit,
+    onStartDeepMode: () -> Unit,
 ) {
     val context = LocalContext.current
     val setupOn = remember {
@@ -338,6 +351,10 @@ private fun SettingsRoot(
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
             NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
+            ActionRow("Deep mode", "Start") {
+                val missing = SystemCommandHelper.missingCapability(context, SystemCommandHelper.ID_DEEP_MODE_ON)
+                if (missing != null) enable(missing, "Deep mode needs it to turn on Do Not Disturb.") else onStartDeepMode()
+            }
         }
         SettingsCard(label = "Device") {
             NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }

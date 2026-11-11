@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import com.vkpdeveloper.ftw.data.SettingsItem
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsSearchIndex
 
 object SettingsHelper {
     /**
@@ -55,14 +56,28 @@ object SettingsHelper {
 
     private fun actionToIntent(action: String): Intent = Intent(action)
 
-    /** FTW's own settings pages, found by search like the system ones. */
+    /** Marks one of ftw's own settings pages; home opens Settings on [EXTRA_PANE]. */
+    const val ACTION_OPEN_FTW_SETTINGS = "com.vkpdeveloper.ftw.action.OPEN_SETTINGS"
+    const val EXTRA_PANE = "pane"
+
+    /** FTW's own settings, found by search like the system ones and listed above them. */
     private fun ftwSettings() = listOf(
         SettingsItem(
             label = "App lock",
             intent = Intent(ACTION_OPEN_APP_LOCK),
             keywords = listOf("app lock", "lock apps", "lock app", "applock", "fingerprint lock"),
+            place = "Settings › System",
         ),
-    )
+    ) + SettingsSearchIndex.ENTRIES.map { entry ->
+        SettingsItem(
+            label = entry.label,
+            intent = Intent(ACTION_OPEN_FTW_SETTINGS).putExtra(EXTRA_PANE, entry.pane.name),
+            keywords = entry.keywords,
+            place = entry.place,
+        )
+    }
+
+    private fun SettingsItem.isFtw(): Boolean = place != null
 
     private fun predefinedSettings(context: Context): List<SettingsItem> {
         val coreSettings = mutableListOf(
@@ -273,8 +288,8 @@ object SettingsHelper {
     fun getSettings(context: Context): List<SettingsItem> {
         cachedSettings?.let { return it }
         return synchronized(this) {
-            cachedSettings ?: (ftwSettings() + predefinedSettings(context).filter { isIntentResolvable(context, it.intent) })
-                .distinctBy { SearchMatcher.normalize(it.label) }
+            cachedSettings ?: (ftwSettings() + predefinedSettings(context).filter { isIntentResolvable(context, it.intent) }
+                .distinctBy { SearchMatcher.normalize(it.label) })
                 .also { cachedSettings = it }
         }
     }
@@ -302,7 +317,8 @@ object SettingsHelper {
             item to maxOf(labelScore, keywordScore)
         }.filter { it.second > 0 }
             .sortedWith(
-                compareByDescending<Pair<SettingsItem, Int>> { it.second }
+                compareByDescending<Pair<SettingsItem, Int>> { it.first.isFtw() }
+                    .thenByDescending { it.second }
                     .thenBy { SearchMatcher.normalize(it.first.label) }
             ).map { it.first }
     }

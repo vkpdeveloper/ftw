@@ -75,7 +75,7 @@ import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.ui.compose.screens.home.ReorderableColumn
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeDock
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DockTaskField
-import androidx.compose.foundation.layout.ime
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.rememberKeyboardMotion
 import androidx.compose.ui.platform.LocalFocusManager
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEmptyState
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
@@ -120,6 +120,9 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.Role
+import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -143,10 +146,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
@@ -181,12 +180,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.assistant.DockHandoff
 import com.vkpdeveloper.ftw.analytics.Analytics
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTour
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep
+import com.vkpdeveloper.ftw.ui.compose.screens.home.PickApps
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.AppModel
@@ -320,6 +321,15 @@ fun HomeScreen(
     var editingHome by rememberSaveable { mutableStateOf(false) }
     // The same long-press, pill and Done on the Widgets view (Settings > Labs).
     var editingWidgets by rememberSaveable { mutableStateOf(false) }
+    // Home was pressed while search or chat was on top: land where it asked, not on the saved view.
+    remember {
+        DockHandoff.pendingHomeView?.let { view ->
+            DockHandoff.pendingHomeView = null
+            homeView = view
+            editingHome = false
+            editingWidgets = false
+        }
+    }
     // On Tasks the dock's pill is a field for a new task; typing is its focus.
     // Read only in TaskDraftScope and in callbacks, so typing recomposes the dock alone.
     val taskDraftState = rememberSaveable { mutableStateOf("") }
@@ -353,6 +363,9 @@ fun HomeScreen(
     }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var firstNameBounds by remember { mutableStateOf<Rect?>(null) }
+    var findAppsBounds by remember { mutableStateOf<Rect?>(null) }
+    // Find apps, and Add app while editing: tick names, then add them all at once.
+    var pickingApps by remember { mutableStateOf(false) }
     val endTour = { goToTourStep(null) }
     BackHandler(enabled = tourStep != null) { endTour() }
     val showTour = {
@@ -384,8 +397,10 @@ fun HomeScreen(
             // Android redelivers HOME after some permission grants; that
             // must not throw the user out of Setup.
             if (PermissionFlowGuard.isActive) return@Consumer
+            val view = DockHandoff.pendingHomeView ?: HomeView.ESSENTIALS
+            DockHandoff.pendingHomeView = null
             focusManager.clearFocus()
-            homeView = HomeView.ESSENTIALS
+            homeView = view
             dockExpanded = false
             sheetTarget = null
             linkSheet = null
@@ -672,7 +687,16 @@ fun HomeScreen(
     }
     // The keyboard's edge, or the nav bar's when it is down. Read at layout, so
     // the keyboard sliding moves the dock without recomposing home every frame.
-    val imeOrNavBottom = ComposeInsets.ime.union(ComposeInsets.navigationBars).only(WindowInsetsSides.Bottom)
+    // Follows the keyboard's own motion, which also rides out a cold Gboard
+    // reporting the whole screen on its first show (the raw inset threw the
+    // field to the top of the screen then).
+    val keyboard = rememberKeyboardMotion()
+    val navInsets = ComposeInsets.navigationBars
+    val aboveKeyboard = Modifier.layout { measurable, constraints ->
+        val bottom = navInsets.getBottom(this) + keyboard.lift(this)
+        val placeable = measurable.measure(constraints.offset(vertical = -bottom))
+        layout(placeable.width, placeable.height + bottom) { placeable.place(0, 0) }
+    }
     val tasksOpen = homeView == HomeView.TASKS
     suspend fun checkTaskAi() {
         taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
@@ -753,6 +777,11 @@ fun HomeScreen(
     val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
     LaunchedEffect(appLockRequested) {
         if (appLockRequested) homeView = HomeView.SETTINGS
+    }
+    // Any other ftw setting from drawer search.
+    val settingsPaneRequested by viewModel.openSettingsPane.collectAsStateWithLifecycle()
+    LaunchedEffect(settingsPaneRequested) {
+        if (settingsPaneRequested != null) homeView = HomeView.SETTINGS
     }
     // The assistant's Connect chip. Settings opens its AI page from here.
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
@@ -1169,13 +1198,14 @@ fun HomeScreen(
                 goal = prefs.deepModeGoal,
                 note = deepNoteDraft,
                 onNoteChange = { deepNoteDraft = it },
-                ghost = "Keep going",
-                solid = "End",
-                onGhost = { deepEndSheet = false },
-                onSolid = {
+                // Keeping on is the easy tap; ending early is the quiet one.
+                ghost = "End",
+                solid = "Keep going",
+                onGhost = {
                     deepEndSheet = false
                     deepModeSaved(DeepModeManager.endNow(context, deepNoteDraft))
                 },
+                onSolid = { deepEndSheet = false },
                 onDismiss = { deepEndSheet = false },
             )
         } else if (deepModeTimeUp != null && !deepModeActive) {
@@ -1215,7 +1245,8 @@ fun HomeScreen(
                     icon = R.drawable.ic_hi_essentials,
                     title = "No essentials yet",
                     action = "Find apps",
-                    onAction = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                    onAction = { pickingApps = true },
+                    actionModifier = Modifier.onGloballyPositioned { findAppsBounds = it.boundsInRoot() },
                     modifier = Modifier
                         .align(Alignment.Center)
                         .fadeAlpha { appsAlpha.value * homeContentAlpha.value },
@@ -1240,6 +1271,38 @@ fun HomeScreen(
                     horizontalAlignment = horizontalAlignment,
                     // The pill drawn while editing takes 6dp of the gap above and below each name.
                     rowSpacing = APP_ROW_PADDING - 6.dp,
+                    header = {
+                        if (editingHome) {
+                            FtwText(
+                                text = "Drag to reorder",
+                                style = FtwTheme.typography.textSmall,
+                                alpha = 0.55f,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                        }
+                    },
+                    footer = {
+                        if (editingHome && essentials.size < Essentials.MAX) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .padding(vertical = APP_ROW_PADDING - 6.dp)
+                                    .clip(CircleShape)
+                                    .background(dockSurface())
+                                    .clickable(role = Role.Button) { pickingApps = true }
+                                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_hi_plus),
+                                    contentDescription = null,
+                                    tint = FtwTheme.colors.primary.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                FtwText(text = "Add app", style = FtwTheme.typography.textSmallBold)
+                            }
+                        }
+                    },
                 ) { app, index, rowModifier ->
                     Box(
                         modifier = rowModifier
@@ -1297,16 +1360,35 @@ fun HomeScreen(
                             ))
                             .padding(horizontal = 18.dp, vertical = 6.dp),
                     ) {
-                        FtwText(
-                            text = app.label,
-                            glow = true,
-                            style = FtwTheme.typography.appName,
-                            textAlign = textAlign,
-                        )
-                        // Hangs left of the name (in the row's side padding) so the
-                        // name itself stays lined up with the rows that have no dot.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FtwText(
+                                text = app.label,
+                                glow = true,
+                                style = FtwTheme.typography.appName,
+                                textAlign = textAlign,
+                            )
+                            if (editingHome) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_hi_close),
+                                    contentDescription = "Remove ${app.label}",
+                                    tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .padding(start = 10.dp)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button) {
+                                            Essentials.remove(prefs, app.slot)
+                                            viewModel.refreshHome(false)
+                                        }
+                                        .padding(4.dp)
+                                        .size(18.dp),
+                                )
+                            }
+                        }
+                        // Hangs left of the name, out in the row's 18dp side padding
+                        // with an 8dp gap, so the name stays lined up with the rows
+                        // that have no dot. Alignment alone would put it on the first letter.
                         if (app.pkg in notified && !editingHome) {
-                            NotificationDot(Modifier.align(Alignment.CenterStart))
+                            NotificationDot(Modifier.align(Alignment.CenterStart).offset(x = (-14).dp))
                         }
                     }
                 }
@@ -1478,7 +1560,7 @@ fun HomeScreen(
                 // Clears the dock, and while typing the keyboard plus a field
                 // that may have grown a few lines.
                 bottomInset = DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + if (taskTyping) 64.dp else 8.dp,
-                modifier = Modifier.windowInsetsPadding(imeOrNavBottom),
+                modifier = aboveKeyboard,
                 onToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
@@ -1601,7 +1683,17 @@ fun HomeScreen(
             enter = fadeIn(tween(VIEW_FADE_MS)),
             exit = fadeOut(tween(VIEW_FADE_MS)),
         ) {
-            settings(PaddingValues(top = statusTop, bottom = dockTop + 8.dp), showTour)
+            Box(Modifier.fillMaxSize()) {
+                settings(PaddingValues(top = statusTop, bottom = dockTop + 8.dp), showTour)
+                // The dock is see-through; rows scrolling under it would print through.
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(dockTop + 8.dp)
+                        .background(Color.Black),
+                )
+            }
         }
 
         // Essentials only: Tasks and Notifications already use this slot.
@@ -1648,7 +1740,7 @@ fun HomeScreen(
             val dockModifier = Modifier
                 .align(Alignment.BottomCenter)
                 // Rides on the keyboard's edge, up and back down with it.
-                .windowInsetsPadding(imeOrNavBottom)
+                .then(aboveKeyboard)
                 .padding(bottom = DOCK_BOTTOM_MARGIN)
                 .onGloballyPositioned { dockBounds = it.boundsInRoot() }
             TaskDraftScope(taskDraftState, keepAsText, dayFirst) { draft, draftLine ->
@@ -1896,6 +1988,11 @@ fun HomeScreen(
                 step = step,
                 searchBounds = searchBounds,
                 nameBounds = firstNameBounds,
+                findAppsBounds = findAppsBounds.takeIf { essentials.isEmpty() && homeContent == Constants.HomeContent.APPS },
+                onFindApps = {
+                    endTour()
+                    pickingApps = true
+                },
                 onNext = {
                     goToTourStep(when (step) {
                         // Asked straight away: until ftw holds the home role,
@@ -1914,6 +2011,23 @@ fun HomeScreen(
                     PermissionFlowGuard.begin()
                     viewModel.resetLauncherLiveData.call()
                 },
+            )
+        }
+
+        if (pickingApps) {
+            val onHome = remember(essentials) { essentials.map { it.pkg to it.user }.toSet() }
+            val apps = remember(appList, onHome) {
+                appList.orEmpty().filter { (it.appPackage to it.user.toString()) !in onHome }
+            }
+            PickApps(
+                apps = apps,
+                room = Essentials.MAX - essentials.size,
+                onAdd = { picked ->
+                    picked.forEach { Essentials.add(prefs, it) }
+                    viewModel.refreshHome(false)
+                    pickingApps = false
+                },
+                onClose = { pickingApps = false },
             )
         }
 

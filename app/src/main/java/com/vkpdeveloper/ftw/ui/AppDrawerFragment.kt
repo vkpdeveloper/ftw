@@ -46,6 +46,7 @@ import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.ContactsHelper
 import com.vkpdeveloper.ftw.helper.SettingsHelper
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.link.LinkClipboard
@@ -235,6 +236,10 @@ class AppDrawerFragment : Fragment() {
                             onOverScrollExit = ::checkMessageAndExit,
                             onKeyboardHidden = {},
                             onAiSend = ::sendToAi,
+                            onWebSearch = { q ->
+                                used(Analytics.Feature.WEB_SEARCH)
+                                requireContext().openSearch(q)
+                            },
                             chat = if (chatOpen) {
                                 { SearchChat() }
                             } else null,
@@ -387,6 +392,12 @@ class AppDrawerFragment : Fragment() {
         used(if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) Analytics.Feature.APP_LOCK else Analytics.Feature.DEVICE_SETTING)
         if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) {
             viewModel.openAppLock.value = true
+            findNavController().popBackStack(R.id.mainFragment, false)
+            return
+        }
+        if (settings.intent.action == SettingsHelper.ACTION_OPEN_FTW_SETTINGS) {
+            val pane = settings.intent.getStringExtra(SettingsHelper.EXTRA_PANE)
+            viewModel.openSettingsPane.value = SettingsPane.entries.firstOrNull { it.name == pane } ?: SettingsPane.MAIN
             findNavController().popBackStack(R.id.mainFragment, false)
             return
         }

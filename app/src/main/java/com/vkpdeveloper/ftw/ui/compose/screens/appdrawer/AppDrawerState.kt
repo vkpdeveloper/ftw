@@ -266,7 +266,7 @@ class AppDrawerState(
 
             val filteredSettings = SettingsHelper.searchSettings(context, query)
             settingsResults.addAll(filteredSettings.take(3).map { settingsItem ->
-                SearchResult.Settings(settingsItem.label, settingsItem.intent)
+                SearchResult.Settings(settingsItem.label, settingsItem.intent, settingsItem.place)
             })
 
             Calculator.evaluate(query)?.let { smartResults.add(it) }

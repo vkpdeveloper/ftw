@@ -78,7 +78,7 @@ fun AiPage(
         SettingsCard {
             Column(Modifier.padding(8.dp)) {
                 AiMode.entries.forEach { option ->
-                    OptionLine(option.label, option == mode) {
+                    OptionLine(option.label, option == mode, sub = option.hint) {
                         AiGate.setMode(context, option)
                         mode = option
                         // Off takes ftw out of the assistant list, and Android drops it a moment later.

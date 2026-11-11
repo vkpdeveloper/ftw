@@ -46,6 +46,7 @@ android {
         versionName configuredVersionName
         // The launcher whose signature-level permission guards the bridge.
         manifestPlaceholders = [launcherPackage: "com.vkpdeveloper.ftw"]
+        resValue "string", "launcher_package", "com.vkpdeveloper.ftw"
     }
 
     buildTypes {
@@ -56,6 +57,7 @@ android {
         debug {
             applicationIdSuffix ".debug"
             manifestPlaceholders = [launcherPackage: "com.vkpdeveloper.ftw.debug"]
+            resValue "string", "launcher_package", "com.vkpdeveloper.ftw.debug"
         }
     }
     buildFeatures {

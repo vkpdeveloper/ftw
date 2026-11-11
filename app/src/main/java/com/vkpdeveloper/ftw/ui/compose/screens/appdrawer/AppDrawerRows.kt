@@ -263,6 +263,7 @@ fun SettingsRow(
             .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
     ) {
         IconTitle(title = settings.settingsLabel, iconRes = iconRes, appLabelGravity = appLabelGravity)
+        settings.place?.let { Subtitle(text = it, appLabelGravity = appLabelGravity) }
     }
 }
 

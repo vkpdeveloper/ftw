@@ -49,6 +49,7 @@ class Prefs(context: Context) {
     private val APP_FONT = "APP_FONT"
     private val APP_INK = "APP_INK"
     private val APP_CURRENCY = "APP_CURRENCY"
+    private val APP_CURRENCY_SETTLED = "APP_CURRENCY_SETTLED"
     private val APP_ALIASES = "APP_ALIASES"
     private val SAVED_LINKS = "SAVED_LINKS"
     private val PRO_MESSAGE_SHOWN = "PRO_MESSAGE_SHOWN"
@@ -388,6 +389,11 @@ class Prefs(context: Context) {
     var appCurrency: String
         get() = prefs.getString(APP_CURRENCY, "").orEmpty()
         set(value) = prefs.edit { putString(APP_CURRENCY, value).apply() }
+
+    /** The currency was picked in Settings or taken from a bank text; a later bank text won't change it. */
+    var appCurrencySettled: Boolean
+        get() = prefs.getBoolean(APP_CURRENCY_SETTLED, false)
+        set(value) = prefs.edit { putBoolean(APP_CURRENCY_SETTLED, value).apply() }
 
     /**
      * Per-app search aliases as a JSON object: `{ "<package>": ["alias1", ...] }`.

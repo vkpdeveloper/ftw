@@ -225,7 +225,7 @@ private fun TrackText(track: NowPlaying) {
     }
     Text(
         text = text,
-        // The size of the dock's "Search apps" label.
+        // The size of the dock's "Search" label.
         style = base.copy(fontSize = base.fontSize * 0.9f, color = ink),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

@@ -12,10 +12,10 @@ import org.json.JSONObject
  *   apps, and voice capture. Nothing is sent to a model.
  * - [ON]: everything, including the cloud model.
  */
-enum class AiMode(val id: String, val label: String) {
-    OFF("off", "Off"),
-    LOCAL("local", "This phone only"),
-    ON("on", "On"),
+enum class AiMode(val id: String, val label: String, val hint: String) {
+    OFF("off", "Off", "No chat, assistant or voice"),
+    LOCAL("local", "This phone only", "Timers, calls, apps and voice. Nothing is sent out"),
+    ON("on", "On", "Adds chat and the online model"),
     ;
 
     companion object {

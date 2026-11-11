@@ -50,7 +50,6 @@ fun AppearancePage(
     var font by remember { mutableStateOf(FtwFontController.selected) }
     var ink by remember { mutableStateOf(FtwInkController.selected) }
     var statusBar by remember { mutableStateOf(prefs.showStatusBar) }
-    var keyboard by remember { mutableStateOf(prefs.autoShowKeyboard) }
 
     fun setStatusBar(show: Boolean) {
         prefs.showStatusBar = show
@@ -67,16 +66,6 @@ fun AppearancePage(
                 android.view.View.SYSTEM_UI_FLAG_IMMERSIVE or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
             }
         }
-    }
-
-    fun setKeyboard(on: Boolean) {
-        // Turning it off the first time explains what changes.
-        if (!on && !prefs.keyboardMessageShown) {
-            viewModel.showDialog.postValue(Constants.Dialog.KEYBOARD)
-            prefs.keyboardMessageShown = true
-        }
-        prefs.autoShowKeyboard = on
-        keyboard = on
     }
 
     SettingsPage(title = "Appearance", onBack = onBack) {
@@ -131,12 +120,11 @@ fun AppearancePage(
 
         SettingsCard {
             SwitchRow("Status bar", statusBar) { setStatusBar(it) }
-            SwitchRow("Keyboard opens with search", keyboard) { setKeyboard(it) }
-            ShowCodesRow(prefs, onEnable)
         }
 
         SettingsCard(label = "Above the dock") {
             HomeLineKind.entries.forEach { LineKindRow(it, prefs, onEnable) }
+            ShowCodesRow(prefs, onEnable)
         }
     }
 }

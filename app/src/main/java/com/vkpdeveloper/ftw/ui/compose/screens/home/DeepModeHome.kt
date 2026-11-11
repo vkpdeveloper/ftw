@@ -200,9 +200,9 @@ fun DeepModeStartSheet(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
+        // The goal is optional: a session without one shows as "Deep mode".
         SolidButton(
             text = "Start",
-            enabled = goal.isNotBlank(),
             onClick = onStart,
             modifier = Modifier.padding(top = 12.dp),
         )

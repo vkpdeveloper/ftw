@@ -90,13 +90,15 @@ object TaskLineParser {
             add(m, TaskDay.addDays(nextMonday, target - 1))
         }
         WEEKDAY.findAll(lower).forEach { m ->
-            val word = m.groupValues[2]
-            val target = weekdayIndex(word) ?: return@forEach
-            // Short forms ("sat", "sun", "wed") are ordinary words too, so
-            // they only count after "on"/"this"/"by" or at the end of the line.
+            val target = weekdayIndex(m.groupValues[2]) ?: return@forEach
+            // A weekday is often what the task is about ("Reply to Priya about
+            // Saturday plans"), so it only counts after "on"/"this"/"by", or
+            // last on the line (a time may follow) and not after "about" and the like.
             val prefixed = m.groupValues[1].isNotEmpty()
-            val atEnd = lower.substring(m.range.last + 1).isBlank()
-            if (word !in FULL_WEEKDAYS && !prefixed && !atEnd) return@forEach
+            if (!prefixed) {
+                val last = WEEKDAY_TAIL.matches(lower.substring(m.range.last + 1))
+                if (!last || TOPIC_BEFORE.containsMatchIn(lower.substring(0, m.range.first))) return@forEach
+            }
             val ahead = (target - weekday(today) + 7) % 7
             add(m, TaskDay.addDays(today, if (ahead == 0) 7 else ahead))
         }
@@ -256,7 +258,6 @@ object TaskLineParser {
         "five" to 5, "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
     )
     private val WEEKDAY_PREFIXES = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-    private val FULL_WEEKDAYS = setOf("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
     private val MONTH_PREFIXES = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
     private const val WEEKDAY_WORD =
@@ -276,6 +277,12 @@ object TaskLineParser {
     private val WEEKEND = Regex("\\b(?:this |on the |at the )?weekend\\b")
     private val NEXT_WEEKDAY = Regex("\\b${ON}next ($WEEKDAY_WORD)\\b")
     private val WEEKDAY = Regex("\\b((?:on|this|by) )?($WEEKDAY_WORD)\\b")
+    /** What may follow an unprefixed weekday: nothing, or only a time ("friday 5pm", "friday morning"). */
+    private val WEEKDAY_TAIL = Regex(
+        "\\s*(?:(?:at |by |@ ?)?\\d{1,2}(?:[:.]\\d{2})? ?(?:[ap]\\.?m\\b\\.?)?|(?:in the )?(?:morning|afternoon|evening)|(?:at )?(?:noon|midday))?[\\s.!]*",
+    )
+    /** Words that make the weekday the task's subject, not its day. */
+    private val TOPIC_BEFORE = Regex("\\b(?:about|re|regarding|since|from|last|of)\\s+$")
     private val DAY_MONTH = Regex("\\b$ON(?:the )?(\\d{1,2})(?:st|nd|rd|th)? (?:of )?($MONTH_WORD)\\b$YEAR")
     private val MONTH_DAY = Regex("\\b$ON($MONTH_WORD) (\\d{1,2})(?:st|nd|rd|th)?\\b$YEAR")
     private val NUMERIC = Regex("\\b$ON(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?\\b")
