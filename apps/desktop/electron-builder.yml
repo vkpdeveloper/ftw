@@ -20,7 +20,9 @@ mac:
   category: public.app-category.productivity
   target:
     - target: dmg
-      arch: arm64
+      arch:
+        - arm64
+        - x64
   extendInfo:
     NSLocalNetworkUsageDescription: CalmOS finds your phone on this network.
     NSBonjourServices:
