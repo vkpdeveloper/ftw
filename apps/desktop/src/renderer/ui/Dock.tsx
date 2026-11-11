@@ -16,7 +16,7 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { View } from '../../shared/bridge'
-import { calm, useSnapshot } from '../lib/calm'
+import { calm, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
 import { Icon, Keys, spring } from './kit'
 
 export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
@@ -45,6 +45,9 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   const [hover, setHover] = useState<View | null>(null)
   const canAsk = !!snap.phone?.connected
   const unread = snap.phone?.notifications.length ?? 0
+  // Same request and cache as the Messages page, so the dot and the list agree.
+  const [threads] = useRequest('sms.threads', useHasFeature('sms') ? { limit: 60 } : null)
+  const unreadTexts = threads.state === 'ready' && threads.data.threads.some((t) => t.unread)
   const noPhone = !snap.phones.length
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8">
@@ -85,7 +88,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                 >
                   <Icon icon={item.icon} size={21} />
                 </motion.span>
-                {item.view === 'notifications' && unread > 0 ? (
+                {(item.view === 'notifications' && unread > 0) || (item.view === 'messages' && unreadTexts) ? (
                   <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-ink" />
                 ) : null}
                 {hover === item.view ? (
