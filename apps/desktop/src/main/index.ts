@@ -31,6 +31,7 @@ import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
 import { Banners } from './banners'
 import { connectNotice } from './notices'
+import { setAppMenu } from './menu'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
@@ -1274,6 +1275,7 @@ void app.whenReady().then(async () => {
   if (!key) usage.track({ event: 'error', kind: 'no_keyring' })
   phones = phonesStore.load()
   if (process.platform === 'darwin') app.dock?.setIcon(appIcon)
+  setAppMenu(showMain)
   notes.activity = activityNote()
   notes.tray = await trayNote()
   notes.shortcut = registerShortcut(settings.shortcut, barFromShortcut)
