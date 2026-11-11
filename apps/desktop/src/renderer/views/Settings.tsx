@@ -385,6 +385,7 @@ function General({ snap }: { snap: Snapshot }) {
           )
         }
       />
+      <Row title="Send a test notification" onClick={() => void calm.invoke('testNotice')} />
       <Row
         title="Share anonymous usage"
         sub={snap.usagePhoneOff ? 'Off on your phone' : undefined}

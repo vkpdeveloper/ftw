@@ -1144,6 +1144,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     barWindow?.hide()
     showMain(view)
   },
+  async testNotice() {
+    showNotice('Test notification', 'Notifications from your phone show like this.', showNotifications)
+  },
   async textBack(address, name) {
     used('text_back', 'call')
     showMain('messages', { type: 'compose', address, name })

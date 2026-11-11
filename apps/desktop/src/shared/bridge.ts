@@ -224,6 +224,8 @@ export interface Actions {
   hideBar(): Promise<void>
   resizeBar(height: number): Promise<void>
   openMain(view?: View): Promise<void>
+  /** Shows one notification the way phone ones show, to check they work. */
+  testNotice(): Promise<void>
   /** From the call popup: Messages on [address] with the text field ready. */
   textBack(address: string, name?: string): Promise<void>
   openExternal(url: string): Promise<void>
