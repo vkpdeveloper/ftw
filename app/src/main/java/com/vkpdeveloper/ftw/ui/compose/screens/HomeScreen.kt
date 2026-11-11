@@ -75,7 +75,7 @@ import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.ui.compose.screens.home.ReorderableColumn
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeDock
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DockTaskField
-import androidx.compose.foundation.layout.ime
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.rememberKeyboardMotion
 import androidx.compose.ui.platform.LocalFocusManager
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEmptyState
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
@@ -143,10 +143,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
@@ -688,7 +684,16 @@ fun HomeScreen(
     }
     // The keyboard's edge, or the nav bar's when it is down. Read at layout, so
     // the keyboard sliding moves the dock without recomposing home every frame.
-    val imeOrNavBottom = ComposeInsets.ime.union(ComposeInsets.navigationBars).only(WindowInsetsSides.Bottom)
+    // Follows the keyboard's own motion, which also rides out a cold Gboard
+    // reporting the whole screen on its first show (the raw inset threw the
+    // field to the top of the screen then).
+    val keyboard = rememberKeyboardMotion()
+    val navInsets = ComposeInsets.navigationBars
+    val aboveKeyboard = Modifier.layout { measurable, constraints ->
+        val bottom = navInsets.getBottom(this) + keyboard.lift(this)
+        val placeable = measurable.measure(constraints.offset(vertical = -bottom))
+        layout(placeable.width, placeable.height + bottom) { placeable.place(0, 0) }
+    }
     val tasksOpen = homeView == HomeView.TASKS
     suspend fun checkTaskAi() {
         taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
@@ -1502,7 +1507,7 @@ fun HomeScreen(
                 // Clears the dock, and while typing the keyboard plus a field
                 // that may have grown a few lines.
                 bottomInset = DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + if (taskTyping) 64.dp else 8.dp,
-                modifier = Modifier.windowInsetsPadding(imeOrNavBottom),
+                modifier = aboveKeyboard,
                 onToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
@@ -1682,7 +1687,7 @@ fun HomeScreen(
             val dockModifier = Modifier
                 .align(Alignment.BottomCenter)
                 // Rides on the keyboard's edge, up and back down with it.
-                .windowInsetsPadding(imeOrNavBottom)
+                .then(aboveKeyboard)
                 .padding(bottom = DOCK_BOTTOM_MARGIN)
                 .onGloballyPositioned { dockBounds = it.boundsInRoot() }
             TaskDraftScope(taskDraftState, keepAsText, dayFirst) { draft, draftLine ->
