@@ -293,6 +293,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_SCREEN_TIME, false)
         set(value) = prefs.edit { putBoolean(COMPANION_SCREEN_TIME, value).apply() }
 
+    /** Copies made on the phone go to computers on their own. On by default, as before the switch existed. */
+    var companionClipboard: Boolean
+        get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
+        set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
+
     /** Phone files: a computer's file manager, through CalmOS Link's All files access. */
     var companionFiles: Boolean
         get() = prefs.getBoolean(COMPANION_FILES, false)
@@ -1157,6 +1162,7 @@ class Prefs(context: Context) {
         const val COMPANION_PHOTOS = "COMPANION_PHOTOS"
         const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
         const val COMPANION_FILES = "COMPANION_FILES"
+        const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
 
         private const val OPEN_COUNT_PREFIX = "open_count_"
         private const val TIME_BUCKET_PREFIX = "tb_"

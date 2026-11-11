@@ -128,6 +128,13 @@ switch is on, and says hello again when the switch changes. Without it the
 phone sends no copy on its own; what the person sends on purpose (Send to
 computer, the notification's Send clipboard, the assistant) still goes.
 
+The phone does the same with its own Clipboard switch (Settings > Computers,
+on by default, `companion.clipboard` in config.json): it lists `clipboard`
+only while the switch is on, and sends a new hello when it changes. Without
+it the computer sends no copy on its own, and the phone sends none either.
+Sends on purpose still go both ways. Phones from before the switch always
+list `clipboard`, so older computers see no change.
+
 ### `device`, `media`, `apps`
 
 | t | From | Fields |

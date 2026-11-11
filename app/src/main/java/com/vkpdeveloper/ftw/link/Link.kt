@@ -70,6 +70,9 @@ object Link {
     private var pinger: ScheduledFuture<*>? = null
     @Volatile private lateinit var app: Context
 
+    /** Set by the first [sync], which runs before any computer can connect. */
+    internal val context: Context get() = app
+
     /**
      * Matches Settings > Computers: listens or stops with the switch, and
      * tells connected computers when a feature switch changed. Call after any

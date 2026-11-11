@@ -75,6 +75,13 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
             AddRow("Pair a computer", onPair)
         }
         SettingsCard(label = "Your computer can use") {
+            var clipboard by remember { mutableStateOf(prefs.companionClipboard) }
+            SwitchRow("Clipboard", clipboard) { on ->
+                prefs.companionClipboard = on
+                clipboard = on
+                Link.sync(context)
+                Analytics.companionSetting(Analytics.CompanionSetting.CLIPBOARD, on)
+            }
             FeatureSwitch(
                 title = "Notifications",
                 setting = Analytics.CompanionSetting.NOTIFICATIONS,
@@ -114,6 +121,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
             )
             TextMessagesRow()
         }
+        SettingsNote("Deep mode, music, apps, lists and chats are always shared with paired computers.")
     }
 }
 
