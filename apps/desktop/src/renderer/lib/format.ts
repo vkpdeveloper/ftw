@@ -32,3 +32,40 @@ export function awayLine(name: string, lastSeen: number | null, nextTry: number 
   if (nextTry === null || nextTry <= now) return `${since} Trying now.`
   return `${since} Trying again in ${Math.ceil((nextTry - now) / 1000)} s.`
 }
+
+function startOfDay(time: number): number {
+  const date = new Date(time)
+  date.setHours(0, 0, 0, 0)
+  return date.getTime()
+}
+
+/** "Today", "Yesterday", a weekday this past week, else "Nov 10" (with the year when not this one). */
+export function dayLabel(time: number, now = Date.now()): string {
+  const days = Math.round((startOfDay(now) - startOfDay(time)) / DAY_MS)
+  if (days === 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  const date = new Date(time)
+  if (days > 1 && days < 7) return date.toLocaleDateString([], { weekday: 'long' })
+  const sameYear = date.getFullYear() === new Date(now).getFullYear()
+  return date.toLocaleDateString([], sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+/** A new run starts on a change of side, a new day or a quiet gap this long. */
+const RUN_GAP_MS = 15 * 60_000
+
+/**
+ * Where a conversation gets a day label (before a message) and a time (under
+ * the last bubble of each run).
+ */
+export function threadMarks(messages: { time: number; out: boolean }[], now = Date.now()): { day: string | null; time: string | null }[] {
+  return messages.map((m, i) => {
+    const prev = messages[i - 1]
+    const next = messages[i + 1]
+    const newDay = !prev || startOfDay(prev.time) !== startOfDay(m.time)
+    const runEnds = !next || next.out !== m.out || startOfDay(next.time) !== startOfDay(m.time) || next.time - m.time >= RUN_GAP_MS
+    return {
+      day: newDay ? dayLabel(m.time, now) : null,
+      time: runEnds ? new Date(m.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null,
+    }
+  })
+}

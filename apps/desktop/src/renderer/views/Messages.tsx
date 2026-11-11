@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SmsThread } from '../../shared/protocol'
 import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot } from '../lib/calm'
+import { threadMarks } from '../lib/format'
 import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, Skeleton, softSpring, useToast } from '../ui/kit'
 
 type Open = { threadId: string; address: string; name?: string } | { threadId: null; address: string; name?: string }
@@ -150,6 +151,7 @@ function Conversation({
   const stored = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
   const waiting = outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000))
   const list = [...stored.map((m) => ({ ...m, pending: false })), ...waiting.map((o) => ({ ...o, out: true, pending: true }))]
+  const marks = threadMarks(list)
 
   useLayoutEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
@@ -214,21 +216,27 @@ function Conversation({
           </Group>
         ) : null}
         <AnimatePresence initial={false}>
-          {list.map((m) => (
+          {list.map((m, i) => (
             <motion.div
               key={m.id}
               layout="position"
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={softSpring}
-              className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}
             >
-              <div
-                className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong'} ${m.pending ? 'opacity-50' : ''}`}
-                title={m.pending ? 'Sending' : new Date(m.time).toLocaleString()}
-              >
-                {m.body}
+              {marks[i].day ? <div className="pb-2 pt-3 text-center text-[12.5px] text-ink/45">{marks[i].day}</div> : null}
+              <div className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong'} ${m.pending ? 'opacity-50' : ''}`}
+                >
+                  {m.body}
+                </div>
               </div>
+              {m.pending ? (
+                <div className="px-2 pb-2 text-right text-[12px] text-ink/40">Sending</div>
+              ) : marks[i].time ? (
+                <div className={`px-2 pb-2 text-[12px] text-ink/40 ${m.out ? 'text-right' : ''}`}>{marks[i].time}</div>
+              ) : null}
             </motion.div>
           ))}
         </AnimatePresence>
