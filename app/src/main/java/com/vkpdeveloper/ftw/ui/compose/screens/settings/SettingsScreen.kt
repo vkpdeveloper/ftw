@@ -35,6 +35,7 @@ import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
@@ -209,6 +210,7 @@ fun SettingsScreen(
                         enable = enable,
                         aiName = prefs.aiMode.let { if (it == AiMode.ON) chatGptState.persona.botName else it.label },
                         onOpen = { pane = it },
+                        onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
                     )
                     SettingsPane.HABITS -> HabitsPage(
                         onBack = up,
@@ -309,6 +311,7 @@ private fun SettingsRoot(
     enable: EnableCapability,
     aiName: String,
     onOpen: (SettingsPane) -> Unit,
+    onStartDeepMode: () -> Unit,
 ) {
     val context = LocalContext.current
     val setupOn = remember {
@@ -348,6 +351,10 @@ private fun SettingsRoot(
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
             NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
+            ActionRow("Deep mode", "Start") {
+                val missing = SystemCommandHelper.missingCapability(context, SystemCommandHelper.ID_DEEP_MODE_ON)
+                if (missing != null) enable(missing, "Deep mode needs it to turn on Do Not Disturb.") else onStartDeepMode()
+            }
         }
         SettingsCard(label = "Device") {
             NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }
