@@ -1,5 +1,10 @@
 package com.vkpdeveloper.ftw.assistant
 
+import android.content.Context
+import android.content.Intent
+import com.vkpdeveloper.ftw.MainActivity
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
+
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,10 +22,23 @@ object DockHandoff {
     @Volatile var homePage = false
 
     /**
-     * A Home press home's page hasn't handled yet. It came in while search
-     * or chat was on top, so home resets to Essentials when it comes back.
+     * Where a Home press (or a "View" from outside) wants home to land, until
+     * home's page handles it. Set while search or chat was on top, it is read
+     * when home comes back instead of the view it saved.
      */
-    @Volatile var homePressPending = false
+    @Volatile var pendingHomeView: HomeView? = null
+
+    /** Extra on a MainActivity intent naming the [HomeView] to open, e.g. "NOTIFICATIONS". */
+    const val EXTRA_HOME_VIEW = "com.vkpdeveloper.ftw.extra.HOME_VIEW"
+
+    /** Brings home to the front on [view], from anywhere. */
+    fun openHome(context: Context, view: HomeView) {
+        context.startActivity(
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(EXTRA_HOME_VIEW, view.name),
+        )
+    }
 
     /** Whether home's page is started, and when it last stopped. */
     @Volatile var homeStarted = false

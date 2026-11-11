@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -55,17 +57,28 @@ fun HomeTour(
     step: TourStep,
     searchBounds: Rect?,
     nameBounds: Rect?,
+    findAppsBounds: Rect?,
+    onFindApps: () -> Unit,
     onNext: () -> Unit,
     onSkip: () -> Unit,
     onSetDefault: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val target = when (step) {
-        TourStep.SEARCH -> searchBounds
-        TourStep.LONG_PRESS -> nameBounds?.inflate(with(density) { 10.dp.toPx() })
+    // An empty home has no name to long-press: the last tip points at Find apps instead.
+    val findApps = step == TourStep.LONG_PRESS && findAppsBounds != null
+    val target = when {
+        step == TourStep.SEARCH -> searchBounds
+        findApps -> findAppsBounds
+        step == TourStep.LONG_PRESS -> nameBounds?.inflate(with(density) { 10.dp.toPx() })
         else -> null
     }
-    val radius = with(density) { if (step == TourStep.SEARCH) (DOCK_HEIGHT / 2).toPx() else 18.dp.toPx() }
+    val radius = with(density) {
+        when {
+            step == TourStep.SEARCH -> (DOCK_HEIGHT / 2).toPx()
+            findApps && target != null -> target.height / 2
+            else -> 18.dp.toPx()
+        }
+    }
     val ringGap = with(density) { 6.dp.toPx() }
     val ringWidth = with(density) { 1.5.dp.toPx() }
 
@@ -74,11 +87,14 @@ fun HomeTour(
             .fillMaxSize()
             // Taps outside the panel move the tour on; nothing underneath
             // reacts while it is showing.
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { if (step == TourStep.SEARCH || step == TourStep.LONG_PRESS) onNext() },
-            ),
+            .pointerInput(step, target, findApps) {
+                detectTapGestures { at ->
+                    when {
+                        findApps && target?.contains(at) == true -> onFindApps()
+                        step == TourStep.SEARCH || step == TourStep.LONG_PRESS -> onNext()
+                    }
+                }
+            },
     ) {
         Canvas(
             modifier = Modifier
@@ -125,7 +141,11 @@ fun HomeTour(
                         text = "Tap here to find anything: apps, people, sums, money.",
                         above = searchBounds,
                     )
-                    TourStep.LONG_PRESS -> Hint(
+                    TourStep.LONG_PRESS -> if (findApps) Hint(
+                        text = "Start with the apps you use most.",
+                        above = searchBounds,
+                        sub = "Tap Find apps",
+                    ) else Hint(
                         text = "Long-press any name to rename it, remove it or see app info.",
                         // Kept clear of the dimmed names so it reads cleanly.
                         above = searchBounds,
@@ -181,7 +201,7 @@ private fun BoxScope.TourPanel(
 
 /** Hint text placed just above [above], or centred when there is none. */
 @Composable
-private fun Hint(text: String, above: Rect?) {
+private fun Hint(text: String, above: Rect?, sub: String = "Tap to continue") {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val gap = 22.dp
@@ -199,7 +219,7 @@ private fun Hint(text: String, above: Rect?) {
         ) {
             FtwText(text = text, style = FtwTheme.typography.textMedium, textAlign = TextAlign.Center)
             Spacer(Modifier.height(10.dp))
-            FtwText(text = "Tap to continue", style = FtwTheme.typography.textSmall, alpha = 0.5f)
+            FtwText(text = sub, style = FtwTheme.typography.textSmall, alpha = 0.5f)
         }
     }
 }

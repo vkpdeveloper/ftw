@@ -162,6 +162,7 @@ fun HomeEmptyState(
     modifier: Modifier = Modifier,
     action: String? = null,
     onAction: () -> Unit = {},
+    actionModifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
@@ -185,7 +186,7 @@ fun HomeEmptyState(
         if (action != null) {
             Spacer(Modifier.height(20.dp))
             Box(
-                modifier = Modifier
+                modifier = actionModifier
                     .clip(CircleShape)
                     .background(dockSurface())
                     .clickable(onClick = onAction)

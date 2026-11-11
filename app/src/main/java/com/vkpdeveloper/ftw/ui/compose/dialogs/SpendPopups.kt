@@ -60,6 +60,8 @@ import com.vkpdeveloper.ftw.finance.isDayEndCheck
 import com.vkpdeveloper.ftw.finance.metaLine
 import com.vkpdeveloper.ftw.finance.whenLabel
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.assistant.DockHandoff
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.Chevron
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.DangerColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.EditValueSheet
@@ -109,8 +111,8 @@ fun SpendQueue(onEmpty: () -> Unit, onCardShown: (Boolean) -> Unit = {}) {
     }
     current?.let { pending ->
         key(pending.id) {
-            PopupCard(onDismiss = { repo.leaveForLater(pending) }) {
-                SpendCard(pending, onLater = { repo.leaveForLater(pending) })
+            PopupCard(onDismiss = { leaveForLater(context, pending) }) {
+                SpendCard(pending, onLater = { leaveForLater(context, pending) })
             }
         }
     }
@@ -118,8 +120,16 @@ fun SpendQueue(onEmpty: () -> Unit, onCardShown: (Boolean) -> Unit = {}) {
 
 /** Leaves the showing spend for later, for hosts that catch Back themselves. */
 fun leaveFirstSpendForLater(context: Context) {
-    val repo = MoneyLogRepository(context.applicationContext)
-    repo.firstPending()?.let(repo::leaveForLater)
+    MoneyLogRepository(context.applicationContext).firstPending()?.let { leaveForLater(context, it) }
+}
+
+/** Parks [pending] in Notifications and says so, or the card just seems to vanish. */
+private fun leaveForLater(context: Context, pending: PendingMoneyTransaction) {
+    val app = context.applicationContext
+    MoneyLogRepository(app).leaveForLater(pending)
+    FtwToast.show(app, ToastMessage("Saved for later in ", "Notifications", action = "View", onAction = {
+        DockHandoff.openHome(app, HomeView.NOTIFICATIONS)
+    }))
 }
 
 /** Everything the user can change about a spend before saving it. */

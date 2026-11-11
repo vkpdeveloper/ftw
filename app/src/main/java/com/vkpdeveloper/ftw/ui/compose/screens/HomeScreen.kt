@@ -188,6 +188,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTour
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep
+import com.vkpdeveloper.ftw.ui.compose.screens.home.PickApps
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.AppModel
@@ -321,11 +322,11 @@ fun HomeScreen(
     var editingHome by rememberSaveable { mutableStateOf(false) }
     // The same long-press, pill and Done on the Widgets view (Settings > Labs).
     var editingWidgets by rememberSaveable { mutableStateOf(false) }
-    // Home was pressed while search or chat was on top: come back to Essentials, not the saved view.
+    // Home was pressed while search or chat was on top: land where it asked, not on the saved view.
     remember {
-        if (DockHandoff.homePressPending) {
-            DockHandoff.homePressPending = false
-            homeView = HomeView.ESSENTIALS
+        DockHandoff.pendingHomeView?.let { view ->
+            DockHandoff.pendingHomeView = null
+            homeView = view
             editingHome = false
             editingWidgets = false
         }
@@ -363,6 +364,9 @@ fun HomeScreen(
     }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
     var firstNameBounds by remember { mutableStateOf<Rect?>(null) }
+    var findAppsBounds by remember { mutableStateOf<Rect?>(null) }
+    // Find apps, and Add app while editing: tick names, then add them all at once.
+    var pickingApps by remember { mutableStateOf(false) }
     val endTour = { goToTourStep(null) }
     BackHandler(enabled = tourStep != null) { endTour() }
     val showTour = {
@@ -394,9 +398,10 @@ fun HomeScreen(
             // Android redelivers HOME after some permission grants; that
             // must not throw the user out of Setup.
             if (PermissionFlowGuard.isActive) return@Consumer
-            DockHandoff.homePressPending = false
+            val view = DockHandoff.pendingHomeView ?: HomeView.ESSENTIALS
+            DockHandoff.pendingHomeView = null
             focusManager.clearFocus()
-            homeView = HomeView.ESSENTIALS
+            homeView = view
             dockExpanded = false
             sheetTarget = null
             linkSheet = null
@@ -764,6 +769,11 @@ fun HomeScreen(
     val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
     LaunchedEffect(appLockRequested) {
         if (appLockRequested) homeView = HomeView.SETTINGS
+    }
+    // Any other ftw setting from drawer search.
+    val settingsPaneRequested by viewModel.openSettingsPane.collectAsStateWithLifecycle()
+    LaunchedEffect(settingsPaneRequested) {
+        if (settingsPaneRequested != null) homeView = HomeView.SETTINGS
     }
     // The assistant's Connect chip. Settings opens its AI page from here.
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
@@ -1226,7 +1236,8 @@ fun HomeScreen(
                     icon = R.drawable.ic_hi_essentials,
                     title = "No essentials yet",
                     action = "Find apps",
-                    onAction = { onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false) },
+                    onAction = { pickingApps = true },
+                    actionModifier = Modifier.onGloballyPositioned { findAppsBounds = it.boundsInRoot() },
                     modifier = Modifier
                         .align(Alignment.Center)
                         .fadeAlpha { appsAlpha.value * homeContentAlpha.value },
@@ -1917,6 +1928,11 @@ fun HomeScreen(
                 step = step,
                 searchBounds = searchBounds,
                 nameBounds = firstNameBounds,
+                findAppsBounds = findAppsBounds.takeIf { essentials.isEmpty() && homeContent == Constants.HomeContent.APPS },
+                onFindApps = {
+                    endTour()
+                    pickingApps = true
+                },
                 onNext = {
                     goToTourStep(when (step) {
                         // Asked straight away: until ftw holds the home role,
@@ -1935,6 +1951,23 @@ fun HomeScreen(
                     PermissionFlowGuard.begin()
                     viewModel.resetLauncherLiveData.call()
                 },
+            )
+        }
+
+        if (pickingApps) {
+            val onHome = remember(essentials) { essentials.map { it.pkg to it.user }.toSet() }
+            val apps = remember(appList, onHome) {
+                appList.orEmpty().filter { (it.appPackage to it.user.toString()) !in onHome }
+            }
+            PickApps(
+                apps = apps,
+                room = Essentials.MAX - essentials.size,
+                onAdd = { picked ->
+                    picked.forEach { Essentials.add(prefs, it) }
+                    viewModel.refreshHome(false)
+                    pickingApps = false
+                },
+                onClose = { pickingApps = false },
             )
         }
 

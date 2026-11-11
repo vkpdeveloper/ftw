@@ -270,7 +270,12 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         // Set before the listeners run: a live home clears it, otherwise home reads it when it comes back.
         val goHome = !com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive
-        if (goHome) com.vkpdeveloper.ftw.assistant.DockHandoff.homePressPending = true
+        if (goHome) {
+            val asked = intent.getStringExtra(com.vkpdeveloper.ftw.assistant.DockHandoff.EXTRA_HOME_VIEW)
+            com.vkpdeveloper.ftw.assistant.DockHandoff.pendingHomeView =
+                com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.entries.firstOrNull { it.name == asked }
+                    ?: com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.ESSENTIALS
+        }
         super.onNewIntent(intent)
         setIntent(intent)
         // Setting FTW as default launcher redelivers a HOME intent here;
