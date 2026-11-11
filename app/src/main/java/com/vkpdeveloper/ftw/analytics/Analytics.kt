@@ -91,7 +91,7 @@ object Analytics {
 
     /** The switches in Settings > Computers. */
     enum class CompanionSetting {
-        ENABLED, NOTIFICATIONS, CALLS, PHOTOS, PHONE_FILES, SCREEN_TIME;
+        ENABLED, CLIPBOARD, NOTIFICATIONS, CALLS, PHOTOS, PHONE_FILES, SCREEN_TIME;
 
         val id = name.lowercase()
     }

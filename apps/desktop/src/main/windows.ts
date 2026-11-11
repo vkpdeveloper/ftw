@@ -1,6 +1,11 @@
 import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
+import { corner, restorable, type Rect } from './placement'
+
+/** Windows shows notifications bottom right, so banners and the call card go there too. */
+const bottomCorner = process.platform === 'win32'
+import { readJson, writeJson } from './store'
 
 type Kind = CalmBridge['windowKind']
 
@@ -33,11 +38,35 @@ function keepLinksOutside(win: BrowserWindow) {
   })
 }
 
+const PLACES_FILE = 'window.json'
+type Placed = 'main' | 'mirror'
+
+/** Where [name] was last left, if that screen is still connected. */
+function savedPlace(name: Placed): Rect | undefined {
+  const saved = readJson<Partial<Record<Placed, Rect>>>(PLACES_FILE, {})[name]
+  return restorable(saved, screen.getAllDisplays().map((d) => d.workArea))
+}
+
+/** Saves the window's place a moment after it stops moving or resizing. */
+function rememberPlace(win: BrowserWindow, name: Placed) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const save = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return
+      writeJson(PLACES_FILE, { ...readJson(PLACES_FILE, {}), [name]: win.getNormalBounds() })
+    }, 500)
+  }
+  win.on('move', save)
+  win.on('resize', save)
+}
+
 export function createMainWindow(showOnReady: boolean): BrowserWindow {
   const mac = process.platform === 'darwin'
   const win = new BrowserWindow({
     width: 1080,
     height: 740,
+    ...savedPlace('main'),
     minWidth: 720,
     minHeight: 520,
     show: false,
@@ -48,6 +77,7 @@ export function createMainWindow(showOnReady: boolean): BrowserWindow {
     webPreferences: webPreferences('main'),
   })
   keepLinksOutside(win)
+  rememberPlace(win, 'main')
   if (showOnReady) win.once('ready-to-show', () => win.show())
   load(win)
   return win
@@ -101,8 +131,8 @@ export function createCallWindow(): BrowserWindow {
     webPreferences: webPreferences('call'),
   })
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  const { x, y, width } = screen.getPrimaryDisplay().workArea
-  win.setPosition(x + width - 380 - 16, y + 16)
+  const { x, y } = corner(screen.getPrimaryDisplay().workArea, 380, 128, bottomCorner, 16)
+  win.setPosition(x, y)
   load(win)
   return win
 }
@@ -111,6 +141,7 @@ export function createMirrorWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 420,
     height: 860,
+    ...savedPlace('mirror'),
     minWidth: 200,
     minHeight: 300,
     title: 'Phone screen',
@@ -120,6 +151,7 @@ export function createMirrorWindow(): BrowserWindow {
     webPreferences: webPreferences('mirror'),
   })
   keepLinksOutside(win)
+  rememberPlace(win, 'mirror')
   win.once('ready-to-show', () => win.show())
   load(win)
   return win
@@ -131,7 +163,8 @@ export const BANNER_WIDTH = 400
 /**
  * The corner window for banners. It never takes focus on its own; main makes
  * it focusable only while a reply is typed. Linux keeps it focusable, as an
- * unfocusable window there drops out of the window manager.
+ * unfocusable window there drops out of the window manager, and marks it a
+ * notification so the window manager does not treat it as an app window.
  */
 export function createBannerWindow(): BrowserWindow {
   const mac = process.platform === 'darwin'
@@ -151,7 +184,7 @@ export function createBannerWindow(): BrowserWindow {
     focusable: process.platform === 'linux',
     acceptFirstMouse: true,
     hasShadow: false,
-    ...(mac ? { type: 'panel' as const } : {}),
+    ...(mac ? { type: 'panel' as const } : process.platform === 'linux' ? { type: 'notification' as const } : {}),
     // Cards arrive while the window is hidden; throttled frames would leave them stuck mid-slide.
     webPreferences: { ...webPreferences('banner'), backgroundThrottling: false },
   })
@@ -162,8 +195,13 @@ export function createBannerWindow(): BrowserWindow {
   return win
 }
 
-/** Top right of the display the pointer is on. */
+/**
+ * The corner of the display the pointer is on when the window appears, and of
+ * the display it is already on after that. Never taller than the screen; the
+ * stack caps its cards to fit.
+ */
 export function placeBanners(win: BrowserWindow, height: number) {
-  const { x, y, width } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-  win.setBounds({ x: x + width - BANNER_WIDTH, y, width: BANNER_WIDTH, height: Math.max(1, Math.round(height)) })
+  const area = (win.isVisible() ? screen.getDisplayMatching(win.getBounds()) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea
+  const fit = Math.max(1, Math.min(area.height, Math.round(height)))
+  win.setBounds({ ...corner(area, BANNER_WIDTH, fit, bottomCorner), width: BANNER_WIDTH, height: fit })
 }

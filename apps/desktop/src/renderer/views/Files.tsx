@@ -26,10 +26,10 @@ import type { PhoneItem } from '../../shared/bridge'
 import { previewOf } from '../../shared/items'
 import type { PhoneEntry, StorageRoot } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useRequest, useSnapshot, type Load } from '../lib/calm'
-import { bytesLabel } from '../lib/format'
+import { bytesLabel, shortDate } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/ContextMenu'
 import { OpenWithMenu, useCanCopyFiles, useItemActions } from '../ui/ItemMenu'
-import { Empty, Icon, Pill, PillField, RoundButton, Sheet, Skeleton, SolidButton, GhostButton, useToast } from '../ui/kit'
+import { AwayNote, Empty, Icon, Pill, PillField, RoundButton, Sheet, Skeleton, SolidButton, GhostButton, useToast } from '../ui/kit'
 import { Viewer, type ViewerEntry } from '../ui/Viewer'
 
 type SortKey = 'name' | 'modified' | 'size'
@@ -64,13 +64,7 @@ function iconOf(entry: PhoneEntry): IconSvgElement {
   }
 }
 
-const dayFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-function dateLabel(time: number): string {
-  if (!time) return ''
-  const date = new Date(time)
-  return new Date().toDateString() === date.toDateString() ? `Today, ${timeFormat.format(date)}` : `${dayFormat.format(date)}, ${timeFormat.format(date)}`
-}
+const dateLabel = (time: number) => (time ? shortDate(time) : '')
 
 /** "New folder", then "New folder 2" and so on. */
 function freeFolderName(entries: PhoneEntry[]): string {
@@ -84,8 +78,8 @@ export function Files() {
   const phone = useSnapshot().phone
   const has = useHasFeature('phonefiles')
   const [roots] = useRequest('files.roots', has ? {} : null)
-  if (!phone?.connected) return <Shell><Empty title="Your phone is away" /></Shell>
-  if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="In ftw, open Settings > Computers > Phone files." /></Shell>
+  if (!phone?.connected) return <Shell><AwayNote /></Shell>
+  if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="On your phone, open Settings > Computers > Phone files." /></Shell>
   if (roots.state === 'error') return <Shell><Empty title={roots.code === 'denied' ? 'Turn on Phone files on your phone' : 'Could not open phone files'} body={roots.message} /></Shell>
   if (roots.state === 'loading') return <Shell><Skeleton count={8} /></Shell>
   return <Browser roots={roots.data.roots} />
@@ -206,12 +200,10 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
     e.preventDefault()
     const files = (selected.has(entry.path) ? picked : [entry]).filter((x) => !x.dir)
     if (!files.length) return toast('Use Download for folders')
-    if (files.some((x) => !ready.has(x.path))) {
-      toast('Getting the file, try again in a moment')
-      files.forEach(prefetch)
-      return
-    }
-    void calm.invoke('itemDrag', files.map(fileItem))
+    if (files.some((x) => x.size > PREFETCH_MAX)) return toast('Use Download for files this big')
+    void calm.invoke('itemDrag', files.map(fileItem)).then((dragged) => {
+      if (!dragged) toast('Getting the file, try again in a moment')
+    })
   }
 
   const download = async (entries: PhoneEntry[]) => {
@@ -366,6 +358,15 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
           </div>
         </div>
 
+        {/* Narrow windows hide the side list; its places stay reachable as pills. */}
+        <div className="hidden gap-2 overflow-x-auto pb-2 max-[880px]:flex [&>*]:shrink-0">
+          {places(roots).map((place) => (
+            <Pill key={place.path} active={path === place.path} onClick={() => go(place.path)}>
+              {place.label}
+            </Pill>
+          ))}
+        </div>
+
         <div className="flex min-h-10 items-center gap-2">
           <nav className="flex min-w-0 flex-1 items-center gap-0.5 text-[13.5px]" aria-label="Folder path">
             {crumbs.map((c, i) => (
@@ -477,6 +478,12 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
       </Sheet>
     </div>
   )
+}
+
+/** Each storage root, then the main one's common folders. */
+function places(roots: StorageRoot[]): { path: string; label: string }[] {
+  const main = roots[0]
+  return [...roots.map((r) => ({ path: r.path, label: r.name })), ...(main ? QUICK.map((name) => ({ path: `${main.path}/${name}`, label: name })) : [])]
 }
 
 function SideItem({ icon, label, active, onClick }: { icon: IconSvgElement; label: string; active: boolean; onClick: () => void }) {

@@ -557,6 +557,7 @@ data class CompanionConfig(
     val photos: Boolean = false,
     val screenTime: Boolean = false,
     val files: Boolean = false,
+    val clipboard: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -565,6 +566,7 @@ data class CompanionConfig(
         .put("photos", photos)
         .put("screenTime", screenTime)
         .put("files", files)
+        .put("clipboard", clipboard)
 
     companion object {
         fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
@@ -574,6 +576,8 @@ data class CompanionConfig(
             photos = json.optBoolean("photos", false),
             screenTime = json.optBoolean("screenTime", false),
             files = json.optBoolean("files", false),
+            // Missing in configs from before the switch: copies were always shared then.
+            clipboard = json.optBoolean("clipboard", true),
         )
     }
 }

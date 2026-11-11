@@ -28,7 +28,7 @@ export function Chats() {
       <div className="scroll h-full px-6 pt-2">
         <div className="mx-auto max-w-2xl">
           <h1 className="display pb-3 pt-1 text-[30px] leading-tight">Chats</h1>
-          <Empty title={phone?.connected ? 'Chats are off on the phone' : 'Your phone is away'} />
+          {away ? <AwayNote /> : <Empty title="Chats are off on the phone" />}
         </div>
       </div>
     )
@@ -44,7 +44,7 @@ export function Chats() {
         </div>
         {away ? (
           <div className="px-2">
-            <AwayNote name={phone?.name ?? 'Your phone'} />
+            <AwayNote />
           </div>
         ) : null}
         <div className="scroll min-h-0 flex-1">

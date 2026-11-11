@@ -23,7 +23,7 @@ Every connection runs **`Noise_XX_25519_AESGCM_SHA256`** exactly as in the Noise
 - Framing on TCP: every Noise message (handshake or transport) is sent as a 2-byte big-endian length followed by the message. Max message 65535 bytes.
 - Handshake payloads (JSON, UTF-8, inside the Noise messages):
   - msg 1 (desktop -> phone): empty.
-  - msg 2 (phone -> desktop): `{"name":"Pixel 9","platform":"android","pairing":true|false}`. `pairing` is true while the phone's pairing screen is open.
+  - msg 2 (phone -> desktop): `{"name":"Pixel 9","platform":"android","pairing":true|false,"pairingLeftMs":95000}`. `pairing` is true while the phone's pairing screen is open. `pairingLeftMs` (optional, newer phones) is how long that window stays open; the desktop counts down with it under the code. Without it the desktop counts down its own 2 minutes.
   - msg 3 (desktop -> phone): `{"name":"Vaibhav's MacBook","platform":"macos|linux|windows","mode":"pair"|"connect"}`.
 - After the handshake:
   - `mode:"connect"`: the phone closes the socket unless the desktop's static key is paired. The desktop closes unless the phone's static key matches the one it paired with.
@@ -127,6 +127,13 @@ A computer lists `clipboard` in its hello only while its Share clipboard
 switch is on, and says hello again when the switch changes. Without it the
 phone sends no copy on its own; what the person sends on purpose (Send to
 computer, the notification's Send clipboard, the assistant) still goes.
+
+The phone does the same with its own Clipboard switch (Settings > Computers,
+on by default, `companion.clipboard` in config.json): it lists `clipboard`
+only while the switch is on, and sends a new hello when it changes. Without
+it the computer sends no copy on its own, and the phone sends none either.
+Sends on purpose still go both ways. Phones from before the switch always
+list `clipboard`, so older computers see no change.
 
 ### `device`, `media`, `apps`
 

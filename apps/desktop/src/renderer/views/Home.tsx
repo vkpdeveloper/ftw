@@ -15,9 +15,10 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useRef, useState } from 'react'
 import type { MediaAction, Ringer } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useNow, useSnapshot } from '../lib/calm'
-import { bytesLabel, pathLabel } from '../lib/format'
+import { bytesLabel, sendingLine } from '../lib/format'
 import { useNavigate } from '../lib/nav'
-import { Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
+import { openAddPhoneNext } from './Settings'
+import { AwayNote, Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
 
 export function Home() {
   const snap = useSnapshot()
@@ -28,39 +29,39 @@ export function Home() {
       <Page title="CalmOS">
         <Empty
           title="Your phone, calmly, on this computer"
-          body="Notifications, codes, texts, files and deep mode on both screens. Pair your phone from Settings to start."
-          action={<SolidButton onClick={() => navigate('settings')}>Pair your phone</SolidButton>}
+          body="Notifications, codes, texts, files and deep mode on both screens."
+          action={
+            <SolidButton
+              onClick={() => {
+                openAddPhoneNext()
+                navigate('settings')
+              }}
+            >
+              Pair your phone
+            </SolidButton>
+          }
         />
       </Page>
     )
   }
   return (
     <Page title="Essentials" wide>
-      {!phone.connected ? <Away /> : null}
+      <AwayNote />
+      {phone.connected ? (
       <div className="grid gap-x-6 lg:grid-cols-2">
         <div>
           <DeepMode />
           <Otp />
           <LiveUpdates />
           <NowPlaying />
+          <SendToPhone />
         </div>
         <div>
           <PhoneControls />
-          <SendToPhone />
         </div>
       </div>
+      ) : null}
     </Page>
-  )
-}
-
-function Away() {
-  const snap = useSnapshot()
-  const summary = snap.phones.find((p) => p.id === snap.phone?.id)
-  const ago = summary?.lastSeen ? new Date(summary.lastSeen).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : null
-  return (
-    <div className="rounded-[20px] bg-ink/[0.07] px-5 py-4 text-[14px] leading-relaxed">
-      {snap.phone?.name} is away{ago ? `, last seen ${ago}` : ''}. Tasks and notes below are the last copy; they update when the phone is back.
-    </div>
   )
 }
 
@@ -242,7 +243,6 @@ function PhoneControls() {
       <Group>
         {has && device ? (
           <>
-            <Row title="Battery" trailing={<span className="text-ink/60">{device.battery}%{device.charging ? ', charging' : ''}</span>} />
             <div className="px-[18px] py-3">
               <Segmented
                 options={RINGERS}
@@ -295,7 +295,6 @@ function PhoneControls() {
             }
           />
         ) : null}
-        <Row title="Connection" trailing={<span className="text-ink/60">{pathLabel(phone.path)}</span>} />
       </Group>
     </section>
   )
@@ -338,7 +337,10 @@ function SendToPhone() {
             hidden
             onChange={(e) => {
               const paths = [...(e.target.files ?? [])].map((f) => calm.pathForFile(f))
-              if (paths.length) void calm.invoke('sendFiles', paths)
+              if (paths.length) {
+                void calm.invoke('sendFiles', paths)
+                toast(sendingLine(paths.length, phone.name))
+              }
               e.target.value = ''
             }}
           />
@@ -350,7 +352,9 @@ function SendToPhone() {
 }
 
 function Transfers() {
-  const transfers = useSnapshot().transfers.slice(0, 5)
+  const snap = useSnapshot()
+  const transfers = snap.transfers.slice(0, 5)
+  const connected = !!snap.phone?.connected
   if (!transfers.length) return null
   return (
     <Group>
@@ -363,15 +367,18 @@ function Transfers() {
                 t.state === 'running'
                   ? `${t.direction === 'in' ? 'Receiving' : 'Sending'}, ${bytesLabel(t.done)} of ${bytesLabel(t.size)}`
                   : t.state === 'failed'
-                    ? 'Stopped'
+                    ? `Stopped, ${t.reason ?? 'the phone went away'}`
                     : `${t.direction === 'in' ? 'Saved in Downloads' : 'Sent'}, ${bytesLabel(t.size)}`
               }
-              onClick={t.path && t.direction === 'in' && t.state === 'done' ? () => void calm.invoke('openDownload', t.path!) : undefined}
               trailing={
                 t.state === 'running' ? (
                   <div className="h-1 w-20 overflow-hidden rounded-full bg-ink/10">
                     <motion.div className="h-full bg-ink/75" animate={{ width: `${t.size ? (t.done / t.size) * 100 : 0}%` }} transition={softSpring} />
                   </div>
+                ) : t.state === 'done' && t.direction === 'in' && t.path ? (
+                  <Pill onClick={() => void calm.invoke('openDownload', t.path!)}>Show in folder</Pill>
+                ) : t.state === 'failed' && t.direction === 'out' && connected ? (
+                  <Pill onClick={() => void calm.invoke('retryTransfer', t.id)}>Try again</Pill>
                 ) : null
               }
             />

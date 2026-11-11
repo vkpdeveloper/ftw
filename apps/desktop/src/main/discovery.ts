@@ -12,6 +12,27 @@ export function pathOf(host: string): PathKind {
   return 'lan'
 }
 
+/** Key prefix for a phone the person typed in, when discovery does not see it. */
+export const ADDRESS_KEY = 'addr:'
+
+/**
+ * A typed address ("192.168.1.20", "pixel.tail1234.ts.net:47811", "[fd7a::1]")
+ * as a pairing target, or null when it is not one.
+ */
+export function addressTarget(text: string): { host: string; port: number } | null {
+  const input = text.trim()
+  const v6 = /^\[([0-9a-fA-F:.]+)\](?::(\d+))?$/.exec(input)
+  const plain = /^([A-Za-z0-9.-]+)(?::(\d+))?$/.exec(input)
+  const match = v6 ?? plain
+  if (!match) return null
+  const host = match[1]
+  const port = match[2] ? Number(match[2]) : PHONE_PORT
+  if (!v6 && (host.startsWith('.') || host.endsWith('.') || host.startsWith('-') || !/[A-Za-z0-9]/.test(host))) return null
+  if (!v6 && /^[\d.]+$/.test(host) && !/^(\d{1,3})(\.\d{1,3}){3}$/.test(host)) return null
+  if (port < 1 || port > 65535) return null
+  return { host, port }
+}
+
 export interface TailscalePeer {
   name: string
   dnsName: string

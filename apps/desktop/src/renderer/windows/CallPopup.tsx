@@ -1,6 +1,6 @@
 import { motion } from 'motion/react'
 import { useState } from 'react'
-import { request, useSnapshot } from '../lib/calm'
+import { calm, request, useSnapshot } from '../lib/calm'
 import { spring } from '../ui/kit'
 
 /** Small always-on-top card for a ringing phone. Main hides the window when the call stops ringing. */
@@ -12,6 +12,7 @@ export function CallPopup() {
     void request(t, {}).finally(() => setBusy(false))
   }
   const who = call?.name || call?.number || 'Unknown number'
+  const number = call?.number
   return (
     <div className="p-2">
       <motion.div
@@ -21,7 +22,17 @@ export function CallPopup() {
         className="drag flex h-[108px] items-center gap-3 rounded-[24px] bg-bg px-5 shadow-[0_10px_30px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)]"
       >
         <div className="min-w-0 flex-1">
-          <div className="text-[12.5px] text-ink/50">Phone is ringing</div>
+          <div className="no-drag text-[12.5px] text-ink/50">
+            Ringing
+            {number ? (
+              <>
+                {' · '}
+                <button onClick={() => void calm.invoke('textBack', number, call?.name || undefined)} className="text-ink/85 hover:text-ink">
+                  Text back
+                </button>
+              </>
+            ) : null}
+          </div>
           <div className="truncate text-[18px]">{who}</div>
           {call?.name && call.number ? <div className="truncate text-[12.5px] text-ink/45">{call.number}</div> : null}
         </div>

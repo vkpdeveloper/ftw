@@ -70,6 +70,9 @@ object Link {
     private var pinger: ScheduledFuture<*>? = null
     @Volatile private lateinit var app: Context
 
+    /** Set by the first [sync], which runs before any computer can connect. */
+    internal val context: Context get() = app
+
     /**
      * Matches Settings > Computers: listens or stops with the switch, and
      * tells connected computers when a feature switch changed. Call after any
@@ -166,6 +169,9 @@ object Link {
     // ── pairing ──────────────────────────────────────────────────────────────
 
     fun isPairingOpen(): Boolean = mutable.value.pairingUntil?.let { it > System.currentTimeMillis() } == true
+
+    /** How long the pairing window stays open, so the computer can count down with it. */
+    fun pairingLeftMs(): Long = mutable.value.pairingUntil?.let { (it - System.currentTimeMillis()).coerceAtLeast(0) } ?: 0
 
     /** The Pair a computer screen opened. Closes itself after two minutes. */
     @Synchronized

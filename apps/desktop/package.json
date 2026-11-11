@@ -17,7 +17,7 @@
     "test": "bun test",
     "fake-phone": "bun scripts/fake-phone.ts",
     "icons": "bun scripts/make-icons.ts",
-    "dist:mac": "electron-vite build && electron-builder --mac dmg --arm64",
+    "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:linux": "electron-vite build && electron-builder --linux AppImage deb --x64",
     "dist:win": "electron-vite build && electron-builder --win nsis --x64"
   },

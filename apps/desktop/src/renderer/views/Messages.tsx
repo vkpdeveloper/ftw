@@ -3,9 +3,19 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SmsThread } from '../../shared/protocol'
 import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot } from '../lib/calm'
+import { threadMarks } from '../lib/format'
 import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, Skeleton, softSpring, useToast } from '../ui/kit'
 
-type Open = { threadId: string; address: string; name?: string } | { threadId: null; address: string; name?: string }
+/** [compose]: opened by Text back, so the number is set and the text field takes focus. */
+type Open = { threadId: string | null; address: string; name?: string; compose?: boolean }
+
+/** A number Text back wants open. Messages takes it once its threads load, mounted already or not. */
+let textTo: { address: string; name?: string } | null = null
+const wanting = new Set<() => void>()
+export function textBack(address: string, name?: string) {
+  textTo = { address, name }
+  wanting.forEach((wake) => wake())
+}
 
 /**
  * The phone takes a text at once but stores it a moment later, and says nothing
@@ -32,10 +42,25 @@ export function Messages() {
     setOpen(thread)
     setSentTo(null)
   }, [threads, sentTo])
+  const [wanted, setWanted] = useState(textTo)
+  useEffect(() => {
+    const wake = () => setWanted(textTo)
+    wanting.add(wake)
+    return () => {
+      wanting.delete(wake)
+    }
+  }, [])
+  useEffect(() => {
+    if (!wanted || threads.state !== 'ready') return
+    const thread = threads.data.threads.find((t) => sameNumber(t.address, wanted.address))
+    setOpen({ ...(thread ?? { threadId: null, ...wanted }), compose: true })
+    textTo = null
+    setWanted(null)
+  }, [threads, wanted])
 
   const away = !phone?.connected
   // Away, the last copy of the texts still shows, read only.
-  if (away && threads.state !== 'ready') return <Shell><Empty title="Your phone is away" body="Texts show here when it is back." /></Shell>
+  if (away && threads.state !== 'ready') return <Shell><AwayNote /></Shell>
   if (threads.state === 'error' && threads.code === 'unsupported') {
     return (
       <Shell>
@@ -67,7 +92,7 @@ export function Messages() {
         </div>
         {away ? (
           <div className="px-2">
-            <AwayNote name={phone?.name ?? 'Your phone'} />
+            <AwayNote />
           </div>
         ) : null}
         <div className="px-1 pb-2">
@@ -145,11 +170,12 @@ function Conversation({
   const [outbox, setOutbox] = useState<{ id: string; body: string; time: number }[]>([])
   const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null)
   const end = useRef<HTMLDivElement>(null)
-  const choosing = !open.threadId && !open.name
+  const choosing = !open.threadId && !open.name && !open.compose
   const { contacts, denied } = useContactSearch(address, choosing)
   const stored = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
   const waiting = outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000))
   const list = [...stored.map((m) => ({ ...m, pending: false })), ...waiting.map((o) => ({ ...o, out: true, pending: true }))]
+  const marks = threadMarks(list)
 
   useLayoutEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
@@ -214,21 +240,27 @@ function Conversation({
           </Group>
         ) : null}
         <AnimatePresence initial={false}>
-          {list.map((m) => (
+          {list.map((m, i) => (
             <motion.div
               key={m.id}
               layout="position"
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={softSpring}
-              className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}
             >
-              <div
-                className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong'} ${m.pending ? 'opacity-50' : ''}`}
-                title={m.pending ? 'Sending' : new Date(m.time).toLocaleString()}
-              >
-                {m.body}
+              {marks[i].day ? <div className="pb-2 pt-3 text-center text-[12.5px] text-ink/45">{marks[i].day}</div> : null}
+              <div className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong'} ${m.pending ? 'opacity-50' : ''}`}
+                >
+                  {m.body}
+                </div>
               </div>
+              {m.pending ? (
+                <div className="px-2 pb-2 text-right text-[12px] text-ink/40">Sending</div>
+              ) : marks[i].time ? (
+                <div className={`px-2 pb-2 text-[12px] text-ink/40 ${m.out ? 'text-right' : ''}`}>{marks[i].time}</div>
+              ) : null}
             </motion.div>
           ))}
         </AnimatePresence>
@@ -240,6 +272,7 @@ function Conversation({
           onChange={setText}
           onSubmit={() => void send()}
           disabled={sending}
+          autoFocus={open.compose}
           placeholder="Text message"
           trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void send()} />}
         />

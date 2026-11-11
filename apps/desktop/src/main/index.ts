@@ -25,11 +25,13 @@ import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
-import { Discovery } from './discovery'
+import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
 import { PairingAttempt, PhoneLink, type Local } from './link'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
 import { Banners } from './banners'
+import { connectNotice } from './notices'
+import { setAppMenu } from './menu'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
@@ -41,7 +43,8 @@ import { DiskCache } from './cache'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
-import type { Actions, Pairing, PhoneItem, PushEvent, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import type { Actions, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import { addRecent } from './recentCalls'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
 import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
 import {
@@ -109,6 +112,14 @@ let pairAttempt: PairingAttempt | null = null
 const notes: Snapshot['notes'] = {}
 type SyncCache = Record<string, Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>>
 const syncCache = readJson<SyncCache>('sync-cache.json', {})
+/** Recent calls per phone id. */
+const recentCalls = readJson<Record<string, RecentCall[]>>('calls.json', {})
+
+function rememberCall(phoneId: string, call: { number: string; name?: string }) {
+  recentCalls[phoneId] = addRecent(recentCalls[phoneId] ?? [], call, Date.now())
+  writeJson('calls.json', recentCalls)
+  changed()
+}
 
 let mainWindow: BrowserWindow | null = null
 let barWindow: BrowserWindow | null = null
@@ -163,10 +174,11 @@ function snapshot(): Snapshot {
       path: l.peer ? l.live.path : l.phone.lastPath,
       lastSeen: l.phone.lastSeen,
       connected: !!l.peer,
+      nextTry: l.peer ? null : l.nextTry,
     })),
     candidates: discovery.candidates(pairedIds, pairedTail),
     pairing,
-    phone: link ? { ...link.live, sync: syncCache[link.phone.id] ?? {} } : null,
+    phone: link ? { ...link.live, sync: syncCache[link.phone.id] ?? {}, recentCalls: recentCalls[link.phone.id] ?? [] } : null,
     settings,
     transfers: transfers.list,
     notes,
@@ -206,7 +218,8 @@ function applyLook(snap: Snapshot) {
 
 // ---- windows -------------------------------------------------------------
 
-function showMain(view?: View) {
+/** [then] follows the navigate, for a view that should open on something in particular. */
+function showMain(view?: View, then?: PushEvent) {
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = createMainWindow(true)
     mainWindow.on('close', (event) => {
@@ -215,12 +228,16 @@ function showMain(view?: View) {
       mainWindow?.hide()
       dockToBackground()
     })
-    if (view) mainWindow.webContents.once('did-finish-load', () => push({ type: 'navigate', view }))
+    mainWindow.webContents.once('did-finish-load', () => {
+      if (view) push({ type: 'navigate', view })
+      if (then) push(then)
+    })
   } else {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
     if (view) push({ type: 'navigate', view })
+    if (then) push(then)
   }
   if (process.platform === 'darwin') void app.dock?.show()
   usage.opened()
@@ -341,6 +358,8 @@ function closeShown(key: string) {
 
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
+  // The phone's Do not disturb and a pause from the tray quiet this computer; the Notifications page still lists them.
+  if (link.live.device?.dnd || Date.now() < bannersPausedUntil) return
   if (link.live.deep?.active) {
     heldBack++
     return
@@ -557,6 +576,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   if (!sessionStart.has(peer)) {
     sessionStart.set(peer, Date.now())
     usage.track({ event: 'phone_connected', path: link.live.path ?? 'lan' })
+    const notice = connectNotice(link.phone.name, link.live.path, { ...link.session, quietBefore: lastResume, now: Date.now() })
+    if (notice) showNotice(notice.title, notice.body)
   }
   const has = (f: string) => link.live.features.includes(f as never)
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
@@ -580,7 +601,6 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     })
   }
   if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) void refreshSync(link, kind)
-  showNotice(`${link.phone.name} connected`, link.live.path === 'tailscale' ? 'Over Tailscale' : 'On the same Wi-Fi')
 }
 
 function onPhoneMessage(link: PhoneLink, message: Wire) {
@@ -602,6 +622,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       if (typeof message.code === 'string') handleOtp(message as unknown as Otp)
       return
     case 'call.state':
+      if (link.live.call?.state === 'ringing' && link.live.call.number) rememberCall(link.phone.id, { number: link.live.call.number, name: link.live.call.name })
       showCall()
       return
     case 'deep.state': {
@@ -689,6 +710,8 @@ function removePhone(id: string) {
   delete syncCache[id]
   writeJson('sync-cache.json', syncCache)
   diskCache.dropPhone(id)
+  delete recentCalls[id]
+  writeJson('calls.json', recentCalls)
   usage.phoneForgotten(id)
   persistPhones()
   changed()
@@ -733,6 +756,9 @@ function pairFailReason(message: string): PairFailReason {
   if (message.includes('reach') || /ECONN|EHOST|ENET|ETIMEDOUT|timed out/.test(message)) return 'unreachable'
   return 'other'
 }
+
+/** How long a drag waits for a photo or file that is still coming from the phone. */
+const DRAG_WAIT_MS = 1500
 
 const requestTimeout = (t: string) =>
   t === 'assistant.ask' || t === 'chats.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
@@ -848,6 +874,12 @@ function pushProgress(message: Wire, tag: string, win: BrowserWindow | null) {
 
 const actions = (event: IpcMainInvokeEvent): Actions => ({
   request: (t, params, tag) => requestFor(event, t, params, tag),
+  async dial(number, name) {
+    const outcome = await requestFor(event, 'call.dial', { number })
+    const id = focused()?.phone.id
+    if (outcome.ok && id) rememberCall(id, { number, name })
+    return outcome
+  },
   async event(t, fields) {
     const link = focused()
     link?.peer?.send({ t, ...fields })
@@ -857,10 +889,17 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       changed()
     }
   },
+  async tryNow() {
+    for (const link of links.values()) link.kick()
+    changed()
+  },
   async pair(candidateKey) {
-    if (!local) return
-    const candidate = discovery.candidates(new Set(), new Set()).find((c) => c.key === candidateKey)
-    if (!candidate) return
+    if (!local) return false
+    const typed = candidateKey.startsWith(ADDRESS_KEY) ? addressTarget(candidateKey.slice(ADDRESS_KEY.length)) : null
+    const candidate = typed
+      ? { name: typed.host, host: typed.host, port: typed.port }
+      : discovery.candidates(new Set(), new Set()).find((c) => c.key === candidateKey)
+    if (!candidate) return false
     pairAttempt?.cancel()
     const attempt = new PairingAttempt(local, {
       name: candidate.name,
@@ -873,14 +912,14 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
     usage.track({ event: 'pairing_started' })
     try {
-      const result = await attempt.run((code, name) => {
-        pairing = { stage: 'code', name, code }
+      const result = await attempt.run((code, name, until) => {
+        pairing = { stage: 'code', name, code, until }
         changed()
       })
       phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
       persistPhones()
       links.get(result.phone.id)?.stop()
-      addLink(result.phone).adopt(result.peer, result.host, result.early)
+      addLink(result.phone).adopt(result.peer, result.host, result.early, true)
       pairing = { stage: 'done', name: result.phone.name }
       changed()
       usage.track({ event: 'pairing_finished' })
@@ -891,7 +930,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
         }
       }, 2500)
     } catch (error) {
-      if (pairAttempt !== attempt) return
+      if (pairAttempt !== attempt) return true
       const message = error instanceof Error ? error.message : 'Pairing failed'
       pairing = message === 'Cancelled' ? null : { stage: 'failed', name: candidate.name, message }
       changed()
@@ -899,6 +938,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     } finally {
       if (pairAttempt === attempt) pairAttempt = null
     }
+    return true
   },
   async pairCancel() {
     pairAttempt?.cancel()
@@ -953,14 +993,24 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async openDownload(path) {
     shell.showItemInFolder(path)
   },
+  async retryTransfer(id) {
+    const peer = focused()?.peer
+    if (!peer) return
+    used('send_files', sourceOf(event))
+    await transfers.retry(peer, id).catch(() => false)
+  },
   async itemPrefetch(item) {
     return (await fetchItem(item)) !== null
   },
   async itemDrag(list) {
-    const files = list.map((item) => items.get(item)).filter((f): f is string => !!f)
-    if (!files.length) return
+    // The hover prefetch is usually done by now; the pointer is still down, so a short wait still drags.
+    const wait = new Promise<null>((resolve) => setTimeout(() => resolve(null), DRAG_WAIT_MS))
+    const found = await Promise.all(list.map((item) => items.get(item) ?? Promise.race([fetchItem(item), wait])))
+    const files = found.filter((f): f is string => !!f)
+    if (files.length < list.length) return false
     const icon = nativeImage.createFromPath(files[0]).resize({ width: 96 })
     event.sender.startDrag({ file: files[0], files, icon: icon.isEmpty() ? nativeImage.createFromPath(appIcon).resize({ width: 64 }) : icon })
+    return true
   },
   async itemSave(item) {
     const file = await fetchItem(item)
@@ -1095,6 +1145,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     barWindow?.hide()
     showMain(view)
   },
+  async testNotice() {
+    showNotice('Test notification', 'Notifications from your phone show like this.', showNotifications)
+  },
+  async textBack(address, name) {
+    used('text_back', 'call')
+    showMain('messages', { type: 'compose', address, name })
+  },
   async openExternal(url) {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url)
   },
@@ -1107,7 +1164,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return tracker.days(days)
   },
   async desktopApps() {
-    return tracker.knownApps()
+    // Never suggest closing CalmOS itself (Electron in development).
+    const self = new Set([app.getName(), 'CalmOS', 'CalmOS Dev', 'Electron'].map((n) => n.toLowerCase()))
+    return tracker.knownApps().filter((name) => !self.has(name.toLowerCase()))
   },
   callAudioStatus,
   callAudioSetup,
@@ -1170,15 +1229,30 @@ function trayImage() {
 }
 
 let lastTrayKey = ''
+/** Copy last code shows in the tray this long after the code came. */
+const CODE_FRESH_MS = 10 * 60_000
+const PAUSE_MS = 60 * 60_000
+/** Pause banners for 1 hour, from the tray. Not kept across restarts. */
+let bannersPausedUntil = 0
+let trayRefresh: ReturnType<typeof setTimeout> | undefined
+
 function updateTray(snap: Snapshot) {
   if (!tray) return
   const phone = snap.phone
+  const now = Date.now()
+  const code = phone?.otp && now - phone.otp.time < CODE_FRESH_MS ? phone.otp.code : null
+  const paused = now < bannersPausedUntil
+  const canDeep = !!phone?.connected && phone.features.includes('deep') && !phone.deep?.active
+  // The code and the pause run out on their own; rebuild the menu when they do.
+  clearTimeout(trayRefresh)
+  const ends = [code && phone?.otp ? phone.otp.time + CODE_FRESH_MS : 0, paused ? bannersPausedUntil : 0].filter((t) => t > now)
+  if (ends.length) trayRefresh = setTimeout(changed, Math.min(...ends) - now + 50)
   const status = !phone
     ? 'No phone paired'
     : phone.connected
       ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
       : `${phone.name} is away`
-  const key = JSON.stringify([status, phone?.connected, phone?.deep?.active])
+  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused])
   if (key === lastTrayKey) return
   lastTrayKey = key
   tray.setToolTip(`CalmOS: ${status}`)
@@ -1196,6 +1270,45 @@ function updateTray(snap: Snapshot) {
           toggleBar()
         },
       },
+      ...(code
+        ? [
+            {
+              label: `Copy last code, ${code}`,
+              click: () => {
+                used('otp_copy', 'tray')
+                writeClipboard(code)
+              },
+            },
+          ]
+        : []),
+      ...(canDeep
+        ? [
+            {
+              label: 'Start deep mode, 25 min',
+              click: () => {
+                used('deep_start', 'tray')
+                void focused()?.peer?.request('deep.start', { minutes: 25 }).catch(() => showNotice('Deep mode did not start', 'The phone did not respond.'))
+              },
+            },
+          ]
+        : []),
+      paused
+        ? {
+            label: 'Resume banners',
+            click: () => {
+              bannersPausedUntil = 0
+              changed()
+            },
+          }
+        : {
+            label: 'Pause banners for 1 hour',
+            click: () => {
+              used('banners_pause', 'tray')
+              bannersPausedUntil = Date.now() + PAUSE_MS
+              changed()
+            },
+          },
+      { type: 'separator' },
       { label: 'Phone screen', enabled: connected, click: () => void actions({ sender: mainWindow?.webContents } as IpcMainInvokeEvent).openMirror() },
       {
         label: 'Find my phone',
@@ -1212,6 +1325,9 @@ function updateTray(snap: Snapshot) {
 }
 
 // ---- lifecycle -----------------------------------------------------------
+
+/** When the computer last woke; a phone that dropped while it slept is not news. */
+let lastResume = 0
 
 function watchNetwork() {
   const signature = () =>
@@ -1230,6 +1346,7 @@ function watchNetwork() {
     for (const link of links.values()) link.kick()
   }, 5000)
   powerMonitor.on('resume', () => {
+    lastResume = Date.now()
     void discovery.refresh()
     for (const link of links.values()) link.kick()
   })
@@ -1264,6 +1381,7 @@ void app.whenReady().then(async () => {
   if (!key) usage.track({ event: 'error', kind: 'no_keyring' })
   phones = phonesStore.load()
   if (process.platform === 'darwin') app.dock?.setIcon(appIcon)
+  setAppMenu(showMain)
   notes.activity = activityNote()
   notes.tray = await trayNote()
   notes.shortcut = registerShortcut(settings.shortcut, barFromShortcut)

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import com.vkpdeveloper.ftw.clipboard.ClipImages
+import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONObject
 import java.io.File
 
@@ -19,8 +20,9 @@ import java.io.File
  * background. Phone to computer is limited by Android 10+, which only lets
  * the focused app read the clipboard, so copies reach the computer from
  * ftw's own screens, the Send to computer share target, the quick settings
- * tile and the assistant. Copies ftw sees go on their own only to a
- * computer whose Share clipboard switch is on.
+ * tile and the assistant. Copies ftw sees go on their own only while the
+ * phone's Clipboard switch is on, and only to a computer whose Share
+ * clipboard switch is on.
  */
 object LinkClipboard {
     private val main = Handler(Looper.getMainLooper())
@@ -91,8 +93,15 @@ object LinkClipboard {
         return to.size
     }
 
-    /** Copies go on their own only to computers sharing their clipboard; sends on purpose go to all. */
-    private fun sharing() = Link.readyConnections.filter { SHARING_FEATURE in it.remoteFeatures }
+    /**
+     * Copies go on their own only while the phone's Clipboard switch is on,
+     * and only to computers sharing their clipboard; sends on purpose go to all.
+     */
+    private fun sharing(): List<LinkConnection> {
+        val ready = Link.readyConnections
+        if (ready.isEmpty() || !Prefs(Link.context).companionClipboard) return emptyList()
+        return ready.filter { SHARING_FEATURE in it.remoteFeatures }
+    }
 
     fun sendLink(url: String): Int {
         val connections = Link.readyConnections

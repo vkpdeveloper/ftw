@@ -1,21 +1,36 @@
 import { ArrowUp02Icon, Cancel01Icon, SmartPhone01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Banner, BannerDo } from '../../shared/bridge'
 import { calm, clock, usePush } from '../lib/calm'
 import { Icon, Pill, PillField, RoundButton, spring } from '../ui/kit'
 import calmIcon from '../../../resources/icon.png'
 
 const VISIBLE = 3
+const STACK_PILL = 'rounded-full bg-bg px-3.5 py-1.5 text-[13px] text-ink/80 shadow-[0_0_0_1px_var(--surface-strong)] hover:text-ink'
 const SHOW_MS = 6000
 /** Long enough for a card's exit and the stack closing up, so the shrinking window never clips them. */
 const SHRINK_DELAY_MS = 420
+/**
+ * Clear room the window keeps beyond the cards. One card arriving, or a card
+ * opening its actions or reply field, grows the stack by less than this, so
+ * the window is already big enough before it catches up and no card is cut.
+ */
+const ROOM = 160
+/** The tallest card (two lines of text) with the gap under it, used to cap how many fit on the screen. */
+const CARD_MAX = 126
+/** Padding around the stack and the Clear all row. */
+const CHROME = 80
+/** Windows anchors the window to the bottom of the screen, so the room goes above the cards there. */
+const bottomCorner = navigator.userAgent.includes('Windows')
 
 /** A banner as this window holds it: [at] is when its few seconds started. */
 type Shown = Banner & { at: number }
 
 /**
- * The banner window: newest card on top, three at most, the rest as a count.
+ * The banner window: newest card on top, three at most until Show more, and
+ * never more than fit on the screen (the rest stay as the N more count).
+ * Clear all closes the stack here only; the phone keeps them.
  * Each banner leaves a few seconds after it came; hovering the stack or
  * typing a reply holds them all, and letting go gives each its full time again.
  */
@@ -23,6 +38,8 @@ export function Banners() {
   const [list, setList] = useState<Shown[]>([])
   const [hover, setHover] = useState(false)
   const [replying, setReplying] = useState<string | null>(null)
+  // Show N more opens the whole stack until it empties.
+  const [expanded, setExpanded] = useState(false)
   const stack = useRef<HTMLDivElement>(null)
   const count = useRef(0)
   count.current = list.length
@@ -55,69 +72,90 @@ export function Banners() {
     return () => clearTimeout(timer)
   }, [list, held])
 
+  // The window grows at once and shrinks only after exits finish, always with ROOM to spare.
+  const reported = useRef(0)
+  const report = useCallback((height: number) => {
+    reported.current = height
+    return calm.invoke('bannerHeight', height)
+  }, [])
   useEffect(() => {
     const el = stack.current
     if (!el) return
-    let reported = 0
     let shrink: ReturnType<typeof setTimeout> | undefined
-    const report = (height: number) => {
-      reported = height
-      void calm.invoke('bannerHeight', height)
-    }
+    const wanted = () => (count.current ? el.offsetHeight + ROOM : 0)
     const observer = new ResizeObserver(() => {
-      const height = count.current ? el.offsetHeight : 0
       clearTimeout(shrink)
-      if (height >= reported) report(height)
-      else shrink = setTimeout(() => report(count.current ? el.offsetHeight : 0), SHRINK_DELAY_MS)
+      if (wanted() >= reported.current) void report(wanted())
+      else shrink = setTimeout(() => void report(wanted()), SHRINK_DELAY_MS)
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [report])
 
   const drop = (id: string, what: BannerDo = { type: 'close' }) => {
     setList((all) => all.filter((b) => b.id !== id))
     void calm.invoke('banner', id, what)
   }
 
-  const hidden = list.length - VISIBLE
+  useEffect(() => {
+    if (!list.length) setExpanded(false)
+  }, [list.length])
+
+  const clearAll = () => {
+    for (const b of list) void calm.invoke('banner', b.id, { type: 'close' })
+    setList([])
+  }
+  const fit = Math.max(1, Math.floor((window.screen.availHeight - ROOM - CHROME) / CARD_MAX))
+  const visible = Math.min(expanded ? list.length : VISIBLE, fit)
+  const hidden = list.length - visible
+  // More cards come in at once here, so the window takes their room first and they never slide in cut off.
+  const showMore = async () => {
+    const adding = Math.min(list.length, fit) - visible
+    await report(reported.current + adding * CARD_MAX)
+    await new Promise(requestAnimationFrame)
+    setExpanded(true)
+  }
   return (
-    <div ref={stack} className="relative flex flex-col items-stretch gap-2 px-4 pb-5 pt-3" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-      {/* popLayout takes a leaving card out of the flow at once, so the rest close up while it slides away. */}
-      <AnimatePresence initial={false} mode="popLayout">
-        {list.slice(0, VISIBLE).map((banner) => (
-          <motion.div
-            key={banner.id}
-            layout
-            initial={{ opacity: 0, x: 380 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 380 }}
-            transition={spring}
-          >
-            <Card
-              banner={banner}
-              replying={replying === banner.id}
-              onReplying={(on) => {
-                setReplying(on ? banner.id : null)
-                void calm.invoke('bannerFocus', on)
-              }}
-              onDrop={(what) => drop(banner.id, what)}
-            />
-          </motion.div>
-        ))}
-        {hidden > 0 ? (
-          <motion.div
-            key="more"
-            layout
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={spring}
-            className="self-end rounded-full bg-bg px-3 py-1 text-[12.5px] text-ink/60 shadow-[0_0_0_1px_var(--surface-strong)]"
-          >
-            {hidden} more
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+    <div className={bottomCorner ? 'flex h-screen flex-col justify-end' : undefined}>
+      <div ref={stack} className="relative flex flex-col items-stretch gap-2 px-4 pb-5 pt-3" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+        {/* popLayout takes a leaving card out of the flow at once, so the rest close up while it slides away. */}
+        <AnimatePresence initial={false} mode="popLayout">
+          {list.slice(0, visible).map((banner) => (
+            <motion.div
+              key={banner.id}
+              layout
+              initial={{ opacity: 0, x: 380 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 380 }}
+              transition={spring}
+            >
+              <Card
+                banner={banner}
+                replying={replying === banner.id}
+                onReplying={(on) => {
+                  setReplying(on ? banner.id : null)
+                  void calm.invoke('bannerFocus', on)
+                }}
+                onDrop={(what) => drop(banner.id, what)}
+              />
+            </motion.div>
+          ))}
+          {list.length > 1 ? (
+            <motion.div key="more" layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring} className="flex justify-end gap-2">
+              <button className={STACK_PILL} onClick={clearAll}>
+                Clear all
+              </button>
+              {hidden > 0 && !expanded ? (
+                <button className={STACK_PILL} onClick={() => void showMore()}>
+                  Show {hidden} more
+                </button>
+              ) : hidden > 0 ? (
+                <span className={STACK_PILL}>{hidden} more</span>
+              ) : null}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
     </div>
   )
 }

@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.assistant.AssistantHandoff
 
 /**
  * A quiet "Connected to <name>" notification while a computer is connected,
@@ -125,9 +126,16 @@ class LinkService : Service() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
+            val openComputers = PendingIntent.getActivity(
+                context,
+                1,
+                AssistantHandoff.intent(context, AssistantHandoff.COMPUTERS_SETTINGS),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
             return NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_computer_tile)
                 .setContentTitle("Connected to $who")
+                .setContentIntent(openComputers)
                 .addAction(0, "Send clipboard", sendClipboard)
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setSilent(true)

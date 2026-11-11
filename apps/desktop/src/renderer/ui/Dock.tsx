@@ -16,7 +16,7 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { View } from '../../shared/bridge'
-import { calm, useSnapshot } from '../lib/calm'
+import { calm, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
 import { Icon, Keys, spring } from './kit'
 
 export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
@@ -26,12 +26,15 @@ export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
   { view: 'calls', icon: Call02Icon, label: 'Calls' },
   { view: 'photos', icon: Image01Icon, label: 'Photos' },
   { view: 'files', icon: Folder01Icon, label: 'Files' },
-  { view: 'apps', icon: DashboardSquare01Icon, label: 'Phone apps' },
-  { view: 'lists', icon: TaskDone01Icon, label: 'Tasks and lists' },
+  { view: 'apps', icon: DashboardSquare01Icon, label: 'Apps' },
+  { view: 'lists', icon: TaskDone01Icon, label: 'Lists' },
   { view: 'chats', icon: BubbleChatIcon, label: 'Chats' },
   { view: 'time', icon: Clock01Icon, label: 'Screen time' },
   { view: 'settings', icon: Settings02Icon, label: 'Settings' },
 ]
+
+/** Views that work before any phone is paired. */
+const WITHOUT_PHONE = new Set<View>(['home', 'time', 'settings'])
 
 /**
  * The phone's dock, laid flat: an Ask pill (opens the assistant bar) and a
@@ -42,30 +45,37 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   const [hover, setHover] = useState<View | null>(null)
   const canAsk = !!snap.phone?.connected
   const unread = snap.phone?.notifications.length ?? 0
+  // Same request and cache as the Messages page, so the dot and the list agree.
+  const [threads] = useRequest('sms.threads', useHasFeature('sms') ? { limit: 60 } : null)
+  const unreadTexts = threads.state === 'ready' && threads.data.threads.some((t) => t.unread)
+  const noPhone = !snap.phones.length
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8">
       <div className="pointer-events-auto flex items-center gap-2.5">
         <button
           onClick={() => void calm.invoke('openBar')}
           disabled={!canAsk}
-          className="dock-surface flex h-[52px] shrink-0 items-center gap-2.5 rounded-full pl-5 pr-4 text-left transition-opacity hover:opacity-90 disabled:opacity-50 max-[920px]:hidden"
+          aria-label="Ask your phone"
+          className="dock-surface flex h-[52px] shrink-0 items-center gap-2.5 rounded-full pl-5 pr-4 text-left transition-opacity hover:opacity-90 disabled:opacity-50 max-[920px]:w-[52px] max-[920px]:justify-center max-[920px]:p-0"
         >
           <Icon icon={AiBrain01Icon} size={20} className="text-ink/60" />
-          <span className="whitespace-nowrap text-[14px] text-ink/55">Ask your phone</span>
-          <span className="pl-2">
+          <span className="whitespace-nowrap text-[14px] text-ink/55 max-[920px]:hidden">Ask your phone</span>
+          <span className="pl-2 max-[920px]:hidden">
             <Keys accelerator={snap.settings.shortcut} quiet />
           </span>
         </button>
         <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Views">
           {VIEWS.map((item) => {
             const selected = item.view === current
+            const off = noPhone && !WITHOUT_PHONE.has(item.view)
             return (
               <button
                 key={item.view}
                 role="tab"
                 aria-selected={selected}
                 aria-label={item.label}
-                onClick={() => onSelect(item.view)}
+                aria-disabled={off || undefined}
+                onClick={() => (off ? undefined : onSelect(item.view))}
                 onMouseEnter={() => setHover(item.view)}
                 onMouseLeave={() => setHover((h) => (h === item.view ? null : h))}
                 className="relative grid h-11 w-11 place-items-center rounded-full"
@@ -73,13 +83,13 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                 {selected ? <motion.span layoutId="dock-bubble" className="absolute inset-0 rounded-full bg-surface-strong" transition={spring} /> : null}
                 <motion.span
                   className="relative"
-                  animate={{ opacity: selected ? 1 : 0.6, scale: selected ? 1 : 0.94 }}
+                  animate={{ opacity: selected ? 1 : off ? 0.25 : 0.6, scale: selected ? 1 : 0.94 }}
                   whileTap={{ scale: 0.86 }}
                   transition={spring}
                 >
                   <Icon icon={item.icon} size={21} />
                 </motion.span>
-                {item.view === 'notifications' && unread > 0 ? (
+                {(item.view === 'notifications' && unread > 0) || (item.view === 'messages' && unreadTexts) ? (
                   <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-ink" />
                 ) : null}
                 {hover === item.view ? (
@@ -89,7 +99,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                     transition={{ duration: 0.12 }}
                     className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white"
                   >
-                    {item.label}
+                    {off ? 'Pair a phone first' : item.label}
                   </motion.span>
                 ) : null}
               </button>

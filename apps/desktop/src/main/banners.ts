@@ -66,11 +66,9 @@ export class Banners {
       }, IDLE_CLOSE_MS)
       return
     }
-    if (win.isVisible()) win.setBounds({ ...win.getBounds(), height: Math.round(height) })
-    else {
-      placeBanners(win, height)
-      win.showInactive()
-    }
+    const showing = win.isVisible()
+    placeBanners(win, height)
+    if (!showing) win.showInactive()
   }
 
   focus(on: boolean) {

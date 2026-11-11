@@ -45,6 +45,9 @@ export const FEATURES = [
   'otp_copy',
   'cache_clear',
   'shortcut_changed',
+  'deep_start',
+  'banners_pause',
+  'text_back',
 ] as const
 export type UsageFeature = (typeof FEATURES)[number]
 

@@ -42,6 +42,8 @@ export interface PhoneSummary {
   path: PathKind | null
   lastSeen: number | null
   connected: boolean
+  /** While away: when the next dial is due; null while one is under way. */
+  nextTry: number | null
 }
 
 export interface Candidate {
@@ -56,7 +58,7 @@ export interface Candidate {
 
 export type Pairing =
   | { stage: 'connecting'; name: string }
-  | { stage: 'code'; name: string; code: string }
+  | { stage: 'code'; name: string; code: string; until: number }
   | { stage: 'done'; name: string }
   | { stage: 'failed'; name: string; message: string }
 
@@ -68,6 +70,8 @@ export interface Transfer {
   direction: 'in' | 'out'
   state: 'running' | 'done' | 'failed'
   path?: string
+  /** Why a failed transfer stopped, in plain words. */
+  reason?: string
 }
 
 export interface LivePhone {
@@ -86,6 +90,14 @@ export interface LivePhone {
   otp: Otp | null
   notifications: Notif[]
   sync: Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>
+  /** Calls this computer saw ring or placed, newest first. The phone has no call log to share. */
+  recentCalls: RecentCall[]
+}
+
+export interface RecentCall {
+  number: string
+  name?: string
+  time: number
 }
 
 export interface Snapshot {
@@ -166,23 +178,30 @@ export interface OpenWithApp {
 /** Local actions handled in the main process. */
 export interface Actions {
   request<K extends RequestType>(t: K, params: RequestParams<K>, tag?: string): Promise<RequestOutcome<K>>
+  /** call.dial that also keeps [name] for Recent in Calls. */
+  dial(number: string, name?: string): Promise<RequestOutcome<'call.dial'>>
   event(t: 'notif.dismiss' | 'clip.set' | 'link.open', fields: Record<string, string>): Promise<void>
-  pair(candidateKey: string): Promise<void>
+  /** Pairs a found phone, or a typed address as `addr:host[:port]`. False when there is nothing to dial. */
+  pair(candidateKey: string): Promise<boolean>
   pairCancel(): Promise<void>
   unpair(phoneId: string): Promise<void>
+  /** Dials away phones now instead of waiting out the backoff. */
+  tryNow(): Promise<void>
   refreshCandidates(): Promise<void>
   setSettings(patch: Partial<Settings>): Promise<void>
   sendFiles(paths: string[]): Promise<void>
   sendText(text: string): Promise<'link' | 'clip'>
   openDownload(path: string): Promise<void>
+  /** Sends a stopped file to the phone again. */
+  retryTransfer(id: string): Promise<void>
   /** chats.send with photos and files from this computer; their bytes stream right after the request. */
   chatSend(params: { chatId?: string; text: string; paths: string[] }, tag: string): Promise<RequestOutcome<'chats.send'>>
   /** Opens a photo or file from a chat in its app on this computer. */
   chatOpenFile(attachmentId: string, name: string): Promise<boolean>
   /** Fetches the full item to disk, so a drag can start right away. */
   itemPrefetch(item: PhoneItem): Promise<boolean>
-  /** Starts a drag of items already fetched. */
-  itemDrag(items: PhoneItem[]): Promise<void>
+  /** Waits a moment for items still on their way. False when they did not arrive in time. */
+  itemDrag(items: PhoneItem[]): Promise<boolean>
   /** Copies the full item into Downloads. */
   itemSave(item: PhoneItem): Promise<boolean>
   itemCopyImage(item: PhoneItem): Promise<boolean>
@@ -205,6 +224,10 @@ export interface Actions {
   hideBar(): Promise<void>
   resizeBar(height: number): Promise<void>
   openMain(view?: View): Promise<void>
+  /** Shows one notification the way phone ones show, to check they work. */
+  testNotice(): Promise<void>
+  /** From the call popup: Messages on [address] with the text field ready. */
+  textBack(address: string, name?: string): Promise<void>
   openExternal(url: string): Promise<void>
   openExtensionFolder(): Promise<void>
   desktopTime(days: number): Promise<DesktopDay[]>
@@ -235,6 +258,7 @@ export type PushEvent =
   | { type: 'delta'; tag: string; text: string; bubble?: boolean }
   | { type: 'step'; tag: string; stepId: string; step: ChatStep }
   | { type: 'navigate'; view: View }
+  | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
   | { type: 'otp'; code: string; appName: string }

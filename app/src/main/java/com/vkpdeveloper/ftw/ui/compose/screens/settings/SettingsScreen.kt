@@ -179,9 +179,13 @@ fun SettingsScreen(
 
     val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
     LaunchedEffect(assistantHandoff) {
-        if (assistantHandoff != com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS) return@LaunchedEffect
-        com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS)
-        pane = SettingsPane.AI
+        val handoff = assistantHandoff ?: return@LaunchedEffect
+        pane = when (handoff) {
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS -> SettingsPane.AI
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.COMPUTERS_SETTINGS -> SettingsPane.COMPUTERS
+            else -> return@LaunchedEffect
+        }
+        com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(handoff)
     }
     LaunchedEffect(pane) { com.vkpdeveloper.ftw.analytics.Analytics.settingsOpened(pane.name) }
     val parent = pane.parent

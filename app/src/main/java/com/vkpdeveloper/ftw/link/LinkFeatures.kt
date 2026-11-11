@@ -22,7 +22,7 @@ object LinkFeatures {
             if (listener || PermissionStatus.isSmsGranted(context)) add("otp")
             if (LinkSms.ready(context)) add("sms")
             if (calls(context)) add("calls")
-            add("clipboard")
+            if (prefs.companionClipboard) add("clipboard")
             add(LinkClipboard.IMAGE_FEATURE)
             add("files")
             add("links")

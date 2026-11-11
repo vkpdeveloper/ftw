@@ -3,7 +3,8 @@ import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import type { ImageKind } from '../../shared/items'
-import { useImageUrl, useSnapshot } from '../lib/calm'
+import { calm, useImageUrl, useNow, useSnapshot } from '../lib/calm'
+import { awayLine } from '../lib/format'
 import { shortcutKeys } from '../lib/shortcut'
 
 export const spring = { type: 'spring', stiffness: 520, damping: 38, mass: 0.9 } as const
@@ -310,9 +311,21 @@ export function Skeleton({ kind = 'rows', count = 6 }: { kind?: 'rows' | 'tiles'
   )
 }
 
-/** One quiet line over a screen showing the last copy while the phone is away. */
-export function AwayNote({ name }: { name: string }) {
-  return <div className="pb-2 text-[13px] text-ink/45">{name} is away. This is the last copy, read only.</div>
+/**
+ * The one away line every page shows over its last copy, with a Try now that
+ * skips the backoff. Ticks each second only while the phone is away.
+ */
+export function AwayNote() {
+  const snap = useSnapshot()
+  const summary = snap.phones.find((p) => p.id === snap.phone?.id)
+  const now = useNow(1000)
+  if (!snap.phone || snap.phone.connected) return null
+  return (
+    <div className="mb-3 flex items-center gap-4 rounded-[18px] bg-ink/[0.06] py-2.5 pl-[18px] pr-2.5">
+      <div className="min-w-0 flex-1 text-[13.5px] text-ink/70">{awayLine(snap.phone.name, summary?.lastSeen ?? null, summary?.nextTry ?? null, now)}</div>
+      <Pill onClick={() => void calm.invoke('tryNow')}>Try now</Pill>
+    </div>
+  )
 }
 
 /** List items rise in, a little staggered, then stay put. */
@@ -365,17 +378,23 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   )
 }
 
-type Toast = { id: number; text: string }
-const ToastContext = createContext<(text: string) => void>(() => {})
+/** One optional button on a toast, such as Undo. */
+export type ToastAction = { label: string; run: () => void }
+type Toast = { id: number; text: string; action?: ToastAction }
+const ToastContext = createContext<(text: string, action?: ToastAction) => void>(() => {})
 export const useToast = () => useContext(ToastContext)
+
+/** How long a toast stays; one with a button stays a little longer. */
+export const TOAST_MS = 2600
+export const ACTION_TOAST_MS = 4000
 
 /** One dark pill above the dock, like FtwToast. */
 export function ToastHost({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<Toast | null>(null)
-  const show = useCallback((text: string) => setToast({ id: Date.now(), text }), [])
+  const show = useCallback((text: string, action?: ToastAction) => setToast({ id: Date.now(), text, action }), [])
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => setToast(null), 2600)
+    const timer = setTimeout(() => setToast(null), toast.action ? ACTION_TOAST_MS : TOAST_MS)
     return () => clearTimeout(timer)
   }, [toast])
   return (
@@ -390,9 +409,20 @@ export function ToastHost({ children }: { children: ReactNode }) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8 }}
               transition={spring}
-              className="max-w-md rounded-full bg-[#1c1c1e] px-[22px] py-3.5 text-[14px] text-white shadow-lg"
+              className="flex max-w-md items-center gap-5 rounded-full bg-[#1c1c1e] px-[22px] py-3.5 text-[14px] text-white shadow-lg"
             >
-              {toast.text}
+              <span className="min-w-0 truncate">{toast.text}</span>
+              {toast.action ? (
+                <button
+                  className="pointer-events-auto -my-1 shrink-0 font-semibold hover:opacity-80"
+                  onClick={() => {
+                    toast.action?.run()
+                    setToast(null)
+                  }}
+                >
+                  {toast.action.label}
+                </button>
+              ) : null}
             </motion.div>
           ) : null}
         </AnimatePresence>

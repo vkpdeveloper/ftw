@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.content.Intent
+import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,16 +70,25 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
         if (!enabled) return@SettingsPage
         SettingsCard(label = "Paired") {
             peers.forEach { peer ->
-                PeerRow(peer, state.connected[peer.fingerprint]) { Link.unpair(context, peer.fingerprint) }
+                key(peer.fingerprint) {
+                    PeerRow(peer, state.connected[peer.fingerprint]) { Link.unpair(context, peer.fingerprint) }
+                }
             }
             AddRow("Pair a computer", onPair)
         }
         SettingsCard(label = "Your computer can use") {
+            var clipboard by remember { mutableStateOf(prefs.companionClipboard) }
+            SwitchRow("Clipboard", clipboard) { on ->
+                prefs.companionClipboard = on
+                clipboard = on
+                Link.sync(context)
+                Analytics.companionSetting(Analytics.CompanionSetting.CLIPBOARD, on)
+            }
             FeatureSwitch(
                 title = "Notifications",
                 setting = Analytics.CompanionSetting.NOTIFICATIONS,
                 capability = Capability.NOTIFICATION_LISTENER,
-                why = "To show your phone's notifications on your computer, ftw needs to see them as they arrive.",
+                why = "To show your phone's notifications on your computer, CalmOS needs to see them as they arrive.",
                 onEnable = onEnable,
                 read = { prefs.companionNotifications },
                 write = { prefs.companionNotifications = it },
@@ -111,6 +123,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
             )
             TextMessagesRow()
         }
+        SettingsNote("Deep mode, music, apps, lists and chats are always shared with paired computers.")
     }
 }
 
@@ -124,9 +137,20 @@ private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) 
             DateUtils.MINUTE_IN_MILLIS,
         )
     }
+    // A computer needs a full pairing again after this, so the first tap only asks.
+    var confirming by remember { mutableStateOf(false) }
+    if (confirming) {
+        SettingsItem(title = "Unpair ${peer.name}?", subtitle = "It has to pair again to connect") {
+            Spacer(Modifier.width(12.dp))
+            PillButton("Keep") { confirming = false }
+            Spacer(Modifier.width(8.dp))
+            PillButton("Unpair", onClick = onUnpair)
+        }
+        return
+    }
     SettingsItem(title = peer.name, subtitle = "${peer.platformLabel} · $where") {
         Spacer(Modifier.width(12.dp))
-        PillButton("Unpair", onClick = onUnpair)
+        PillButton("Unpair") { confirming = true }
     }
 }
 
@@ -182,14 +206,14 @@ private fun PhoneFilesRow(prefs: Prefs, onEnable: EnableCapability) {
     var installed by remember { mutableStateOf(LinkSms.installed(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = LinkSms.installed(context) }
     if (!installed) {
-        ValueRow("Phone files", "Needs CalmOS Link")
+        GetLinkRow("Phone files")
         return
     }
     FeatureSwitch(
         title = "Phone files",
         setting = Analytics.CompanionSetting.PHONE_FILES,
         capability = Capability.PHONE_FILES,
-        why = "To browse, download and add files on your phone from your computer. CalmOS Link holds this access, not ftw.",
+        why = "To browse, download and add files on your phone from your computer. CalmOS Link holds this access, not CalmOS.",
         onEnable = onEnable,
         read = { prefs.companionFiles },
         write = { prefs.companionFiles = it },
@@ -207,7 +231,19 @@ private fun TextMessagesRow() {
             context.packageManager.getLaunchIntentForPackage(BuildConfig.LINK_PACKAGE)?.let(context::startActivity)
         }
     } else {
-        ValueRow("Text messages", "Needs CalmOS Link")
+        GetLinkRow("Text messages")
+    }
+}
+
+/** A feature that lives in CalmOS Link: opens Link's store page to install it. */
+@Composable
+private fun GetLinkRow(title: String) {
+    val context = LocalContext.current
+    NavRow(title, value = "Get CalmOS Link") {
+        // The release id, also from debug builds: only the release is in the store.
+        val id = BuildConfig.LINK_PACKAGE.removeSuffix(".debug")
+        val page = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$id"))
+        runCatching { context.startActivity(page) }
     }
 }
 

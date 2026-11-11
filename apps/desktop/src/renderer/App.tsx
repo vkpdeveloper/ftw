@@ -2,13 +2,13 @@ import { AnimatePresence, motion } from 'motion/react'
 import { lazy, Suspense, useEffect, useState, type DragEvent } from 'react'
 import type { View } from '../shared/bridge'
 import { calm, usePush, useSnapshot, useNow } from './lib/calm'
-import { pathLabel } from './lib/format'
+import { pathLabel, sendingLine } from './lib/format'
 import { NavContext } from './lib/nav'
 import { Dock } from './ui/Dock'
 import { softSpring, ToastHost, useToast } from './ui/kit'
 import { Home } from './views/Home'
 import { Notifications } from './views/Notifications'
-import { Messages } from './views/Messages'
+import { Messages, textBack } from './views/Messages'
 import { Calls } from './views/Calls'
 import { Photos } from './views/Photos'
 import { Files } from './views/Files'
@@ -54,12 +54,16 @@ function Shell() {
   const toast = useToast()
   usePush((event) => {
     if (event.type === 'navigate') setView(event.view)
+    if (event.type === 'compose') {
+      textBack(event.address, event.name)
+      setView('messages')
+    }
     if (event.type === 'otp') toast(`${event.code} copied, from ${event.appName}`)
   })
   useEffect(() => {
     void calm.invoke('track', view)
   }, [view])
-  // Leaving a phone-only view when there is no phone yet goes to Settings to pair.
+  // With no phone paired, phone-only views (dimmed in the dock) fall back to Essentials.
   useEffect(() => {
     if (!snap.phones.length && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')
   }, [snap.phones.length, view])
@@ -74,7 +78,7 @@ function Shell() {
     const paths = [...event.dataTransfer.files].map((f) => calm.pathForFile(f)).filter(Boolean)
     if (!paths.length) return
     void calm.invoke('sendFiles', paths)
-    toast(paths.length === 1 ? 'Sending 1 file' : `Sending ${paths.length} files`)
+    toast(sendingLine(paths.length, snap.phone?.name ?? 'the phone'))
   }
 
   return (
@@ -153,8 +157,8 @@ function Header() {
             {phone.name}
             {phone.connected ? `, ${pathLabel(phone.path)}` : ', away'}
             {phone.connected && phone.device ? `, ${phone.device.battery}%${phone.device.charging ? ' charging' : ''}` : ''}
+            {phone.profile ? `, ${phone.profile.name}` : ''}
           </span>
-          {phone.profile ? <span className="text-ink/40">· {phone.profile.name}</span> : null}
         </div>
       ) : null}
     </header>

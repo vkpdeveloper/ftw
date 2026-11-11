@@ -117,6 +117,7 @@ object AppConfigStore {
         Prefs.COMPANION_CALLS,
         Prefs.COMPANION_PHOTOS,
         Prefs.COMPANION_SCREEN_TIME,
+        Prefs.COMPANION_CLIPBOARD,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -509,6 +510,7 @@ object AppConfigStore {
             photos = prefs.companionPhotos,
             screenTime = prefs.companionScreenTime,
             files = prefs.companionFiles,
+            clipboard = prefs.companionClipboard,
         ),
     )
 
@@ -652,6 +654,7 @@ object AppConfigStore {
             prefs.companionPhotos = it.photos
             prefs.companionScreenTime = it.screenTime
             prefs.companionFiles = it.files
+            prefs.companionClipboard = it.clipboard
             prefs.companionEnabled = it.enabled
             com.vkpdeveloper.ftw.link.Link.sync(context)
         }

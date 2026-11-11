@@ -71,6 +71,7 @@ export function emptyLive(phone: PairedPhone): LivePhone {
     otp: null,
     notifications: [],
     sync: {},
+    recentCalls: [],
   }
 }
 
@@ -137,6 +138,12 @@ export interface LinkHooks {
 export class PhoneLink {
   peer: Peer | null = null
   live: LivePhone
+  /** How the current session began, for the connect notice. */
+  session = { justPaired: false, awaySince: null as number | null }
+  /** When the last session in this run ended. */
+  private lostAt: number | null = null
+  /** When the next dial is due while away; null while connected or dialing. */
+  nextTry: number | null = null
   private retryMs = MIN_RETRY_MS
   private timer: ReturnType<typeof setTimeout> | null = null
   private attempting = false
@@ -170,7 +177,12 @@ export class PhoneLink {
 
   private schedule(delay: number) {
     if (this.timer) clearTimeout(this.timer)
-    this.timer = setTimeout(() => void this.attempt(), delay)
+    this.nextTry = Date.now() + delay
+    this.timer = setTimeout(() => {
+      this.nextTry = null
+      void this.attempt()
+    }, delay)
+    if (delay > 0) this.hooks.onChange()
   }
 
   private hosts(): string[] {
@@ -219,8 +231,10 @@ export class PhoneLink {
   }
 
   /** Takes over a connected peer, from a dial or straight from pairing. */
-  adopt(peer: Peer, host: string, early: Wire[] = []) {
+  adopt(peer: Peer, host: string, early: Wire[] = [], justPaired = false) {
     this.peer = peer
+    this.session = { justPaired, awaySince: this.lostAt }
+    this.nextTry = null
     this.retryMs = MIN_RETRY_MS
     const path = pathOf(host)
     this.phone = {
@@ -242,6 +256,7 @@ export class PhoneLink {
     }
     peer.onClose = () => {
       this.peer = null
+      this.lostAt = Date.now()
       this.hooks.onDisconnected(this, peer)
       this.phone = { ...this.phone, lastSeen: Date.now() }
       this.hooks.onPhoneUpdated(this.phone)
@@ -295,7 +310,8 @@ export class PairingAttempt {
     readonly target: PairTarget,
   ) {}
 
-  async run(onCode: (code: string, phoneName: string) => void): Promise<PairResult> {
+  /** [until] is when the phone closes its pairing window, as far as the computer knows. */
+  async run(onCode: (code: string, phoneName: string, until: number) => void): Promise<PairResult> {
     const socket = await dial(this.target.host, this.target.port)
     this.socket = socket
     if (this.cancelled) {
@@ -313,7 +329,8 @@ export class PairingAttempt {
     const peer = new Peer(channel, 'desktop')
     this.peer = peer
     const phoneName = typeof phoneInfo.name === 'string' ? phoneInfo.name : this.target.name
-    onCode(pairingCode(channel.result.handshakeHash), phoneName)
+    const left = typeof phoneInfo.pairingLeftMs === 'number' && phoneInfo.pairingLeftMs > 0 ? Math.min(phoneInfo.pairingLeftMs, PAIR_WINDOW_MS) : PAIR_WINDOW_MS
+    onCode(pairingCode(channel.result.handshakeHash), phoneName, Date.now() + left)
 
     const remoteStatic = channel.result.remoteStatic
     const early: Wire[] = []
