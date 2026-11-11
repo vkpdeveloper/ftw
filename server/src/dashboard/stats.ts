@@ -18,10 +18,18 @@ export const parseRange = (value: string | undefined): Range =>
 
 /**
  * Real phones only in production: agents and developers test on emulators all
- * day. Local dev keeps them so the page has something to show.
+ * day. Local dev keeps them so the page has something to show. The desktop
+ * app sends to the same project (platform 'desktop'), so every phone section
+ * leaves it out; phone builds before the companion send no platform.
  */
-const real = (alias = "") =>
-  isProd ? `NOT ifNull(${alias ? `${alias}.` : ""}properties.$is_emulator, false)` : "1";
+const real = (alias = "") => {
+  const p = alias ? `${alias}.` : "";
+  const phone = `ifNull(${p}properties.platform, 'android') != 'desktop'`;
+  return isProd ? `NOT ifNull(${p}properties.$is_emulator, false) AND ${phone}` : phone;
+};
+
+/** Desktop app events. Dev builds send nothing unless pointed elsewhere, so there is no emulator filter. */
+const DESKTOP = "properties.platform = 'desktop'";
 
 const within = (days: number) => `timestamp > now() - INTERVAL ${days} DAY`;
 /** The [days] days before the current period, for "vs previous period". */
@@ -399,12 +407,61 @@ const helps = async (range: Range) => {
   };
 };
 
+/**
+ * The desktop companion. People, not ids: before pairing a computer sends
+ * under its own id and aliases it to the phone's id once paired, so
+ * person_id counts a computer and its phone as one.
+ */
+const companion = async (range: Range) => {
+  const [[paired = []], [people = []], daily, features, phoneAsks, os] = await Promise.all([
+    // Each install's latest snapshot from the last 8 days, as in `enabled`.
+    hogql(
+      `SELECT count(), countIf(ifNull(toInt(paired), 0) > 0) FROM (
+         SELECT distinct_id, argMax(properties.paired_computers, timestamp) AS paired
+         FROM events WHERE ${real()} AND event = 'features_snapshot' AND timestamp > now() - INTERVAL 8 DAY
+         GROUP BY distinct_id
+       )`,
+    ),
+    hogql(`SELECT uniq(person_id) FROM events WHERE ${DESKTOP} AND ${within(range)}`),
+    hogql(
+      `SELECT toDate(timestamp) AS day, uniq(person_id)
+       FROM events WHERE ${DESKTOP} AND ${within(range)} GROUP BY day ORDER BY day`,
+    ),
+    hogql(
+      `SELECT properties.feature AS f, count(), uniq(person_id) AS n
+       FROM events WHERE ${DESKTOP} AND ${within(range)} AND event = 'feature_used'
+       GROUP BY f ORDER BY n DESC, count() DESC LIMIT 50`,
+    ),
+    hogql(
+      `SELECT properties.feature AS f, uniq(distinct_id) AS n
+       FROM events WHERE ${real()} AND ${within(range)} AND event = 'feature_used' AND properties.source = 'computer'
+       GROUP BY f ORDER BY n DESC LIMIT 30`,
+    ),
+    hogql(
+      `SELECT properties.os AS os, uniq(person_id) AS n
+       FROM events WHERE ${DESKTOP} AND ${within(range)} GROUP BY os ORDER BY n DESC LIMIT 10`,
+    ),
+  ]);
+  const days = dayKeys(range);
+  const dailyRows = byDay(daily);
+  return {
+    snapshots: num(paired[0]),
+    withComputer: num(paired[1]),
+    days,
+    dau: days.map((d) => num(dailyRows.get(d)?.[1])),
+    people: num(people[0]),
+    features: features.map(([feature, uses, n]) => ({ feature: str(feature), uses: num(uses), people: num(n) })),
+    phoneAsks: phoneAsks.map(([feature, n]) => ({ feature: str(feature).replace(/^computer_/, ""), installs: num(n) })),
+    os: os.map(([name, n]) => ({ os: str(name), people: num(n) })),
+  };
+};
+
 // --- Loading ----------------------------------------------------------------
 
 /** A section either has data or failed on its own; one bad query never blanks the page. */
 export type Section<T> = { ok: true; data: T } | { ok: false };
 
-const SECTIONS = { overview, retention, engagement, enabled, usage, discovery, ai, advanced, helps };
+const SECTIONS = { overview, retention, engagement, enabled, usage, discovery, ai, advanced, helps, companion };
 
 export type Stats = {
   [K in keyof typeof SECTIONS]: Section<Awaited<ReturnType<(typeof SECTIONS)[K]>>>;
