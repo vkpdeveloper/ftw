@@ -320,9 +320,10 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
   return (
     <div className="flex h-full gap-6 px-6 pt-2">
       <aside className="w-48 shrink-0 pb-32 max-[880px]:hidden">
-        <div className="pt-[62px]">
+        {/* In Liquid glass the places float on a glass sidebar, like Finder's. */}
+        <div className="pt-[62px] liquid:mt-[54px] liquid:rounded-[22px] liquid:p-2 liquid:pt-2 liquid:glass">
           {roots.map((r) => (
-            <div key={r.path} className="pb-3">
+            <div key={r.path} className="pb-3 liquid:last:pb-0">
               <SideItem icon={r.path === roots[0].path ? SmartPhone01Icon : SdCardIcon} label={r.name} active={path === r.path} onClick={() => go(r.path)} />
               <div className="px-3 pb-1 text-[11.5px] text-ink/40">{bytesLabel(r.free)} free of {bytesLabel(r.total)}</div>
               {r.path === roots[0].path
@@ -368,12 +369,12 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
         </div>
 
         <div className="flex min-h-10 items-center gap-2">
-          <nav className="flex min-w-0 flex-1 items-center gap-0.5 text-[13.5px]" aria-label="Folder path">
+          <nav className="flex min-w-0 flex-1 items-center gap-0.5 text-[13.5px] liquid:h-9 liquid:flex-initial liquid:rounded-full liquid:px-1 liquid:glass" aria-label="Folder path">
             {crumbs.map((c, i) => (
               <span key={c.path} className="flex min-w-0 items-center gap-0.5">
                 {i > 0 ? <Icon icon={ArrowRight01Icon} size={14} className="shrink-0 text-ink/35" /> : null}
                 <button
-                  className={`truncate rounded-full px-2 py-1 hover:bg-ink/[0.07] ${i === crumbs.length - 1 ? 'text-ink' : 'text-ink/55'}`}
+                  className={`truncate rounded-full px-2 py-1 hover:bg-ink/[0.07] liquid:hover:bg-surface-strong ${i === crumbs.length - 1 ? 'text-ink' : 'text-ink/55'}`}
                   onClick={() => go(c.path)}
                 >
                   {c.name}
@@ -446,7 +447,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
 
         {transfers.length ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-[84px] flex justify-center">
-            <div className="rounded-full bg-surface-strong px-4 py-2 text-[12.5px]">
+            <div className="rounded-full bg-surface-strong px-4 py-2 text-[12.5px] liquid:glass-panel">
               {transfers.length === 1
                 ? `${transfers[0].direction === 'in' ? 'Downloading' : 'Adding'} ${transfers[0].name}, ${Math.floor((transfers[0].done / Math.max(1, transfers[0].size)) * 100)}%`
                 : `${transfers.length} transfers running, ${Math.floor((transfers.reduce((n, t) => n + t.done, 0) / Math.max(1, transfers.reduce((n, t) => n + t.size, 0))) * 100)}%`}
@@ -456,7 +457,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
 
         {dropping ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-[20px] border-2 border-dashed border-ink/40">
-            <div className="display rounded-full bg-bg px-5 py-2 text-[22px]">Drop to add to {crumbs[crumbs.length - 1].name}</div>
+            <div className="display rounded-full bg-bg px-5 py-2 text-[22px] liquid:glass-panel">Drop to add to {crumbs[crumbs.length - 1].name}</div>
           </div>
         ) : null}
       </section>
@@ -489,7 +490,7 @@ function places(roots: StorageRoot[]): { path: string; label: string }[] {
 function SideItem({ icon, label, active, onClick }: { icon: IconSvgElement; label: string; active: boolean; onClick: () => void }) {
   return (
     <button
-      className={`flex w-full items-center gap-2.5 rounded-full px-3 py-1.5 text-left text-[13.5px] ${active ? 'bg-ink/[0.09] text-ink' : 'text-ink/65 hover:bg-ink/[0.05]'}`}
+      className={`flex w-full items-center gap-2.5 rounded-full px-3 py-1.5 text-left text-[13.5px] ${active ? 'bg-ink/[0.09] text-ink liquid:bg-surface-strong liquid:glass-rim' : 'text-ink/65 hover:bg-ink/[0.05]'}`}
       onClick={onClick}
     >
       <Icon icon={icon} size={17} className="shrink-0" />
@@ -530,7 +531,7 @@ function FileRow({
     <div
       id={`row-${entry.path}`}
       data-path={entry.path}
-      className={`file-row grid h-10 cursor-default grid-cols-[minmax(0,1fr)_180px_90px] items-center gap-3 rounded-[12px] px-3 text-[13.5px] ${selected ? 'bg-ink/[0.1]' : 'hover:bg-ink/[0.04]'}`}
+      className={`file-row grid h-10 cursor-default grid-cols-[minmax(0,1fr)_180px_90px] items-center gap-3 rounded-[12px] px-3 text-[13.5px] ${selected ? 'bg-ink/[0.1] liquid:bg-surface-strong liquid:glass-rim' : 'hover:bg-ink/[0.04]'}`}
       onClick={onClick}
       onDoubleClick={onOpen}
       onMouseEnter={onHover}
