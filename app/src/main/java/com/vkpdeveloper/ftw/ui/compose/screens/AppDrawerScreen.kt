@@ -111,6 +111,7 @@ import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
+import com.vkpdeveloper.ftw.ui.compose.screens.home.SearchMarks
 import com.vkpdeveloper.ftw.ui.compose.screens.home.LinkSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.ShortcutSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.SaveLinkSheet
@@ -152,6 +153,7 @@ fun AppDrawerScreen(
     onAppClick: (AppModel) -> Unit,
     essentialSlotOf: (AppModel) -> Int?,
     onAppToggleEssential: (AppSheetTarget) -> Unit,
+    searchMarksOf: (AppModel) -> SearchMarks?,
     onAppLongClickInfo: (AppModel) -> Unit,
     onAppLongClickDelete: (AppModel) -> Unit,
     onAppLongClickRename: (AppModel, String) -> Unit,
@@ -545,6 +547,20 @@ fun AppDrawerScreen(
                     onSetAliases = {
                         onAppLongClickSetAlias(app, it)
                         sheetTarget = null
+                    },
+                    search = searchMarksOf(app)?.let { marks ->
+                        SearchMarks(
+                            pinned = marks.pinned,
+                            neverSuggest = marks.neverSuggest,
+                            onTogglePin = {
+                                marks.onTogglePin()
+                                sheetTarget = null
+                            },
+                            onToggleNeverSuggest = {
+                                marks.onToggleNeverSuggest()
+                                sheetTarget = null
+                            },
+                        )
                     },
                 )
             }

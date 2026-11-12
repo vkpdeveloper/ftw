@@ -487,31 +487,44 @@ data class SearchConfig(
     val shortcutScope: String = SHORTCUT_SCOPE_ALL,
     val disabledShortcutPackages: List<String> = emptyList(),
     val enabledShortcutPackages: List<String> = emptyList(),
+    /** Order results by what you open. The counts themselves are app state, never in this file. */
+    val learn: Boolean = true,
+    /** The empty drawer shows a few likely next picks instead of everything. */
+    val suggest: Boolean = false,
+    /** Count apps opened outside FTW, when usage access is granted. */
+    val countAllOpens: Boolean = false,
+    /** Result ids listed first whenever they match. */
+    val pinned: List<String> = emptyList(),
+    /** Result ids that never rise by usage or show as suggestions. */
+    val neverSuggest: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("shortcutsEnabled", shortcutsEnabled)
         .put("shortcutScope", shortcutScope)
         .put("disabledShortcutPackages", JSONArray().apply { disabledShortcutPackages.forEach { put(it) } })
         .put("enabledShortcutPackages", JSONArray().apply { enabledShortcutPackages.forEach { put(it) } })
+        .put("learn", learn)
+        .put("suggest", suggest)
+        .put("countAllOpens", countAllOpens)
+        .put("pinned", JSONArray().apply { pinned.forEach { put(it) } })
+        .put("neverSuggest", JSONArray().apply { neverSuggest.forEach { put(it) } })
 
     companion object {
         const val SHORTCUT_SCOPE_ALL = "all"
         const val SHORTCUT_SCOPE_SELECTED = "selected"
 
+        private fun strings(json: JSONObject, key: String): List<String> =
+            json.optJSONArray(key)?.let { array ->
+                List(array.length()) { index -> array.optString(index) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .sorted()
+            } ?: emptyList()
+
         fun fromJson(json: JSONObject?): SearchConfig {
             if (json == null) return SearchConfig()
-            val disabled = json.optJSONArray("disabledShortcutPackages")?.let { array ->
-                List(array.length()) { index -> array.optString(index) }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .sorted()
-            } ?: emptyList()
-            val enabled = json.optJSONArray("enabledShortcutPackages")?.let { array ->
-                List(array.length()) { index -> array.optString(index) }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .sorted()
-            } ?: emptyList()
+            val disabled = strings(json, "disabledShortcutPackages")
+            val enabled = strings(json, "enabledShortcutPackages")
             val scope = when (json.optString("shortcutScope", SHORTCUT_SCOPE_ALL)) {
                 SHORTCUT_SCOPE_SELECTED -> SHORTCUT_SCOPE_SELECTED
                 else -> SHORTCUT_SCOPE_ALL
@@ -521,6 +534,11 @@ data class SearchConfig(
                 shortcutScope = scope,
                 disabledShortcutPackages = disabled,
                 enabledShortcutPackages = enabled,
+                learn = json.optBoolean("learn", true),
+                suggest = json.optBoolean("suggest", false),
+                countAllOpens = json.optBoolean("countAllOpens", false),
+                pinned = strings(json, "pinned"),
+                neverSuggest = strings(json, "neverSuggest"),
             )
         }
     }

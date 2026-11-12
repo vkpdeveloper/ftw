@@ -191,14 +191,14 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "get_app_usage_patterns",
-            description = "Read how the user launches apps from FTW: open counts, which six-hour part of the day each app belongs to, apps never opened from FTW, and the strongest app-to-app chains. Counts only launches dispatched by FTW itself.",
+            description = "Read how the user launches apps from FTW lately: recent opens (fading by half every two weeks), which six-hour part of the day each app belongs to, apps never opened from FTW, and the strongest app-to-app chains.",
             properties = linkedMapOf(
-                "limit" to integerProperty("Maximum apps to return, ordered by open count.", minimum = 1, maximum = 30),
+                "limit" to integerProperty("Maximum apps to return, ordered by recent opens.", minimum = 1, maximum = 30),
             ),
         ),
         spec(
             name = "list_installed_apps",
-            description = "List installed apps FTW can see, with their labels, user-defined aliases, work-profile flag, and FTW open count.",
+            description = "List installed apps FTW can see, with their labels, user-defined aliases, work-profile flag, and recent opens from FTW.",
             properties = linkedMapOf(
                 "query" to nullableStringProperty("Name, alias, or acronym to match, or null for every app.", maxLength = 80),
                 "limit" to integerProperty("Maximum apps to return.", minimum = 1, maximum = 50),
