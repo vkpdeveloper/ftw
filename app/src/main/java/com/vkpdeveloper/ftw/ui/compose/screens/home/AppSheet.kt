@@ -65,6 +65,14 @@ data class AppSheetTarget(
     val fromEssentials: Boolean,
 )
 
+/** How search treats an app, set from its drawer sheet. */
+class SearchMarks(
+    val pinned: Boolean,
+    val neverSuggest: Boolean,
+    val onTogglePin: () -> Unit,
+    val onToggleNeverSuggest: () -> Unit,
+)
+
 /** Long-press sheet for an app. */
 @Composable
 fun AnimatedVisibilityScope.AppSheet(
@@ -75,6 +83,7 @@ fun AnimatedVisibilityScope.AppSheet(
     onInfo: () -> Unit,
     onUninstall: () -> Unit,
     onSetAliases: (List<String>) -> Unit,
+    search: SearchMarks? = null,
 ) {
     var editing by remember(target) { mutableStateOf<Editing?>(null) }
     FtwSheetInPlace(title = target.app.appLabel, titleMaxLines = 1, onDismiss = onDismiss) {
@@ -102,6 +111,18 @@ fun AnimatedVisibilityScope.AppSheet(
                 )
                 SheetAction(icon = R.drawable.ic_hi_rename, label = "Rename", onClick = { editing = Editing.RENAME })
                 SheetAction(icon = R.drawable.ic_hi_search, label = "Other names", onClick = { editing = Editing.ALIAS })
+                search?.let {
+                    SheetAction(
+                        icon = R.drawable.ic_hi_arrow_up,
+                        label = if (it.pinned) "Unpin from top of search" else "Pin to top of search",
+                        onClick = it.onTogglePin,
+                    )
+                    SheetAction(
+                        icon = if (it.neverSuggest) R.drawable.ic_hi_check_circle else R.drawable.ic_hi_cancel_circle,
+                        label = if (it.neverSuggest) "Suggest again" else "Never suggest",
+                        onClick = it.onToggleNeverSuggest,
+                    )
+                }
                 SheetAction(icon = R.drawable.ic_hi_info, label = "App info", onClick = onInfo)
                 SheetAction(icon = R.drawable.ic_hi_delete, label = "Uninstall", onClick = onUninstall)
             }

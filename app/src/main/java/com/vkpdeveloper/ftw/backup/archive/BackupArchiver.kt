@@ -48,6 +48,9 @@ object BackupArchiver {
         val tasks = TasksCodec.export(context)
         payloads[TasksCodec.FILE_NAME] = tasks.text.toByteArray(Charsets.UTF_8)
 
+        // What search learned from your opens (no typed text).
+        payloads[UsageCodec.FILE_NAME] = UsageCodec.export(context).toByteArray(Charsets.UTF_8)
+
         // Everything under the FTW Root.
         val safEntries = SafTreeCodec.export(context)
         safEntries.forEach { payloads[SafTreeCodec.PREFIX + it.relativePath] = it.bytes }

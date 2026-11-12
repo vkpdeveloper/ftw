@@ -9,9 +9,10 @@ import android.os.Looper
 import android.os.UserHandle
 import android.os.UserManager
 import androidx.annotation.RequiresApi
-import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ranker.SearchPick
+import com.vkpdeveloper.ftw.ranker.UsageStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,9 +94,10 @@ object PinnedShortcuts {
     fun find(key: String, user: String): PinnedShortcut? =
         state.value?.firstOrNull { it.key == key && it.user.toString() == user }
 
-    fun open(context: Context, shortcut: PinnedShortcut) {
-        // Same counter apps and links use, so often-opened shortcuts rise in the drawer.
-        Prefs(context).incrementAppOpenCount(shortcut.key)
+    /** [pick] is set when the shortcut was found by searching. */
+    fun open(context: Context, shortcut: PinnedShortcut, pick: SearchPick? = null) {
+        // Learned like apps and links, so often-opened shortcuts rise in the drawer.
+        UsageStore.recordOpen(context, shortcut.key, pick)
         if (!AppActionHelper.startShortcut(context, shortcut.pkg, shortcut.id, shortcut.user)) {
             context.showToast("Couldn't open ${shortcut.label}")
         }

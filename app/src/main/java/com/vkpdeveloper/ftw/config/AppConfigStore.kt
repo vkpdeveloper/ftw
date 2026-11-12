@@ -79,6 +79,11 @@ object AppConfigStore {
         "DRAWER_SHORTCUT_SCOPE",
         "DRAWER_SHORTCUT_DISABLED_PACKAGES",
         "DRAWER_SHORTCUT_ENABLED_PACKAGES",
+        "SEARCH_LEARNS",
+        "SEARCH_SUGGESTS",
+        "SEARCH_COUNTS_ALL_OPENS",
+        "SEARCH_PINNED",
+        "SEARCH_NEVER_SUGGEST",
         // AI
         "CHAT_GPT_ENABLED",
         "ASSISTANT_MODEL",
@@ -465,6 +470,11 @@ object AppConfigStore {
             shortcutScope = prefs.drawerShortcutScope,
             disabledShortcutPackages = prefs.drawerShortcutDisabledPackages.toList().sorted(),
             enabledShortcutPackages = prefs.drawerShortcutEnabledPackages.toList().sorted(),
+            learn = prefs.searchLearns,
+            suggest = prefs.searchSuggests,
+            countAllOpens = prefs.searchCountsAllOpens,
+            pinned = prefs.searchPinned.toList().sorted(),
+            neverSuggest = prefs.searchNeverSuggest.toList().sorted(),
         ),
         glanceBar = GlanceBarConfig(
             showBattery = prefs.glanceShowBattery,
@@ -611,6 +621,11 @@ object AppConfigStore {
         prefs.drawerShortcutScope = config.search.shortcutScope
         prefs.drawerShortcutDisabledPackages = config.search.disabledShortcutPackages.toSet()
         prefs.drawerShortcutEnabledPackages = config.search.enabledShortcutPackages.toSet()
+        prefs.searchLearns = config.search.learn
+        prefs.searchSuggests = config.search.suggest
+        prefs.searchCountsAllOpens = config.search.countAllOpens
+        prefs.searchPinned = config.search.pinned.toSet()
+        prefs.searchNeverSuggest = config.search.neverSuggest.toSet()
         // Glance bar
         prefs.glanceShowBattery = config.glanceBar.showBattery
         prefs.glanceShowSpend = config.glanceBar.showSpend
