@@ -40,6 +40,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassBackdrop
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScene
+import com.vkpdeveloper.ftw.ui.compose.glass.LocalGlassBackdrop
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -120,7 +141,7 @@ fun FtwSheet(
             titleMaxLines = 2,
             titleIcon = null,
             scrollable = true,
-            modifier = Modifier.heightIn(max = maxHeight),
+            modifier = Modifier.heightIn(max = maxHeight).then(if (isGlass) Modifier.glassSpringIn() else Modifier),
             content = content,
         )
     }
@@ -138,15 +159,20 @@ fun FtwLazySheet(
 ) {
     SheetWindow(onDismiss) { maxHeight ->
         CompositionLocalProvider(LocalInSheet provides true) {
+            val glass = isGlass
             LazyColumn(
-                modifier = Modifier
-                    .heightIn(max = maxHeight)
-                    .fillMaxWidth()
-                    .edgeLight(SHEET_SHAPE)
-                    .clip(SHEET_SHAPE)
-                    .background(sheetSurface())
-                    .navigationBarsPadding()
-                    .imePadding(),
+                modifier = if (glass) {
+                    Modifier.heightIn(max = maxHeight).glassSpringIn().glassSheetSurface()
+                } else {
+                    Modifier
+                        .heightIn(max = maxHeight)
+                        .fillMaxWidth()
+                        .edgeLight(SHEET_SHAPE)
+                        .clip(SHEET_SHAPE)
+                        .background(sheetSurface())
+                        .navigationBarsPadding()
+                        .imePadding()
+                },
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -184,10 +210,13 @@ private fun SheetWindow(onDismiss: () -> Unit, panel: @Composable (maxHeight: Dp
         if (statusBarHidden) HideStatusBarInDialog()
         // The sheet is its own window, so toasts from inside it need their own host.
         ToastHost()
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            panel(maxHeight - top - TOP_GAP)
+        val body: @Composable () -> Unit = {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                panel(maxHeight - top - TOP_GAP)
+            }
         }
+        if (isGlass) OverlayBackdrop(ownWindow = true, content = body) else body()
     }
 }
 
@@ -213,6 +242,7 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
     val dragState = rememberDraggableState { delta ->
         scope.launch { dragOffset.snapTo((dragOffset.value + delta).coerceAtLeast(0f)) }
     }
+    val glass = isGlass
 
     Box(
         modifier = Modifier
@@ -238,14 +268,14 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
                     onClick = onDismiss,
                 ),
         )
-        SheetPanel(
+        OverlayBackdropIf(glass, ownWindow = false) { SheetPanel(
             title = title,
             titleMaxLines = titleMaxLines,
             titleIcon = titleIcon,
             scrollable = false,
             modifier = Modifier
                 .animateEnterExit(
-                    enter = slideInVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) { it },
+                    enter = slideInVertically(spring(dampingRatio = if (glass) 0.72f else 0.9f, stiffness = Spring.StiffnessMediumLow)) { it },
                     exit = slideOutVertically(tween(220)) { it },
                 )
                 .offset { IntOffset(0, dragOffset.value.roundToInt()) }
@@ -256,7 +286,7 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
                     onClick = {},
                 ),
             content = content,
-        )
+        ) }
     }
 }
 
@@ -267,9 +297,16 @@ fun SheetAction(label: String, onClick: () -> Unit, @DrawableRes icon: Int? = nu
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(dockSurface())
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(
+                if (isGlass) {
+                    glassRowModifier(onClick)
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(dockSurface())
+                        .clickable(role = Role.Button, onClick = onClick)
+                },
+            )
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -321,12 +358,19 @@ private fun SheetPanel(
     CompositionLocalProvider(LocalInSheet provides true) {
         Column(
             modifier = modifier
-                .fillMaxWidth()
-                .edgeLight(SHEET_SHAPE)
-                .clip(SHEET_SHAPE)
-                .background(sheetSurface())
-                .navigationBarsPadding()
-                .imePadding()
+                .then(
+                    if (isGlass) {
+                        Modifier.glassSheetSurface()
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .edgeLight(SHEET_SHAPE)
+                            .clip(SHEET_SHAPE)
+                            .background(sheetSurface())
+                            .navigationBarsPadding()
+                            .imePadding()
+                    },
+                )
                 .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = 20.dp)
                 .padding(top = 12.dp, bottom = 20.dp),
@@ -401,3 +445,92 @@ val SHEET_TITLE_ICON_SIZE = 32.dp
 private val TOP_GAP = 32.dp
 private val DISMISS_DRAG = 96.dp
 private val DISMISS_VELOCITY = 900.dp
+
+// Glass style.
+
+private val GLASS_SHEET_RADIUS = 34.dp
+
+/** Glass sheets float: inset from the sides and above the navigation bar and keyboard. */
+@Composable
+private fun Modifier.glassSheetSurface(): Modifier = this
+    .fillMaxWidth()
+    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+    .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+    .glass(cornerRadius = GLASS_SHEET_RADIUS, tint = glassPanelTint())
+    .clip(RoundedCornerShape(GLASS_SHEET_RADIUS))
+
+/** Denser than plain glass so a sheet's rows stay easy to read over a busy scene. */
+@Composable
+internal fun glassPanelTint(): Color =
+    if (isDarkInk()) Color(0xFF15161B).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.62f)
+
+/** A text row in a glass sheet: no fill at rest; it swells and lights up a little while pressed. */
+@Composable
+private fun glassRowModifier(onClick: () -> Unit): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val light by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        label = "rowLight",
+    )
+    val ink = FtwTheme.colors.primary
+    return Modifier
+        .glassPress(source, pressedScale = 1.03f)
+        .clip(RoundedCornerShape(18.dp))
+        .drawBehind { drawRect(ink.copy(alpha = 0.09f * light)) }
+        .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+}
+
+/** Glass pop-ins: a short spring up from [origin], once, when the surface first shows. */
+@Composable
+internal fun Modifier.glassSpringIn(origin: TransformOrigin = TransformOrigin(0.5f, 1f), from: Float = 0.94f): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow))
+    }
+    return graphicsLayer {
+        val p = progress.value
+        val scale = from + (1f - from) * p
+        scaleX = scale
+        scaleY = scale
+        alpha = p.coerceIn(0f, 1f)
+        transformOrigin = origin
+    }
+}
+
+@Composable
+private fun OverlayBackdropIf(glass: Boolean, ownWindow: Boolean, content: @Composable () -> Unit) {
+    if (glass) OverlayBackdrop(ownWindow, content) else content()
+}
+
+/**
+ * Glass needs a scene to bend. An overlay in its own window (sheet, toast,
+ * pop-up host), or one with no [com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold]
+ * above it, records a dimmed [GlassScene] of its own: never drawn, only seen
+ * through the glass, so it reads like the Glass screens under it. An overlay
+ * in the same window as a scaffold bends the real one.
+ */
+@Composable
+internal fun OverlayBackdrop(ownWindow: Boolean, content: @Composable () -> Unit) {
+    // A layer from another window can't be drawn here, so windows always get their own.
+    if (!ownWindow && LocalGlassBackdrop.current != null) {
+        content()
+        return
+    }
+    val layer = rememberGraphicsLayer()
+    val backdrop = remember(layer) { GlassBackdrop(layer) }
+    val shade = FtwTheme.colors.dialogShade
+    Box {
+        Box(
+            Modifier
+                .matchParentSize()
+                .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
+                .drawWithContent { layer.record { this@drawWithContent.drawContent() } },
+        ) {
+            GlassScene()
+            Box(Modifier.fillMaxSize().background(shade))
+        }
+        CompositionLocalProvider(LocalGlassBackdrop provides backdrop) { content() }
+    }
+}

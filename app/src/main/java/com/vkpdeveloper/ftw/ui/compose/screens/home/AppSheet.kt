@@ -64,6 +64,10 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheetInPlace
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SHEET_TITLE_ICON_SIZE
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 /**
  * What a long-press opened the sheet on. [essentialSlot] is set when the app
@@ -396,12 +400,24 @@ private fun AliasEditor(appLabel: String, initial: List<String>, onSave: (List<S
 
 @Composable
 private fun AliasChip(alias: String, onRemove: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .height(36.dp)
-            .clip(CircleShape)
-            .background(dockSurface())
-            .clickable(onClickLabel = "Remove $alias", onClick = onRemove)
+            .then(
+                if (isGlass) {
+                    Modifier
+                        .glassPress(source, pressedScale = 1.08f)
+                        .glass(cornerRadius = 18.dp, lensDepth = 8.dp)
+                        .clip(CircleShape)
+                        .clickable(interactionSource = source, indication = null, onClickLabel = "Remove $alias", onClick = onRemove)
+                } else {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(dockSurface())
+                        .clickable(onClickLabel = "Remove $alias", onClick = onRemove)
+                },
+            )
             .padding(start = 14.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -457,8 +473,11 @@ private fun EditField(
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(dockSurface())
+            .then(
+                // Glass: the field is a glass capsule, like iOS 26 search fields.
+                if (isGlass) Modifier.glass(cornerRadius = 26.dp, lensDepth = 10.dp).clip(CircleShape)
+                else Modifier.clip(RoundedCornerShape(16.dp)).background(dockSurface()),
+            )
             .padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
