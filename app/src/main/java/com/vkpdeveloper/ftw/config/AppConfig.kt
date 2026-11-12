@@ -7,6 +7,7 @@ import com.vkpdeveloper.ftw.offers.OfferCorrection
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -487,12 +488,15 @@ data class SearchConfig(
     val shortcutScope: String = SHORTCUT_SCOPE_ALL,
     val disabledShortcutPackages: List<String> = emptyList(),
     val enabledShortcutPackages: List<String> = emptyList(),
+    /** Search types turned off. A file from before this field has none: everything on. */
+    val typesOff: Set<SearchType> = emptySet(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("shortcutsEnabled", shortcutsEnabled)
         .put("shortcutScope", shortcutScope)
         .put("disabledShortcutPackages", JSONArray().apply { disabledShortcutPackages.forEach { put(it) } })
         .put("enabledShortcutPackages", JSONArray().apply { enabledShortcutPackages.forEach { put(it) } })
+        .put("typesOff", JSONArray(typesOff.map { it.id }.sorted()))
 
     companion object {
         const val SHORTCUT_SCOPE_ALL = "all"
@@ -521,6 +525,9 @@ data class SearchConfig(
                 shortcutScope = scope,
                 disabledShortcutPackages = disabled,
                 enabledShortcutPackages = enabled,
+                typesOff = json.optJSONArray("typesOff")?.let { array ->
+                    List(array.length()) { index -> SearchType.from(array.optString(index)) }.filterNotNull().toSet()
+                } ?: emptySet(),
             )
         }
     }

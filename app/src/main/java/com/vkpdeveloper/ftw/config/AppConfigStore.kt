@@ -79,6 +79,7 @@ object AppConfigStore {
         "DRAWER_SHORTCUT_SCOPE",
         "DRAWER_SHORTCUT_DISABLED_PACKAGES",
         "DRAWER_SHORTCUT_ENABLED_PACKAGES",
+        Prefs.SEARCH_TYPES_OFF,
         // AI
         "CHAT_GPT_ENABLED",
         "ASSISTANT_MODEL",
@@ -465,6 +466,7 @@ object AppConfigStore {
             shortcutScope = prefs.drawerShortcutScope,
             disabledShortcutPackages = prefs.drawerShortcutDisabledPackages.toList().sorted(),
             enabledShortcutPackages = prefs.drawerShortcutEnabledPackages.toList().sorted(),
+            typesOff = prefs.searchTypesOff,
         ),
         glanceBar = GlanceBarConfig(
             showBattery = prefs.glanceShowBattery,
@@ -611,6 +613,7 @@ object AppConfigStore {
         prefs.drawerShortcutScope = config.search.shortcutScope
         prefs.drawerShortcutDisabledPackages = config.search.disabledShortcutPackages.toSet()
         prefs.drawerShortcutEnabledPackages = config.search.enabledShortcutPackages.toSet()
+        prefs.searchTypesOff = config.search.typesOff
         // Glance bar
         prefs.glanceShowBattery = config.glanceBar.showBattery
         prefs.glanceShowSpend = config.glanceBar.showSpend

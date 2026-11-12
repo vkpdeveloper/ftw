@@ -954,6 +954,11 @@ class Prefs(context: Context) {
             ).apply()
         }
 
+    /** Search types turned off in Settings > Search. Stored as the off set so new types start on. */
+    var searchTypesOff: Set<SearchType>
+        get() = prefs.getString(SEARCH_TYPES_OFF, "").orEmpty().split(',').mapNotNull { SearchType.from(it.trim()) }.toSet()
+        set(value) = prefs.edit { putString(SEARCH_TYPES_OFF, value.map { it.id }.sorted().joinToString(",")) }
+
     var drawerShortcutDisabledPackages: Set<String>
         get() = prefs.getStringSet(DRAWER_SHORTCUT_DISABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_DISABLED_PACKAGES, value.toSortedSet()).apply() }
@@ -1161,6 +1166,7 @@ class Prefs(context: Context) {
         const val AI_MODE = "AI_MODE"
         const val LEGACY_ASSISTANT_ENABLED = "ASSISTANT_ENABLED"
         const val AI_SCOPES_OFF = "AI_SCOPES_OFF"
+        const val SEARCH_TYPES_OFF = "SEARCH_TYPES_OFF"
         const val SHARE_USAGE = "SHARE_USAGE"
         const val COMPANION_ENABLED = "COMPANION_ENABLED"
         const val COMPANION_NOTIFICATIONS = "COMPANION_NOTIFICATIONS"
