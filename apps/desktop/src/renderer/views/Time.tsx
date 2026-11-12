@@ -59,16 +59,16 @@ export function Time() {
       <div className="flex flex-wrap items-end gap-x-8 gap-y-2 pt-2">
         <Total label="Computer" minutes={today.computer} dot="bg-ink/40" />
         {showPhone ? <Total label="Phone" minutes={today.phone} dot="bg-ink" /> : null}
-        <div className="pb-1.5 text-[13.5px] text-ink/45">This week: {week.join(', ')}</div>
+        <div className="pb-1.5 text-[13.5px] text-ink/45 liquid:text-ink/60">This week: {week.join(', ')}</div>
       </div>
-      <div className="mt-5 flex h-[180px] items-end gap-2.5 rounded-[20px] bg-ink/[0.07] px-4 pb-3 pt-5">
+      <div className="mt-5 flex h-[180px] items-end gap-2.5 rounded-[20px] bg-ink/[0.07] px-4 pb-3 pt-5 liquid:bg-surface liquid:glass-rim">
         {rows.map((r, i) => {
           const day = new Date(`${r.date}T12:00:00`)
           const today = i === rows.length - 1
           return (
             <div key={r.date} className="flex h-full min-w-0 flex-1 flex-col items-center gap-2" title={`${r.date}: phone ${minutesLabel(r.phone)}, computer ${minutesLabel(r.computer)}`}>
               <div className="flex w-full max-w-[38px] flex-1 flex-col justify-end gap-[3px]">
-                <div className="pb-1 text-center text-[11.5px] tabular-nums text-ink/50">{barLabel(r.phone + r.computer)}</div>
+                <div className="pb-1 text-center text-[11.5px] tabular-nums text-ink/50 liquid:text-ink/65">{barLabel(r.phone + r.computer)}</div>
                 <motion.div
                   className="w-full rounded-[6px] bg-ink"
                   initial={{ height: 0 }}
@@ -83,7 +83,7 @@ export function Time() {
                   transition={{ ...softSpring, delay: i * 0.03 + 0.02 }}
                 />
               </div>
-              <div className={`text-[11.5px] ${today ? 'text-ink' : 'text-ink/45'}`}>{today ? 'Today' : day.toLocaleDateString([], { weekday: 'short' })}</div>
+              <div className={`text-[11.5px] ${today ? 'text-ink' : 'text-ink/45 liquid:text-ink/60'}`}>{today ? 'Today' : day.toLocaleDateString([], { weekday: 'short' })}</div>
             </div>
           )
         })}
@@ -103,7 +103,7 @@ export function Time() {
 function Total({ label, minutes, dot }: { label: string; minutes: number; dot: string }) {
   return (
     <div>
-      <div className="flex items-center gap-2 text-[13px] text-ink/50">
+      <div className="flex items-center gap-2 text-[13px] text-ink/50 liquid:text-ink/65">
         <span className={`h-2 w-2 rounded-full ${dot}`} />
         {label}, today
       </div>

@@ -409,7 +409,7 @@ function TaskRow({
       transition={pressSpring}
       onClick={() => !hold.consumeHeld() && onToggle()}
       {...(editable ? hold.handlers : {})}
-      className={`flex w-full items-start gap-[14px] rounded-[18px] px-3 py-2.5 text-left transition-colors duration-300 ${now ? 'bg-surface' : 'bg-transparent enabled:hover:bg-ink/[0.04]'}`}
+      className={`flex w-full items-start gap-[14px] rounded-[18px] px-3 py-2.5 text-left transition-colors duration-300 ${now ? 'bg-surface liquid:glass-rim' : 'bg-transparent enabled:hover:bg-ink/[0.04]'}`}
     >
       <TaskCheck done={task.done} />
       <motion.span initial={false} animate={{ opacity: alpha }} transition={fade} className="line-clamp-2 min-w-0 flex-1 break-words text-[16.5px] leading-6">
@@ -486,7 +486,7 @@ function HabitPill({ habit, editable, onClick }: { habit: Habit; editable: boole
       transition={pressSpring}
       onClick={onClick}
       className={`max-w-full truncate rounded-full border-[1.5px] px-[15px] py-[7px] text-[13.5px] font-semibold transition-colors duration-[220ms] ${
-        habit.doneToday ? 'border-transparent bg-ink text-bg' : 'border-ink/[0.28] text-ink/85 enabled:hover:border-ink/50'
+        habit.doneToday ? 'border-transparent bg-ink text-bg' : 'border-ink/[0.28] text-ink/85 enabled:hover:border-ink/50 liquid:border-transparent liquid:glass liquid:enabled:hover:bg-surface-strong'
       }`}
     >
       {habit.name}

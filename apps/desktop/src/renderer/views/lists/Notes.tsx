@@ -116,7 +116,7 @@ function NoteSheet({
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && save()}
             rows={6}
-            className="selectable w-full resize-none rounded-[20px] bg-surface px-5 py-4 text-[15px] leading-relaxed outline-none focus:bg-surface-strong"
+            className="selectable w-full resize-none rounded-[20px] bg-surface px-5 py-4 text-[15px] leading-relaxed outline-none focus:bg-surface-strong liquid:glass-rim"
           />
           <div className="flex items-center justify-between">
             <div className="w-56">

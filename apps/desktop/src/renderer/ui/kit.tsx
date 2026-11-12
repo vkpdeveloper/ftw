@@ -180,7 +180,7 @@ export function Segmented<T extends string>({ options, value, onChange }: { opti
           className={`relative flex-1 rounded-[14px] px-3 py-[7px] text-[13.5px] transition-colors ${option.value === value ? '' : 'text-ink/60 hover:text-ink'}`}
         >
           {option.value === value ? (
-            <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-[14px] bg-surface-strong liquid:glass-rim" transition={spring} />
+            <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-[14px] bg-surface-strong liquid:bg-[var(--glass-rim)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_1px_4px_-1px_var(--glass-shadow)]" transition={spring} />
           ) : null}
           <span className="relative">{option.label}</span>
         </button>

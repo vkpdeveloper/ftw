@@ -178,7 +178,19 @@ async function run() {
           await page.getByText('Weekend trip ideas').first().click().catch(() => {})
           await sleep(700)
         }
+        if (name === 'apps') {
+          await page.getByRole('button', { name: 'Maps shortcuts' }).click().catch(() => {})
+          await sleep(900)
+        }
         await shot(page, `${name}-${theme}-${size}`)
+        if (name === 'apps') await page.getByRole('button', { name: 'Maps shortcuts' }).click().catch(() => {})
+        if (name === 'lists') {
+          for (const tab of ['Spends', 'Habits', 'Notes', 'Tasks']) {
+            await page.getByRole('button', { name: tab, exact: true }).first().click()
+            await sleep(700)
+            if (tab !== 'Tasks') await shot(page, `lists-${tab.toLowerCase()}-${theme}-${size}`)
+          }
+        }
       }
     }
   }
