@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 import android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
+import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import androidx.compose.runtime.snapshotFlow
 import androidx.activity.OnBackPressedCallback
@@ -227,6 +228,11 @@ class MainActivity : AppCompatActivity() {
      * so switching needs no restart.
      */
     private fun followStyleWithWallpaper() {
+        // Paper's solid background makes the window surface opaque. A surface
+        // keeps that once created, so a later switch to Glass would never be
+        // cleared between frames (old pages ghost through) and never show the
+        // wallpaper. Paper still paints its solid background, so it looks the same.
+        window.setFormat(PixelFormat.TRANSLUCENT)
         val paperBackground = window.decorView.background
         lifecycleScope.launch {
             snapshotFlow { com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController.selected }.collect { style ->
