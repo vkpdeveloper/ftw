@@ -345,6 +345,22 @@ export function Rise({ index = 0, children, className = '' }: { index?: number; 
 }
 
 /**
+ * Liquid glass only: what scrolls under a floating bar (dock, composer) blurs
+ * out softly, like macOS's scroll edge. A real element rather than a z-index -1
+ * ::before, which Chromium draws over the bar once a composited layer (a code
+ * block that scrolls sideways, a row mid-animation) sits under it. Its parent
+ * must be positioned and the bar after it `relative`.
+ */
+export function ScrollEdge() {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-0 hidden backdrop-blur-[6px] [mask-image:linear-gradient(to_top,#000_30%,transparent)] liquid:block"
+    />
+  )
+}
+
+/**
  * Bottom sheet like the phone's FtwSheet: rounded top, slides up, dimmed backdrop.
  * In Liquid glass it floats clear of the window edges as a glass panel, as macOS sheets do.
  */
@@ -356,7 +372,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
       {open ? (
         <motion.div className="fixed inset-0 z-40 flex items-end justify-center liquid:p-3" initial={{ opacity: 1 }} exit={{ opacity: 1 }}>
           <motion.div
-            className="absolute inset-0 bg-black/50 liquid:bg-black/30"
+            className="absolute inset-0 bg-black/50 liquid:rounded-[16px] liquid:bg-black/30"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}

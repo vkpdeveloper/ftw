@@ -4,8 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SmsThread } from '../../shared/protocol'
 import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot } from '../lib/calm'
 import { threadMarks } from '../lib/format'
-import { ScrollEdge } from '../ui/ChatParts'
-import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, Skeleton, softSpring, useToast } from '../ui/kit'
+import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
 
 /** [compose]: opened by Text back, so the number is set and the text field takes focus. */
 type Open = { threadId: string | null; address: string; name?: string; compose?: boolean }

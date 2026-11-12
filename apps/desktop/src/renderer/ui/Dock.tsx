@@ -17,7 +17,7 @@ import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { View } from '../../shared/bridge'
 import { calm, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
-import { Icon, Keys, spring } from './kit'
+import { Icon, Keys, ScrollEdge, spring } from './kit'
 
 export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
   { view: 'home', icon: Plant01Icon, label: 'Essentials' },
@@ -50,8 +50,9 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   const unreadTexts = threads.state === 'ready' && threads.data.threads.some((t) => t.unread)
   const noPhone = !snap.phones.length
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8 liquid:bg-none liquid:scroll-edge-bottom">
-      <div className="pointer-events-auto flex items-center gap-2.5">
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8 liquid:bg-none">
+      <ScrollEdge />
+      <div className="pointer-events-auto relative flex items-center gap-2.5">
         <button
           onClick={() => void calm.invoke('openBar')}
           disabled={!canAsk}
@@ -97,7 +98,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.12 }}
-                    className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white liquid:glass-panel liquid:text-ink"
+                    className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white liquid:bg-[var(--glass-fill-strong)] liquid:text-ink liquid:glass-rim"
                   >
                     {off ? 'Pair a phone first' : item.label}
                   </motion.span>

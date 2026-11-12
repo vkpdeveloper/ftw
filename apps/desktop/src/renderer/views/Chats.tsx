@@ -4,8 +4,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { ChatMessage } from '../../shared/protocol'
 import { cache, calm, clock, RequestError, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
 import { useAssistantStream, type LiveItem } from '../lib/stream'
-import { chatRows, Composer, draftAttachment, flyUp, MessageAttachments, primeThumb, riseIn, ScrollEdge, toDrafts, WorkBlock, type ChatRow, type Draft } from '../ui/ChatParts'
-import { AwayNote, Empty, Icon, Pill, RoundButton, Rise, Skeleton } from '../ui/kit'
+import { chatRows, Composer, draftAttachment, flyUp, MessageAttachments, primeThumb, riseIn, toDrafts, WorkBlock, type ChatRow, type Draft } from '../ui/ChatParts'
+import { AwayNote, Empty, Icon, Pill, RoundButton, Rise, ScrollEdge, Skeleton } from '../ui/kit'
 import { Markdown } from '../ui/Markdown'
 
 /** Which conversation is open. [key] stays put when a new chat gets its id, so it does not reload. */

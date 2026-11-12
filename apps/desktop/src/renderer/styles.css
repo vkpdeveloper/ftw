@@ -117,21 +117,6 @@
     inset 0 0 0 0.5px var(--glass-edge);
 }
 
-/* macOS's soft scroll edge: what scrolls under a floating bar blurs out instead of being cut. */
-@utility scroll-edge-bottom {
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
-    -webkit-mask-image: linear-gradient(to top, #000 30%, transparent);
-    mask-image: linear-gradient(to top, #000 30%, transparent);
-  }
-}
-
 @theme {
   --color-bg: var(--bg);
   --color-ink: var(--ink);

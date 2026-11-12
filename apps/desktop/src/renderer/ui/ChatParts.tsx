@@ -268,22 +268,6 @@ export function FileChip({ name, sub, onClick, trailing }: { name: string; sub: 
 
 // ---- composer -----------------------------------------------------------------
 
-/**
- * Liquid glass only: what scrolls under a floating composer blurs out softly.
- * Same look as `scroll-edge-bottom`, but a real element under the field rather
- * than a z-index -1 ::before, which Chromium draws over the field once a
- * composited layer (a code block that scrolls sideways, a row mid-animation)
- * sits under it. Its parent must be positioned and the field after it `relative`.
- */
-export function ScrollEdge() {
-  return (
-    <div
-      aria-hidden
-      className="pointer-events-none absolute inset-0 hidden backdrop-blur-[6px] [mask-image:linear-gradient(to_top,#000_30%,transparent)] liquid:block"
-    />
-  )
-}
-
 export interface Draft {
   path: string
   name: string
