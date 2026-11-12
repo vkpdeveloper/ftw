@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -210,8 +212,7 @@ private fun LiveCameraTile(onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(TILE)
-            .clip(TILE_SHAPE)
-            .background(dockSurface())
+            .then(tileSurface())
             .clickable(onClickLabel = "Open camera", role = Role.Button, onClick = onClick),
     ) {
         CameraPreview(lensFacing = CameraSelector.LENS_FACING_BACK, modifier = Modifier.fillMaxSize(), small = true)
@@ -240,8 +241,7 @@ private fun IconTile(label: String, @DrawableRes icon: Int, onClick: () -> Unit)
     Column(
         modifier = Modifier
             .size(TILE)
-            .clip(TILE_SHAPE)
-            .background(dockSurface())
+            .then(tileSurface())
             .clickable(role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
@@ -263,8 +263,7 @@ private fun PhotoTile(uri: Uri, order: Int, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(TILE)
-            .clip(TILE_SHAPE)
-            .background(dockSurface())
+            .then(tileSurface())
             .clickable(onClickLabel = if (order > 0) "Unpick photo" else "Pick photo", role = Role.Checkbox, onClick = onClick),
     ) {
         if (bitmap != null) {
@@ -536,3 +535,8 @@ private val SMALL_PREVIEW = ResolutionSelector.Builder()
         ResolutionStrategy(android.util.Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
     )
     .build()
+
+/** Glass: a glass tile (frosted inside a sheet with no scene behind it). */
+@Composable
+private fun tileSurface(): Modifier =
+    if (isGlass) Modifier.glass(cornerRadius = 18.dp).clip(TILE_SHAPE) else Modifier.clip(TILE_SHAPE).background(dockSurface())

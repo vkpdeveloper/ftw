@@ -1,5 +1,9 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -144,11 +148,18 @@ internal fun AttachButton(room: Int, onAdd: (List<Uri>) -> Unit) {
     fun openPhotoPicker() = openPicker("No photo picker on this phone") {
         photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
+    val attachSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .clickable(onClickLabel = "Add photos or files", role = Role.Button) { choosing = true },
+            .then(
+                if (isGlass) {
+                    Modifier.glassPress(attachSource, pressedScale = 1.12f).size(44.dp).clip(CircleShape)
+                        .clickable(attachSource, indication = null, onClickLabel = "Add photos or files", role = Role.Button) { choosing = true }
+                } else {
+                    Modifier.size(44.dp).clip(CircleShape)
+                        .clickable(onClickLabel = "Add photos or files", role = Role.Button) { choosing = true }
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -413,8 +424,13 @@ private fun SentFile(attachment: ChatAttachment, modifier: Modifier, onOpen: () 
     val present = remember(attachment.id) { ChatAttachmentStore(context).file(attachment.id).isFile }
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(dockSurface())
+            .then(
+                if (isGlass) {
+                    Modifier.glass(cornerRadius = 18.dp, tint = chatGlassTint(lighter = true)).clip(RoundedCornerShape(18.dp))
+                } else {
+                    Modifier.clip(RoundedCornerShape(18.dp)).background(dockSurface())
+                },
+            )
             .clickable(onClickLabel = "Open file", role = Role.Button) {
                 if (present) onOpen() else FtwToast.show(context, ToastMessage("This file is no longer on this phone"))
             }

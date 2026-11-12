@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.GroupLabel
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -93,6 +96,7 @@ fun ChatHistoryScreen(
     var options by remember { mutableStateOf<ChatHistoryMeta?>(null) }
     var renaming by remember { mutableStateOf<ChatHistoryMeta?>(null) }
 
+    ChatGlassRoot {
     Box(modifier = Modifier.fillMaxSize()) {
         when {
             state.items.isEmpty() && state.query.isNotBlank() && !state.isSearching ->
@@ -115,6 +119,7 @@ fun ChatHistoryScreen(
             onNewChat = onNewChat,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
     }
 
     options?.let { chat ->
@@ -156,6 +161,7 @@ private fun ChatList(
         if (searching) listOf(chatCount(state.items.size) to state.items) else groupByAge(state.items)
     }
     val times = remember(state.items) { ChatTimes(context) }
+    val glass = isGlass
     // The theme has no ripple, and the default press overlay is black: on the
     // dark card a tapped row showed nothing at all.
     CompositionLocalProvider(LocalIndication provides ripple(color = FtwTheme.colors.primary)) {
@@ -178,7 +184,35 @@ private fun ChatList(
             if (state.items.isEmpty()) {
                 item(key = "loading") { LoadingRows() }
             }
-            groups.forEach { (label, chats) ->
+            if (glass) {
+                // Glass: one glass card per group, like iOS grouped lists.
+                groups.forEach { (label, chats) ->
+                    item(key = "group:$label") {
+                        Column {
+                            GroupLabel(label)
+                            Column(Modifier.fillMaxWidth().glass(cornerRadius = 26.dp).clip(RoundedCornerShape(26.dp))) {
+                                chats.forEachIndexed { index, chat ->
+                                    if (index > 0) {
+                                        Box(
+                                            Modifier
+                                                .padding(start = 18.dp)
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(FtwTheme.colors.primary.copy(alpha = 0.08f)),
+                                        )
+                                    }
+                                    HistoryRow(
+                                        chat = chat,
+                                        time = times.label(chat.updatedAt),
+                                        onClick = { onSelectChat(chat.id) },
+                                        onLongClick = { onLongPressChat(chat) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else groups.forEach { (label, chats) ->
                 settingsCardItems(chats, key = { it.id }, label = label) { chat ->
                     HistoryRow(
                         chat = chat,
@@ -283,10 +317,12 @@ private fun HistoryDock(
         backgroundColor = FtwTheme.colors.primaryTrans50,
     )
     val textStyle = FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.9f)
+    val glass = isGlass
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(FtwTheme.colors.primaryInverse)
+            // Glass: no solid band; the pill and the button float on the scene.
+            .then(if (glass) Modifier else Modifier.background(FtwTheme.colors.primaryInverse))
             .navigationBarsPadding()
             .imePadding()
             .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = DOCK_BOTTOM_MARGIN),
@@ -297,8 +333,10 @@ private fun HistoryDock(
             modifier = Modifier
                 .weight(1f)
                 .height(DOCK_HEIGHT)
-                .clip(CircleShape)
-                .background(solidDockSurface())
+                .then(
+                    if (glass) Modifier.glass(cornerRadius = DOCK_HEIGHT / 2).clip(CircleShape)
+                    else Modifier.clip(CircleShape).background(solidDockSurface()),
+                )
                 .padding(start = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
