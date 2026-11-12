@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -118,6 +119,7 @@ import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
+import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberPullPastEnds
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SimpleTextField
@@ -446,6 +448,9 @@ private val ROW_INSET = 12.dp
  * the caller can delete or move them after the motion.
  *
  * Tasks on later days sit in a "Later N" fold under Done, grouped by day.
+ *
+ * The list always scrolls, so it owns vertical drags: pulling up past its end
+ * calls [onPullUpAtBottom] in place of home's swipe up.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -470,10 +475,12 @@ fun HomeTasksList(
     /** Other profiles' open tasks for today, by profile name. */
     others: List<Pair<String, List<TaskItem>>> = emptyList(),
     onOtherToggle: (TaskItem) -> Unit = {},
+    onPullUpAtBottom: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     val scroll = rememberScrollState()
+    val pullUp = rememberPullPastEnds(scroll, onPullDown = null, onPullUp = onPullUpAtBottom)
     // Opening Later grows the list under the fold; follow it down while it
     // expands so the days come into view.
     LaunchedEffect(laterOpen) {
@@ -579,6 +586,7 @@ fun HomeTasksList(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .nestedScroll(pullUp)
                     .verticalScroll(scroll)
                     // At least the viewport tall, so the list sits on the dock.
                     .heightIn(min = maxHeight)
