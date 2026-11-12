@@ -61,8 +61,9 @@ export function Viewer({
   const copy = async () => toast((await calm.invoke('itemCopyImage', entry.item)) ? 'Image copied' : 'Could not copy that image')
 
   return (
+    // In Liquid glass the page shows through blurred, like a macOS scrim; the corners follow the window's (WINDOW_RADIUS).
     <motion.div
-      className="fixed inset-0 z-40 flex flex-col bg-bg"
+      className="fixed inset-0 z-40 flex flex-col bg-bg liquid:rounded-[16px] liquid:bg-[color-mix(in_srgb,var(--bg)_58%,transparent)] liquid:backdrop-blur-[40px] liquid:backdrop-saturate-150"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.14 } }}
@@ -254,7 +255,7 @@ function Text({ entry }: { entry: ViewerEntry }) {
   return (
     <div className="relative mx-auto h-full max-w-4xl">
       {text ? (
-        <pre className="scroll selectable max-h-full whitespace-pre-wrap break-words rounded-[14px] bg-surface p-5 font-mono text-[12.5px] leading-relaxed">
+        <pre className="scroll selectable max-h-full whitespace-pre-wrap break-words rounded-[14px] bg-surface p-5 font-mono text-[12.5px] leading-relaxed liquid:glass-rim">
           {text.text}
           {text.cut ? <span className="block pt-4 text-ink/45">Showing the start of this file.</span> : null}
         </pre>

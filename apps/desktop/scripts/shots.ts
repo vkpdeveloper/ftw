@@ -191,6 +191,13 @@ async function run() {
             if (tab !== 'Tasks') await shot(page, `lists-${tab.toLowerCase()}-${theme}-${size}`)
           }
         }
+        if (name === 'photos') {
+          await page.locator('[data-photo]').first().click()
+          await sleep(1200)
+          await shot(page, `viewer-${theme}-${size}`)
+          await page.keyboard.press('Escape')
+          await sleep(400)
+        }
       }
     }
   }
