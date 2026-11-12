@@ -292,6 +292,18 @@
   background: none;
   line-height: 1.5;
 }
+/* On glass the page surface is fainter, so code gets the stronger fill and blocks a rim like the other cards. */
+[data-look='liquid'] .md code {
+  background: var(--surface-strong);
+}
+[data-look='liquid'] .md pre {
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    inset 0 0 0 0.5px var(--glass-edge);
+}
+[data-look='liquid'] .md pre code {
+  background: none;
+}
 .md blockquote {
   padding-left: 12px;
   border-left: 2px solid color-mix(in srgb, var(--ink) 25%, transparent);
