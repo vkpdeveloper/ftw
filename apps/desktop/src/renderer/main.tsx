@@ -4,12 +4,13 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import type { CalmBridge } from '../shared/bridge'
 import { cache, calm, useSnapshot } from './lib/calm'
-import { useLook } from './lib/look'
+import { useLiquidLook, useLook } from './lib/look'
 
 function Root({ children }: { children: ReactNode }) {
   const appearance = useSnapshot().phone?.appearance
   // Banners are always dark, in the phone's font.
   useLook(calm.windowKind === 'banner' ? { theme: 'dark', ink: '#fff', font: appearance?.font ?? 'system' } : appearance)
+  useLiquidLook()
   return <MotionConfig reducedMotion="user">{children}</MotionConfig>
 }
 

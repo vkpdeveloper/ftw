@@ -50,7 +50,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   const unreadTexts = threads.state === 'ready' && threads.data.threads.some((t) => t.unread)
   const noPhone = !snap.phones.length
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8">
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8 liquid:bg-none liquid:scroll-edge-bottom">
       <div className="pointer-events-auto flex items-center gap-2.5">
         <button
           onClick={() => void calm.invoke('openBar')}
@@ -80,7 +80,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                 onMouseLeave={() => setHover((h) => (h === item.view ? null : h))}
                 className="relative grid h-11 w-11 place-items-center rounded-full"
               >
-                {selected ? <motion.span layoutId="dock-bubble" className="absolute inset-0 rounded-full bg-surface-strong" transition={spring} /> : null}
+                {selected ? <motion.span layoutId="dock-bubble" className="absolute inset-0 rounded-full bg-surface-strong liquid:glass-rim" transition={spring} /> : null}
                 <motion.span
                   className="relative"
                   animate={{ opacity: selected ? 1 : off ? 0.25 : 0.6, scale: selected ? 1 : 0.94 }}
@@ -97,7 +97,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.12 }}
-                    className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white"
+                    className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white liquid:glass-panel liquid:text-ink"
                   >
                     {off ? 'Pair a phone first' : item.label}
                   </motion.span>

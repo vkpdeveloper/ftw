@@ -6,7 +6,7 @@ import type { CallAudioStatus, Candidate, Snapshot } from '../../shared/bridge'
 import { calm, timeAgo, useNow, useSnapshot } from '../lib/calm'
 import { bytesLabel, pathLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
-import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
+import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Segmented, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
 
 let addOnOpen = false
 /** The next time Settings opens, it opens on the Add a phone sheet. */
@@ -358,6 +358,23 @@ function General({ snap }: { snap: Snapshot }) {
         title="Open at login"
         trailing={<Switch label="Open at login" checked={settings.startAtLogin} onChange={(on) => void calm.invoke('setSettings', { startAtLogin: on })} />}
       />
+      {os === 'darwin' ? (
+        <Row
+          title="Style"
+          trailing={
+            <div className="w-[220px]">
+              <Segmented
+                options={[
+                  { value: 'liquid', label: 'Liquid glass' },
+                  { value: 'paper', label: 'Paper' },
+                ]}
+                value={settings.look}
+                onChange={(look) => void calm.invoke('setSettings', { look })}
+              />
+            </div>
+          }
+        />
+      ) : null}
       {os === 'darwin' ? (
         <Row
           title="Hide from Dock in the background"

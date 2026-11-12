@@ -53,6 +53,7 @@ export const defaultSettings = (): Settings => ({
   extensionToken: randomBytes(16).toString('hex'),
   hideDockInBackground: false,
   shareUsage: true,
+  look: process.platform === 'darwin' ? 'liquid' : 'paper',
 })
 
 export const settingsStore = {

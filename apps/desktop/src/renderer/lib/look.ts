@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { Appearance } from '../../shared/protocol'
+import { useSnapshot } from './calm'
 
 const SYSTEM_STACK = "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Cantarell', 'Ubuntu', sans-serif"
 
@@ -37,4 +38,20 @@ export function useLook(appearance: Appearance | null | undefined) {
     root.style.setProperty('--font', font.family)
     root.style.setProperty('--display-weight', String(font.display))
   }, [appearance?.theme, appearance?.ink, appearance?.font])
+}
+
+/** True while this Mac draws Liquid glass. Pages style for it with the `liquid:` variant. */
+export function useLiquid() {
+  const snap = useSnapshot()
+  return snap.os === 'darwin' && snap.settings.look === 'liquid'
+}
+
+/** Marks the window `data-look="liquid"` so styles.css swaps in the glass tokens. */
+export function useLiquidLook() {
+  const liquid = useLiquid()
+  useEffect(() => {
+    const root = document.documentElement
+    if (liquid) root.dataset.look = 'liquid'
+    else delete root.dataset.look
+  }, [liquid])
 }

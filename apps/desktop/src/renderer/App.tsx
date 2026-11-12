@@ -120,7 +120,7 @@ function Shell() {
       <AnimatePresence>
         {dropping ? (
           <motion.div
-            className="pointer-events-none fixed inset-3 z-50 grid place-items-center rounded-[28px] border-2 border-dashed border-ink/40 bg-bg/85"
+            className="pointer-events-none fixed inset-3 z-50 grid place-items-center rounded-[28px] border-2 border-dashed border-ink/40 bg-bg/85 liquid:glass-panel"
             initial={{ opacity: 0, scale: 0.985 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}

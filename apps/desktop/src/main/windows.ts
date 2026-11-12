@@ -1,6 +1,7 @@
 import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
+import { addGlass, WINDOW_RADIUS } from './glass'
 import { corner, restorable, type Rect } from './placement'
 
 /** Windows shows notifications bottom right, so banners and the call card go there too. */
@@ -61,21 +62,26 @@ function rememberPlace(win: BrowserWindow, name: Placed) {
   win.on('resize', save)
 }
 
-export function createMainWindow(showOnReady: boolean): BrowserWindow {
+/**
+ * [liquid] (macOS only) makes the window see-through with Liquid glass under
+ * the page. [place] keeps the bounds of a window made again for a new look.
+ */
+export function createMainWindow(showOnReady: boolean, liquid = false, place?: Rect): BrowserWindow {
   const mac = process.platform === 'darwin'
   const win = new BrowserWindow({
     width: 1080,
     height: 740,
-    ...savedPlace('main'),
+    ...(place ?? savedPlace('main')),
     minWidth: 720,
     minHeight: 520,
     show: false,
     title: 'CalmOS',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff',
+    ...(liquid ? { transparent: true, backgroundColor: '#00000000' } : { backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff' }),
     autoHideMenuBar: true,
     ...(mac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 20 } } : {}),
     webPreferences: webPreferences('main'),
   })
+  if (liquid) addGlass(win, WINDOW_RADIUS)
   keepLinksOutside(win)
   rememberPlace(win, 'main')
   if (showOnReady) win.once('ready-to-show', () => win.show())

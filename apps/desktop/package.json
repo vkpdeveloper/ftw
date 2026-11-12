@@ -51,5 +51,9 @@
     "tailwindcss": "4.3.3",
     "typescript": "6.0.3",
     "vite": "8.3.5"
+  },
+  "optionalDependencies": {
+    "electron-liquid-glass": "1.1.1",
+    "node-gyp-build": "4.8.4"
   }
 }

@@ -4,6 +4,13 @@
 //   bunx electron-vite build && bun scripts/shots.ts [outDir]
 //   CALMOS_APP=release/mac-arm64/CalmOS.app/Contents/MacOS/CalmOS bun scripts/shots.ts
 //
+// CALMOS_SHOTS_LOOK=paper|liquid picks the macOS look (Liquid glass is the
+// Mac default). The native glass under the window is not in a page
+// screenshot, so CALMOS_SHOTS_BACKDROP=<image> paints that image, blurred,
+// behind the see-through page to stand in for the desktop. CALMOS_SHOTS_VIEWS
+// (e.g. "home,settings") shoots only those views and skips the extras.
+// CALMOS_SHOTS_PORT moves the fake phone off 47911, to run two at once.
+//
 // CALMOS_APP runs a packaged build instead of out/. CALMOS_APP_ARGS adds
 // Electron flags (e.g. --ozone-platform=headless on a Linux box with no
 // display). CALMOS_SHOTS_MDNS=1 makes the app find the fake phone by mDNS
@@ -11,7 +18,7 @@
 //
 // Uses throwaway profiles for both sides, so it never touches a real pairing.
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,7 +33,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const step = (text: string) => console.log(`- ${text}`)
 
 // Its own port: 47811 on localhost may already be an emulator's adb forward.
-const PORT = 47911
+const PORT = Number(process.env.CALMOS_SHOTS_PORT ?? 47911)
 const phone = spawn('bun', ['scripts/fake-phone.ts', '--port', String(PORT), '--dir', join(scratch, 'phone'), '--name', 'Fake Pixel'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] })
 let phoneLog = ''
 phone.stdout.on('data', (d: Buffer) => {
@@ -43,6 +50,30 @@ async function waitForLog(text: string, ms = 20_000) {
   }
 }
 
+const backdropFile = process.env.CALMOS_SHOTS_BACKDROP
+const backdropUrl = backdropFile ? `data:image/jpeg;base64,${readFileSync(backdropFile).toString('base64')}` : null
+
+/** Paints the stand-in desktop, blurred like the glass would, under the page. */
+async function backdrop(page: Page) {
+  if (!backdropUrl) return
+  // A string, as this file is checked without the DOM types.
+  await page.evaluate(`(async () => {
+    const img = new Image()
+    img.src = ${JSON.stringify(backdropUrl)}
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = innerWidth
+    canvas.height = innerHeight
+    const scale = Math.max(canvas.width / img.width, canvas.height / img.height) * 1.15
+    const ctx = canvas.getContext('2d')
+    ctx.filter = 'blur(26px) saturate(1.25)'
+    ctx.drawImage(img, (canvas.width - img.width * scale) / 2, (canvas.height - img.height * scale) / 2, img.width * scale, img.height * scale)
+    document.documentElement.style.background = 'url(' + canvas.toDataURL('image/jpeg', 0.9) + ') center / cover'
+  })()`)
+}
+
+const onlyViews = process.env.CALMOS_SHOTS_VIEWS?.split(',')
+
 // Tiling window managers (yabai, i3) ignore setContentSize, so the page
 // viewport is emulated as well to get exact sizes.
 async function mainSize(app: ElectronApplication, page: Page, width: number, height: number) {
@@ -52,6 +83,7 @@ async function mainSize(app: ElectronApplication, page: Page, width: number, hei
   }, [width, height] as const)
   await page.setViewportSize({ width, height })
   await sleep(450)
+  await backdrop(page)
 }
 
 async function viewport(page: Page) {
@@ -74,8 +106,9 @@ const VIEWS: [string, string][] = [
   ['Messages', 'messages'],
   ['Calls', 'calls'],
   ['Photos', 'photos'],
-  ['Phone apps', 'apps'],
-  ['Tasks and lists', 'lists'],
+  ['Files', 'files'],
+  ['Apps', 'apps'],
+  ['Lists', 'lists'],
   ['Chats', 'chats'],
   ['Screen time', 'time'],
   ['Settings', 'settings'],
@@ -85,6 +118,10 @@ let failurePage: Page | null = null
 
 async function run() {
   await waitForLog('listening on')
+  if (process.env.CALMOS_SHOTS_LOOK) {
+    mkdirSync(join(scratch, 'desktop'), { recursive: true })
+    writeFileSync(join(scratch, 'desktop', 'settings.json'), JSON.stringify({ look: process.env.CALMOS_SHOTS_LOOK }))
+  }
   const app = await _electron.launch({
     executablePath: process.env.CALMOS_APP ?? electronPath,
     args: [...(process.env.CALMOS_APP ? [] : [join(root, 'out/main/index.js')]), ...(process.env.CALMOS_APP_ARGS?.split(' ') ?? [])],
@@ -131,7 +168,7 @@ async function run() {
     for (const [width, height, size] of [[1080, 740, 'normal'], [720, 520, 'small']] as const) {
       await mainSize(app, page, width, height)
       step(`${theme} ${size}: viewport ${await viewport(page)}`)
-      for (const [label, name] of VIEWS) {
+      for (const [label, name] of VIEWS.filter(([, name]) => !onlyViews || onlyViews.includes(name))) {
         await go(page, label)
         if (name === 'messages') {
           await page.getByText('Mom', { exact: true }).first().click().catch(() => {})
@@ -146,6 +183,11 @@ async function run() {
     }
   }
 
+  if (onlyViews) {
+    await app.close()
+    return
+  }
+
   step('live events')
   await mainSize(app, page, 1080, 740)
   say('theme dark')
@@ -154,7 +196,7 @@ async function run() {
   say('otp')
   await sleep(1200)
   await shot(page, 'home-deep-otp-dark')
-  await go(page, 'Tasks and lists')
+  await go(page, 'Lists')
   await page.getByPlaceholder('Add a task').fill('Call the bank')
   await page.keyboard.press('Enter')
   await sleep(900)
