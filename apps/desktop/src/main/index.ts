@@ -23,6 +23,7 @@ import { hostname, networkInterfaces } from 'node:os'
 import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { Readable } from 'node:stream'
 import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
@@ -41,6 +42,7 @@ import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { downloadEntries, uploadPaths } from './phonefiles'
+import { SEGMENT, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { PeerError, type Peer, type Wire } from '../core/peer'
@@ -54,6 +56,7 @@ import {
   type ChatStep,
   type ChatUpload,
   type FileOffer,
+  type MediaPart,
   type Notif,
   type Otp,
   type Platform,
@@ -794,9 +797,68 @@ async function fetchItem(item: PhoneItem): Promise<string | null> {
 
 async function serveItem(request: Request): Promise<Response> {
   const item = itemFromUrl(request.url)
+  if (item?.kind === 'video') return serveVideo(item, request.headers.get('range'))
   const file = item ? await fetchItem(item) : null
   if (!file) return new Response('Not there', { status: 404 })
   return net.fetch(pathToFileURL(file).toString())
+}
+
+/** One range of a Photos video: from the cache once it is all here, else straight from the phone. */
+async function serveVideo(item: PhoneItem, header: string | null): Promise<Response> {
+  const range = parseRange(header)
+  if (!range) return new Response(null, { status: 416 })
+  const cached = items.get(item)
+  if (cached) {
+    const size = statSync(cached).size
+    if (range.first >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } })
+    const last = Math.min(range.last ?? size - 1, size - 1)
+    const body = Readable.toWeb(createReadStream(cached, { start: range.first, end: last })) as ReadableStream<Uint8Array>
+    return new Response(body, { status: 206, headers: partialHeaders(range.first, last, size, mimeOf(cached)) })
+  }
+  const peer = focused()?.peer
+  if (!peer || item.kind === 'file') return new Response(null, { status: 404 })
+  const ask = async (offset: number, length: number) =>
+    (await peer.request('photos.get', { photoId: item.id, offset, length }, { timeoutMs: 20_000 })) as unknown as MediaPart
+  let part: MediaPart | null
+  try {
+    part = await ask(range.first, range.last === null ? SEGMENT : Math.min(SEGMENT, range.last - range.first + 1))
+  } catch {
+    return new Response(null, { status: 404 })
+  }
+  const { size, mime } = part
+  const last = Math.min(range.last ?? size - 1, size - 1)
+  let next = range.first
+  let current: number | null = null
+  let cancelled = false
+  // One segment per pull: the next is asked for only once the player has
+  // taken what came before, so at most one segment waits in memory.
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const segment = part ?? (await ask(next, Math.min(SEGMENT, last - next + 1)))
+      part = null
+      if (cancelled) {
+        // The player let go while this was asked for: take the stream only to stop it.
+        peer.acceptStream(segment.stream, { data: () => {}, end: () => {} })
+        return peer.cancelIncoming(segment.stream)
+      }
+      next += segment.length ?? segment.size
+      current = segment.stream
+      await new Promise<void>((resolve, reject) =>
+        peer.acceptStream(segment.stream, {
+          data: (chunk) => controller.enqueue(new Uint8Array(chunk)),
+          end: (ok) => (ok ? resolve() : reject(new Error('The phone stopped the video'))),
+        }),
+      )
+      current = null
+      if (next > last) controller.close()
+    },
+    // The player moved on (a seek, or the viewer closed): stop the phone sending the rest.
+    cancel: () => {
+      cancelled = true
+      if (current !== null) peer.cancelIncoming(current)
+    },
+  })
+  return new Response(body, { status: 206, headers: partialHeaders(range.first, last, size, mime || mimeOf(item.name)) })
 }
 
 const appIcons = new Map<string, string | null>()
@@ -1035,10 +1097,19 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return true
   },
   async itemSave(item) {
+    const label = item.kind === 'photo' ? 'Photo' : item.kind === 'video' ? 'Video' : 'File'
+    const peer = focused()?.peer
+    // A video not fetched yet goes straight to Downloads, with its progress on Home.
+    if (item.kind === 'video' && !items.get(item) && peer) {
+      const offer = await peer.request('photos.get', { photoId: item.id }, { timeoutMs: 20_000 }).catch(() => null)
+      const saved = offer ? await transfers.receive(peer, offer as unknown as FileOffer) : null
+      if (saved) showNotice(`${label} saved`, 'In Downloads', () => shell.showItemInFolder(saved))
+      return saved !== null
+    }
     const file = await fetchItem(item)
     if (!file) return false
     const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? item.name)
-    showNotice(`${item.kind === 'photo' ? 'Photo' : 'File'} saved`, 'In Downloads', () => shell.showItemInFolder(saved))
+    showNotice(`${label} saved`, 'In Downloads', () => shell.showItemInFolder(saved))
     return true
   },
   async itemCopyImage(item) {

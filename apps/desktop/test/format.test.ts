@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { awayLine, barLabel, dayLabel, shortDate, sinceLabel, threadMarks } from '../src/renderer/lib/format'
+import { awayLine, barLabel, dayLabel, durationLabel, shortDate, sinceLabel, threadMarks } from '../src/renderer/lib/format'
 
 const now = new Date(2026, 10, 11, 21, 41).getTime()
 
@@ -52,4 +52,10 @@ test('row dates keep the clock only for today and the year only for other years'
   expect(shortDate(new Date(2026, 10, 9, 9, 0).getTime(), now)).toBe('Mon')
   expect(shortDate(new Date(2026, 9, 2).getTime(), now)).toBe('Oct 2')
   expect(shortDate(new Date(2025, 9, 2).getTime(), now)).toBe('Oct 2, 2025')
+})
+
+test('video lengths read like a player shows them', () => {
+  expect(durationLabel(7_400)).toBe('0:07')
+  expect(durationLabel(65_000)).toBe('1:05')
+  expect(durationLabel(3_725_000)).toBe('1:02:05')
 })

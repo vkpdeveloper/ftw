@@ -170,7 +170,7 @@ export interface CachedAnswer {
 }
 
 /** Something on the phone the viewer can show, save, copy, drag or open. */
-export type PhoneItem = { kind: 'photo'; id: string; name: string } | ({ kind: 'file' } & PhoneEntry)
+export type PhoneItem = { kind: 'photo' | 'video'; id: string; name: string } | ({ kind: 'file' } & PhoneEntry)
 
 export interface OpenWithApp {
   id: string

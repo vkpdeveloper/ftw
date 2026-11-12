@@ -13,6 +13,11 @@ describe('calmfile urls', () => {
     expect(itemFromUrl(itemUrl(item))).toEqual(item)
   })
 
+  test('a video stays a video, so it streams in ranges', () => {
+    const item: PhoneItem = { kind: 'video', id: 'video:77', name: 'VID_1.mp4' }
+    expect(itemFromUrl(itemUrl(item))).toEqual(item)
+  })
+
   test('other schemes and urls without a target are refused', () => {
     expect(itemFromUrl('file:///etc/passwd')).toBeNull()
     expect(itemFromUrl('calmfile://item/?name=x')).toBeNull()
