@@ -5,7 +5,7 @@ import type { PhoneItem } from '../../shared/bridge'
 import { itemUrl, type Preview } from '../../shared/items'
 import { calm } from '../lib/calm'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from './ContextMenu'
-import { ItemMenuItems } from './ItemMenu'
+import { ItemMenuItems, useCanCopyFiles } from './ItemMenu'
 import { Icon, Pill, RoundButton, useToast } from './kit'
 
 export interface ViewerEntry {
@@ -39,6 +39,7 @@ export function Viewer({
 }) {
   const entry = entries[index]
   const toast = useToast()
+  const canCopyFiles = useCanCopyFiles()
   const hasPrev = index > 0
   const hasNext = index < entries.length - 1
 
@@ -46,7 +47,14 @@ export function Viewer({
     const onKey = (e: KeyboardEvent) => {
       // An open menu or a sheet on top has the keys.
       if ((e.target as HTMLElement | null)?.closest('[role="menu"]') || document.querySelector('[role="dialog"]')) return
-      if (e.key === 'Escape' || e.key === ' ') {
+      const video = document.querySelector<HTMLVideoElement>('video[data-stage]')
+      // A focused player seeks with the arrows and plays with Space itself.
+      if (video && e.target === video && e.key !== 'Escape') return
+      if (video && e.key === ' ') {
+        e.preventDefault()
+        if (video.paused) void video.play()
+        else video.pause()
+      } else if (e.key === 'Escape' || e.key === ' ') {
         e.preventDefault()
         onClose()
       } else if (e.key === 'ArrowLeft' && hasPrev) onIndex(index - 1)
@@ -59,6 +67,10 @@ export function Viewer({
   if (!entry) return null
   const save = async () => toast((await calm.invoke('itemSave', entry.item)) ? 'Saved to Downloads' : 'Could not save that')
   const copy = async () => toast((await calm.invoke('itemCopyImage', entry.item)) ? 'Image copied' : 'Could not copy that image')
+  const copyVideo = async () => {
+    toast('Getting the video')
+    toast((await calm.invoke('itemCopyFiles', [entry.item])) ? 'Copied, paste it in a folder' : 'Could not copy that')
+  }
 
   return (
     // In Liquid glass the page shows through blurred, like a macOS scrim; the corners follow the window's (WINDOW_RADIUS).
@@ -79,6 +91,7 @@ export function Viewer({
         </div>
         <div className="no-drag flex items-center gap-2">
           {entry.preview === 'image' ? <RoundButton icon={Copy01Icon} label="Copy image" size={36} onClick={() => void copy()} /> : null}
+          {entry.preview === 'video' && canCopyFiles ? <RoundButton icon={Copy01Icon} label="Copy video" size={36} onClick={() => void copyVideo()} /> : null}
           <RoundButton icon={Download04Icon} label="Save to computer" size={36} onClick={() => void save()} />
           {entry.preview !== 'image' ? <RoundButton icon={LinkSquare02Icon} label="Open on computer" size={36} onClick={() => void calm.invoke('itemOpen', entry.item)} /> : null}
           <RoundButton icon={Cancel01Icon} label="Close" size={36} onClick={onClose} />
@@ -265,22 +278,25 @@ function Text({ entry }: { entry: ViewerEntry }) {
   )
 }
 
+/** Fits like a photo: as big as the stage allows at its own shape, never past its own size. */
 function Video({ entry }: { entry: ViewerEntry }) {
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
-  if (failed) return <NoPreview entry={entry} />
+  if (failed) return <NoPreview entry={entry} label="Could not play this video" />
   return (
-    <div className="relative flex h-full w-full flex-col items-center justify-center gap-4">
+    <div className="relative flex h-full w-full items-center justify-center">
+      {entry.thumb && !loaded ? <img src={entry.thumb} alt="" draggable={false} className="absolute max-h-full max-w-full object-contain" style={{ height: '100%' }} /> : null}
       <video
+        data-stage
         src={itemUrl(entry.item)}
-        preload="metadata"
-        muted
+        controls
+        autoPlay
+        playsInline
         onLoadedData={() => setLoaded(true)}
         onError={() => setFailed(true)}
-        className="max-h-[80%] max-w-full rounded-[14px]"
+        className="relative max-h-full max-w-full rounded-[14px] object-contain"
         style={{ opacity: loaded ? 1 : 0 }}
       />
-      {loaded ? <Pill onClick={() => void calm.invoke('itemOpen', entry.item)}>Open on computer</Pill> : null}
       <Loading shown={!loaded} />
     </div>
   )

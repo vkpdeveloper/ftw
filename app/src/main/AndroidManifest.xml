@@ -27,9 +27,11 @@
     <!-- Chat + sheet: the live camera tile and FTW's own camera -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <!-- Chat + sheet: the latest photos row. Android 13+ reads images only,
-         14+ can grant a chosen few, older versions read storage. -->
+    <!-- Chat + sheet: the latest photos row. Computers: Photos, which also
+         lists videos. Android 13+ splits images and videos, 14+ can grant a
+         chosen few, older versions read storage. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"

@@ -11,6 +11,8 @@ export const FEATURES = [
   'files',
   'links',
   'photos',
+  /** Videos in photos.recent. A phone sends them only to a computer that lists this. */
+  'videos',
   'phonefiles',
   'device',
   'media',
@@ -104,6 +106,17 @@ export interface Photo {
   width: number
   height: number
   size: number
+  /** Only videos say so; older phones never send one. */
+  kind?: 'video'
+  /** Videos: length in ms. */
+  duration?: number
+  mime?: string
+}
+
+/** A ranged photos.get answer: [length] bytes from [offset] follow on the stream; size is the whole file's. */
+export interface MediaPart extends FileOffer {
+  offset?: number
+  length?: number
 }
 
 /** A file or folder in the phone's shared storage. `path` is absolute on the phone. */
@@ -274,7 +287,7 @@ export interface Requests {
   'contacts.search': [{ q: string }, { contacts: Contact[] }]
   'photos.recent': [{ limit?: number; before?: number }, { photos: Photo[] }]
   'photos.thumb': [{ photoId: string }, { data: string }]
-  'photos.get': [{ photoId: string }, FileOffer]
+  'photos.get': [{ photoId: string; offset?: number; length?: number }, MediaPart]
   'files.roots': [Empty, { roots: StorageRoot[] }]
   'files.list': [{ path: string }, { path: string; entries: PhoneEntry[] }]
   'files.stat': [{ path: string }, { entry: PhoneEntry }]

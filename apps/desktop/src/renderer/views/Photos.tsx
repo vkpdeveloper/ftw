@@ -2,10 +2,10 @@ import { Download04Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence } from 'motion/react'
 import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import type { PhoneItem } from '../../shared/bridge'
-import { imageUrl, previewOf } from '../../shared/items'
+import { imageUrl } from '../../shared/items'
 import type { Photo } from '../../shared/protocol'
 import { calm, clock, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
-import { bytesLabel } from '../lib/format'
+import { bytesLabel, durationLabel } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '../ui/ContextMenu'
 import { ItemMenuItems } from '../ui/ItemMenu'
 import { AwayNote, Empty, Page, PhoneImage, Pill, RoundButton, Skeleton, useToast } from '../ui/kit'
@@ -13,7 +13,8 @@ import { Viewer, type ViewerEntry } from '../ui/Viewer'
 
 const FIRST_TILES = 24
 
-const itemOf = (photo: Photo): PhoneItem => ({ kind: 'photo', id: photo.id, name: photo.name })
+const itemOf = (photo: Photo): PhoneItem => ({ kind: photo.kind === 'video' ? 'video' : 'photo', id: photo.id, name: photo.name })
+const previewOf = (photo: Photo) => (photo.kind === 'video' ? 'video' : 'image')
 
 export function Photos() {
   const phone = useSnapshot().phone
@@ -34,8 +35,8 @@ export function Photos() {
       list.map((photo) => ({
         key: photo.id,
         item: itemOf(photo),
-        preview: previewOf(photo.name) === 'video' ? 'video' : 'image',
-        detail: `${clock(photo.time)}, ${bytesLabel(photo.size)}`,
+        preview: previewOf(photo),
+        detail: [clock(photo.time), photo.kind === 'video' ? durationLabel(photo.duration ?? 0) : null, bytesLabel(photo.size)].filter(Boolean).join(', '),
         thumb: phone ? imageUrl('photo', phone.id, photo.id) : undefined,
       })),
     [list, phone?.id],
@@ -77,7 +78,7 @@ export function Photos() {
               ))}
             </div>
           </ContextMenuTrigger>
-          <ContextMenuContent>{menuFor ? <ItemMenuItems item={itemOf(menuFor)} preview={previewOf(menuFor.name) === 'video' ? 'video' : 'image'} /> : null}</ContextMenuContent>
+          <ContextMenuContent>{menuFor ? <ItemMenuItems item={itemOf(menuFor)} preview={previewOf(menuFor)} /> : null}</ContextMenuContent>
         </ContextMenu>
         {list.length >= limit && !away ? (
           <div className="flex justify-center pt-5">
@@ -96,14 +97,19 @@ function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
   const toast = useToast()
   const [ready, setReady] = useState(false)
   const item = itemOf(photo)
+  const video = photo.kind === 'video'
 
   // The full photo has to be on disk before a drag starts, so fetch it as soon as the pointer arrives.
+  // Videos can be big, so they come over only once someone drags one.
   const prefetch = () => {
-    if (ready) return
+    if (ready || video) return
     void calm.invoke('itemPrefetch', item).then(setReady)
   }
 
-  const save = async () => toast((await calm.invoke('itemSave', item)) ? 'Saved to Downloads' : 'Could not save that photo')
+  const save = async () => {
+    if (video) toast('Saving the video')
+    toast((await calm.invoke('itemSave', item)) ? 'Saved to Downloads' : `Could not save that ${video ? 'video' : 'photo'}`)
+  }
 
   return (
     <div
@@ -116,11 +122,16 @@ function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
       onDragStart={(e) => {
         e.preventDefault()
         void calm.invoke('itemDrag', [item]).then((dragged) => {
-          if (!dragged) toast('Getting the full photo, try again in a moment')
+          if (!dragged) toast(`Getting the full ${video ? 'video' : 'photo'}, try again in a moment`)
         })
       }}
     >
       <PhoneImage kind="photo" id={photo.id} className="h-full w-full" />
+      {video ? (
+        <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full bg-black/55 px-2 py-[3px] text-[11.5px] font-medium leading-none tabular-nums text-white">
+          {durationLabel(photo.duration ?? 0)}
+        </span>
+      ) : null}
       <div className="absolute bottom-1.5 right-1.5 opacity-0 transition-opacity group-hover:opacity-100" onClick={(e) => e.stopPropagation()}>
         <RoundButton icon={Download04Icon} label="Save to Downloads" size={32} onClick={() => void save()} />
       </div>

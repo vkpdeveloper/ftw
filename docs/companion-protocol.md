@@ -111,9 +111,21 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `clip.set` | both | `text` |
 | `file.offer` | both | `stream`, `name`, `size`, `mime`, `clip?` | Receiver saves to Downloads (phone: MediaStore Downloads/CalmOS; desktop: ~/Downloads). Sender starts streaming right away. With `clip: true` (see below) it goes on the clipboard instead. |
 | `link.open` | both | `url` |
-| `photos.recent` | desktop, request | `limit?`, `before?` (a `time`) -> `photos: [{id, name, time, added, width, height, size}]`, newest first |
+| `photos.recent` | desktop, request | `limit?`, `before?` (a `time`) -> `photos: [{id, name, time, added, width, height, size, kind?, duration?, mime?}]`, newest first |
 | `photos.thumb` | desktop, request | `photoId` -> `data` (JPEG base64, 256 px long side) |
-| `photos.get` | desktop, request | `photoId` -> `stream`, `name`, `size`, `mime`, then the stream |
+| `photos.get` | desktop, request | `photoId`, `offset?`, `length?` -> `stream`, `name`, `size`, `mime`, `offset?`, `length?`, then the stream |
+
+Videos (`videos`): the phone puts videos in `photos.recent` only for a
+computer whose hello lists `videos`, merged with the photos by `added`,
+newest first. A video has an id starting `video:` (then its MediaStore id),
+`kind: "video"`, `duration` in ms and its `mime`; photos have none of these.
+The phone lists `videos` while it can read videos (Android 13+:
+`READ_MEDIA_VIDEO`, or a partial pick of photos and videos; older: storage).
+`photos.thumb` gives a video's poster frame. `photos.get` on a video may
+carry `offset` and `length` to send only those bytes: the reply echoes them
+and `size` stays the whole file's, so a computer can play a long video
+straight off the phone in ranges. `offset` at or past the end fails. With
+neither field, `photos.get` sends the whole file, as before.
 
 Clipboard images (`clipimage`): a copied image travels as a `file.offer`
 with `clip: true`, `mime: "image/png"`, PNG bytes at most 4096 px on the long
@@ -236,4 +248,4 @@ Play: All files access (`MANAGE_EXTERNAL_STORAGE`) lives only in CalmOS Link, so
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.

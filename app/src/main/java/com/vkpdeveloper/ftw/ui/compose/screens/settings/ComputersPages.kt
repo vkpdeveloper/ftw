@@ -3,6 +3,8 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +39,7 @@ import com.vkpdeveloper.ftw.link.LinkPeers
 import com.vkpdeveloper.ftw.link.LinkSms
 import com.vkpdeveloper.ftw.link.LinkWire
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -102,15 +105,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
                 read = { prefs.companionCalls },
                 write = { prefs.companionCalls = it },
             )
-            FeatureSwitch(
-                title = "Photos",
-                setting = Analytics.CompanionSetting.PHOTOS,
-                capability = Capability.PHOTOS,
-                why = "To browse your recent photos from your computer.",
-                onEnable = onEnable,
-                read = { prefs.companionPhotos },
-                write = { prefs.companionPhotos = it },
-            )
+            PhotosRow(prefs, onEnable)
             PhoneFilesRow(prefs, onEnable)
             FeatureSwitch(
                 title = "Screen time",
@@ -194,6 +189,44 @@ private fun FeatureSwitch(
             else -> {
                 waiting = true
                 onEnable(capability, why)
+            }
+        }
+    }
+}
+
+/**
+ * Photos, which also lists videos. Turning it on asks for both; someone who
+ * allowed photos before videos came gets one more row to allow videos too.
+ */
+@Composable
+private fun PhotosRow(prefs: Prefs, onEnable: EnableCapability) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(prefs.companionPhotos) }
+    var videos by remember { mutableStateOf(PermissionStatus.isVideosGranted(context)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val now = PermissionStatus.isVideosGranted(context)
+        if (now != videos) Link.sync(context)
+        videos = now
+    }
+    FeatureSwitch(
+        title = "Photos",
+        setting = Analytics.CompanionSetting.PHOTOS,
+        capability = Capability.PHOTOS,
+        why = "To browse your recent photos and videos from your computer.",
+        onEnable = onEnable,
+        read = { prefs.companionPhotos },
+        write = {
+            prefs.companionPhotos = it
+            on = it
+        },
+    )
+    if (on && !videos && PermissionStatus.isPhotosGranted(context)) {
+        SettingsItem(title = "Videos") {
+            Spacer(Modifier.width(12.dp))
+            PillButton("Allow") {
+                PermissionFlowGuard.begin()
+                ask.launch(PermissionStatus.runtimePermissions(Capability.PHOTOS))
             }
         }
     }

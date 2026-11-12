@@ -253,6 +253,39 @@ function photoFile(id: string, thumb: boolean): { path: string; mime: string } {
   return { path, mime: hasFfmpeg ? 'image/jpeg' : 'image/png' }
 }
 
+/** Sample videos, one of each shape, with a tone so sound can be checked. Only with ffmpeg. */
+const VIDEOS = hasFfmpeg
+  ? [
+      { id: 'video:1', name: 'VID_20261113_0915.mp4', time: minutes(95), width: 1280, height: 720, seconds: 12 },
+      { id: 'video:2', name: 'VID_20261112_1840.mp4', time: minutes(400), width: 720, height: 1280, seconds: 7 },
+      { id: 'video:3', name: 'VID_20261111_0730.mp4', time: minutes(1100), width: 720, height: 720, seconds: 65 },
+    ]
+  : []
+
+function videoFile(id: string, thumb: boolean): string | null {
+  const video = VIDEOS.find((v) => v.id === id)
+  if (!video) return null
+  const n = id.slice('video:'.length)
+  const path = join(PHOTO_DIR, `v${n}${thumb ? '-t.jpg' : '.mp4'}`)
+  if (existsSync(path)) return path
+  const size = `${video.width}x${video.height}`
+  const source = ['-f', 'lavfi', '-i', `testsrc2=s=${size}:r=30:d=${video.seconds}`]
+  if (thumb) spawnSync('ffmpeg', ['-v', 'error', ...source, '-frames:v', '1', '-vf', 'scale=256:256:force_original_aspect_ratio=decrease', '-q:v', '4', '-y', path])
+  else {
+    spawnSync('ffmpeg', [
+      '-v', 'error', ...source, '-f', 'lavfi', '-i', `sine=frequency=440:duration=${video.seconds}`,
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', '-y', path,
+    ])
+  }
+  return existsSync(path) ? path : null
+}
+
+// Made once and kept in tmp, so the first photos.recent does not wait on ffmpeg.
+for (const video of VIDEOS) {
+  videoFile(video.id, false)
+  videoFile(video.id, true)
+}
+
 function hsl(h: number, s: number, l: number): Rgba {
   const a = s * Math.min(l, 1 - l)
   const f = (n: number) => {
@@ -445,6 +478,10 @@ const broadcast = (message: Wire) => {
   for (const peer of sessions) peer.send(message)
 }
 
+/** What each connected desktop listed in its last hello. */
+const desktopFeatures = new WeakMap<Peer, string[]>()
+const noteFeatures = (peer: Peer, hello: Wire) => desktopFeatures.set(peer, Array.isArray(hello.features) ? hello.features.map(String) : [])
+
 function features(): string[] {
   return FEATURES.filter((f) => (f !== 'sms' || LINK_APP) && (f !== 'phonefiles' || filesOn))
 }
@@ -503,7 +540,9 @@ async function accept(socket: Socket) {
     }
     // The desktop says hello first; answer once it does.
     peer.onMessage = (m) => {
-      if (m.t === 'hello') startSession(peer, desktop)
+      if (m.t !== 'hello') return
+      noteFeatures(peer, m)
+      startSession(peer, desktop)
     }
     return
   }
@@ -524,7 +563,10 @@ async function accept(socket: Socket) {
       pendingPair = null
       peer.close()
     }
-    if (m.t === 'hello' && pendingPair === null && paired.some((d) => d.publicKey === desktop.publicKey)) startSession(peer, desktop)
+    if (m.t === 'hello' && pendingPair === null && paired.some((d) => d.publicKey === desktop.publicKey)) {
+      noteFeatures(peer, m)
+      startSession(peer, desktop)
+    }
   }
   if (MANUAL) log('type `pair` to accept or `no` to refuse')
   else setTimeout(() => acceptPair(), 1800)
@@ -551,6 +593,7 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
 
   switch (m.t) {
     case 'hello':
+      noteFeatures(peer, m)
       log(`${desktop.name} clipboard sync ${Array.isArray(m.features) && m.features.includes('clipboard') ? 'on' : 'off'}`)
       return
     case 'pong':
@@ -638,11 +681,37 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
       })
       return
     }
-    case 'photos.recent':
-      return ok({ photos: PHOTOS.filter((p) => !m.before || p.time < Number(m.before)).slice(0, Number(m.limit) || 60).map((p) => ({ ...p, added: p.time, size: 400_000 + Number(p.id.slice(1)) * 12_345 })) })
-    case 'photos.thumb':
-      return ok({ data: readFileSync(photoFile(str('photoId'), true).path).toString('base64') })
+    case 'photos.recent': {
+      const photos = PHOTOS.map((p) => ({ ...p, added: p.time, size: 400_000 + Number(p.id.slice(1)) * 12_345 }))
+      // Like the phone: videos only for a computer that said it knows them.
+      const videos = desktopFeatures.get(peer)?.includes('videos')
+        ? VIDEOS.map(({ seconds, ...v }) => ({ ...v, added: v.time, size: statSync(videoFile(v.id, false) ?? '').size, kind: 'video', duration: seconds * 1000, mime: 'video/mp4' }))
+        : []
+      const list = [...photos, ...videos].sort((a, b) => b.time - a.time)
+      return ok({ photos: list.filter((p) => !m.before || p.time < Number(m.before)).slice(0, Number(m.limit) || 60) })
+    }
+    case 'photos.thumb': {
+      const photoId = str('photoId')
+      const path = photoId.startsWith('video:') ? videoFile(photoId, true) : photoFile(photoId, true).path
+      if (!path) return err('not_found', 'No such video')
+      return ok({ data: readFileSync(path).toString('base64') })
+    }
     case 'photos.get': {
+      if (str('photoId').startsWith('video:')) {
+        const video = VIDEOS.find((v) => v.id === str('photoId'))
+        const path = videoFile(str('photoId'), false)
+        if (!video || !path) return err('not_found', 'That video is gone')
+        const size = statSync(path).size
+        const offset = Number(m.offset) || 0
+        if (offset >= size) return err('failed', 'Past the end')
+        const length = Number(m.length) > 0 ? Math.min(Number(m.length), size - offset) : size - offset
+        const ranged = m.offset !== undefined || m.length !== undefined
+        const stream = peer.allocStream()
+        ok({ stream, name: video.name, size, mime: 'video/mp4', ...(ranged ? { offset, length } : {}) })
+        log(`video ${video.id} bytes ${offset}+${length} of ${size}`)
+        void peer.sendStream(stream, createReadStream(path, { start: offset, end: offset + length - 1, highWaterMark: 240_000 }))
+        return
+      }
       const photo = PHOTOS.find((p) => p.id === str('photoId'))
       if (!photo) return err('not_found', 'No such photo')
       const file = photoFile(photo.id, false)

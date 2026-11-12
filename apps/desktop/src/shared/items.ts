@@ -1,14 +1,15 @@
 // calmfile:// URLs: how windows show a phone photo or file at full size. The
 // main process fetches the item into its cache and serves it, so <img>, PDF
-// frames and <video> can load it like any page resource.
+// frames and <video> can load it like any page resource. Videos from Photos
+// are served in ranges straight from the phone, so they play while they stream.
 import type { PhoneItem } from './bridge'
 
 export const ITEM_SCHEME = 'calmfile'
 
 export function itemUrl(item: PhoneItem): string {
   const params =
-    item.kind === 'photo'
-      ? new URLSearchParams({ photo: item.id, name: item.name })
+    item.kind !== 'file'
+      ? new URLSearchParams({ [item.kind]: item.id, name: item.name })
       : new URLSearchParams({ path: item.path, name: item.name, size: String(item.size), modified: String(item.modified) })
   return `${ITEM_SCHEME}://item/?${params}`
 }
@@ -25,6 +26,8 @@ export function itemFromUrl(url: string): PhoneItem | null {
   const name = params.get('name') ?? ''
   const photo = params.get('photo')
   if (photo) return { kind: 'photo', id: photo, name }
+  const video = params.get('video')
+  if (video) return { kind: 'video', id: video, name }
   const path = params.get('path')
   if (!path) return null
   return { kind: 'file', path, name, dir: false, size: Number(params.get('size')) || 0, modified: Number(params.get('modified')) || 0 }

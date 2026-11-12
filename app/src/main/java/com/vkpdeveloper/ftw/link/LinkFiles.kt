@@ -19,15 +19,18 @@ import androidx.core.content.FileProvider
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.clipboard.ClipImages
 import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
-/** `files` and `photos`: files both ways through Downloads/CalmOS, and the phone's recent photos. */
+/** `files` and `photos`: files both ways through Downloads/CalmOS, and the phone's recent photos and videos. */
 object LinkFiles {
     private const val CHANNEL = "link_files"
     private const val FOLDER = "CalmOS"
@@ -214,86 +217,174 @@ object LinkFiles {
         }
     }
 
-    // Photos
+    // Photos and videos
+
+    /** Video ids carry this prefix so thumb and get know which MediaStore table to read. */
+    const val VIDEO_PREFIX = "video:"
 
     private fun requirePhotos(context: Context) {
         if (!LinkFeatures.photos(context)) throw LinkError.denied("Photos are off in Settings > Computers")
     }
 
-    fun recent(context: Context, limit: Int, before: Long?): JSONObject {
+    /** One row of photos.recent, with the second it was added for ordering. */
+    class Media(val added: Long, val json: JSONObject)
+
+    /**
+     * Recent photos, and videos too when [videos] is set (the computer says
+     * it knows them) and Android lets us read them, newest first.
+     */
+    fun recent(context: Context, limit: Int, before: Long?, videos: Boolean): JSONObject {
         requirePhotos(context)
-        val columns = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.DATE_TAKEN,
-            MediaStore.Images.Media.DATE_ADDED,
-            MediaStore.Images.Media.WIDTH,
-            MediaStore.Images.Media.HEIGHT,
-            MediaStore.Images.Media.SIZE,
-        )
-        val selection = before?.let { "${MediaStore.Images.Media.DATE_ADDED} < ?" }
-        val args = before?.let { arrayOf((it / 1000).toString()) }
-        val photos = JSONArray()
-        context.contentResolver.query(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            columns,
-            selection,
-            args,
-            "${MediaStore.Images.Media.DATE_ADDED} DESC",
-        )?.use { cursor ->
-            while (cursor.moveToNext() && photos.length() < limit.coerceIn(1, 200)) {
-                val taken = cursor.getLong(2).takeIf { it > 0 } ?: (cursor.getLong(3) * 1000)
-                photos.put(
-                    JSONObject()
-                        .put("id", cursor.getLong(0).toString())
-                        .put("name", cursor.getString(1).orEmpty())
-                        .put("time", taken)
-                        .put("added", cursor.getLong(3) * 1000)
-                        .put("width", cursor.getInt(4))
-                        .put("height", cursor.getInt(5))
-                        .put("size", cursor.getLong(6)),
-                )
-            }
-        }
-        return JSONObject().put("photos", photos)
+        val count = limit.coerceIn(1, 200)
+        val photos = queryMedia(context, video = false, count, before)
+        val clips = if (videos && PermissionStatus.isVideosGranted(context)) queryMedia(context, video = true, count, before) else emptyList()
+        return JSONObject().put("photos", JSONArray(newestFirst(photos, clips, count).map { it.json }))
     }
 
-    private fun photoUri(id: String): Uri =
-        ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toLongOrNull() ?: throw LinkError.notFound())
+    /** Both lists come sorted newest first; the merge keeps that and takes [limit]. */
+    fun newestFirst(a: List<Media>, b: List<Media>, limit: Int): List<Media> = (a + b).sortedByDescending { it.added }.take(limit)
+
+    private fun queryMedia(context: Context, video: Boolean, limit: Int, before: Long?): List<Media> {
+        val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val columns = buildList {
+            add(MediaStore.MediaColumns._ID)
+            add(MediaStore.MediaColumns.DISPLAY_NAME)
+            add(if (video) MediaStore.Video.VideoColumns.DATE_TAKEN else MediaStore.Images.ImageColumns.DATE_TAKEN)
+            add(MediaStore.MediaColumns.DATE_ADDED)
+            add(MediaStore.MediaColumns.WIDTH)
+            add(MediaStore.MediaColumns.HEIGHT)
+            add(MediaStore.MediaColumns.SIZE)
+            if (video) {
+                add(MediaStore.Video.VideoColumns.DURATION)
+                add(MediaStore.MediaColumns.MIME_TYPE)
+            }
+        }.toTypedArray()
+        val selection = before?.let { "${MediaStore.MediaColumns.DATE_ADDED} < ?" }
+        val args = before?.let { arrayOf((it / 1000).toString()) }
+        val rows = mutableListOf<Media>()
+        context.contentResolver.query(table, columns, selection, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
+            while (cursor.moveToNext() && rows.size < limit) {
+                val added = cursor.getLong(3)
+                val taken = cursor.getLong(2).takeIf { it > 0 } ?: (added * 1000)
+                val json = JSONObject()
+                    .put("id", (if (video) VIDEO_PREFIX else "") + cursor.getLong(0))
+                    .put("name", cursor.getString(1).orEmpty())
+                    .put("time", taken)
+                    .put("added", added * 1000)
+                    .put("width", cursor.getInt(4))
+                    .put("height", cursor.getInt(5))
+                    .put("size", cursor.getLong(6))
+                if (video) {
+                    json.put("kind", "video").put("duration", cursor.getLong(7))
+                    cursor.getString(8)?.let { json.put("mime", it) }
+                }
+                rows += Media(added, json)
+            }
+        }
+        return rows
+    }
+
+    /** The content uri for a photos.recent id, and whether it is a video. */
+    private fun mediaUri(context: Context, id: String): Pair<Uri, Boolean> {
+        val video = id.startsWith(VIDEO_PREFIX)
+        val number = id.removePrefix(VIDEO_PREFIX).toLongOrNull() ?: throw LinkError.notFound()
+        if (video && !PermissionStatus.isVideosGranted(context)) throw LinkError.denied("Videos are not allowed for CalmOS")
+        val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        return ContentUris.withAppendedId(table, number) to video
+    }
 
     fun thumb(context: Context, id: String): JSONObject {
         requirePhotos(context)
-        val uri = photoUri(id)
+        val (uri, video) = mediaUri(context, id)
         val bitmap = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                context.contentResolver.loadThumbnail(uri, Size(256, 256), null)
-            } else {
-                val options = BitmapFactory.Options().apply { inSampleSize = 8 }
-                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> context.contentResolver.loadThumbnail(uri, Size(256, 256), null)
+                video -> @Suppress("DEPRECATION") MediaStore.Video.Thumbnails.getThumbnail(
+                    context.contentResolver,
+                    ContentUris.parseId(uri),
+                    MediaStore.Video.Thumbnails.MINI_KIND,
+                    null,
+                )
+                else -> {
+                    val options = BitmapFactory.Options().apply { inSampleSize = 8 }
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+                }
             }
         }.getOrNull() ?: throw LinkError.notFound("That photo is gone")
         return JSONObject().put("data", LinkMedia.encodeJpeg(bitmap, 256))
     }
 
-    /** Replies with the stream id, then streams the original. */
-    fun get(context: Context, connection: LinkConnection, requestId: Int, id: String) {
+    /**
+     * Replies with the stream id, then streams the original. With [offset]
+     * and [length] only those bytes go, so a computer can play a video while
+     * it streams and jump around in it; `size` stays the whole file's.
+     */
+    fun get(context: Context, connection: LinkConnection, requestId: Int, id: String, offset: Long, length: Long?) {
         requirePhotos(context)
-        val uri = photoUri(id)
+        val (uri, video) = mediaUri(context, id)
+        val gone = if (video) "That video is gone" else "That photo is gone"
         val resolver = context.contentResolver
-        var name = "photo.jpg"
+        var name = if (video) "video.mp4" else "photo.jpg"
         var size = -1L
-        resolver.query(uri, arrayOf(MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.SIZE), null, null, null)?.use {
-            if (!it.moveToFirst()) throw LinkError.notFound("That photo is gone")
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE), null, null, null)?.use {
+            if (!it.moveToFirst()) throw LinkError.notFound(gone)
             name = it.getString(0) ?: name
             size = it.getLong(1)
-        } ?: throw LinkError.notFound("That photo is gone")
-        val input = runCatching { resolver.openInputStream(uri) }.getOrNull() ?: throw LinkError.notFound("That photo is gone")
+        } ?: throw LinkError.notFound(gone)
+        val range = byteRange(offset, length, size)
+        val input = runCatching { resolver.openInputStream(uri) }.getOrNull() ?: throw LinkError.notFound(gone)
         val stream = connection.newStreamId()
         connection.openStream(stream)
-        connection.reply(
-            requestId,
-            JSONObject().put("stream", stream).put("name", name).put("size", size).put("mime", resolver.getType(uri) ?: "image/jpeg"),
-        )
-        senders.execute { connection.sendStream(stream, input) }
+        val reply = JSONObject().put("stream", stream).put("name", name).put("size", size)
+            .put("mime", resolver.getType(uri) ?: if (video) "video/mp4" else "image/jpeg")
+        if (range != null) reply.put("offset", range.first).put("length", range.last - range.first + 1)
+        connection.reply(requestId, reply)
+        senders.execute {
+            val body = if (range == null) input else runCatching { RangeInputStream(input, range.first, range.last - range.first + 1) }.getOrNull()
+            if (body == null) connection.cancelStream(stream) else connection.sendStream(stream, body)
+        }
+    }
+
+    /** The bytes a ranged photos.get covers, clamped to the file; null for the whole file. */
+    fun byteRange(offset: Long, length: Long?, size: Long): LongRange? {
+        if (offset <= 0 && length == null) return null
+        if (size < 0) throw LinkError.failed("Size unknown")
+        if (offset >= size) throw LinkError.failed("Past the end")
+        val end = if (length == null || length <= 0) size else minOf(size, offset + length)
+        return offset.coerceAtLeast(0) until end
+    }
+
+    /** [length] bytes of [source] from [offset]. MediaStore files seek; anything else skips. */
+    class RangeInputStream(private val source: InputStream, offset: Long, private var left: Long) : InputStream() {
+        init {
+            if (source is FileInputStream) {
+                source.channel.position(offset)
+            } else {
+                var skipped = 0L
+                while (skipped < offset) {
+                    val step = source.skip(offset - skipped)
+                    if (step <= 0) {
+                        if (source.read() < 0) break
+                        skipped++
+                    } else {
+                        skipped += step
+                    }
+                }
+            }
+        }
+
+        override fun read(): Int {
+            if (left <= 0) return -1
+            return source.read().also { if (it >= 0) left-- }
+        }
+
+        override fun read(buffer: ByteArray, off: Int, len: Int): Int {
+            if (left <= 0) return -1
+            val read = source.read(buffer, off, minOf(len.toLong(), left).toInt())
+            if (read > 0) left -= read
+            return read
+        }
+
+        override fun close() = source.close()
     }
 }

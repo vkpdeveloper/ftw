@@ -22,6 +22,15 @@ export function bytesLabel(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`
 }
 
+/** A video's length the way players show it: "0:07", "12:30", "1:02:05". */
+export function durationLabel(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = String(total % 60).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
+}
+
 export const pathLabel = (path: 'lan' | 'tailscale' | null | undefined) =>
   path === 'tailscale' ? 'Tailscale' : path === 'lan' ? 'Same Wi-Fi' : 'Not connected'
 

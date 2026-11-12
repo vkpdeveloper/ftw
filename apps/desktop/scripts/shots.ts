@@ -124,6 +124,42 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(out, `${name}.png`) })
 }
 
+/**
+ * Opens a video tile, waits until it plays with sound, checks it is drawn at
+ * its own shape and shoots it with the controls showing.
+ */
+async function videoShot(page: Page, id: string, name: string) {
+  await page.locator(`[data-photo="${id}"]`).click()
+  const video = page.locator('video[data-stage]')
+  await video.waitFor({ timeout: 10_000 })
+  // A string, as this file is checked without the DOM types.
+  const playing = `(() => { const v = document.querySelector('video[data-stage]'); return !!v && !v.paused && v.currentTime > 0.8 })()`
+  const until = Date.now() + 15_000
+  while (!(await page.evaluate(playing))) {
+    if (Date.now() > until) throw new Error(`${id} never started playing`)
+    await sleep(200)
+  }
+  const fit = (await page.evaluate(`(() => {
+    const v = document.querySelector('video[data-stage]')
+    const box = v.getBoundingClientRect()
+    return { w: v.videoWidth, h: v.videoHeight, boxW: box.width, boxH: box.height, audio: v.webkitAudioDecodedByteCount, muted: v.muted, volume: v.volume }
+  })()`)) as { w: number; h: number; boxW: number; boxH: number; audio: number; muted: boolean; volume: number }
+  const drift = Math.abs(fit.boxW / fit.boxH - fit.w / fit.h) / (fit.w / fit.h)
+  step(`${id}: ${fit.w}x${fit.h} drawn ${Math.round(fit.boxW)}x${Math.round(fit.boxH)}, shape off by ${(drift * 100).toFixed(2)}%, audio bytes ${fit.audio}, muted ${fit.muted}`)
+  if (drift > 0.01) throw new Error(`${id} is drawn out of shape`)
+  if (fit.muted || !fit.audio) throw new Error(`${id} plays without sound`)
+  // Two moves: the player shows its controls on movement over it.
+  const box = await video.boundingBox()
+  if (box) {
+    await page.mouse.move(box.x + box.width / 2 - 10, box.y + box.height / 2)
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 })
+  }
+  await sleep(700)
+  await shot(page, name)
+  await page.keyboard.press('Escape')
+  await sleep(700)
+}
+
 const VIEWS: [string, string][] = [
   ['Essentials', 'home'],
   ['Notifications', 'notifications'],
@@ -326,6 +362,20 @@ async function run() {
           await shot(page, `viewer-${theme}-${size}`)
           await page.keyboard.press('Escape')
           await sleep(400)
+          await videoShot(page, 'video:1', `viewer-video-landscape-${theme}-${size}`)
+          await videoShot(page, 'video:2', `viewer-video-portrait-${theme}-${size}`)
+          await videoShot(page, 'video:3', `viewer-video-square-${theme}-${size}`)
+          await page.mouse.move(5, 300)
+          await page.locator('[data-photo="video:1"]').hover()
+          await sleep(500)
+          await shot(page, `photos-video-hover-${theme}-${size}`)
+          await page.locator('[data-photo="video:1"]').click({ button: 'right' })
+          await sleep(400)
+          await page.getByRole('menuitem', { name: 'Copy', exact: true }).hover()
+          await sleep(300)
+          await shot(page, `photos-video-menu-${theme}-${size}`)
+          await page.keyboard.press('Escape')
+          await sleep(300)
         }
       }
     }

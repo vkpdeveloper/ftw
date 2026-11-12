@@ -95,9 +95,16 @@ object LinkHandlers {
             "call.dial" -> ok.also { LinkCalls.dial(context, m.optString("number")) }
             "contacts.search" -> LinkCalls.searchContacts(context, m.optString("q"))
 
-            "photos.recent" -> LinkFiles.recent(context, m.optInt("limit", 50), m.optLong("before").takeIf { it > 0 })
+            "photos.recent" -> LinkFiles.recent(
+                context,
+                m.optInt("limit", 50),
+                m.optLong("before").takeIf { it > 0 },
+                videos = LinkFeatures.VIDEOS in connection.remoteFeatures,
+            )
             "photos.thumb" -> LinkFiles.thumb(context, m.optString("photoId"))
-            "photos.get" -> null.also { LinkFiles.get(context, connection, id, m.optString("photoId")) }
+            "photos.get" -> null.also {
+                LinkFiles.get(context, connection, id, m.optString("photoId"), m.optLong("offset"), m.optLong("length").takeIf { it > 0 })
+            }
             "chats.thumb" -> LinkChats.thumb(context, m.optString("attachmentId"))
             "chats.file" -> null.also { LinkChats.file(context, connection, id, m.optString("attachmentId")) }
 

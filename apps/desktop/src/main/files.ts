@@ -145,7 +145,7 @@ export class Transfers {
 }
 
 export const itemKey = (item: PhoneItem) =>
-  item.kind === 'photo' ? `photo:${item.id}` : `file:${item.path}:${item.modified}:${item.size}`
+  item.kind === 'file' ? `file:${item.path}:${item.modified}:${item.size}` : `${item.kind}:${item.id}`
 
 /**
  * Full-size photos and phone files fetched to show, drag, copy or open,
@@ -171,9 +171,9 @@ export class ItemCache {
     const job = (async () => {
       try {
         const reply =
-          item.kind === 'photo'
-            ? await peer.request('photos.get', { photoId: item.id }, { timeoutMs: 20_000 })
-            : await peer.request('files.get', { path: item.path }, { timeoutMs: 20_000 })
+          item.kind === 'file'
+            ? await peer.request('files.get', { path: item.path }, { timeoutMs: 20_000 })
+            : await peer.request('photos.get', { photoId: item.id }, { timeoutMs: 20_000 })
         const offer = reply as unknown as FileOffer
         const folder = join(this.dir, String(++this.count))
         mkdirSync(folder, { recursive: true })
