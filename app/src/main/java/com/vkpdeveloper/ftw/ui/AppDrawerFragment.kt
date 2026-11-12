@@ -39,9 +39,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
-import com.vkpdeveloper.ftw.finance.SmsTransactionParser
+import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.ContactsHelper
@@ -75,6 +76,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerScreen
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.EnterAction
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.enterAction
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.mayAutoOpen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +142,9 @@ class AppDrawerFragment : Fragment() {
     private var chatOpen by mutableStateOf(false)
     private var suppressAutoLaunch = false
 
+    /** Search types turned off in Settings > Search, read once per drawer open. */
+    private var off: Set<SearchType> = emptySet()
+
     /** Set while the drawer is on screen: explains a missing grant before a command sends the user to Android. */
     private var enableCapability: EnableCapability? = null
 
@@ -147,6 +154,7 @@ class AppDrawerFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         prefs = Prefs(requireContext())
+        off = prefs.searchTypesOff
         arguments?.let {
             flag = it.getInt(Constants.Key.FLAG, Constants.FLAG_LAUNCH_APP)
             canRename = it.getBoolean(Constants.Key.RENAME, false)
@@ -169,7 +177,7 @@ class AppDrawerFragment : Fragment() {
         }
 
         // Pre-load contacts on drawer open if permission already granted
-        if (flag == Constants.FLAG_LAUNCH_APP &&
+        if (flag == Constants.FLAG_LAUNCH_APP && SearchType.PEOPLE !in off &&
             ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         ) {
             loadContacts()
@@ -268,11 +276,7 @@ class AppDrawerFragment : Fragment() {
             if (
                 !suppressAutoLaunch &&
                 flag == Constants.FLAG_LAUNCH_APP &&
-                newText.isNotBlank() &&
-                !newText.startsWith(" ") &&
-                SmsTransactionParser.parseManualSpend(newText, System.currentTimeMillis()) == null &&
-                com.vkpdeveloper.ftw.logs.QuickLogParser.parse(newText) == null &&
-                com.vkpdeveloper.ftw.logs.QuickLogParser.workoutSuggestions(newText) == null &&
+                mayAutoOpen(newText, off, System.currentTimeMillis()) &&
                 query == newText
             ) {
                 if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)) {
@@ -286,26 +290,23 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onQuerySubmit(q: String) {
-        if (flag == Constants.FLAG_LAUNCH_APP && !q.startsWith(" ")) {
-            if (enqueueManualMoneyLog(q)) {
+        if (flag != Constants.FLAG_LAUNCH_APP) return
+        when (val action = enterAction(q, drawerState.currentResults, off, System.currentTimeMillis())) {
+            is EnterAction.LogSpend -> {
+                enqueueManualMoneyLog(action.transaction)
                 used(Analytics.Feature.SPEND_LOG)
                 findNavController().popBackStack(R.id.mainFragment, false)
-                return
             }
-            com.vkpdeveloper.ftw.logs.QuickLogParser.parse(q)?.let { entry ->
+            is EnterAction.LogQuick -> action.entry.let { entry ->
                 onQuickLogClick(SearchResult.QuickLog(entry.kind, entry.value, entry.note, entry.preview, entry.exercise))
-                return
             }
-            if (drawerState.currentResults.any { it is SearchResult.ChatGptNewChat }) {
-                openNewChatGpt()
-                return
-            }
-            if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)) return
-            if (q.isNotBlank()) {
+            EnterAction.NewChat -> openNewChatGpt()
+            EnterAction.OpenSingle -> drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)
+            EnterAction.WebSearch -> {
                 used(Analytics.Feature.WEB_SEARCH)
                 requireContext().openSearch(q)
-                return
             }
+            EnterAction.None -> Unit
         }
     }
 
@@ -662,14 +663,12 @@ class AppDrawerFragment : Fragment() {
         // its own clipboard confirmation on top, so a toast said it a third time.
     }
 
-    private fun enqueueManualMoneyLog(query: String): Boolean {
-        val transaction = SmsTransactionParser.parseManualSpend(query, System.currentTimeMillis()) ?: return false
+    private fun enqueueManualMoneyLog(transaction: PendingMoneyTransaction) {
         MoneyLogRepository(requireContext()).addPending(transaction)
         // Without overlay permission the service can't draw, so ask the activity
         // to show its in-app prompt now rather than on the next resume.
         (activity as? MainActivity)?.showPendingMoneyLogIfNeeded()
             ?: requireContext().startService(Intent(requireContext(), MoneyLogOverlayService::class.java))
-        return true
     }
 
     private fun onQuickLogClick(item: SearchResult.QuickLog) {
@@ -713,26 +712,32 @@ class AppDrawerFragment : Fragment() {
                 refreshResults()
             }
         }
-        LinkController.ensureLoaded(requireContext())
-        viewLifecycleOwner.lifecycleScope.launch {
-            LinkController.links.collect { links ->
-                drawerState.links = links
-                refreshResults()
+        // Save link reads the saved ones too, so it doesn't offer a link twice.
+        if (SearchType.LINKS !in off || SearchType.SAVE_LINK !in off) {
+            LinkController.ensureLoaded(requireContext())
+            viewLifecycleOwner.lifecycleScope.launch {
+                LinkController.links.collect { links ->
+                    drawerState.links = links
+                    refreshResults()
+                }
             }
         }
-        // Re-read on every open: becoming the default launcher doesn't notify FTW.
-        PinnedShortcuts.ensureLoaded(requireContext(), refresh = true)
-        viewLifecycleOwner.lifecycleScope.launch {
-            PinnedShortcuts.shortcuts.collect { shortcuts ->
-                drawerState.shortcuts = shortcuts.orEmpty()
-                refreshResults()
+        if (SearchType.PINNED !in off) {
+            // Re-read on every open: becoming the default launcher doesn't notify FTW.
+            PinnedShortcuts.ensureLoaded(requireContext(), refresh = true)
+            viewLifecycleOwner.lifecycleScope.launch {
+                PinnedShortcuts.shortcuts.collect { shortcuts ->
+                    drawerState.shortcuts = shortcuts.orEmpty()
+                    refreshResults()
+                }
             }
         }
         if (flag == Constants.FLAG_LAUNCH_APP) {
             // The first search keystroke would otherwise resolve every settings intent on the spot.
             val appContext = requireContext().applicationContext
+            val settingsOn = SearchType.SETTINGS !in off
             viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-                SettingsHelper.prewarm(appContext)
+                if (settingsOn) SettingsHelper.prewarm(appContext)
                 AppActionHelper.prewarm(appContext)
             }
         }
@@ -746,9 +751,9 @@ class AppDrawerFragment : Fragment() {
         if (flag != Constants.FLAG_LAUNCH_APP) return
         val trimmed = query.trim()
         if (trimmed.isBlank()) return
-        if (matchesClipboardTrigger(trimmed)) ensureClipboardLoaded()
-        if (matchesSubscriptionsTrigger(trimmed)) ensureSubscriptionItemsLoaded()
-        if (looksLikeContactQuery(trimmed) && !LinkUrls.isUrl(trimmed)) {
+        if (SearchType.CLIPBOARD !in off && matchesClipboardTrigger(trimmed)) ensureClipboardLoaded()
+        if (SearchType.SUBSCRIPTIONS !in off && matchesSubscriptionsTrigger(trimmed)) ensureSubscriptionItemsLoaded()
+        if (SearchType.PEOPLE !in off && looksLikeContactQuery(trimmed) && !LinkUrls.isUrl(trimmed)) {
             ensureContactsLoaded()
         }
     }
