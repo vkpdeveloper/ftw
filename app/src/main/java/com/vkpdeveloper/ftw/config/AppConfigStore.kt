@@ -59,6 +59,7 @@ object AppConfigStore {
         "TEXT_SIZE_SCALE",
         "APP_FONT",
         "APP_INK",
+        "APP_STYLE",
         "APP_CURRENCY",
         "APP_ALIASES",
         "SAVED_LINKS",
@@ -455,6 +456,7 @@ object AppConfigStore {
             autoShowKeyboard = prefs.autoShowKeyboard,
             font = prefs.appFont,
             ink = prefs.appInk,
+            style = prefs.appStyle,
             nowPlaying = prefs.nowPlayingEnabled,
             nextEvent = prefs.eventLineEnabled,
             ordersAndRides = prefs.ordersLineEnabled,
@@ -611,6 +613,7 @@ object AppConfigStore {
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
+        prefs.appStyle = config.appearance.style
         prefs.nowPlayingEnabled = config.appearance.nowPlaying
         prefs.eventLineEnabled = config.appearance.nextEvent
         prefs.ordersLineEnabled = config.appearance.ordersAndRides

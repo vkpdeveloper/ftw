@@ -328,6 +328,8 @@ data class AppearanceConfig(
     val font: String = "system",
     /** Launcher-wide text color ("ink") id, e.g. "paper", "rose", "matrix". */
     val ink: String = "paper",
+    /** Launcher look id: "paper" (flat) or "glass". */
+    val style: String = "paper",
     /** The music line above home's dock. Off until turned on in Appearance. */
     val nowPlaying: Boolean = false,
     /** Home lines above the dock. On by default; each still needs its access granted. */
@@ -343,6 +345,7 @@ data class AppearanceConfig(
         .put("autoShowKeyboard", autoShowKeyboard)
         .put("font", font)
         .put("ink", ink)
+        .put("style", style)
         .put("nowPlaying", nowPlaying)
         .put("nextEvent", nextEvent)
         .put("ordersAndRides", ordersAndRides)
@@ -358,6 +361,7 @@ data class AppearanceConfig(
                 autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
                 font = json.optString("font", "system").ifBlank { "system" },
                 ink = json.optString("ink", "paper").ifBlank { "paper" },
+                style = json.optString("style", "paper").ifBlank { "paper" },
                 nowPlaying = json.optBoolean("nowPlaying", false),
                 nextEvent = json.optBoolean("nextEvent", true),
                 ordersAndRides = json.optBoolean("ordersAndRides", true),

@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.vkpdeveloper.ftw.MainViewModel
@@ -22,6 +23,12 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyle
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val THEMES = listOf(
     "Dark" to AppCompatDelegate.MODE_NIGHT_YES,
@@ -50,6 +57,10 @@ fun AppearancePage(
     var font by remember { mutableStateOf(FtwFontController.selected) }
     var ink by remember { mutableStateOf(FtwInkController.selected) }
     var statusBar by remember { mutableStateOf(prefs.showStatusBar) }
+    // Glass: the lens pill moves first, then the whole look switches once it lands.
+    var stylePick by remember { mutableStateOf(FtwStyleController.selected) }
+    val scope = rememberCoroutineScope()
+    var styleJob by remember { mutableStateOf<Job?>(null) }
 
     fun setStatusBar(show: Boolean) {
         prefs.showStatusBar = show
@@ -69,7 +80,33 @@ fun AppearancePage(
     }
 
     SettingsPage(title = "Appearance", onBack = onBack) {
+        if (isGlass) {
+            GroupLabel("Style")
+            Segmented(
+                options = FtwStyle.entries.map { it.displayName },
+                selected = FtwStyle.entries.indexOf(stylePick),
+            ) {
+                stylePick = FtwStyle.entries[it]
+                styleJob?.cancel()
+                styleJob = scope.launch {
+                    delay(320)
+                    FtwStyleController.select(prefs, stylePick)
+                }
+            }
+        }
         SettingsCard {
+            if (!isGlass) {
+                ChoiceRow(
+                    title = "Style",
+                    options = FtwStyle.entries.map { it.displayName },
+                    selected = FtwStyle.entries.indexOf(FtwStyleController.selected),
+                    onSelect = {
+                        // Applies live across the launcher, no restart.
+                        stylePick = FtwStyle.entries[it]
+                        FtwStyleController.select(prefs, stylePick)
+                    },
+                )
+            }
             ChoiceRow(
                 title = "Font",
                 options = FtwFont.entries.map { it.displayName },
