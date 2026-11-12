@@ -80,6 +80,10 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -272,8 +276,10 @@ private fun CategoryChips(draft: SpendDraft, onPick: (String) -> Unit = { draft.
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val glass = isGlass
         draft.categories.forEach { category ->
-            FtwChip(category, selected = category == draft.category) { onPick(category) }
+            if (glass) GlassTile(category, selected = category == draft.category) { onPick(category) }
+            else FtwChip(category, selected = category == draft.category) { onPick(category) }
         }
     }
 }
@@ -381,12 +387,14 @@ fun SpendCard(pending: PendingMoneyTransaction, onLater: () -> Unit) {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
     )
+    val glass = isGlass
     if (pending.isDayEndCheck) {
-        GhostButton("Nothing missed", modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-            scope.launch { draft.save(context, 0.0) }
-        }
+        val nothingMissed = { scope.launch { draft.save(context, 0.0) }; Unit }
+        if (glass) GlassCapsuleButton("Nothing missed", modifier = Modifier.padding(top = 14.dp), onClick = nothingMissed)
+        else GhostButton("Nothing missed", modifier = Modifier.fillMaxWidth().padding(top = 14.dp), onClick = nothingMissed)
     } else {
-        GhostButton("Later", modifier = Modifier.fillMaxWidth().padding(top = 14.dp), onClick = onLater)
+        if (glass) GlassCapsuleButton("Later", modifier = Modifier.padding(top = 14.dp), onClick = onLater)
+        else GhostButton("Later", modifier = Modifier.fillMaxWidth().padding(top = 14.dp), onClick = onLater)
         PopupLinks(
             "Edit amount" to { amountFocus.requestFocus() },
             "Add note" to { if (noteOpen) noteFocus.requestFocus() else noteOpen = true },
@@ -522,4 +530,22 @@ private fun SpendSheet(pending: PendingMoneyTransaction, onClose: () -> Unit) {
 @Composable
 private fun Indented(content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.Column(modifier = Modifier.padding(horizontal = 4.dp)) { content() }
+}
+
+/** A category in the Glass style: a glass tile that swells while pressed; the picked one is brighter. */
+@Composable
+private fun GlassTile(label: String, selected: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .glassPress(source, pressedScale = 1.08f)
+            .glass(cornerRadius = 18.dp, lensDepth = 10.dp, tint = glassControlTint(bright = selected))
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        FtwText(text = label, style = rowStyle(), maxLines = 1)
+    }
 }
