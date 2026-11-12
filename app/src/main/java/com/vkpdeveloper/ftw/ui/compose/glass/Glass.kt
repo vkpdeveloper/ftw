@@ -10,7 +10,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.luminance
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,7 +94,7 @@ fun GlassScaffold(
 /** A still, soft colour field: enough light and colour for glass to bend. */
 @Composable
 fun GlassScene(modifier: Modifier = Modifier.fillMaxSize()) {
-    val dark = isSystemInDarkTheme()
+    val dark = glassDark()
     val base = if (dark) Color(0xFF07080C) else Color(0xFFEDEFF4)
     val blobs = if (dark) {
         listOf(Color(0xFF2B4BFF), Color(0xFF8A2BE2), Color(0xFF00B3A4), Color(0xFFFF7A3D))
@@ -129,7 +130,7 @@ fun Modifier.glass(
     rim: Boolean = true,
 ): Modifier = composed {
     val backdrop = LocalGlassBackdrop.current
-    val dark = isSystemInDarkTheme()
+    val dark = glassDark()
     val fill = if (tint != Color.Unspecified) tint else if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.38f)
     val rimTop = if (dark) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.95f)
     val rimBottom = if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.08f)
@@ -217,3 +218,10 @@ fun Modifier.glassPress(source: InteractionSource, pressedScale: Float = 1.06f):
         scaleY = scale
     }
 }
+
+/**
+ * Glass follows FTW's ink, not the system theme: home can be dark while the
+ * system is light, and light text needs the dark scene behind it.
+ */
+@Composable
+internal fun glassDark(): Boolean = FtwTheme.colors.primary.luminance() > 0.5f
