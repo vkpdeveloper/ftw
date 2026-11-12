@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,6 +75,7 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
     // Turned on while usage access was missing: finished once the user is back with it.
     var countAfterAccess by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
+    var forgets by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         usageAccess = PermissionStatus.isUsageStatsGranted(context)
         if (countAfterAccess && usageAccess) {
@@ -134,7 +136,7 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
             }
         }
         if (BuildConfig.DEBUG) {
-            item(key = "hits") { SearchHitsCard() }
+            item(key = "hits") { SearchHitsCard(forgets) }
         }
         if (!contactsOn) {
             item(key = "contacts") {
@@ -185,6 +187,7 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
                 confirmForget = false
                 coroutines.launch {
                     UsageStore.reset(context)
+                    forgets++
                     context.showToast("Search forgot what it learned")
                 }
             }
@@ -194,9 +197,9 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
 
 /** Debug builds: how often the open was the first row, by letters typed. */
 @Composable
-private fun SearchHitsCard() {
+private fun SearchHitsCard(forgets: Int) {
     val context = LocalContext.current
-    val hits by produceState(emptyList<SearchHits>()) { value = UsageStore.hits(context) }
+    val hits by produceState(emptyList<SearchHits>(), forgets) { value = UsageStore.hits(context) }
     SettingsCard(label = "First row hits") {
         if (hits.isEmpty()) ValueRow("Opens from search", "None yet")
         hits.forEach { row ->
