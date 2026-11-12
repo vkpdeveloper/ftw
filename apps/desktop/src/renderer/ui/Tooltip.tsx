@@ -1,5 +1,6 @@
 // Hover and focus hints: shadcn/ui's Tooltip on Radix, in our own look. An
-// inverted ink pill with a small arrow, no shadow, and a single quick fade in.
+// inverted ink pill with a small arrow, a single quick fade in, and a soft
+// shadow only on Liquid glass so it lifts off the glass.
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import type { ComponentProps } from 'react'
 
@@ -22,7 +23,7 @@ export function TooltipContent({ className = '', sideOffset = 6, collisionPaddin
         data-slot="tooltip-content"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
-        className={`tooltip z-50 w-fit max-w-xs rounded-[10px] bg-ink px-2.5 py-1.5 text-[12.5px] leading-snug text-bg ${className}`}
+        className={`tooltip z-50 w-fit max-w-xs rounded-[10px] bg-ink px-2.5 py-1.5 text-[12.5px] leading-snug text-bg liquid:shadow-[0_4px_12px_-4px_var(--glass-shadow)] ${className}`}
         {...props}
       >
         {children}

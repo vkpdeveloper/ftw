@@ -39,11 +39,12 @@ export function Bar() {
   const last = useRef<string | null>(null)
   last.current = asked
 
+  // The window is the card plus its shadow room, which Liquid glass drops (main/windows.ts).
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
-    const observer = new ResizeObserver(() => void calm.invoke('resizeBar', el.offsetHeight + 24))
-    observer.observe(el)
+    const observer = new ResizeObserver(() => void calm.invoke('resizeBar', el.offsetHeight))
+    observer.observe(el, { box: 'border-box' })
     return () => observer.disconnect()
   }, [])
 
@@ -82,8 +83,8 @@ export function Bar() {
   const shown = answer?.text || stream.text || (stream.busy ? '' : null)
 
   return (
-    <div className="p-3">
-      <div ref={box} className="overflow-hidden rounded-[26px] bg-bg shadow-[0_12px_40px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)]">
+    <div ref={box} className="p-3 liquid:p-0">
+      <div className="overflow-hidden rounded-[26px] bg-bg shadow-[0_12px_40px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)] liquid:bg-[var(--page)] liquid:glass-rim">
         <div className="flex h-14 items-center gap-3 pl-5 pr-2">
           <Spark thinking={stream.busy && !stream.text} />
           <input
@@ -126,7 +127,7 @@ export function Bar() {
                       <button
                         key={c.id}
                         onClick={() => void ask({ choice: c.id })}
-                        className="rounded-[14px] bg-surface px-3.5 py-2 text-left transition-colors hover:bg-surface-strong"
+                        className="rounded-[14px] bg-surface px-3.5 py-2 text-left transition-colors hover:bg-surface-strong liquid:glass-rim"
                       >
                         <div className="text-[14px]">{c.label}</div>
                         {c.detail ? <div className="text-[12.5px] text-ink/50">{c.detail}</div> : null}

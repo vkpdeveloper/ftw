@@ -23,6 +23,9 @@ import type { UsageFeature } from './analytics'
 export type PathKind = 'lan' | 'tailscale'
 export type OsName = 'darwin' | 'linux' | 'win32'
 
+/** Paper is the flat black or white look; Liquid glass is macOS only. */
+export type Look = 'paper' | 'liquid'
+
 export interface Settings {
   clipboardSync: boolean
   startAtLogin: boolean
@@ -34,6 +37,8 @@ export interface Settings {
   hideDockInBackground: boolean
   /** Anonymous usage stats; see main/analytics.ts. */
   shareUsage: boolean
+  /** macOS only; other systems always draw Paper. */
+  look: Look
 }
 
 export interface PhoneSummary {

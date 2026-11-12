@@ -255,7 +255,7 @@ function SentPhoto({ attachment, single = false }: { attachment: ChatAttachment;
 export function FileChip({ name, sub, onClick, trailing }: { name: string; sub: string; onClick?: () => void; trailing?: ReactNode }) {
   const Tag = onClick ? 'button' : 'div'
   return (
-    <Tag onClick={onClick} className="flex max-w-[280px] items-center gap-2.5 rounded-[18px] bg-surface py-2.5 pl-3.5 pr-3 text-left">
+    <Tag onClick={onClick} className="flex max-w-[280px] items-center gap-2.5 rounded-[18px] bg-surface py-2.5 pl-3.5 pr-3 text-left liquid:glass-rim">
       <Icon icon={File01Icon} size={20} className="shrink-0 text-ink/75" />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px]">{name}</div>
@@ -342,7 +342,7 @@ export function Composer({
   }, [value])
 
   return (
-    <div className="rounded-[26px] bg-surface transition-colors focus-within:bg-surface-strong">
+    <div className="rounded-[26px] bg-surface transition-colors focus-within:bg-surface-strong liquid:glass liquid:focus-within:bg-surface-strong">
       {drafts.length ? (
         <div className="flex gap-2 overflow-x-auto px-3 pt-3">
           {drafts.map((d) => (

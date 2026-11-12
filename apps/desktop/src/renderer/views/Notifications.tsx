@@ -89,7 +89,7 @@ function Item({ item, away, onDismiss }: { item: Notif; away: boolean; onDismiss
 
   const lines = item.messages?.length ? item.messages.slice(-3) : null
   return (
-    <div className={`group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5 ${away ? 'opacity-55' : ''}`}>
+    <div className={`group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5 liquid:rounded-[22px] liquid:glass ${away ? 'opacity-55' : ''}`}>
       <div className="flex items-start gap-3">
         <PhoneImage kind="icon" id={item.pkg} className="mt-0.5 h-7 w-7 shrink-0 rounded-lg" />
         <div className="min-w-0 flex-1">

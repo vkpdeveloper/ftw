@@ -116,7 +116,7 @@ export function NoticeHost({ children }: { children: ReactNode }) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8 }}
               transition={spring}
-              className="pointer-events-auto flex max-w-md items-center gap-4 rounded-full bg-[#1c1c1e] py-1.5 pl-[22px] pr-1.5 text-[14px] text-white shadow-lg"
+              className="pointer-events-auto flex max-w-md items-center gap-4 rounded-full bg-[#1c1c1e] py-1.5 pl-[22px] pr-1.5 text-[14px] text-white shadow-lg liquid:glass-panel liquid:text-ink"
             >
               <span className="py-2">{notice.text}</span>
               {notice.action ? (
@@ -125,7 +125,7 @@ export function NoticeHost({ children }: { children: ReactNode }) {
                     notice.action?.run()
                     setNotice(null)
                   }}
-                  className="rounded-full px-4 py-2 font-semibold transition-colors hover:bg-white/10"
+                  className="rounded-full px-4 py-2 font-semibold transition-colors hover:bg-white/10 liquid:hover:bg-ink/10"
                 >
                   {notice.action.label}
                 </button>

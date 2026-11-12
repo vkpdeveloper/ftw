@@ -1,6 +1,7 @@
 import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
+import { addGlass, WINDOW_RADIUS } from './glass'
 import { corner, restorable, type Rect } from './placement'
 
 /** Windows shows notifications bottom right, so banners and the call card go there too. */
@@ -8,8 +9,6 @@ const bottomCorner = process.platform === 'win32'
 import { readJson, writeJson } from './store'
 
 type Kind = CalmBridge['windowKind']
-
-export const BAR_WIDTH = 660
 
 function load(win: BrowserWindow) {
   const devUrl = process.env.ELECTRON_RENDERER_URL
@@ -61,21 +60,26 @@ function rememberPlace(win: BrowserWindow, name: Placed) {
   win.on('resize', save)
 }
 
-export function createMainWindow(showOnReady: boolean): BrowserWindow {
+/**
+ * [liquid] (macOS only) makes the window see-through with Liquid glass under
+ * the page. [place] keeps the bounds of a window made again for a new look.
+ */
+export function createMainWindow(showOnReady: boolean, liquid = false, place?: Rect): BrowserWindow {
   const mac = process.platform === 'darwin'
   const win = new BrowserWindow({
     width: 1080,
     height: 740,
-    ...savedPlace('main'),
+    ...(place ?? savedPlace('main')),
     minWidth: 720,
     minHeight: 520,
     show: false,
     title: 'CalmOS',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff',
+    ...(liquid ? { transparent: true, backgroundColor: '#00000000' } : { backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#ffffff' }),
     autoHideMenuBar: true,
     ...(mac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 20 } } : {}),
     webPreferences: webPreferences('main'),
   })
+  if (liquid) addGlass(win, WINDOW_RADIUS)
   keepLinksOutside(win)
   rememberPlace(win, 'main')
   if (showOnReady) win.once('ready-to-show', () => win.show())
@@ -83,11 +87,20 @@ export function createMainWindow(showOnReady: boolean): BrowserWindow {
   return win
 }
 
-export function createBarWindow(): BrowserWindow {
+/** The bar's card, and the radius its Liquid glass is cut to. Paper's window has room around it for the page-drawn shadow. */
+const BAR_CARD = { width: 636, height: 56, radius: 26 }
+const BAR_PAPER = { width: 660, height: 76 }
+
+/**
+ * [liquid] (macOS only) shrinks the window to the card, so the native glass,
+ * which fills the whole window, is exactly the card. macOS draws the shadow.
+ */
+export function createBarWindow(liquid = false): BrowserWindow {
   const mac = process.platform === 'darwin'
+  const { width, height } = liquid ? BAR_CARD : BAR_PAPER
   const win = new BrowserWindow({
-    width: BAR_WIDTH,
-    height: 76,
+    width,
+    height,
     show: false,
     frame: false,
     transparent: true,
@@ -98,10 +111,11 @@ export function createBarWindow(): BrowserWindow {
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    hasShadow: false,
+    hasShadow: liquid,
     ...(mac ? { type: 'panel' as const } : {}),
     webPreferences: webPreferences('bar'),
   })
+  if (liquid) addGlass(win, BAR_CARD.radius)
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   keepLinksOutside(win)
   load(win)
@@ -115,10 +129,16 @@ export function placeBar(win: BrowserWindow) {
   win.setPosition(Math.round(x + (width - w) / 2), Math.round(y + height * 0.2))
 }
 
-export function createCallWindow(): BrowserWindow {
+/** The call card, and the radius its Liquid glass is cut to. Paper's window has room around it, 8 px at the top and sides. */
+const CALL_CARD = { width: 364, height: 108, radius: 24 }
+const CALL_PAPER = { width: 380, height: 128 }
+
+/** Like the bar, [liquid] makes the window the card itself, in the same spot on screen. */
+export function createCallWindow(liquid = false): BrowserWindow {
+  const { width, height } = liquid ? CALL_CARD : CALL_PAPER
   const win = new BrowserWindow({
-    width: 380,
-    height: 128,
+    width,
+    height,
     show: false,
     frame: false,
     transparent: true,
@@ -126,12 +146,13 @@ export function createCallWindow(): BrowserWindow {
     skipTaskbar: true,
     alwaysOnTop: true,
     focusable: true,
-    hasShadow: false,
+    hasShadow: liquid,
     ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
     webPreferences: webPreferences('call'),
   })
+  if (liquid) addGlass(win, CALL_CARD.radius)
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  const { x, y } = corner(screen.getPrimaryDisplay().workArea, 380, 128, bottomCorner, 16)
+  const { x, y } = corner(screen.getPrimaryDisplay().workArea, width, height, bottomCorner, liquid ? 24 : 16)
   win.setPosition(x, y)
   load(win)
   return win

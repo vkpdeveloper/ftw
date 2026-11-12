@@ -7,7 +7,14 @@ import { Icon, Pill, PillField, RoundButton, spring } from '../ui/kit'
 import calmIcon from '../../../resources/icon.png'
 
 const VISIBLE = 3
-const STACK_PILL = 'rounded-full bg-bg px-3.5 py-1.5 text-[13px] text-ink/80 shadow-[0_0_0_1px_var(--surface-strong)] hover:text-ink'
+/*
+ * Liquid glass for this window is drawn in the page: a transparent window's
+ * backdrop-filter sees only the page, never the desktop, so the cards carry a
+ * near-solid glass fill with the rim and a shadow kept inside the window's room.
+ */
+const STACK_PILL =
+  'rounded-full bg-bg px-3.5 py-1.5 text-[13px] text-ink/80 shadow-[0_0_0_1px_var(--surface-strong)] hover:text-ink ' +
+  'liquid:bg-[rgb(30_30_33/0.86)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_4px_12px_-4px_rgb(0_0_0/0.45)]'
 const SHOW_MS = 6000
 /** Long enough for a card's exit and the stack closing up, so the shrinking window never clips them. */
 const SHRINK_DELAY_MS = 420
@@ -191,7 +198,7 @@ function Card({
     <div
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      className="relative rounded-[22px] bg-bg shadow-[0_10px_30px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)]"
+      className="relative rounded-[22px] bg-bg shadow-[0_10px_30px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)] liquid:rounded-[24px] liquid:bg-[rgb(30_30_33/0.84)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_8px_24px_-8px_rgb(0_0_0/0.5)]"
     >
       <button className="flex w-full items-start gap-3 px-4 pb-3.5 pt-3.5 text-left" onClick={() => onDrop({ type: 'open' })}>
         <div className="relative mt-0.5 shrink-0">
@@ -204,7 +211,7 @@ function Card({
             </div>
           )}
           {phone ? (
-            <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-ink text-bg ring-2 ring-bg">
+            <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-ink text-bg ring-2 ring-bg liquid:ring-[rgb(30_30_33)]">
               <Icon icon={SmartPhone01Icon} size={11} strokeWidth={2} />
             </span>
           ) : null}
@@ -263,7 +270,7 @@ function Card({
           aria-label="Close"
           title="Close"
           onClick={() => onDrop()}
-          className="absolute -left-2 -top-2 grid h-6 w-6 place-items-center rounded-full bg-[#262626] text-ink/80 shadow-[0_0_0_1px_var(--surface-strong)] hover:bg-[#333] hover:text-ink"
+          className="absolute -left-2 -top-2 grid h-6 w-6 place-items-center rounded-full bg-[#262626] text-ink/80 shadow-[0_0_0_1px_var(--surface-strong)] hover:bg-[#333] hover:text-ink liquid:bg-[rgb(44_44_48/0.92)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_2px_6px_rgb(0_0_0/0.4)] liquid:hover:bg-[rgb(60_60_64/0.95)]"
         >
           <Icon icon={Cancel01Icon} size={12} strokeWidth={2} />
         </button>

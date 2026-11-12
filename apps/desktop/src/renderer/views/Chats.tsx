@@ -5,7 +5,7 @@ import type { ChatMessage } from '../../shared/protocol'
 import { cache, calm, clock, RequestError, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
 import { useAssistantStream, type LiveItem } from '../lib/stream'
 import { chatRows, Composer, draftAttachment, flyUp, MessageAttachments, primeThumb, riseIn, toDrafts, WorkBlock, type ChatRow, type Draft } from '../ui/ChatParts'
-import { AwayNote, Empty, Icon, Pill, RoundButton, Rise, Skeleton } from '../ui/kit'
+import { AwayNote, Empty, Icon, Pill, RoundButton, Rise, ScrollEdge, Skeleton } from '../ui/kit'
 import { Markdown } from '../ui/Markdown'
 
 /** Which conversation is open. [key] stays put when a new chat gets its id, so it does not reload. */
@@ -55,7 +55,7 @@ export function Chats() {
             <Rise key={chat.id} index={index}>
               <button
                 onClick={() => setOpen({ key: chat.id, chatId: chat.id })}
-                className={`flex w-full items-baseline gap-2 rounded-[14px] px-3 py-2.5 text-left transition-colors ${open?.chatId === chat.id ? 'bg-surface-strong' : 'hover:bg-ink/[0.05]'}`}
+                className={`flex w-full items-baseline gap-2 rounded-[14px] px-3 py-2.5 text-left transition-colors ${open?.chatId === chat.id ? 'bg-surface-strong liquid:glass-rim' : 'hover:bg-ink/[0.05]'}`}
               >
                 <span className="min-w-0 flex-1 truncate text-[14.5px]">{chat.title || 'Untitled chat'}</span>
                 <span className="shrink-0 text-[12px] text-ink/40">{clock(chat.updated)}</span>
@@ -199,8 +199,8 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
         </div>
       ) : (
         <>
-          <div ref={scroller} className="scroll min-h-0 flex-1 px-6">
-            <div className="mx-auto flex w-full max-w-[48rem] flex-col pb-6 pt-12">
+          <div ref={scroller} className="scroll min-h-0 flex-1 px-6 liquid:[mask-image:linear-gradient(to_bottom,transparent,#000_40px)]">
+            <div className="mx-auto flex w-full max-w-[48rem] flex-col pb-6 pt-12 liquid:pb-[108px]">
               {history.state === 'error' ? <Empty title="Could not load this chat" body={history.message} /> : null}
               {chatId && history.state === 'loading' && !pending ? <Skeleton count={4} /> : null}
               {rows.map((row) => (
@@ -219,8 +219,10 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
               ) : null}
             </div>
           </div>
-          <div className="px-6 pt-2">
-            <div className="mx-auto w-full max-w-[48rem]">
+          {/* In Liquid glass the composer floats over the end of the chat: pulled up by pt-8 + its 52 px. */}
+          <div className="px-6 pt-2 liquid:relative liquid:-mt-[84px] liquid:pt-8">
+            <ScrollEdge />
+            <div className="mx-auto w-full max-w-[48rem] liquid:relative">
               {problem ? <div className="px-2 pb-2 text-[13.5px] text-ink/55">{problem}</div> : null}
               {composer}
             </div>
@@ -228,7 +230,7 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
         </>
       )}
       {dragging ? (
-        <div className="pointer-events-none absolute inset-3 grid place-items-center rounded-[26px] border border-dashed border-ink/25 bg-bg/80 text-[15px] text-ink/70">
+        <div className="pointer-events-none absolute inset-3 grid place-items-center rounded-[26px] border border-dashed border-ink/25 bg-bg/80 text-[15px] text-ink/70 liquid:glass-panel">
           Drop photos or files to send
         </div>
       ) : null}
@@ -251,7 +253,7 @@ function RowView({ row, animate, drafts }: { row: ChatRow; animate: boolean; dra
         {message.attachments?.length ? <MessageAttachments attachments={message.attachments} /> : null}
         {drafts?.length ? <MessageAttachments attachments={drafts.map(draftAttachment)} /> : null}
         {message.text ? (
-          <div className="selectable max-w-[80%] whitespace-pre-wrap break-words rounded-[22px] bg-surface px-4 py-2.5 text-[15.5px] leading-[1.5]">
+          <div className="selectable max-w-[80%] whitespace-pre-wrap break-words rounded-[22px] bg-surface px-4 py-2.5 text-[15.5px] leading-[1.5] liquid:glass-rim">
             {message.text}
           </div>
         ) : null}

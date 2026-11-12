@@ -4,6 +4,15 @@
 //   bunx electron-vite build && bun scripts/shots.ts [outDir]
 //   CALMOS_APP=release/mac-arm64/CalmOS.app/Contents/MacOS/CalmOS bun scripts/shots.ts
 //
+// CALMOS_SHOTS_LOOK=paper|liquid picks the macOS look (Liquid glass is the
+// Mac default). The native glass under the window is not in a page
+// screenshot, so CALMOS_SHOTS_BACKDROP=<image> paints that image, blurred,
+// behind the see-through page to stand in for the desktop. CALMOS_SHOTS_VIEWS
+// (e.g. "home,settings") shoots only those views and skips the extras.
+// CALMOS_SHOTS_WINDOWS=1 shoots only the small windows (call card, bar,
+// banners) and a context menu, in dark and light.
+// CALMOS_SHOTS_PORT moves the fake phone off 47911, to run two at once.
+//
 // CALMOS_APP runs a packaged build instead of out/. CALMOS_APP_ARGS adds
 // Electron flags (e.g. --ozone-platform=headless on a Linux box with no
 // display). CALMOS_SHOTS_MDNS=1 makes the app find the fake phone by mDNS
@@ -11,7 +20,7 @@
 //
 // Uses throwaway profiles for both sides, so it never touches a real pairing.
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,7 +35,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const step = (text: string) => console.log(`- ${text}`)
 
 // Its own port: 47811 on localhost may already be an emulator's adb forward.
-const PORT = 47911
+const PORT = Number(process.env.CALMOS_SHOTS_PORT ?? 47911)
 const phone = spawn('bun', ['scripts/fake-phone.ts', '--port', String(PORT), '--dir', join(scratch, 'phone'), '--name', 'Fake Pixel'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] })
 let phoneLog = ''
 phone.stdout.on('data', (d: Buffer) => {
@@ -43,6 +52,52 @@ async function waitForLog(text: string, ms = 20_000) {
   }
 }
 
+const backdropFile = process.env.CALMOS_SHOTS_BACKDROP
+const backdropUrl = backdropFile ? `data:image/jpeg;base64,${readFileSync(backdropFile).toString('base64')}` : null
+
+/**
+ * Paints the stand-in desktop, blurred like the glass would, under the page.
+ * [radius] cuts it to a window whose glass is a rounded card (bar, call).
+ * [sharp] paints it as is, for a window with no native glass, where the
+ * desktop shows through unblurred.
+ */
+async function backdrop(page: Page, { radius = 0, sharp = false } = {}) {
+  if (!backdropUrl) return
+  // A string, as this file is checked without the DOM types.
+  await page.evaluate(`(async () => {
+    const img = new Image()
+    img.src = ${JSON.stringify(backdropUrl)}
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = innerWidth
+    canvas.height = innerHeight
+    const scale = Math.max(canvas.width / img.width, canvas.height / img.height) * 1.15
+    const ctx = canvas.getContext('2d')
+    ctx.filter = ${sharp ? "'none'" : "'blur(26px) saturate(1.25)'"}
+    ctx.drawImage(img, (canvas.width - img.width * scale) / 2, (canvas.height - img.height * scale) / 2, img.width * scale, img.height * scale)
+    // Not on body: a body background spreads to the whole canvas, past its corners.
+    const el = ${radius ? "document.getElementById('root')" : 'document.documentElement'}
+    el.style.background = 'url(' + canvas.toDataURL('image/jpeg', 0.9) + ') center / cover'
+    el.style.borderRadius = '${radius}px'
+  })()`)
+}
+
+const onlyWindows = !!process.env.CALMOS_SHOTS_WINDOWS
+const onlyViews = onlyWindows ? [] : process.env.CALMOS_SHOTS_VIEWS?.split(',')
+
+/** The window of [kind] (see CalmBridge.windowKind), once it is open. */
+async function windowOf(app: ElectronApplication, kind: string, ms = 10_000): Promise<Page> {
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    for (const win of app.windows()) {
+      const found = await win.evaluate('window.calm?.windowKind').catch(() => null)
+      if (found === kind) return win
+    }
+    await sleep(150)
+  }
+  throw new Error(`no ${kind} window`)
+}
+
 // Tiling window managers (yabai, i3) ignore setContentSize, so the page
 // viewport is emulated as well to get exact sizes.
 async function mainSize(app: ElectronApplication, page: Page, width: number, height: number) {
@@ -52,6 +107,7 @@ async function mainSize(app: ElectronApplication, page: Page, width: number, hei
   }, [width, height] as const)
   await page.setViewportSize({ width, height })
   await sleep(450)
+  await backdrop(page)
 }
 
 async function viewport(page: Page) {
@@ -74,17 +130,127 @@ const VIEWS: [string, string][] = [
   ['Messages', 'messages'],
   ['Calls', 'calls'],
   ['Photos', 'photos'],
-  ['Phone apps', 'apps'],
-  ['Tasks and lists', 'lists'],
+  ['Files', 'files'],
+  ['Apps', 'apps'],
+  ['Lists', 'lists'],
   ['Chats', 'chats'],
   ['Screen time', 'time'],
   ['Settings', 'settings'],
 ]
 
+/**
+ * Shoots a small window from the main process. Playwright waits for a fresh
+ * frame, which a still, transparent panel may never send. The bar hides when
+ * it loses focus, and on a desktop in use something else may take it, so
+ * [reopen] brings a hidden window back as it was before trying again.
+ */
+async function capture(app: ElectronApplication, kind: string, name: string, reopen?: () => Promise<unknown>) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // capturePage takes the last frame, so a fresh paint needs a moment to land.
+    await sleep(300)
+    const png = await app.evaluate(async ({ BrowserWindow }, kind) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if ((await win.webContents.executeJavaScript('window.calm.windowKind')) !== kind) continue
+        if (!win.isVisible()) return 'hidden'
+        const image = await Promise.race([win.webContents.capturePage(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000))])
+        return image ? image.toPNG().toString('base64') : 'hidden'
+      }
+      return null
+    }, kind)
+    if (!png) throw new Error(`no ${kind} window to shoot`)
+    if (png !== 'hidden') {
+      writeFileSync(join(out, `${name}.png`), Buffer.from(png, 'base64'))
+      return
+    }
+    if (!reopen) break
+    await reopen()
+    await sleep(700)
+  }
+  throw new Error(`the ${kind} window stayed hidden`)
+}
+
+/** A context menu open on a task, then the call card and the assistant bar, in [theme]. */
+async function smallWindows(app: ElectronApplication, page: Page, theme: string) {
+  step(`small windows ${theme}`)
+  await mainSize(app, page, 1080, 740)
+  await go(page, 'Lists')
+  const task = `Call the bank ${theme}`
+  await page.getByPlaceholder('Type your task').fill(task)
+  await page.keyboard.press('Enter')
+  await sleep(900)
+  await page.getByText(task, { exact: true }).first().click({ button: 'right' })
+  await sleep(400)
+  await page.getByRole('menuitem', { name: 'Move to tomorrow' }).hover()
+  await sleep(400)
+  await shot(page, `context-menu-${theme}`)
+  await page.keyboard.press('Escape')
+
+  say('call')
+  const call = await windowOf(app, 'call')
+  await sleep(900)
+  await backdrop(call, { radius: 24 })
+  await capture(app, 'call', `call-popup-${theme}`)
+  await call.getByRole('button', { name: 'Decline' }).click()
+  await sleep(500)
+
+  const openBar = () => page.evaluate("window.calm.invoke('openBar')")
+  await openBar()
+  const bar = await windowOf(app, 'bar')
+  await sleep(700)
+  await backdrop(bar, { radius: 26 })
+  await capture(app, 'bar', `bar-empty-${theme}`, openBar)
+  await bar.locator('input').fill('Book a ride home')
+  await bar.keyboard.press('Enter')
+  await sleep(1500)
+  await backdrop(bar, { radius: 26 })
+  await capture(app, 'bar', `bar-choices-${theme}`, openBar)
+  await bar.getByText('Uber', { exact: true }).click()
+  await sleep(4000)
+  await backdrop(bar, { radius: 26 })
+  await capture(app, 'bar', `bar-answer-${theme}`, openBar)
+  await bar.evaluate("window.calm.invoke('hideBar')")
+}
+
+/**
+ * Banners (always dark): one arriving, one held open by the pointer, a stack
+ * with Show more, and the whole stack. They show on the real screen, so this
+ * sends few and clears them at the end.
+ */
+async function bannerShots(app: ElectronApplication) {
+  step('banners')
+  say('notif')
+  const banners = await windowOf(app, 'banner')
+  const snap = async (name: string) => {
+    await backdrop(banners, { sharp: true })
+    await capture(app, 'banner', `banner-${name}`)
+  }
+  await sleep(160)
+  await snap('entering')
+  await sleep(1200)
+  await snap('one')
+  await banners.getByText('Riya', { exact: true }).first().hover()
+  await sleep(800)
+  await snap('hover')
+  say('burst 4')
+  await sleep(2600)
+  await banners.mouse.move(200, 40)
+  await sleep(800)
+  await snap('stack')
+  await banners.getByRole('button', { name: /^Show \d+ more$/ }).click()
+  await sleep(1200)
+  await snap('expanded')
+  await banners.getByRole('button', { name: 'Clear all' }).click()
+  await sleep(600)
+}
+
 let failurePage: Page | null = null
 
 async function run() {
   await waitForLog('listening on')
+  if (process.env.CALMOS_SHOTS_LOOK) {
+    mkdirSync(join(scratch, 'desktop'), { recursive: true })
+    writeFileSync(join(scratch, 'desktop', 'settings.json'), JSON.stringify({ look: process.env.CALMOS_SHOTS_LOOK }))
+  }
   const app = await _electron.launch({
     executablePath: process.env.CALMOS_APP ?? electronPath,
     args: [...(process.env.CALMOS_APP ? [] : [join(root, 'out/main/index.js')]), ...(process.env.CALMOS_APP_ARGS?.split(' ') ?? [])],
@@ -131,7 +297,7 @@ async function run() {
     for (const [width, height, size] of [[1080, 740, 'normal'], [720, 520, 'small']] as const) {
       await mainSize(app, page, width, height)
       step(`${theme} ${size}: viewport ${await viewport(page)}`)
-      for (const [label, name] of VIEWS) {
+      for (const [label, name] of VIEWS.filter(([, name]) => !onlyViews || onlyViews.includes(name))) {
         await go(page, label)
         if (name === 'messages') {
           await page.getByText('Mom', { exact: true }).first().click().catch(() => {})
@@ -141,9 +307,43 @@ async function run() {
           await page.getByText('Weekend trip ideas').first().click().catch(() => {})
           await sleep(700)
         }
+        if (name === 'apps') {
+          await page.getByRole('button', { name: 'Maps shortcuts' }).click().catch(() => {})
+          await sleep(900)
+        }
         await shot(page, `${name}-${theme}-${size}`)
+        if (name === 'apps') await page.getByRole('button', { name: 'Maps shortcuts' }).click().catch(() => {})
+        if (name === 'lists') {
+          for (const tab of ['Spends', 'Habits', 'Notes', 'Tasks']) {
+            await page.getByRole('button', { name: tab, exact: true }).first().click()
+            await sleep(700)
+            if (tab !== 'Tasks') await shot(page, `lists-${tab.toLowerCase()}-${theme}-${size}`)
+          }
+        }
+        if (name === 'photos') {
+          await page.locator('[data-photo]').first().click()
+          await sleep(1200)
+          await shot(page, `viewer-${theme}-${size}`)
+          await page.keyboard.press('Escape')
+          await sleep(400)
+        }
       }
     }
+  }
+
+  if (onlyWindows) {
+    for (const theme of ['dark', 'light'] as const) {
+      say(`theme ${theme}`)
+      await sleep(600)
+      await smallWindows(app, page, theme)
+    }
+    await bannerShots(app)
+    await app.close()
+    return
+  }
+  if (onlyViews) {
+    await app.close()
+    return
   }
 
   step('live events')
@@ -154,7 +354,7 @@ async function run() {
   say('otp')
   await sleep(1200)
   await shot(page, 'home-deep-otp-dark')
-  await go(page, 'Tasks and lists')
+  await go(page, 'Lists')
   await page.getByPlaceholder('Add a task').fill('Call the bank')
   await page.keyboard.press('Enter')
   await sleep(900)

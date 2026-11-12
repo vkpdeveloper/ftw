@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SmsThread } from '../../shared/protocol'
 import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot } from '../lib/calm'
 import { threadMarks } from '../lib/format'
-import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, Skeleton, softSpring, useToast } from '../ui/kit'
+import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
 
 /** [compose]: opened by Text back, so the number is set and the text field takes focus. */
 type Open = { threadId: string | null; address: string; name?: string; compose?: boolean }
@@ -138,7 +138,7 @@ function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boo
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-start gap-3 rounded-[16px] px-3 py-2.5 text-left transition-colors ${active ? 'bg-surface-strong' : 'hover:bg-ink/[0.05]'}`}
+      className={`flex w-full items-start gap-3 rounded-[16px] px-3 py-2.5 text-left transition-colors ${active ? 'bg-surface-strong liquid:glass-rim' : 'hover:bg-ink/[0.05]'}`}
     >
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
@@ -222,11 +222,12 @@ function Conversation({
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             placeholder="Name or phone number"
-            className="selectable h-10 min-w-0 flex-1 rounded-full bg-surface px-4 text-[14.5px] outline-none focus:bg-surface-strong"
+            className="selectable h-10 min-w-0 flex-1 rounded-full bg-surface px-4 text-[14.5px] outline-none focus:bg-surface-strong liquid:glass liquid:focus:bg-surface-strong"
           />
         )}
       </div>
-      <div className="scroll min-h-0 flex-1 rounded-[20px] bg-ink/[0.04] px-3 py-3">
+      {/* In Liquid glass the texts sit on the window and fade out softly under the header. */}
+      <div className="scroll min-h-0 flex-1 rounded-[20px] bg-ink/[0.04] px-3 py-3 liquid:rounded-none liquid:bg-transparent liquid:[mask-image:linear-gradient(to_bottom,transparent,#000_20px)]">
         {messages.state === 'error' ? <Empty title="Could not load this conversation" body={messages.message} /> : null}
         {open.threadId && messages.state === 'loading' && !waiting.length ? <Skeleton count={5} /> : null}
         {choosing && denied ? <Empty title="Contacts are not shared" body="Allow contacts for CalmOS on the phone to search them here." /> : null}
@@ -251,7 +252,7 @@ function Conversation({
               {marks[i].day ? <div className="pb-2 pt-3 text-center text-[12.5px] text-ink/45">{marks[i].day}</div> : null}
               <div className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}>
                 <div
-                  className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong'} ${m.pending ? 'opacity-50' : ''}`}
+                  className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong liquid:glass-rim'} ${m.pending ? 'opacity-50' : ''}`}
                 >
                   {m.body}
                 </div>
@@ -264,18 +265,26 @@ function Conversation({
             </motion.div>
           ))}
         </AnimatePresence>
-        <div ref={end} />
+        <div ref={end} className="liquid:h-[88px]" />
       </div>
-      <div className="pt-3">
-        <PillField
-          value={text}
-          onChange={setText}
-          onSubmit={() => void send()}
-          disabled={sending}
-          autoFocus={open.compose}
-          placeholder="Text message"
-          trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void send()} />}
-        />
+      {/*
+       * In Liquid glass the field floats over the end of the conversation, which
+       * blurs out under it. The margin pulls it up by exactly its own height
+       * (pt-7 + the 48 px field), and the spacer under the last text makes room.
+       */}
+      <div className="pt-3 liquid:relative liquid:-mt-[76px] liquid:pt-7">
+        <ScrollEdge />
+        <div className="liquid:relative">
+          <PillField
+            value={text}
+            onChange={setText}
+            onSubmit={() => void send()}
+            disabled={sending}
+            autoFocus={open.compose}
+            placeholder="Text message"
+            trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void send()} />}
+          />
+        </div>
       </div>
     </div>
   )

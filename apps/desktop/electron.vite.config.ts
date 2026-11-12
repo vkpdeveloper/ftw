@@ -4,7 +4,8 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  main: {},
+  // The glass addon finds its native file next to itself, so it stays in node_modules.
+  main: { build: { externalizeDeps: { include: ['electron-liquid-glass'] } } },
   // package.json has no "type": "module", so the preload builds as CommonJS,
   // which sandboxed preloads need.
   preload: {},

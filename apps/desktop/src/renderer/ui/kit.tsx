@@ -45,7 +45,7 @@ export function Group({ label, children }: { label?: string; children: ReactNode
   return (
     <section>
       {label ? <GroupLabel>{label}</GroupLabel> : <div className="h-2.5" />}
-      <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">{children}</div>
+      <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] liquid:bg-surface liquid:glass-rim [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">{children}</div>
     </section>
   )
 }
@@ -105,7 +105,7 @@ export function Pill({ children, onClick, disabled, active = false, title }: { c
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-full px-3.5 text-[13.5px] transition-colors disabled:opacity-40 ${active ? 'bg-ink text-bg' : 'bg-surface hover:bg-surface-strong'}`}
+      className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-full px-3.5 text-[13.5px] transition-colors disabled:opacity-40 ${active ? 'bg-ink text-bg' : 'bg-surface hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong'}`}
     >
       {children}
     </button>
@@ -148,7 +148,7 @@ export function SolidButton({ children, onClick, disabled }: { children: ReactNo
 
 export function GhostButton({ children, onClick }: { children: ReactNode; onClick?: () => void }) {
   return (
-    <button onClick={onClick} className="h-11 rounded-full bg-surface px-6 text-[15px] transition-colors hover:bg-surface-strong">
+    <button onClick={onClick} className="h-11 rounded-full bg-surface px-6 text-[15px] transition-colors hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong">
       {children}
     </button>
   )
@@ -162,7 +162,7 @@ export function RoundButton({ icon, label, onClick, active = false, size = 40, d
       onClick={onClick}
       disabled={disabled}
       style={{ width: size, height: size }}
-      className={`grid shrink-0 place-items-center rounded-full transition-colors disabled:opacity-35 ${active ? 'bg-ink text-bg' : 'bg-surface hover:bg-surface-strong'}`}
+      className={`grid shrink-0 place-items-center rounded-full transition-colors disabled:opacity-35 ${active ? 'bg-ink text-bg' : 'bg-surface hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong'}`}
     >
       <Icon icon={icon} size={Math.round(size * 0.48)} />
     </button>
@@ -172,7 +172,7 @@ export function RoundButton({ icon, label, onClick, active = false, size = 40, d
 export function Segmented<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (value: T) => void }) {
   const id = useId()
   return (
-    <div className="flex gap-1 rounded-[18px] bg-surface p-1">
+    <div className="flex gap-1 rounded-[18px] bg-surface p-1 liquid:glass">
       {options.map((option) => (
         <button
           key={option.value}
@@ -180,7 +180,7 @@ export function Segmented<T extends string>({ options, value, onChange }: { opti
           className={`relative flex-1 rounded-[14px] px-3 py-[7px] text-[13.5px] transition-colors ${option.value === value ? '' : 'text-ink/60 hover:text-ink'}`}
         >
           {option.value === value ? (
-            <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-[14px] bg-surface-strong" transition={spring} />
+            <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-[14px] bg-surface-strong liquid:bg-[var(--glass-rim)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_1px_4px_-1px_var(--glass-shadow)]" transition={spring} />
           ) : null}
           <span className="relative">{option.label}</span>
         </button>
@@ -210,7 +210,7 @@ export function PillField({
   trailing?: ReactNode
 }) {
   return (
-    <label className="flex h-12 items-center gap-2.5 rounded-full bg-surface pl-5 pr-1.5 focus-within:bg-surface-strong">
+    <label className="flex h-12 items-center gap-2.5 rounded-full bg-surface pl-5 pr-1.5 focus-within:bg-surface-strong liquid:glass liquid:focus-within:bg-surface-strong">
       {icon ? <Icon icon={icon} size={19} className="shrink-0 text-ink/60" /> : null}
       <input
         className="selectable min-w-0 flex-1 bg-transparent text-[14.5px] outline-none"
@@ -321,7 +321,7 @@ export function AwayNote() {
   const now = useNow(1000)
   if (!snap.phone || snap.phone.connected) return null
   return (
-    <div className="mb-3 flex items-center gap-4 rounded-[18px] bg-ink/[0.06] py-2.5 pl-[18px] pr-2.5">
+    <div className="mb-3 flex items-center gap-4 rounded-[18px] bg-ink/[0.06] py-2.5 pl-[18px] pr-2.5 liquid:bg-surface liquid:glass-rim">
       <div className="min-w-0 flex-1 text-[13.5px] text-ink/70">{awayLine(snap.phone.name, summary?.lastSeen ?? null, summary?.nextTry ?? null, now)}</div>
       <Pill onClick={() => void calm.invoke('tryNow')}>Try now</Pill>
     </div>
@@ -344,16 +344,35 @@ export function Rise({ index = 0, children, className = '' }: { index?: number; 
   )
 }
 
-/** Bottom sheet like the phone's FtwSheet: rounded top, slides up, dimmed backdrop. */
+/**
+ * Liquid glass only: what scrolls under a floating bar (dock, composer) blurs
+ * out softly, like macOS's scroll edge. A real element rather than a z-index -1
+ * ::before, which Chromium draws over the bar once a composited layer (a code
+ * block that scrolls sideways, a row mid-animation) sits under it. Its parent
+ * must be positioned and the bar after it `relative`.
+ */
+export function ScrollEdge() {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-0 hidden backdrop-blur-[6px] [mask-image:linear-gradient(to_top,#000_30%,transparent)] liquid:block"
+    />
+  )
+}
+
+/**
+ * Bottom sheet like the phone's FtwSheet: rounded top, slides up, dimmed backdrop.
+ * In Liquid glass it floats clear of the window edges as a glass panel, as macOS sheets do.
+ */
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
   // Every mounted sheet registers Escape, open or not; only the open one is enabled.
   useHotkey('Escape', onClose, { enabled: open, conflictBehavior: 'allow' })
   return (
     <AnimatePresence>
       {open ? (
-        <motion.div className="fixed inset-0 z-40 flex items-end justify-center" initial={{ opacity: 1 }} exit={{ opacity: 1 }}>
+        <motion.div className="fixed inset-0 z-40 flex items-end justify-center liquid:p-3" initial={{ opacity: 1 }} exit={{ opacity: 1 }}>
           <motion.div
-            className="absolute inset-0 bg-black/50"
+            className="absolute inset-0 bg-black/50 liquid:rounded-[16px] liquid:bg-black/30"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -362,7 +381,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
           />
           <motion.div
             role="dialog"
-            className="scroll relative max-h-[85%] w-full max-w-xl rounded-t-[28px] bg-bg px-5 pb-6 pt-3 shadow-[0_-1px_0_var(--surface-strong)]"
+            className="scroll relative max-h-[85%] w-full max-w-xl rounded-t-[28px] bg-bg px-5 pb-6 pt-3 shadow-[0_-1px_0_var(--surface-strong)] liquid:rounded-[26px] liquid:glass-panel"
             initial={{ y: '100%' }}
             animate={{ y: 0 }}
             exit={{ y: '100%', transition: { duration: 0.22, ease: 'easeIn' } }}
@@ -409,7 +428,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8 }}
               transition={spring}
-              className="flex max-w-md items-center gap-5 rounded-full bg-[#1c1c1e] px-[22px] py-3.5 text-[14px] text-white shadow-lg"
+              className="flex max-w-md items-center gap-5 rounded-full bg-[#1c1c1e] px-[22px] py-3.5 text-[14px] text-white shadow-lg liquid:glass-panel liquid:text-ink"
             >
               <span className="min-w-0 truncate">{toast.text}</span>
               {toast.action ? (

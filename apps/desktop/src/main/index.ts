@@ -34,7 +34,9 @@ import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
-import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
+import { liquidOn } from './glass'
+import type { Rect } from './placement'
+import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
@@ -213,15 +215,16 @@ function applyLook(snap: Snapshot) {
   if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source
   const dark = theme ? theme === 'dark' : nativeTheme.shouldUseDarkColors
   // Quitting destroys the window before a state update queued with setImmediate runs.
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(dark ? '#000000' : '#ffffff')
+  // A Liquid glass window stays see-through; its page draws the tint.
+  if (mainWindow && !mainWindow.isDestroyed() && !liquidOn(settings)) mainWindow.setBackgroundColor(dark ? '#000000' : '#ffffff')
 }
 
 // ---- windows -------------------------------------------------------------
 
 /** [then] follows the navigate, for a view that should open on something in particular. */
-function showMain(view?: View, then?: PushEvent) {
+function showMain(view?: View, then?: PushEvent, place?: Rect) {
   if (!mainWindow || mainWindow.isDestroyed()) {
-    mainWindow = createMainWindow(true)
+    mainWindow = createMainWindow(true, liquidOn(settings), place)
     mainWindow.on('close', (event) => {
       if (quitting) return
       event.preventDefault()
@@ -243,6 +246,24 @@ function showMain(view?: View, then?: PushEvent) {
   usage.opened()
 }
 
+/**
+ * Glass can only be set up when a window is made, so a new look makes the
+ * main window again in the same place, on the same view. The bar and the call
+ * card are made again the next time they show.
+ */
+function lookChanged() {
+  for (const win of [barWindow, callWindow]) if (win && !win.isDestroyed()) win.destroy()
+  barWindow = null
+  callWindow = null
+  const old = mainWindow
+  if (!old || old.isDestroyed()) return
+  const place = old.getNormalBounds()
+  const visible = old.isVisible()
+  mainWindow = null
+  if (visible) showMain('settings', undefined, place)
+  old.destroy()
+}
+
 /** macOS: with the setting on, a hidden main window leaves only the tray icon. showMain brings the Dock icon back. */
 function dockToBackground() {
   if (process.platform !== 'darwin' || !settings.hideDockInBackground) return
@@ -252,7 +273,7 @@ function dockToBackground() {
 
 function toggleBar() {
   if (!barWindow || barWindow.isDestroyed()) {
-    barWindow = createBarWindow()
+    barWindow = createBarWindow(liquidOn(settings))
     barWindow.on('blur', () => barWindow?.hide())
     barWindow.webContents.once('did-finish-load', () => toggleBar())
     return
@@ -279,7 +300,7 @@ function showCall() {
     return
   }
   if (!callWindow || callWindow.isDestroyed()) {
-    callWindow = createCallWindow()
+    callWindow = createCallWindow(liquidOn(settings))
     callWindow.webContents.once('did-finish-load', () => callWindow?.showInactive())
     return
   }
@@ -970,6 +991,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       if (patch.hideDockInBackground) dockToBackground()
       else void app.dock?.show()
     }
+    if (patch.look !== undefined && patch.look !== before.look && process.platform === 'darwin') lookChanged()
     deep.settingsChanged()
     changed()
   },
@@ -1139,7 +1161,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async resizeBar(height) {
     if (!barWindow) return
-    barWindow.setSize(BAR_WIDTH, Math.max(76, Math.min(560, Math.round(height))))
+    const [width] = barWindow.getSize()
+    barWindow.setSize(width, Math.max(56, Math.min(560, Math.round(height))))
   },
   async openMain(view) {
     barWindow?.hide()
