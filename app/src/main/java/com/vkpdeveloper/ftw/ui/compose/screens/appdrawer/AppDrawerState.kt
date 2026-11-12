@@ -15,7 +15,6 @@ import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.DateMathHelper
 import com.vkpdeveloper.ftw.helper.DayOfWeekHelper
-import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkUrls
 import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.logs.QuickLogParser
@@ -26,10 +25,8 @@ import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.TimeZoneHelper
-import com.vkpdeveloper.ftw.ranker.DrawerItem
-import com.vkpdeveloper.ftw.ranker.FeatureExtractor
-import com.vkpdeveloper.ftw.ranker.NeuralRanker
-import com.vkpdeveloper.ftw.ranker.SmartType
+import com.vkpdeveloper.ftw.ranker.UsageSnapshot
+import com.vkpdeveloper.ftw.ranker.usageId
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -37,8 +34,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.exp
 
 class AppDrawerState(
     private val context: Context,
@@ -56,27 +51,26 @@ class AppDrawerState(
         val phoneDigits = dialableChars(contact.phoneNumber)
     }
 
-    // Usage numbers for ranking, read from Prefs once per drawer session
-    // rather than per item per keystroke. A launch closes the drawer, so they
-    // don't go stale while it is open.
-    private val openCounts = ConcurrentHashMap<String, Int>()
-    private val timeAffinity = ConcurrentHashMap<String, Float>()
-    @Volatile private var timeAffinityBucket = -1
-    @Volatile private var cachedMaxOpenCount: Int? = null
+    /**
+     * What you open, faded to when the drawer opened. Read once per drawer
+     * session: a launch closes the drawer, so it doesn't go stale while open.
+     */
+    @Volatile var usage: UsageSnapshot = UsageSnapshot.EMPTY
+
+    /** Result ids listed first whenever they match. */
+    @Volatile var pinned: Set<String> = emptySet()
+
+    /** The empty drawer shows only the best few guesses (S12). */
+    @Volatile var suggests: Boolean = false
+
+    /** Set when the only result left matched by a typo: it must not open by itself. */
+    @Volatile private var onlyTypoLeft = false
 
     /** Saved links, listed and searched alongside apps in the launch drawer. */
     var links: List<SavedLink> = emptyList()
 
     /** Shortcuts pinned to FTW, listed the same way. */
     var shortcuts: List<PinnedShortcut> = emptyList()
-
-    var neuralRanker: NeuralRanker? = null
-    var selectionCount: Int = 0
-    var featureExtractorFactory: (() -> FeatureExtractor)? = null
-
-    // Context signals for boosting
-    var isCharging: Boolean = false
-    var lastOpenedApp: String? = null
 
     var clipboardMode: Boolean = false
     var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
@@ -99,26 +93,10 @@ class AppDrawerState(
 
     fun setAppList(apps: MutableList<AppModel>) {
         this.appsList = apps
-        cachedMaxOpenCount = null
     }
 
     fun setContacts(contacts: List<SearchResult.Contact>) {
         this.allContacts = contacts.map(::IndexedContact)
-    }
-
-    fun openCount(key: String): Int = openCounts.getOrPut(key) { prefs.getAppOpenCount(key) }
-
-    /** Most opens of any listed app, at least 1 for an empty list. */
-    val maxOpenCount: Int
-        get() = cachedMaxOpenCount
-            ?: (appsList.maxOfOrNull { openCount(it.appPackage) } ?: 1).also { cachedMaxOpenCount = it }
-
-    private fun timeBucketAffinity(packageName: String, bucket: Int): Float {
-        if (timeAffinityBucket != bucket) {
-            timeAffinity.clear()
-            timeAffinityBucket = bucket
-        }
-        return timeAffinity.getOrPut(packageName) { prefs.getTimeBucketAffinity(packageName, bucket) }
     }
 
     val currentResults: List<SearchResult> get() = _searchResults.value
@@ -157,6 +135,7 @@ class AppDrawerState(
         linkClickListener: (SavedLink) -> Unit,
         shortcutClickListener: (PinnedShortcut) -> Unit,
     ): Boolean {
+        if (onlyTypoLeft) return false
         when (val single = singleAutoOpenTarget(_searchResults.value)) {
             is SearchResult.App -> appClickListener(
                 AppModel(
@@ -203,6 +182,7 @@ class AppDrawerState(
         }
 
         val blank = query.isBlank()
+        onlyTypoLeft = false
         val appResults = mutableListOf<Rankable>()
         val contactResults = mutableListOf<Rankable>()
         val smartResults = mutableListOf<SearchResult>()
@@ -246,7 +226,7 @@ class AppDrawerState(
         } else emptyList()
         val shortcutResults = if (flag == Constants.FLAG_LAUNCH_APP) {
             shortcuts.mapNotNull { shortcut ->
-                val score = if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(shortcut.label))
+                val score = if (blank) 0 else SearchMatcher.nameScore(preparedQuery, SearchMatcher.Prepared(shortcut.label))
                 if (blank || score > 0) rankable(SearchResult.Shortcut(shortcut), score) else null
             }
         } else emptyList()
@@ -310,7 +290,9 @@ class AppDrawerState(
 
         // A smart answer (calculator, currency, ...) replaces the ranked list,
         // so ranking is skipped outright when one matched.
-        val ranked = if (smartResults.isNotEmpty()) emptyList() else {
+        val ranked = if (smartResults.isNotEmpty()) emptyList() else if (blank && suggests && flag == Constants.FLAG_LAUNCH_APP) {
+            suggestions(appResults + linkResults + shortcutResults)
+        } else {
             val allRankable = mutableListOf<Rankable>()
             appActionResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.title))) }
             systemCommandResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.title))) }
@@ -319,6 +301,7 @@ class AppDrawerState(
             allRankable.addAll(shortcutResults)
             allRankable.addAll(contactResults)
             settingsResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.label))) }
+            onlyTypoLeft = allRankable.singleOrNull()?.lexicalScore == SearchMatcher.TYPO
             rankResults(allRankable, query)
         }
 
@@ -387,59 +370,39 @@ class AppDrawerState(
     private fun rankable(result: SearchResult, lexicalScore: Int) =
         Rankable(result, lexicalScore, SearchMatcher.normalize(result.label))
 
+    /**
+     * Match tiers stay in charge and usage orders inside a tier (see
+     * UsageSnapshot.order). A pinned result goes above every tier; on a full
+     * tie, personal apps and links come before work-profile ones.
+     */
     private fun rankResults(items: List<Rankable>, query: String): List<SearchResult> {
         if (items.isEmpty()) return emptyList()
+        val pins = pinned
+        val ids = items.associateWith { it.result.usageId() }
+        val tieBreak = compareBy<Rankable> { if (isPersonal(it.result)) 0 else 1 }.thenBy { it.sortKey }
+        return usage.order(items, query, { ids[it] }, { item ->
+            if (ids[item] in pins) PINNED_TIER + item.lexicalScore else item.lexicalScore
+        }, tieBreak).map { it.result }
+    }
 
-        // The model only counts from 20 selections on (see behavioralScore).
-        val ranker = neuralRanker?.takeIf { selectionCount >= 20 }
-        val factory = featureExtractorFactory
-        val maxCount = maxOpenCount
-        val extractor = if (ranker != null && factory != null) factory() else null
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-
-        val scored = items.map { item ->
-            val sr = item.result
-            val lexicalScore = item.lexicalScore
-            val frecency = when (sr) {
-                is SearchResult.App -> openCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
-                is SearchResult.Link -> openCount(LinkController.essentialKey(sr.link.id)).toFloat() / maxCount.coerceAtLeast(1)
-                is SearchResult.Shortcut -> openCount(sr.shortcut.key).toFloat() / maxCount.coerceAtLeast(1)
-                else -> 0f
-            }
-            val di = if (extractor != null) toDrawerItem(sr) else null
-            val modelScore = if (ranker != null && extractor != null && di != null) {
-                try {
-                    sigmoid(ranker.score(extractor.extract(di, query)))
-                } catch (_: Exception) {
-                    0f
-                }
-            } else {
-                0f
-            }
-            val behavioralScore = when {
-                selectionCount < 20 -> frecency
-                selectionCount < 50 -> 0.7f * frecency + 0.3f * modelScore
-                else -> 0.4f * frecency + 0.6f * modelScore
-            }
-            // Context boost: time-of-day affinity from stored per-bucket counts
-            val contextBoost = if (sr is SearchResult.App) {
-                val bucket = hour / 6 // 0=night, 1=morning, 2=afternoon, 3=evening
-                timeBucketAffinity(sr.appPackage, bucket)
-            } else 0f
-
-            // Work-profile apps and shortcuts sit just below personal ones and links on ties.
-            val personal = (sr is SearchResult.App && sr.user == myUserHandle) ||
-                (sr is SearchResult.Shortcut && sr.shortcut.user == myUserHandle) ||
-                sr is SearchResult.Link
-            val finalScore = lexicalScore * 100f + behavioralScore * 10f + contextBoost * 2f +
-                if (personal) 0.1f else 0f
-            Pair(item, finalScore)
+    /** The few things you are most likely to open now, best first; everything when nothing is learned yet. */
+    private fun suggestions(listed: List<Rankable>): List<SearchResult> {
+        val byId = LinkedHashMap<String, SearchResult>()
+        listed.forEach { item -> item.result.usageId()?.let { byId.putIfAbsent(it, item.result) } }
+        if (hasContactsPermission()) {
+            allContacts.forEach { byId.putIfAbsent(it.contact.usageId() ?: return@forEach, it.contact) }
         }
+        val pins = byId.keys.filter { it in pinned }
+        val best = (pins + usage.best(byId.keys - pins.toSet(), SUGGESTIONS)).take(SUGGESTIONS)
+        if (best.isEmpty()) return rankResults(listed, "")
+        return best.mapNotNull(byId::get)
+    }
 
-        return scored.sortedWith(
-            compareByDescending<Pair<Rankable, Float>> { it.second }
-                .thenBy { it.first.sortKey }
-        ).map { it.first.result }
+    private fun isPersonal(result: SearchResult): Boolean = when (result) {
+        is SearchResult.App -> result.user == myUserHandle
+        is SearchResult.Shortcut -> result.shortcut.user == myUserHandle
+        is SearchResult.Link -> true
+        else -> false
     }
 
     private fun matchesClipboardTrigger(query: String): Boolean {
@@ -468,34 +431,6 @@ class AppDrawerState(
         return ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_CONTACTS
         ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun toDrawerItem(sr: SearchResult): DrawerItem? = when (sr) {
-        is SearchResult.App -> DrawerItem.App(
-            packageName = sr.appPackage,
-            appLabel = sr.appLabel,
-            isWorkProfile = sr.user != myUserHandle
-        )
-        is SearchResult.Contact -> DrawerItem.Contact(
-            phoneNumber = sr.phoneNumber,
-            name = sr.name
-        )
-        is SearchResult.SystemCommand -> DrawerItem.SmartResult(
-            type = SmartType.COMMAND,
-            query = _lastQuery.value,
-            displayText = sr.title
-        )
-        is SearchResult.Settings -> DrawerItem.SmartResult(
-            type = SmartType.SETTINGS,
-            query = _lastQuery.value,
-            displayText = sr.settingsLabel
-        )
-        is SearchResult.AppAction -> DrawerItem.SmartResult(
-            type = SmartType.APP_ACTION,
-            query = _lastQuery.value,
-            displayText = sr.title
-        )
-        else -> null
     }
 
     private fun shouldHideAppFromLauncherSearch(app: AppModel, normalizedLabel: String): Boolean {
@@ -534,8 +469,11 @@ class AppDrawerState(
         return remainder.ifBlank { null }
     }
 
-    private fun sigmoid(value: Float): Float =
-        (1f / (1f + exp(-value.toDouble()))).toFloat()
+    private companion object {
+        /** Above every match tier and above a learned prefix. */
+        const val PINNED_TIER = 2000
+        const val SUGGESTIONS = 4
+    }
 }
 
 private fun dialableChars(value: String): String = value.filter { it.isDigit() || it == '+' }
