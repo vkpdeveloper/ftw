@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
+
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
@@ -185,11 +186,12 @@ fun HomeEmptyState(
         )
         if (action != null) {
             Spacer(Modifier.height(20.dp))
+            val press = remember { MutableInteractionSource() }
             Box(
                 modifier = actionModifier
-                    .clip(CircleShape)
-                    .background(dockSurface())
-                    .clickable(onClick = onAction)
+                    .homePress(press)
+                    .homeSurface()
+                    .clickable(interactionSource = press, indication = homeIndication(), onClick = onAction)
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
                 FtwText(text = action, style = FtwTheme.typography.textSmallBold)
