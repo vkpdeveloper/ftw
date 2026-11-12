@@ -901,6 +901,12 @@ fun HomeScreen(
         deepStartSheet = false
     }
 
+    val openSearch = {
+        dockExpanded = false
+        editPrompt = false
+        onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false)
+    }
+
     // While the task composer is up, the home surface stops acting on swipes and
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
@@ -934,6 +940,9 @@ fun HomeScreen(
                         context.hapticTick()
                     }
                 },
+                // Swipe up opens search, as on most launchers. Pages that scroll keep
+                // the drag and open it from a pull past their end (AppNameList, WidgetsPage).
+                onSwipeUp = if (sheetTarget != null || linkSheet != null || shortcutSheet != null) null else openSearch,
                 // With the app sheet up, a swipe down belongs to the sheet.
                 onSwipeDown = if (sheetTarget != null || linkSheet != null || shortcutSheet != null) null else {
                     {
@@ -1589,6 +1598,7 @@ fun HomeScreen(
                 onOtherToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
+                onPullUpAtBottom = if (taskTyping || editingTaskId != null) null else openSearch,
                 onLeft = { task ->
                     val leave = leavingTasks[task.id]
                     coroutineScope.launch {
@@ -1669,6 +1679,7 @@ fun HomeScreen(
                             )
                         },
                         onPullDownAtTop = { expandNotificationDrawer(context) },
+                        onPullUpAtBottom = openSearch,
                     )
                 }
                 WaitingSpendsRow(
@@ -1688,6 +1699,7 @@ fun HomeScreen(
                 editing = editingWidgets,
                 topInset = statusTop + 24.dp,
                 bottomInset = dockTop + 8.dp,
+                onPullUpAtBottom = if (editingWidgets) null else openSearch,
             )
         }
 

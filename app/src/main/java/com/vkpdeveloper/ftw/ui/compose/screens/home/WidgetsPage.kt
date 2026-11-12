@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -126,9 +127,11 @@ private val PICKER_MIN_LIST = 240.dp
  * The Widgets view (Settings > Labs). Says so until widgets are added; while
  * [editing], widgets drag into a new order and a tap opens one's look, size
  * and Remove. Widgets are real app widgets hosted by [WidgetsLab].
+ * A page long enough to scroll owns vertical drags, so pulling up past its
+ * end calls [onPullUpAtBottom] in place of home's swipe up.
  */
 @Composable
-fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
+fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp, onPullUpAtBottom: (() -> Unit)?) {
     val context = LocalContext.current
     val placements by WidgetsLab.placements.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf(false) }
@@ -158,9 +161,11 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
             )
         } else {
             val scroll = rememberScrollState()
+            val pullUp = rememberPullPastEnds(scroll, onPullDown = null, onPullUp = onPullUpAtBottom)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(pullUp)
                     // Only when it overflows, so home's swipes still work on a short page.
                     .verticalScroll(scroll, enabled = scroll.maxValue > 0)
                     .padding(top = topInset, bottom = bottomInset)
