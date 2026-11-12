@@ -48,6 +48,7 @@ class Prefs(context: Context) {
     private val TEXT_SIZE_SCALE = "TEXT_SIZE_SCALE"
     private val APP_FONT = "APP_FONT"
     private val APP_INK = "APP_INK"
+    private val APP_STYLE = "APP_STYLE"
     private val APP_CURRENCY = "APP_CURRENCY"
     private val APP_CURRENCY_SETTLED = "APP_CURRENCY_SETTLED"
     private val APP_ALIASES = "APP_ALIASES"
@@ -394,6 +395,11 @@ class Prefs(context: Context) {
     var appInk: String
         get() = prefs.getString(APP_INK, "paper").orEmpty().ifBlank { "paper" }
         set(value) = prefs.edit { putString(APP_INK, value).apply() }
+
+    /** Launcher look: "paper" (flat) or "glass". */
+    var appStyle: String
+        get() = prefs.getString(APP_STYLE, "paper").orEmpty().ifBlank { "paper" }
+        set(value) = prefs.edit { putString(APP_STYLE, value).apply() }
 
     /** Display currency ISO code (e.g. "INR", "USD"). Blank until first detected. */
     var appCurrency: String

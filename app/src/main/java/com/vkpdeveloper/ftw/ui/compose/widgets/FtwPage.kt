@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 /**
  * Root of a full-screen page hosted by MainActivity (settings and its
@@ -18,10 +20,25 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
  * solid background and keeps its content above the navigation bar and
  * keyboard. The top is left alone: these screens already carry their own top
  * spacing for the status bar.
+ *
+ * In the Glass style the page sits on a [GlassScaffold] instead, so every
+ * glass surface on it has the scene to bend.
  */
 @Composable
 fun FtwPage(content: @Composable () -> Unit) {
     FtwTheme {
+        if (isGlass) {
+            GlassScaffold(Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+                ) {
+                    content()
+                }
+            }
+            return@FtwTheme
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()

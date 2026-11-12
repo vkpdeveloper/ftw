@@ -93,6 +93,20 @@ import com.vkpdeveloper.ftw.widgets.WidgetLook
 import com.vkpdeveloper.ftw.widgets.WidgetPlacement
 import com.vkpdeveloper.ftw.widgets.WidgetViewLook
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -100,6 +114,9 @@ import kotlin.math.roundToInt
 private val PAGE_PADDING = 16.dp
 private val WIDGET_SHAPE = RoundedCornerShape(20.dp)
 private val WIDGET_PADDING = 12.dp
+/** Glass widgets: iOS-style big continuous corners. */
+private val GLASS_WIDGET_RADIUS = 30.dp
+private val GLASS_WIDGET_SHAPE = RoundedCornerShape(GLASS_WIDGET_RADIUS)
 private const val PREVIEW_SCALE = 0.7f
 /** The sheet's own height above and below the picker's list: gap, handle, title, search field and padding. */
 private val PICKER_CHROME = 200.dp
@@ -126,6 +143,7 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
     val ink = FtwTheme.colors.primary.toArgb()
     val background = FtwTheme.colors.primaryInverse.toArgb()
     val typeface = rememberFtwTypeface()
+    val glass = isGlass
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cell = (maxWidth - PAGE_PADDING * 2) / WidgetLook.COLUMNS
@@ -136,6 +154,7 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
                 action = "Add widget",
                 onAction = { picking = true },
                 modifier = Modifier.align(Alignment.Center),
+                actionModifier = if (glass) Modifier.glass(cornerRadius = 100.dp) else Modifier,
             )
         } else {
             val scroll = rememberScrollState()
@@ -155,8 +174,8 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
                     onReorder = { WidgetsLab.reorder(context, it) },
                     verticalArrangement = Arrangement.Top,
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    rowSpacing = 6.dp,
-                    rowShape = WIDGET_SHAPE,
+                    rowSpacing = if (glass) 8.dp else 6.dp,
+                    rowShape = if (glass) GLASS_WIDGET_SHAPE else WIDGET_SHAPE,
                     modifier = Modifier.fillMaxWidth(),
                 ) { placement, _, rowModifier ->
                     val look = remember(placement.colors, placement.font, dark, ink, background, typeface) {
@@ -180,7 +199,11 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
                 }
                 if (editing) {
                     Spacer(Modifier.height(18.dp))
-                    EditHomePrompt(onClick = { picking = true }, text = "Add widget")
+                    if (glass) {
+                        GlassCapsuleButton(text = "Add widget", onClick = { picking = true })
+                    } else {
+                        EditHomePrompt(onClick = { picking = true }, text = "Add widget")
+                    }
                 }
             }
         }
@@ -219,8 +242,21 @@ private fun WidgetCell(
     val inset = if (placement.padding) WIDGET_PADDING else 0.dp
     val width = cell * spanX
     val height = cell * spanY
+    val glass = isGlass
+    val press = remember { MutableInteractionSource() }
+    // Glass: the widget sits in a glass frame, clipped to big corners, with
+    // the rim light drawn over the widget so opaque widgets still get it.
+    val frame = if (glass) {
+        Modifier
+            .then(if (editing) Modifier.glassPress(press, pressedScale = 1.03f) else Modifier)
+            .glass(cornerRadius = GLASS_WIDGET_RADIUS)
+            .clip(GLASS_WIDGET_SHAPE)
+            .glassRim(GLASS_WIDGET_RADIUS, isDarkInk())
+    } else {
+        Modifier
+    }
 
-    Box(modifier = modifier.size(width, height)) {
+    Box(modifier = modifier.size(width, height).then(frame)) {
         if (info == null) {
             FtwText(
                 text = "Can't load this widget",
@@ -243,7 +279,30 @@ private fun WidgetCell(
             }
         }
         // While editing the widget takes no touches; a tap opens its sheet.
-        if (editing) Box(Modifier.matchParentSize().clickable(onClickLabel = "Edit widget", onClick = onOpen))
+        if (editing) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clickable(
+                        interactionSource = press,
+                        indication = if (glass) null else LocalIndication.current,
+                        onClickLabel = "Edit widget",
+                        onClick = onOpen,
+                    ),
+            )
+            // Glass: a small capsule grip that swells with the press, so the
+            // card reads as something to pick up and move.
+            if (glass) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .glassPress(press, pressedScale = 1.25f)
+                        .size(width = 40.dp, height = 6.dp)
+                        .glass(cornerRadius = 3.dp, blur = 6.dp, lensDepth = 0.dp, tint = Color.White.copy(alpha = 0.7f)),
+                )
+            }
+        }
     }
 }
 
@@ -479,4 +538,38 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null
+}
+
+/** Light along the top edge, fading round the sides, drawn above the content. */
+private fun Modifier.glassRim(radius: Dp, dark: Boolean): Modifier = drawWithContent {
+    drawContent()
+    val top = if (dark) Color.White.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.95f)
+    val stroke = 1.dp.toPx()
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            listOf(top, Color.White.copy(alpha = 0.04f), top.copy(alpha = top.alpha * 0.35f)),
+            Offset.Zero,
+            Offset(size.width, size.height),
+        ),
+        topLeft = Offset(stroke / 2f, stroke / 2f),
+        size = Size(size.width - stroke, size.height - stroke),
+        cornerRadius = CornerRadius(radius.toPx().coerceAtMost(size.minDimension / 2f)),
+        style = Stroke(stroke),
+    )
+}
+
+/** Glass capsule button that swells on press. */
+@Composable
+private fun GlassCapsuleButton(text: String, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    FtwText(
+        text = text,
+        style = FtwTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
+        modifier = Modifier
+            .glassPress(source)
+            .glass(cornerRadius = 100.dp)
+            .clip(CircleShape)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 15.dp),
+    )
 }

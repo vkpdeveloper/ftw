@@ -122,6 +122,7 @@ class MainActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
         com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController.init(prefs)
+        com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController.init(prefs)
         com.vkpdeveloper.ftw.finance.CurrencyController.init(this, prefs)
         com.vkpdeveloper.ftw.helper.AppAliasController.init(this, prefs)
         com.vkpdeveloper.ftw.backup.BackupController.init(prefs)

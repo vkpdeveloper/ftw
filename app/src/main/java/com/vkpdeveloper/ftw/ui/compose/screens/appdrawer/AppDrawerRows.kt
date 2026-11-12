@@ -56,6 +56,18 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.APP_ROW_PADDING
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 private fun gravityToTextAlign(gravity: Int): TextAlign = when (gravity) {
     Gravity.END, Gravity.RIGHT -> TextAlign.End
@@ -104,11 +116,16 @@ private fun CopyResultRow(
 ) {
     var copied by rememberCopiedFlag()
     val align = gravityToTextAlign(appLabelGravity)
+    val click = { onClick(); copied = true }
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = { onClick(); copied = true }, onLongClick = {})
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = click, onLongClick = {})
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = click, onLongClick = {})
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        },
         horizontalArrangement = when (align) {
             TextAlign.End -> Arrangement.End
             TextAlign.Center -> Arrangement.Center
@@ -138,8 +155,17 @@ fun AppRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** Glass only: the best match sits on a faint lens, so the eye finds what Enter opens. */
+    highlight: Boolean = false,
 ) {
-    Box(modifier = modifier.fillMaxWidth()) {
+    val lens = if (highlight) {
+        Modifier
+            .padding(horizontal = GLASS_CARD_MARGIN)
+            .glass(cornerRadius = 100.dp, blur = 12.dp, lensDepth = 8.dp, tint = Color.White.copy(alpha = 0.04f))
+    } else {
+        Modifier
+    }
+    Box(modifier = modifier.fillMaxWidth().then(lens)) {
         val dotColor = FtwTheme.colors.primary
         FtwText(
             text = app.appLabel,
@@ -213,10 +239,14 @@ private fun GlyphNameRow(
 ) {
     val align = gravityToTextAlign(appLabelGravity)
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 20.dp, vertical = APP_ROW_PADDING),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = onClick, onLongClick = onLongClick, vertical = APP_ROW_PADDING / 2)
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = 20.dp, vertical = APP_ROW_PADDING)
+        },
         horizontalArrangement = when (align) {
             TextAlign.End -> Arrangement.End
             TextAlign.Center -> Arrangement.Center
@@ -257,10 +287,14 @@ fun SettingsRow(
 ) {
     Column(
         horizontalAlignment = gravityToAlignment(appLabelGravity),
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = {})
-            .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = onClick, onLongClick = {})
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = {})
+                .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical)
+        },
     ) {
         IconTitle(title = settings.settingsLabel, iconRes = iconRes, appLabelGravity = appLabelGravity)
         settings.place?.let { Subtitle(text = it, appLabelGravity = appLabelGravity) }
@@ -330,10 +364,14 @@ fun ContactRow(
 ) {
     Column(
         horizontalAlignment = gravityToAlignment(appLabelGravity),
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = {})
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = onClick, onLongClick = {})
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = {})
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        },
     ) {
         IconTitle(title = contact.name, iconRes = iconRes, appLabelGravity = appLabelGravity)
         Subtitle(text = contact.phoneNumber, appLabelGravity = appLabelGravity)
@@ -383,15 +421,20 @@ fun TwoLineRow(
     modifier: Modifier = Modifier,
 ) {
     var copied by rememberCopiedFlag()
+    val click = { onClick(); if (copiesOnTap) copied = true }
     Column(
         horizontalAlignment = gravityToAlignment(appLabelGravity),
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = { onClick(); if (copiesOnTap) copied = true },
-                onLongClick = onLongClick,
-            )
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = click, onLongClick = onLongClick)
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = click,
+                    onLongClick = onLongClick,
+                )
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        },
     ) {
         IconTitle(title = title, iconRes = iconRes, appLabelGravity = appLabelGravity)
         if (subtitle.isNotBlank()) {
@@ -424,10 +467,14 @@ fun ClipboardImageRow(
             Alignment.CenterHorizontally -> Arrangement.Center
             else -> Arrangement.Start
         },
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = onClick, onLongClick = onLongClick, vertical = 8.dp)
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+        },
     ) {
         // The tile shows through transparent and dark images, and stands in while loading.
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(FtwTheme.colors.primary.copy(alpha = 0.12f))) {
@@ -451,3 +498,45 @@ fun formatRelative(timestamp: Long): String {
         else -> "${mins / 1440}d ago"
     }
 }
+
+/** Inset of glass cards and capsules from the screen edges, so they float. */
+internal val GLASS_CARD_MARGIN = 16.dp
+private val GLASS_CARD_RADIUS = 24.dp
+
+/**
+ * Glass fill that brightens while [source] is pressed (or [lit] is set), on
+ * the same soft spring as the swell. Search is always dark ink, so the fill
+ * is white light at low alpha.
+ */
+@Composable
+internal fun glassLight(source: InteractionSource, rest: Float, lit: Float, forceLit: Boolean = false): Color {
+    val pressed by source.collectIsPressedAsState()
+    val alpha by animateFloatAsState(
+        targetValue = if (pressed || forceLit) lit else rest,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "glassLight",
+    )
+    return Color.White.copy(alpha = alpha)
+}
+
+/**
+ * Glass only: a smart result as a compact floating card that swells and
+ * brightens under the finger. Paper rows never use this.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.glassResultCard(
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    vertical: Dp = 12.dp,
+): Modifier = this.then(
+    composed {
+        val source = remember { MutableInteractionSource() }
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = GLASS_CARD_MARGIN, vertical = 4.dp)
+            .glassPress(source, pressedScale = 1.03f)
+            .glass(cornerRadius = GLASS_CARD_RADIUS, blur = 16.dp, lensDepth = 10.dp, tint = glassLight(source, rest = 0.06f, lit = 0.14f))
+            .combinedClickable(interactionSource = source, indication = null, onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 18.dp, vertical = vertical)
+    },
+)

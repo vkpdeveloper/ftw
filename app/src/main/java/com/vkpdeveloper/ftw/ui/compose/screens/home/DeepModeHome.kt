@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -122,8 +123,7 @@ fun DeepModeActive(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomInset + 32.dp)
-                .clip(CircleShape)
-                .background(FtwTheme.colors.primary.copy(alpha = 0.08f))
+                .homeSurface(paper = FtwTheme.colors.primary.copy(alpha = 0.08f))
                 .ftwGestures(FtwGestures(onLongClick = onEnd))
                 .clearAndSetSemantics {
                     contentDescription = "End deep mode"
@@ -174,8 +174,7 @@ fun DeepModeStartSheet(
             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardColor())
+                .homeSurface(RoundedCornerShape(16.dp), 16.dp, paper = cardColor())
                 .padding(16.dp)
                 .focusRequester(focus),
             decorationBox = { inner ->
@@ -239,8 +238,7 @@ fun DeepModeEndSheet(
                 .fillMaxWidth()
                 .padding(top = 8.dp)
                 .heightIn(min = 72.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardColor())
+                .homeSurface(RoundedCornerShape(16.dp), 16.dp, paper = cardColor())
                 .padding(16.dp),
             decorationBox = { inner ->
                 Box {

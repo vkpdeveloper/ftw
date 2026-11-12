@@ -1,5 +1,10 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import com.vkpdeveloper.ftw.ui.compose.screens.home.homeSurface
+import com.vkpdeveloper.ftw.ui.compose.screens.home.homePress
+import com.vkpdeveloper.ftw.ui.compose.screens.home.homeIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -947,10 +952,12 @@ fun HomeScreen(
         }
     }
 
+    val glass = isGlass
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            // Glass: see-through, so the scene behind home (HomeFragment's GlassScaffold) shows.
+            .then(if (glass) Modifier else Modifier.background(Color.Black))
             .ftwGestures(rootGestures)
     ) {
         // Dock mode is active only when enabled, charging, and the phone is
@@ -1030,8 +1037,8 @@ fun HomeScreen(
                 if (Constants.DateTime.isDateVisible(prefs.dateTimeVisibility)) {
                     FtwText(
                         text = dateText,
-                        glow = true,
-                        style = FtwTheme.typography.dateText,
+                        glow = !glass,
+                        style = if (glass) FtwTheme.typography.dateText.copy(shadow = GLASS_LIFT) else FtwTheme.typography.dateText,
                         modifier = Modifier
                             .padding(horizontal = 3.dp)
                             .ftwGestures(
@@ -1288,13 +1295,14 @@ fun HomeScreen(
                     },
                     footer = {
                         if (editingHome && essentials.size < Essentials.MAX) {
+                            val addPress = remember { MutableInteractionSource() }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .padding(vertical = APP_ROW_PADDING - 6.dp)
-                                    .clip(CircleShape)
-                                    .background(dockSurface())
-                                    .clickable(role = Role.Button) { pickingApps = true }
+                                    .homePress(addPress)
+                                    .homeSurface()
+                                    .clickable(interactionSource = addPress, indication = homeIndication(), role = Role.Button) { pickingApps = true }
                                     .padding(horizontal = 18.dp, vertical = 12.dp),
                             ) {
                                 Icon(
@@ -1691,13 +1699,16 @@ fun HomeScreen(
             Box(Modifier.fillMaxSize()) {
                 settings(PaddingValues(top = statusTop, bottom = dockTop + 8.dp), showTour)
                 // The dock is see-through; rows scrolling under it would print through.
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(dockTop + 8.dp)
-                        .background(Color.Black),
-                )
+                // Glass lets them pass under the floating dock, as on iOS.
+                if (!glass) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(dockTop + 8.dp)
+                            .background(Color.Black),
+                    )
+                }
             }
         }
 
@@ -2475,6 +2486,7 @@ private fun CountUpClock(
     modifier: Modifier = Modifier,
     style: TextStyle = FtwTheme.typography.timeText,
 ) {
+    val glass = isGlass
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         time.forEachIndexed { index, ch ->
             AnimatedContent(
@@ -2486,12 +2498,21 @@ private fun CountUpClock(
                 },
                 label = "clock_char_$index",
             ) { c ->
-                FtwText(
-                    text = c.toString(),
-                    glow = true,
-                    style = style,
-                    modifier = Modifier.clipToBounds(),
-                )
+                if (glass) {
+                    // FtwText drops a style's shadow, so Glass draws its own soft lift.
+                    androidx.compose.material3.Text(
+                        text = c.toString(),
+                        style = style.copy(color = FtwTheme.colors.primary, shadow = GLASS_LIFT),
+                        modifier = Modifier.clipToBounds(),
+                    )
+                } else {
+                    FtwText(
+                        text = c.toString(),
+                        glow = true,
+                        style = style,
+                        modifier = Modifier.clipToBounds(),
+                    )
+                }
             }
         }
     }
@@ -2648,3 +2669,10 @@ private fun <T> androidx.lifecycle.LiveData<T>.observeAsStateNullable(): android
     }
     return state
 }
+
+/** Glass: clock and date float a little off the scene, a soft shadow below them. */
+private val GLASS_LIFT = androidx.compose.ui.graphics.Shadow(
+    color = Color.Black.copy(alpha = 0.35f),
+    offset = androidx.compose.ui.geometry.Offset(0f, 6f),
+    blurRadius = 18f,
+)

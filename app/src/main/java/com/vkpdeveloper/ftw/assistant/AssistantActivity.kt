@@ -50,6 +50,9 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import androidx.compose.foundation.isSystemInDarkTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -127,6 +130,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         // This can open before the rest of the app has run.
         FtwFontController.init(prefs)
         FtwInkController.init(prefs)
+        FtwStyleController.init(prefs)
         // So the first listen finds the on-device speech check already done.
         OnDeviceSpeech.warm(this)
         lifecycleScope.launch {
@@ -145,7 +149,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         setContent {
             // Home is always drawn dark, and the bar looks the same over every app.
-            FtwTheme(darkTheme = true) {
+            // Glass follows the system's light or dark, as its surfaces do.
+            FtwTheme(darkTheme = if (isGlass) isSystemInDarkTheme() else true) {
                 CapabilityEnabler(prefs) { enable ->
                     ToastHost()
                     val state by model.state.collectAsStateWithLifecycle()

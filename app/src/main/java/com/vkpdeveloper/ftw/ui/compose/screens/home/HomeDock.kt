@@ -80,6 +80,15 @@ import com.vkpdeveloper.ftw.assistant.DockHandoff
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.Shape
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
 /** The surfaces of the home screen, in dock order. */
@@ -130,6 +139,30 @@ private fun dockSelected(): Color =
 
 @Composable
 internal fun isDarkInk(): Boolean = FtwTheme.colors.primaryInverse == Color.Black
+
+/**
+ * A home surface. Paper: [shape] clipped and filled with [paper], as before.
+ * Glass: a liquid glass surface with [cornerRadius] (a pill when it is half
+ * the height or more), content still clipped to [shape].
+ */
+@Composable
+internal fun Modifier.homeSurface(
+    shape: Shape = CircleShape,
+    cornerRadius: Dp = 999.dp,
+    tint: Color = Color.Unspecified,
+    paper: Color = dockSurface(),
+): Modifier =
+    if (isGlass) glass(cornerRadius = cornerRadius, tint = tint).clip(shape)
+    else clip(shape).background(paper)
+
+/** Glass only: the press swell. Paper gets nothing. */
+@Composable
+internal fun Modifier.homePress(source: MutableInteractionSource): Modifier =
+    if (isGlass) glassPress(source) else this
+
+/** No ripple under Glass (the swell is the feedback); Paper keeps its own. */
+@Composable
+internal fun homeIndication() = if (isGlass) null else LocalIndication.current
 
 internal val DOCK_GAP = 10.dp
 internal val DOCK_SIDE_PADDING = 20.dp
@@ -182,6 +215,8 @@ fun HomeDock(
     }
     // Hidden while the assistant bar stands in its place.
     val underBar by DockHandoff.barOverDock.collectAsState()
+    val glass = isGlass
+    val scope = rememberCoroutineScope()
 
     BoxWithConstraints(
         modifier = modifier
@@ -229,7 +264,11 @@ fun HomeDock(
                         progress = shape,
                         contentWidth = wideWidth,
                         onExpand = { onExpandedChange(true) },
-                        onSelect = { onSelect(it); onExpandedChange(false) },
+                        // Glass lets the lens finish its slide before the switcher closes.
+                        onSelect = {
+                            onSelect(it)
+                            if (glass) scope.launch { delay(LENS_SETTLE_MS); onExpandedChange(false) } else onExpandedChange(false)
+                        },
                         views = views,
                         onLongPress = onLongPress,
                         modifier = Modifier
@@ -256,6 +295,8 @@ private fun WhenLabel(label: String?, onKeepAsText: () -> Unit) {
     var shown by remember { mutableStateOf("") }
     if (label != null) shown = label
     val ink = FtwTheme.colors.primary
+    val glass = isGlass
+    val labelInk = if (glass) FtwTheme.colors.primary else FtwTheme.colors.primaryInverse
     val style = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.8f) }
     AnimatedVisibility(
         visible = label != null,
@@ -265,16 +306,15 @@ private fun WhenLabel(label: String?, onKeepAsText: () -> Unit) {
         Row(
             modifier = Modifier
                 .padding(start = 8.dp, bottom = 10.dp)
-                .clip(CircleShape)
-                .background(ink.copy(alpha = ink.alpha * 0.92f))
+                .homeSurface(paper = ink.copy(alpha = ink.alpha * 0.92f))
                 .padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FtwText(text = shown, style = style, color = FtwTheme.colors.primaryInverse, maxLines = 1)
+            FtwText(text = shown, style = style, color = labelInk, maxLines = 1)
             FtwText(
                 text = "Keep as text",
                 style = style,
-                color = FtwTheme.colors.primaryInverse.copy(alpha = 0.55f),
+                color = labelInk.copy(alpha = 0.55f),
                 maxLines = 1,
                 modifier = Modifier
                     .clickable(onClickLabel = "Keep as text", role = Role.Button, onClick = onKeepAsText)
@@ -294,12 +334,15 @@ private fun SearchShape(
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val press = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .homePress(press)
             .height(DOCK_HEIGHT)
-            .clip(CircleShape)
-            .background(dockSurface())
+            .homeSurface()
             .combinedClickable(
+                interactionSource = press,
+                indication = homeIndication(),
                 onClickLabel = if (expanded) "Close" else "Search",
                 role = Role.Button,
                 onLongClickLabel = onLongClick?.let { "Capture" },
@@ -389,14 +432,15 @@ private fun TaskFieldShape(
         if (field.editing) focusRequester.requestFocus()
     }
 
+    val press = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .homePress(press)
             // The close circle is always dock height, however tall the draft.
             .height(lerp(grown, DOCK_HEIGHT, progress))
-            .clip(RoundedCornerShape(DOCK_HEIGHT / 2))
-            .background(dockSurface())
+            .homeSurface(shape = RoundedCornerShape(DOCK_HEIGHT / 2), cornerRadius = DOCK_HEIGHT / 2)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = press,
                 indication = null,
                 enabled = expanded || field.enabled,
                 onClickLabel = if (expanded) "Close" else field.placeholder,
@@ -540,11 +584,13 @@ private fun SwitcherShape(
     onLongPress: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val glass = isGlass
+    val press = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .homePress(press)
             .height(DOCK_HEIGHT)
-            .clip(CircleShape)
-            .background(dockSurface()),
+            .homeSurface(),
         contentAlignment = Alignment.Center,
     ) {
         // Collapsed face: just the current view. Gone within the first third
@@ -557,6 +603,8 @@ private fun SwitcherShape(
                     .then(
                         if (expanded) Modifier
                         else Modifier.combinedClickable(
+                            interactionSource = press,
+                            indication = homeIndication(),
                             onClickLabel = current.label,
                             role = Role.Button,
                             onLongClick = onLongPress,
@@ -577,11 +625,23 @@ private fun SwitcherShape(
         // growing clip, so the icons never squash mid-animation. It fades in
         // only after the collapsed face is gone, so the two never overlap.
         if (progress > 0f) {
+            val revealed = ((progress * 3f - 1f) / 2f).coerceIn(0f, 1f)
+            if (glass) {
+                SwitcherLens(
+                    index = views.indexOf(current).coerceAtLeast(0),
+                    count = views.size,
+                    rowWidth = contentWidth - 8.dp,
+                    modifier = Modifier
+                        .requiredWidth(contentWidth)
+                        .padding(horizontal = 4.dp)
+                        .graphicsLayer { alpha = revealed },
+                )
+            }
             Row(
                 modifier = Modifier
                     .requiredWidth(contentWidth)
                     .padding(horizontal = 4.dp)
-                    .graphicsLayer { alpha = ((progress * 3f - 1f) / 2f).coerceIn(0f, 1f) },
+                    .graphicsLayer { alpha = revealed },
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -602,13 +662,17 @@ private fun SwitcherIcon(
     onClick: () -> Unit,
 ) {
     val selectedAlpha by animateFloatAsState(if (selected) 1f else 0f, tween(200), label = "switcherSelected")
+    val glass = isGlass
+    val press = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
+            .homePress(press)
             .size(SWITCHER_BUBBLE)
             .clip(CircleShape)
-            .background(dockSelected().copy(alpha = dockSelected().alpha * selectedAlpha))
+            // Glass draws the selection as the sliding lens behind the row instead.
+            .background(if (glass) Color.Transparent else dockSelected().copy(alpha = dockSelected().alpha * selectedAlpha))
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = press,
                 indication = null,
                 enabled = enabled,
                 onClickLabel = label,
@@ -624,6 +688,38 @@ private fun SwitcherIcon(
             modifier = Modifier
                 .size(22.dp)
                 .graphicsLayer { alpha = 0.6f + 0.4f * selectedAlpha },
+        )
+    }
+}
+
+private const val LENS_SETTLE_MS = 380L
+
+/**
+ * Glass only: the lighter lens pill behind the selected view. It springs to
+ * the new item and stretches while it travels, wider the farther it still has
+ * to go, then settles back to a circle. Placed to match the row's SpaceEvenly.
+ */
+@Composable
+private fun SwitcherLens(index: Int, count: Int, rowWidth: Dp, modifier: Modifier = Modifier) {
+    val gap = (rowWidth - SWITCHER_BUBBLE * count) / (count + 1)
+    val target = gap * (index + 1) + SWITCHER_BUBBLE * index
+    val x by animateDpAsState(
+        targetValue = target,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "switcherLens",
+    )
+    val travel = (target - x).let { if (it < 0.dp) -it else it }
+    val stretch = minOf(travel * 0.45f, 22.dp)
+    // Grows on the side it is heading to, so the leading edge leads.
+    val left = if (target < x) x - stretch else x
+    Box(modifier = modifier.height(SWITCHER_BUBBLE)) {
+        Box(
+            Modifier
+                .offset(x = left)
+                .width(SWITCHER_BUBBLE + stretch)
+                .height(SWITCHER_BUBBLE)
+                .graphicsLayer { scaleY = 1f - (stretch / 22.dp) * 0.08f }
+                .glass(cornerRadius = SWITCHER_BUBBLE, lensDepth = 10.dp, tint = Color.White.copy(alpha = 0.16f)),
         )
     }
 }

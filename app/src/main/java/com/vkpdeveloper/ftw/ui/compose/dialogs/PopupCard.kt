@@ -34,6 +34,15 @@ import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
+import androidx.compose.ui.graphics.TransformOrigin
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.screens.home.isDarkInk
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import com.vkpdeveloper.ftw.ui.compose.widgets.OverlayBackdrop
+import com.vkpdeveloper.ftw.ui.compose.widgets.glassPanelTint
+import com.vkpdeveloper.ftw.ui.compose.widgets.glassSpringIn
+import androidx.compose.ui.unit.Dp
 
 /**
  * The app's pop-up: a dimmed backdrop with one rounded card in the middle.
@@ -51,6 +60,10 @@ fun PopupCard(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit
             .padding(16.dp),
         contentAlignment = Alignment.Center,
     ) {
+        if (isGlass) {
+            GlassCard(content)
+            return@Box
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -84,7 +97,11 @@ fun PopupButtons(
         modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (ghost != null) GhostButton(ghost, modifier = Modifier.weight(1f), onClick = onGhost)
+        val glass = isGlass
+        if (ghost != null) {
+            if (glass) GlassCapsuleButton(ghost, modifier = Modifier.weight(1f), onClick = onGhost)
+            else GhostButton(ghost, modifier = Modifier.weight(1f), onClick = onGhost)
+        }
         if (danger) {
             Box(
                 modifier = Modifier
@@ -97,6 +114,8 @@ fun PopupButtons(
             ) {
                 FtwText(text = solid, style = FtwTheme.typography.textSmallBold, color = Color.Black)
             }
+        } else if (glass) {
+            GlassCapsuleButton(solid, modifier = Modifier.weight(1f), bright = true, enabled = solidEnabled, onClick = onSolid)
         } else {
             SolidButton(solid, modifier = Modifier.weight(1f), enabled = solidEnabled, onClick = onSolid)
         }
@@ -115,6 +134,62 @@ fun PopupLink(text: String, color: Color = dimColor(), onClick: () -> Unit) {
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/** The pop-up card in the Glass style: a glass card that springs up from the middle. */
+@Composable
+private fun GlassCard(content: @Composable ColumnScope.() -> Unit) {
+    OverlayBackdrop(ownWindow = false) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassSpringIn(origin = TransformOrigin.Center, from = 0.9f)
+                .glass(cornerRadius = 28.dp, tint = glassPanelTint())
+                .clip(RoundedCornerShape(28.dp))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 18.dp),
+            content = content,
+        )
+    }
+}
+
+/** Fill of a resting glass control; [bright] is the main one, a clearer, lighter lens. */
+@Composable
+internal fun glassControlTint(bright: Boolean): Color = when {
+    bright && isDarkInk() -> Color.White.copy(alpha = 0.24f)
+    bright -> Color.White.copy(alpha = 0.92f)
+    isDarkInk() -> Color.White.copy(alpha = 0.1f)
+    else -> Color.White.copy(alpha = 0.45f)
+}
+
+/** A glass capsule button that swells while pressed. [bright] marks the main action. */
+@Composable
+internal fun GlassCapsuleButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    bright: Boolean = false,
+    enabled: Boolean = true,
+    height: Dp = 52.dp,
+    onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .glassPress(source)
+            .glass(cornerRadius = height, tint = glassControlTint(bright && enabled))
+            .clip(CircleShape)
+            .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        FtwText(
+            text = text,
+            style = FtwTheme.typography.textSmallBold,
+            color = if (enabled) FtwTheme.colors.primary else FtwTheme.colors.primary.copy(alpha = 0.35f),
         )
     }
 }

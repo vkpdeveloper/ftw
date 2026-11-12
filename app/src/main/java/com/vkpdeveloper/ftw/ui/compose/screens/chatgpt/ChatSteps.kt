@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -222,7 +224,13 @@ internal fun WorkBlock(work: ChatRow.Work) {
     val chevron by animateFloatAsState(if (open) 180f else 0f, tween(220), label = "chevron")
     val dim = FtwTheme.colors.primary.copy(alpha = 0.55f)
 
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+    // Glass: the steps sit on a compact glass card; the answer stays plain text.
+    val card = if (isGlass) {
+        Modifier.fillMaxWidth().glass(cornerRadius = 22.dp, blur = 16.dp).padding(horizontal = 14.dp, vertical = 8.dp)
+    } else {
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+    }
+    Column(modifier = card) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
