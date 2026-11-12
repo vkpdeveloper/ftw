@@ -47,8 +47,8 @@ object AppAliasController {
     private const val PREFS_FILE = "com.vkpdeveloper.ftw"
     private const val ROOM_CHECKED = "APP_ALIASES_ROOM_CHECKED"
 
-    private const val MAX_ALIASES_PER_APP = 8
-    private const val MAX_ALIAS_LENGTH = 30
+    const val MAX_ALIASES_PER_APP = 8
+    const val MAX_ALIAS_LENGTH = 30
 
     /** Raw aliases for an app (for display/editing). */
     fun aliasesFor(packageName: String): List<String> = cache.get()[packageName].orEmpty()

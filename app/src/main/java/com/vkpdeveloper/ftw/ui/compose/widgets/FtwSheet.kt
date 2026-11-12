@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -261,7 +262,7 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
 
 /** One full-width action in a sheet: an optional icon, then its label. */
 @Composable
-fun SheetAction(label: String, onClick: () -> Unit, @DrawableRes icon: Int? = null) {
+fun SheetAction(label: String, onClick: () -> Unit, @DrawableRes icon: Int? = null, detail: String? = null) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -282,6 +283,18 @@ fun SheetAction(label: String, onClick: () -> Unit, @DrawableRes icon: Int? = nu
             Spacer(Modifier.width(14.dp))
         }
         FtwText(text = label, style = FtwTheme.typography.textSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (detail != null) {
+            Spacer(Modifier.width(12.dp))
+            FtwText(
+                text = detail,
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
