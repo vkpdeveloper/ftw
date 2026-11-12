@@ -66,6 +66,10 @@ object SettingsSearchIndex {
         Entry("Keyboard opens with search", SettingsPane.SEARCH, listOf("keyboard", "auto keyboard")),
         Entry("Find people", SettingsPane.SEARCH, listOf("contacts", "people")),
         Entry("App shortcuts", SettingsPane.SEARCH, listOf("shortcuts")),
+        Entry("Search in", SettingsPane.SEARCH, listOf("search results", "search types", "phone controls", "quick logs")),
+        Entry("Open the only match", SettingsPane.SEARCH, listOf("auto open", "auto launch")),
+        Entry("Enter logs a spend", SettingsPane.SEARCH, listOf("spend on enter")),
+        Entry("Enter searches the web", SettingsPane.SEARCH, listOf("web search", "google")),
         // Habits
         Entry("New habit", SettingsPane.NEW_HABIT, listOf("add habit")),
         // Finance

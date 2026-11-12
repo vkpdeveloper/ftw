@@ -17,6 +17,7 @@ import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.config.SearchConfig
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.getAppsList
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
@@ -66,6 +67,13 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
     }
 
     var keyboard by remember { mutableStateOf(prefs.autoShowKeyboard) }
+    var off by remember { mutableStateOf(prefs.searchTypesOff) }
+    val setOn = { type: SearchType, on: Boolean ->
+        off = if (on) off - type else off + type
+        prefs.searchTypesOff = off
+    }
+    // AI chats only exist in search while AI is on; its own switch lives in AI.
+    val aiOn = prefs.chatGptEnabled
 
     val coroutines = rememberCoroutineScope()
     var learns by remember { mutableStateOf(prefs.searchLearns) }
@@ -96,6 +104,20 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
                     }
                     prefs.autoShowKeyboard = on
                     keyboard = on
+                }
+            }
+        }
+        item(key = "search_in") {
+            SettingsCard(label = "Search in") {
+                SearchType.entries.filter { it.inResults }.forEach { type ->
+                    when {
+                        // Without the contacts grant there is nothing to switch off yet.
+                        type == SearchType.PEOPLE && !contactsOn -> ActionRow(type.label, "Turn on") {
+                            onEnable(Capability.CONTACTS, "Type a name in search to find people.")
+                        }
+                        type == SearchType.AI_CHATS && !aiOn -> Unit
+                        else -> SwitchRow(type.label, type !in off) { setOn(type, it) }
+                    }
                 }
             }
         }
@@ -138,12 +160,10 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
         if (BuildConfig.DEBUG) {
             item(key = "hits") { SearchHitsCard(forgets) }
         }
-        if (!contactsOn) {
-            item(key = "contacts") {
-                SettingsCard {
-                    ActionRow("Find people", "Turn on") {
-                        onEnable(Capability.CONTACTS, "Type a name in search to find people.")
-                    }
+        item(key = "when_you_search") {
+            SettingsCard(label = "When you search") {
+                SearchType.entries.filterNot { it.inResults }.forEach { type ->
+                    SwitchRow(type.label, type !in off) { setOn(type, it) }
                 }
             }
         }

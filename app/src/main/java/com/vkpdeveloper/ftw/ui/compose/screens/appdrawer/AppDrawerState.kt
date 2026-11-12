@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.Calculator
@@ -103,8 +104,9 @@ class AppDrawerState(
 
     suspend fun filter(rawQuery: String) {
         _lastQuery.value = rawQuery
+        val off = prefs.searchTypesOff
         val results = withContext(Dispatchers.Default) {
-            PerfLog.measure("drawer.filter") { performFiltering(rawQuery) }
+            PerfLog.measure("drawer.filter") { performFiltering(rawQuery, off) }
         }
         if (_lastQuery.value == rawQuery) {
             _searchResults.value = results
@@ -112,6 +114,7 @@ class AppDrawerState(
             // the drawer matched it.
             _aiPromptReady.value = flag == Constants.FLAG_LAUNCH_APP &&
                 prefs.chatGptEnabled &&
+                SearchType.AI_CHATS !in off &&
                 !clipboardMode &&
                 !subscriptionsMode &&
                 rawQuery.isNotBlank() &&
@@ -157,7 +160,9 @@ class AppDrawerState(
     /** A result headed for ranking, with its text-match score already worked out. */
     private class Rankable(val result: SearchResult, val lexicalScore: Int, val sortKey: String)
 
-    private suspend fun performFiltering(rawQuery: String): List<SearchResult> {
+    private suspend fun performFiltering(rawQuery: String, off: Set<SearchType>): List<SearchResult> {
+        fun on(type: SearchType) = type !in off
+
         val query = rawQuery.trimStart()
         val preparedQuery = SearchMatcher.Prepared(query)
 
@@ -218,13 +223,13 @@ class AppDrawerState(
         }
         currentCoroutineContext().ensureActive()
 
-        val linkResults = if (flag == Constants.FLAG_LAUNCH_APP) {
+        val linkResults = if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.LINKS)) {
             links.mapNotNull { link ->
                 val score = if (blank) 0 else linkMatchScore(link, preparedQuery)
                 if (blank || score > 0) rankable(SearchResult.Link(link), score) else null
             }
         } else emptyList()
-        val shortcutResults = if (flag == Constants.FLAG_LAUNCH_APP) {
+        val shortcutResults = if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.PINNED)) {
             shortcuts.mapNotNull { shortcut ->
                 val score = if (blank) 0 else SearchMatcher.nameScore(preparedQuery, SearchMatcher.Prepared(shortcut.label))
                 if (blank || score > 0) rankable(SearchResult.Shortcut(shortcut), score) else null
@@ -232,7 +237,7 @@ class AppDrawerState(
         } else emptyList()
 
         if (!blank) {
-            if (allContacts.isNotEmpty() && hasContactsPermission()) {
+            if (on(SearchType.PEOPLE) && allContacts.isNotEmpty() && hasContactsPermission()) {
                 val strippedQuery = stripContactVerb(query)
                 val contactQuery = strippedQuery?.let { SearchMatcher.Prepared(it) } ?: preparedQuery
                 val contactQueryDigits = dialableChars(strippedQuery ?: query)
@@ -248,17 +253,21 @@ class AppDrawerState(
             }
             currentCoroutineContext().ensureActive()
 
-            val filteredSettings = SettingsHelper.searchSettings(context, query)
-            settingsResults.addAll(filteredSettings.take(3).map { settingsItem ->
-                SearchResult.Settings(settingsItem.label, settingsItem.intent, settingsItem.place)
-            })
+            if (on(SearchType.SETTINGS)) {
+                val filteredSettings = SettingsHelper.searchSettings(context, query)
+                settingsResults.addAll(filteredSettings.take(3).map { settingsItem ->
+                    SearchResult.Settings(settingsItem.label, settingsItem.intent, settingsItem.place)
+                })
+            }
 
-            Calculator.evaluate(query)?.let { smartResults.add(it) }
-            CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
-            TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
-            DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
-            DayOfWeekHelper.evaluate(query)?.let { smartResults.add(it) }
-            if (flag == Constants.FLAG_LAUNCH_APP) {
+            if (on(SearchType.CALCULATOR)) Calculator.evaluate(query)?.let { smartResults.add(it) }
+            if (on(SearchType.CURRENCY)) CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
+            if (on(SearchType.TIME_ZONES)) TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
+            if (on(SearchType.DATES)) {
+                DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
+                DayOfWeekHelper.evaluate(query)?.let { smartResults.add(it) }
+            }
+            if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.QUICK_LOGS)) {
                 val workoutSuggestions = QuickLogParser.workoutSuggestions(query)
                 if (workoutSuggestions != null) {
                     val (reps, exercises) = workoutSuggestions
@@ -281,7 +290,7 @@ class AppDrawerState(
             }
 
             if (flag == Constants.FLAG_LAUNCH_APP) {
-                systemCommandResults.addAll(SystemCommandHelper.search(context, query))
+                if (on(SearchType.CONTROLS)) systemCommandResults.addAll(SystemCommandHelper.search(context, query))
                 val installed = appsList.mapTo(mutableSetOf()) { it.appPackage }
                 appActionResults.addAll(AppActionHelper.search(context, query, installed))
             }
@@ -306,21 +315,25 @@ class AppDrawerState(
         }
 
         val clipboardEntryHit = flag == Constants.FLAG_LAUNCH_APP &&
+            on(SearchType.CLIPBOARD) &&
             query.isNotBlank() &&
             matchesClipboardTrigger(query)
 
         val chatGptHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
+            on(SearchType.AI_CHATS) &&
             query.isNotBlank() &&
             matchesChatGptTrigger(query, prefs.chatGptBotName)
 
         val chatGptHistoryHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
+            on(SearchType.AI_CHATS) &&
             query.isNotBlank() &&
             matchesChatGptHistoryTrigger(query)
 
 
         val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
+            on(SearchType.SUBSCRIPTIONS) &&
             query.isNotBlank() &&
             subscriptionItems.isNotEmpty() &&
             matchesSubscriptionsTrigger(query)
@@ -330,11 +343,12 @@ class AppDrawerState(
         // top. Gated to the launcher drawer and skipped when a deterministic
         // smart answer (calc/currency/etc.) already matched so "100-50" style
         // expressions never masquerade as numbers.
-        val detectedPhone = if (flag == Constants.FLAG_LAUNCH_APP && query.isNotBlank() && smartResults.isEmpty()) {
+        val detectedPhone = if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.PHONE_NUMBERS) && query.isNotBlank() && smartResults.isEmpty()) {
             PhoneNumberHelper.detect(query, context)
         } else null
 
         val offerSaveLink = flag == Constants.FLAG_LAUNCH_APP &&
+            on(SearchType.SAVE_LINK) &&
             LinkUrls.isUrl(query) &&
             links.none { LinkUrls.same(it.url, query) }
 
