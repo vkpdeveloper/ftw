@@ -6,6 +6,7 @@ import { pathLabel, sendingLine } from './lib/format'
 import { NavContext } from './lib/nav'
 import { Dock } from './ui/Dock'
 import { softSpring, ToastHost, useToast } from './ui/kit'
+import { TooltipProvider } from './ui/Tooltip'
 import { Home } from './views/Home'
 import { Notifications } from './views/Notifications'
 import { Messages, textBack } from './views/Messages'
@@ -42,7 +43,9 @@ const startView = (new URLSearchParams(location.search).get('view') as View | nu
 export function App() {
   return (
     <ToastHost>
-      <Shell />
+      <TooltipProvider delayDuration={300}>
+        <Shell />
+      </TooltipProvider>
     </ToastHost>
   )
 }
