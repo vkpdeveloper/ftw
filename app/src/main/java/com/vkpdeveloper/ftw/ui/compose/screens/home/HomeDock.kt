@@ -44,7 +44,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -200,62 +199,47 @@ fun HomeDock(
 
         Column {
             if (taskField != null) WhenLabel(label = taskField.whenLabel, onKeepAsText = taskField.onKeepAsText)
-            Box {
-                // The open switcher names the view it is on, above its icon. Drawn
-                // outside the dock's height so the dock never moves.
-                if (shape > 0f && type < 1f) {
-                    SwitcherNames(
-                        current = current,
-                        views = views,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .requiredWidth(wideWidth)
-                            .offset(y = (-22).dp)
-                            .graphicsLayer { alpha = (((shape * 3f - 1f) / 2f).coerceIn(0f, 1f)) * (1f - type) },
+            // Bottom-aligned so a field that grows to more lines grows upward.
+            Row(verticalAlignment = Alignment.Bottom) {
+                if (taskField != null) {
+                    TaskFieldShape(
+                        field = taskField,
+                        progress = shape,
+                        expanded = expanded,
+                        // Laid out at least as wide as the resting pill, so the
+                        // morph into the close circle clips the text, never re-wraps it.
+                        layoutWidth = maxOf(searchWidth, wideWidth),
+                        onClose = { onExpandedChange(false) },
+                        modifier = Modifier.width(searchWidth),
+                    )
+                } else {
+                    SearchShape(
+                        progress = shape,
+                        expanded = expanded,
+                        onClick = { if (expanded) onExpandedChange(false) else onSearch() },
+                        onLongClick = onSearchLongPress.takeIf { !expanded },
+                        modifier = Modifier.width(searchWidth),
                     )
                 }
-                // Bottom-aligned so a field that grows to more lines grows upward.
-                Row(verticalAlignment = Alignment.Bottom) {
-                    if (taskField != null) {
-                        TaskFieldShape(
-                            field = taskField,
-                            progress = shape,
-                            expanded = expanded,
-                            // Laid out at least as wide as the resting pill, so the
-                            // morph into the close circle clips the text, never re-wraps it.
-                            layoutWidth = maxOf(searchWidth, wideWidth),
-                            onClose = { onExpandedChange(false) },
-                            modifier = Modifier.width(searchWidth),
-                        )
-                    } else {
-                        SearchShape(
-                            progress = shape,
-                            expanded = expanded,
-                            onClick = { if (expanded) onExpandedChange(false) else onSearch() },
-                            onLongClick = onSearchLongPress.takeIf { !expanded },
-                            modifier = Modifier.width(searchWidth),
-                        )
-                    }
-                    if (type < 1f) {
-                        Spacer(Modifier.width(DOCK_GAP * (1f - type)))
-                        SwitcherShape(
-                            current = current,
-                            expanded = expanded,
-                            progress = shape,
-                            contentWidth = wideWidth,
-                            onExpand = { onExpandedChange(true) },
-                            onSelect = { onSelect(it); onExpandedChange(false) },
-                            views = views,
-                            onLongPress = onLongPress,
-                            modifier = Modifier
-                                .width(switcherWidth)
-                                .graphicsLayer {
-                                    alpha = 1f - type
-                                    scaleX = 1f - 0.3f * type
-                                    scaleY = 1f - 0.3f * type
-                                },
-                        )
-                    }
+                if (type < 1f) {
+                    Spacer(Modifier.width(DOCK_GAP * (1f - type)))
+                    SwitcherShape(
+                        current = current,
+                        expanded = expanded,
+                        progress = shape,
+                        contentWidth = wideWidth,
+                        onExpand = { onExpandedChange(true) },
+                        onSelect = { onSelect(it); onExpandedChange(false) },
+                        views = views,
+                        onLongPress = onLongPress,
+                        modifier = Modifier
+                            .width(switcherWidth)
+                            .graphicsLayer {
+                                alpha = 1f - type
+                                scaleX = 1f - 0.3f * type
+                                scaleY = 1f - 0.3f * type
+                            },
+                    )
                 }
             }
         }
@@ -603,29 +587,6 @@ private fun SwitcherShape(
             ) {
                 views.forEach { view ->
                     SwitcherIcon(view.icon, view.label, selected = view == current, enabled = expanded, onClick = { onSelect(view) })
-                }
-            }
-        }
-    }
-}
-
-/** The current view's name, over its icon: laid out like the open switcher's row of icons. */
-@Composable
-private fun SwitcherNames(current: HomeView, views: List<HomeView>, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-    ) {
-        views.forEach { view ->
-            Box(Modifier.width(SWITCHER_BUBBLE), contentAlignment = Alignment.Center) {
-                if (view == current) {
-                    FtwText(
-                        text = view.label,
-                        style = FtwTheme.typography.textSmallBold,
-                        alpha = 0.8f,
-                        maxLines = 1,
-                        modifier = Modifier.wrapContentWidth(unbounded = true),
-                    )
                 }
             }
         }
