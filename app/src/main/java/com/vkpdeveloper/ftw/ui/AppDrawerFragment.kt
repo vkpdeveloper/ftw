@@ -68,6 +68,7 @@ import com.vkpdeveloper.ftw.ranker.SearchPick
 import com.vkpdeveloper.ftw.ranker.UsageIds
 import com.vkpdeveloper.ftw.ranker.UsageStore
 import com.vkpdeveloper.ftw.ranker.usageId
+import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerBackdrop
 import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerScreen
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
 import com.vkpdeveloper.ftw.ui.compose.screens.home.SearchMarks
@@ -170,6 +171,7 @@ class AppDrawerFragment : Fragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 FtwTheme(darkTheme = true) {
+                    AppDrawerBackdrop {
                     CapabilityEnabler(prefs) { enable ->
                         enableCapability = enable
                         AppDrawerScreen(
@@ -232,6 +234,7 @@ class AppDrawerFragment : Fragment() {
                                 { SearchChat() }
                             } else null,
                         )
+                    }
                     }
                 }
             }

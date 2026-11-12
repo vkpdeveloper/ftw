@@ -136,6 +136,19 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.glassLight
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -325,11 +338,13 @@ fun AppDrawerScreen(
         }
     }
 
+    val glass = isGlass
     Box(
         modifier = Modifier
             .fillMaxSize()
             // Plain black, same as home; search no longer shows the wallpaper.
-            .background(Color.Black)
+            // Glass: the scaffold's scene shows through instead.
+            .then(if (glass) Modifier else Modifier.background(Color.Black))
             // Swipe-down-to-close from anywhere the list doesn't consume:
             // the search bar and, when results are short, the empty space
             // above them. ftwGestures only counts unconsumed motion, so list
@@ -424,6 +439,7 @@ fun AppDrawerScreen(
                                 ResultRow(
                                     item = item,
                                     index = index,
+                                    glass = glass,
                                     appLabelGravity = appLabelGravity,
                                     flag = flag,
                                     onAppClick = onAppClick,
@@ -472,7 +488,7 @@ fun AppDrawerScreen(
                         flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP &&
                         !state.clipboardMode && !state.subscriptionsMode
                     ) {
-                        NoMatch(onWebSearch = { onWebSearch(typed.trim()) }, modifier = Modifier.align(Alignment.BottomCenter))
+                        NoMatch(onWebSearch = { onWebSearch(typed.trim()) }, glass = glass, modifier = Modifier.align(Alignment.BottomCenter))
                     }
                 }
 
@@ -507,6 +523,7 @@ fun AppDrawerScreen(
                         textFieldValue = TextFieldValue("")
                         onAiSend(prompt)
                     },
+                    glass = glass,
                     modifier = Modifier
                         .padding(horizontal = 20.dp + horizontalPadding)
                         .padding(top = 8.dp, bottom = DOCK_BOTTOM_MARGIN),
@@ -615,6 +632,28 @@ fun AppDrawerScreen(
 }
 
 /**
+ * Glass: search draws on the glass scene instead of black. Search is always
+ * dark ink (see AppDrawerFragment), so the glass is told it is night too,
+ * whatever the system theme, or a light scene would sit under white text.
+ */
+@Composable
+fun AppDrawerBackdrop(content: @Composable () -> Unit) {
+    if (isGlass) {
+        val base = LocalConfiguration.current
+        val night = remember(base) {
+            Configuration(base).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+        CompositionLocalProvider(LocalConfiguration provides night) {
+            GlassScaffold(Modifier.fillMaxSize()) { content() }
+        }
+    } else {
+        content()
+    }
+}
+
+/**
  * Same shape as the home dock's search pill, so opening search reads as the
  * pill coming alive: search field on the left, a round close button beside it.
  * Icon, hint and sizes match the pill exactly, so the two can crossfade in
@@ -633,9 +672,18 @@ private fun SearchBar(
     onClose: () -> Unit,
     sendMode: Boolean,
     onSend: () -> Unit,
+    glass: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val textStyle = searchLabelStyle()
+    val fieldSource = remember { MutableInteractionSource() }
+    var focused by remember { mutableStateOf(false) }
+    // Glass: a focused field grows a touch and lights up, like iOS search.
+    val focusScale by animateFloatAsState(
+        targetValue = if (glass && focused) 1.025f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+        label = "searchFocusScale",
+    )
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -644,10 +692,28 @@ private fun SearchBar(
             modifier = Modifier
                 .weight(1f)
                 .height(DOCK_HEIGHT)
-                .clip(CircleShape)
-                .background(dockSurface())
+                .then(
+                    if (glass) {
+                        Modifier
+                            .graphicsLayer {
+                                scaleX = focusScale
+                                scaleY = focusScale
+                            }
+                            .glassPress(fieldSource, pressedScale = 1.04f)
+                            .glass(
+                                cornerRadius = DOCK_HEIGHT,
+                                blur = 20.dp,
+                                lensDepth = 14.dp,
+                                tint = glassLight(fieldSource, rest = 0.08f, lit = 0.16f, forceLit = focused),
+                            )
+                    } else {
+                        Modifier
+                            .clip(CircleShape)
+                            .background(dockSurface())
+                    },
+                )
                 .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = fieldSource,
                     indication = null,
                     onClick = onFocusRequest,
                 )
@@ -674,7 +740,8 @@ private fun SearchBar(
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
                 modifier = Modifier
                     .weight(1f)
-                    .focusRequester(focusRequester),
+                    .focusRequester(focusRequester)
+                    .then(if (glass) Modifier.onFocusChanged { focused = it.isFocused } else Modifier),
                 decorationBox = { innerTextField ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (value.text.isEmpty()) {
@@ -685,11 +752,20 @@ private fun SearchBar(
                 },
             )
             if (renameLabel != null) {
+                val renameSource = remember { MutableInteractionSource() }
                 Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onRename)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = if (glass) {
+                        Modifier
+                            .glassPress(renameSource)
+                            .glass(cornerRadius = 22.dp, blur = 10.dp, lensDepth = 6.dp, tint = glassLight(renameSource, rest = 0.10f, lit = 0.20f))
+                            .clickable(interactionSource = renameSource, indication = null, onClick = onRename)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    } else {
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onRename)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    },
                 ) {
                     FtwText(text = renameLabel, style = FtwTheme.typography.textSmallBold, maxLines = 1)
                 }
@@ -697,7 +773,8 @@ private fun SearchBar(
         }
         Spacer(Modifier.width(10.dp))
         val context = LocalContext.current
-        ComposerButton(if (sendMode) ComposerAction.SEND else ComposerAction.CLOSE) {
+        val action = if (sendMode) ComposerAction.SEND else ComposerAction.CLOSE
+        val onAction = {
             if (sendMode) {
                 context.hapticTick()
                 onSend()
@@ -705,13 +782,70 @@ private fun SearchBar(
                 onClose()
             }
         }
+        if (glass) GlassComposerButton(action, onAction) else ComposerButton(action, onClick = onAction)
     }
 }
+
+/**
+ * Glass twin of [ComposerButton] for search: a round glass lens beside the
+ * field. Close is clear glass; Send fills with ink, so the one thing ready
+ * to act on still stands out.
+ */
+@Composable
+private fun GlassComposerButton(action: ComposerAction, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val filled = action == ComposerAction.SEND
+    val light = glassLight(source, rest = 0.08f, lit = 0.18f)
+    val tint by animateColorAsState(
+        if (filled) FtwTheme.colors.primary.copy(alpha = 0.92f) else light,
+        tween(GLASS_MORPH_MS),
+        label = "glassComposerTint",
+    )
+    val iconTint by animateColorAsState(
+        if (filled) FtwTheme.colors.primaryInverse else FtwTheme.colors.primary.copy(alpha = 0.85f),
+        tween(GLASS_MORPH_MS),
+        label = "glassComposerIcon",
+    )
+    Box(
+        modifier = Modifier
+            .size(DOCK_HEIGHT)
+            .glassPress(source, pressedScale = 1.1f)
+            .glass(cornerRadius = DOCK_HEIGHT, blur = 16.dp, lensDepth = 12.dp, tint = tint)
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                onClickLabel = action.label,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = action,
+            transitionSpec = {
+                (fadeIn(tween(GLASS_MORPH_MS)) + scaleIn(spring(dampingRatio = 0.6f), initialScale = 0.6f)) togetherWith
+                    (fadeOut(tween(GLASS_MORPH_MS / 2)) + scaleOut(tween(GLASS_MORPH_MS), targetScale = 0.6f)) using
+                    SizeTransform(clip = false)
+            },
+            label = "glassComposerIcon",
+        ) { shown ->
+            Icon(
+                painter = painterResource(shown.icon),
+                contentDescription = shown.label,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+private const val GLASS_MORPH_MS = 220
 
 @Composable
 private fun ResultRow(
     item: SearchResult,
     index: Int,
+    glass: Boolean,
     appLabelGravity: Int,
     flag: Int,
     onAppClick: (AppModel) -> Unit,
@@ -777,6 +911,7 @@ private fun ResultRow(
                 isOtherProfile = item.user != Process.myUserHandle(),
                 onClick = { onAppClick(appModel) },
                 onLongClick = { onAppLongClick(appModel) },
+                highlight = glass && index == 0,
             )
         }
         is SearchResult.Contact -> ContactRow(
@@ -1005,7 +1140,8 @@ internal fun Modifier.fadingEdge(layer: GraphicsLayerScope.() -> Unit = {}): Mod
     }
 
 @Composable
-private fun NoMatch(onWebSearch: () -> Unit, modifier: Modifier = Modifier) {
+private fun NoMatch(onWebSearch: () -> Unit, glass: Boolean, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.fillMaxWidth().padding(bottom = 24.dp),
@@ -1013,11 +1149,20 @@ private fun NoMatch(onWebSearch: () -> Unit, modifier: Modifier = Modifier) {
         FtwText(text = "Nothing on this phone", style = FtwTheme.typography.textSmall, alpha = 0.5f)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .padding(top = 6.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onWebSearch)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = if (glass) {
+                Modifier
+                    .padding(top = 10.dp)
+                    .glassPress(source)
+                    .glass(cornerRadius = 24.dp, blur = 14.dp, lensDepth = 10.dp, tint = glassLight(source, rest = 0.08f, lit = 0.18f))
+                    .clickable(interactionSource = source, indication = null, onClick = onWebSearch)
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            } else {
+                Modifier
+                    .padding(top = 6.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onWebSearch)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            },
         ) {
             FtwText(text = "Search the web", style = FtwTheme.typography.appName)
             Icon(
