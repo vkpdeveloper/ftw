@@ -128,6 +128,13 @@ import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.graphics.TransformOrigin
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.edgeLight
 import com.vkpdeveloper.ftw.ui.compose.widgets.sheetSurface
@@ -155,6 +162,7 @@ internal data class BarCard(
 
 private val PILL = RoundedCornerShape(DOCK_HEIGHT / 2)
 private val CARD = RoundedCornerShape(24.dp)
+private val GLASS_CARD = RoundedCornerShape(28.dp)
 
 /**
  * The assistant at the bottom of the screen, where the home dock sits: one
@@ -191,10 +199,15 @@ internal fun AssistantBar(
     onExpand: () -> Unit,
     onExpanded: () -> Unit,
 ) {
-    // 0 = the dock (or below the screen), 1 = the bar.
+    val glass = isGlass
+    // 0 = the dock (or below the screen), 1 = the bar. In Glass, rising over
+    // an app overshoots a little, like a sheet of glass springing up.
     val open by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(
+            dampingRatio = if (glass && face == null) 0.68f else 0.85f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
         label = "assistantOpen",
     )
     fun glowTarget(): Float = when {
@@ -238,8 +251,22 @@ internal fun AssistantBar(
         ) {
             AnimatedVisibility(
                 visible = card != null && shown && !expanding,
-                enter = fadeIn(tween(200)) + slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) { it / 4 },
-                exit = fadeOut(tween(160)),
+                enter = if (glass) {
+                    fadeIn(tween(160)) +
+                        scaleIn(
+                            spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMediumLow),
+                            initialScale = 0.86f,
+                            transformOrigin = TransformOrigin(0.5f, 1f),
+                        ) +
+                        slideInVertically(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow)) { it / 3 }
+                } else {
+                    fadeIn(tween(200)) + slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) { it / 4 }
+                },
+                exit = if (glass) {
+                    fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.92f, transformOrigin = TransformOrigin(0.5f, 1f))
+                } else {
+                    fadeOut(tween(160))
+                },
             ) {
                 // Holds the last card so it can fade out with its words still showing.
                 var last by remember { mutableStateOf(card) }
@@ -322,6 +349,8 @@ private fun Bar(
     // The dock's button shrinks over the whole opening, not just the quick first half its icon fades in.
     val dockButton = if (face == null) 0f else (1f - open).coerceIn(0f, 1f)
     val slot = maxOf(typingButton, dockButton)
+    val glass = isGlass
+    val pillPress = remember { MutableInteractionSource() }
 
     Row(
         Modifier.fillMaxWidth()
@@ -334,12 +363,16 @@ private fun Bar(
         // The words: the search pill coming alive, then the whole width.
         Box(
             Modifier.weight(1f)
+                .then(if (glass) Modifier.glassPress(pillPress, pressedScale = 1.03f) else Modifier)
                 .heightIn(min = DOCK_HEIGHT)
                 .then(if (open > 0.5f) Modifier.edgeLight(PILL, moving = moving, width = 1.2.dp) else Modifier)
-                .clip(PILL)
-                .background(surface)
+                .then(
+                    // Glass: the pill is a clear capsule. The light on its edge still runs while it listens.
+                    if (glass) Modifier.glass(cornerRadius = DOCK_HEIGHT / 2).clip(PILL)
+                    else Modifier.clip(PILL).background(surface)
+                )
                 .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = pillPress,
                     indication = null,
                     // While listening too: a tap stops the voice and keeps its words to edit.
                     enabled = mode == BarMode.IDLE || mode == BarMode.LISTENING,
@@ -413,15 +446,31 @@ private fun Bar(
                     animationSpec = tween(180),
                     label = "buttonFill",
                 )
+                val buttonPress = remember { MutableInteractionSource() }
                 Box(
                     Modifier.requiredSize(DOCK_HEIGHT)
                         .graphicsLayer {
                             scaleX = slot
                             scaleY = slot
                         }
-                        .clip(CircleShape)
-                        .background(fill)
-                        .clickable(enabled = mode == BarMode.TYPING, onClickLabel = if (send) "Send" else "Speak") {
+                        .then(
+                            if (glass) {
+                                Modifier.glassPress(buttonPress)
+                                    .glass(
+                                        cornerRadius = DOCK_HEIGHT / 2,
+                                        tint = if (send && open > 0.5f) fill else Color.Unspecified,
+                                    )
+                                    .clip(CircleShape)
+                            } else {
+                                Modifier.clip(CircleShape).background(fill)
+                            }
+                        )
+                        .clickable(
+                            interactionSource = buttonPress,
+                            indication = if (glass) null else LocalIndication.current,
+                            enabled = mode == BarMode.TYPING,
+                            onClickLabel = if (send) "Send" else "Speak",
+                        ) {
                             view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                             onAction()
                         },
@@ -572,12 +621,14 @@ private fun AnswerCard(
             }
         }
     }
+    val glass = isGlass
     Column(
         modifier.fillMaxWidth()
             .offset { IntOffset(0, (pull * 0.5f).toInt()) }
-            .edgeLight(CARD)
-            .clip(CARD)
-            .background(sheetSurface())
+            .then(
+                if (glass) Modifier.glass(cornerRadius = 28.dp, blur = 24.dp).clip(GLASS_CARD)
+                else Modifier.edgeLight(CARD).clip(CARD).background(sheetSurface())
+            )
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             .draggable(
                 state = drag,
@@ -676,6 +727,7 @@ private fun ExpandingCard(from: Rect, card: BarCard?, onExpanded: () -> Unit) {
         val full = with(density) { Rect(0f, 0f, maxWidth.toPx(), maxHeight.toPx()) }
         val start = if (from == Rect.Zero) full.copy(top = full.bottom * 0.6f) else from
         val surface = sheetSurface()
+        val startRadius = if (isGlass) 28.dp else 24.dp
         Box(
             Modifier
                 .layout { measurable, _ ->
@@ -691,7 +743,7 @@ private fun ExpandingCard(from: Rect, card: BarCard?, onExpanded: () -> Unit) {
                     layout(width, height) { placeable.place(left.toInt(), top.toInt()) }
                 }
                 .graphicsLayer {
-                    shape = RoundedCornerShape(lerp(24.dp, 0.dp, grow.value))
+                    shape = RoundedCornerShape(lerp(startRadius, 0.dp, grow.value))
                     clip = true
                 }
                 .drawBehind { drawRect(androidx.compose.ui.graphics.lerp(surface, page, grow.value)) }
