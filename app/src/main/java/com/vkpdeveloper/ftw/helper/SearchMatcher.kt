@@ -40,6 +40,17 @@ object SearchMatcher {
 
     fun matchScore(query: String, candidate: String): Int = matchScore(Prepared(query), Prepared(candidate))
 
+    /**
+     * [matchScore] for names that compete with each other in the drawer: a
+     * whole word counts as a start, not above one, so usage decides between
+     * Paytm and Google Pay for "pay" instead of the word winning outright.
+     */
+    fun nameScore(query: Prepared, candidate: Prepared): Int =
+        matchScore(query, candidate).let { if (it == WORD) START else it }
+
+    private const val WORD = 97
+    private const val START = 95
+
     fun matchScore(query: Prepared, candidate: Prepared): Int {
         val normalizedQuery = query.normalized
         if (normalizedQuery.isBlank()) return 0

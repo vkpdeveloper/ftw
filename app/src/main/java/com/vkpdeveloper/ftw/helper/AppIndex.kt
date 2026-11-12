@@ -235,25 +235,24 @@ object AppIndex {
 
     fun matchScore(indexedApp: IndexedApp, query: String): Int = matchScore(indexedApp, SearchMatcher.Prepared(query))
 
+    /**
+     * The one score search both filters and ranks an app by: the label's
+     * tiers (word starts included, so "ma" finds Google Maps at 90) or the
+     * alias's, whichever is higher.
+     */
     fun matchScore(indexedApp: IndexedApp, query: SearchMatcher.Prepared): Int {
-        val normalizedQuery = query.normalized
-        if (normalizedQuery.isBlank()) return 0
         val compactQuery = query.compact
-        return when {
-            indexedApp.normalizedLabel == normalizedQuery || indexedApp.compactLabel == compactQuery -> 100
+        if (compactQuery.isBlank()) return 0
+        val alias = when {
             // Exact alias match ranks with an exact label match so an alias can
             // promote one app over same-named clones (e.g. Telegram variants).
             indexedApp.aliasesCompact.any { it == compactQuery } -> 100
-            indexedApp.normalizedLabel.startsWith(normalizedQuery) || indexedApp.compactLabel.startsWith(compactQuery) -> 95
-            // Contains-based alias match: the query is a substring of an alias
-            // (e.g. "bus" matches the alias "business"). Outranks label
-            // acronym/contains so aliases reliably surface the intended app.
+            // The query is part of an alias ("bus" in "business"): above a
+            // label's acronym or contains match.
             indexedApp.aliasesCompact.any { it.contains(compactQuery) } -> 90
-            indexedApp.acronym == compactQuery -> 88
-            indexedApp.acronym.startsWith(compactQuery) && compactQuery.length >= 2 -> 84
-            indexedApp.normalizedLabel.contains(normalizedQuery) || indexedApp.compactLabel.contains(compactQuery) -> 72
             else -> 0
         }
+        return maxOf(SearchMatcher.nameScore(query, indexedApp.label), alias)
     }
 
     private fun compactAliasesFor(packageName: String): List<String> =

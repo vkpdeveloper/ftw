@@ -212,11 +212,15 @@ class AppDrawerState(
 
         val index = AppIndex.indexByKey()
         appsList.forEach { app ->
-            val indexedApp = index[AppIndex.keyOf(app)] ?: AppIndex.indexedAppFor(app)
-            // The index may hold a newer label than this list; rank on the list's, as shown.
-            val label = if (indexedApp.model.appLabel == app.appLabel) indexedApp.label else SearchMatcher.Prepared(app.appLabel)
+            val indexed = index[AppIndex.keyOf(app)] ?: AppIndex.indexedAppFor(app)
+            // The index may hold a newer label than this list; match on the list's, as shown.
+            val indexedApp = if (indexed.model.appLabel == app.appLabel) indexed else indexed.copy(label = SearchMatcher.Prepared(app.appLabel))
+            val label = indexedApp.label
             if (shouldHideAppFromLauncherSearch(app, label.normalized)) return@forEach
-            if (blank || AppIndex.matchScore(indexedApp, preparedQuery) > 0) {
+            // One alias-aware score filters and ranks, so an app found by its
+            // alias keeps that tier instead of dropping below label matches.
+            val score = if (blank) 0 else AppIndex.matchScore(indexedApp, preparedQuery)
+            if (blank || score > 0) {
                 appResults.add(
                     Rankable(
                         SearchResult.App(
@@ -226,7 +230,7 @@ class AppDrawerState(
                             icon = null,
                             user = app.user
                         ),
-                        lexicalScore = if (blank) 0 else SearchMatcher.matchScore(preparedQuery, label),
+                        lexicalScore = score,
                         sortKey = label.normalized,
                     )
                 )
