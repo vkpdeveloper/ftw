@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.backup.archive.UsageCodec
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -147,5 +148,20 @@ class UsageStoreTest {
         val dao = RankerDatabase.getInstance(context).usageDao()
         assertTrue(dao.usage().isEmpty() && dao.after().isEmpty() && dao.prefixes().isEmpty() && dao.hits().isEmpty())
         assertTrue(UsageStore.snapshot(context).best(listOf(whatsapp), 1).isEmpty())
+    }
+
+    @Test
+    fun `backup carries opens and what follows what, not typed letters`() = runBlocking {
+        UsageStore.recordOpen(context, "app:com.slack|0")!!.join()
+        UsageStore.recordOpen(context, whatsapp, SearchPick("wh", 0))!!.join()
+        val text = UsageCodec.export(context)
+        assertFalse(text.contains("\"wh\""))
+
+        UsageStore.reset(context)
+        UsageCodec.import(context, text)
+
+        val (usage, after) = UsageStore.exportOpens(context)
+        assertEquals(setOf("app:com.slack|0", whatsapp), usage.map { it.itemId }.toSet())
+        assertEquals("app:com.slack|0" to whatsapp, after.single().let { it.prev to it.next })
     }
 }
