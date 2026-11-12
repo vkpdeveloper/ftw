@@ -121,6 +121,12 @@ import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SimpleTextField
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.ui.graphics.Color
 
 /** Pending tasks read at full weight; finished ones recede but stay countable. */
 private const val TASK_ALPHA_PENDING = 0.9f
@@ -182,6 +188,7 @@ fun HomeTasksColumn(
     // treating swipes as navigation, and that decision belongs to the caller
     // that owns the root gesture handler.
     var draft by remember { mutableStateOf("") }
+    val glass = isGlass
 
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
@@ -283,6 +290,7 @@ fun HomeTasksColumn(
                 )
             }
 
+            TaskGroup(glass = glass, shown = tasks.isNotEmpty(), horizontalAlignment = horizontalAlignment) {
             tasks.forEach { task ->
                 // Keyed so a row keeps its identity (and therefore its strike
                 // animation state) across the reload that follows every write.
@@ -319,6 +327,7 @@ fun HomeTasksColumn(
                         )
                     }
                 }
+            }
             }
 
             if (planning) {
@@ -365,7 +374,29 @@ fun HomeTasksColumn(
                         if (focused) hasFocused = true
                         else if (hasFocused) onComposingChange(false)
                     },
-                    modifier = Modifier.padding(vertical = 8.dp),
+                    modifier = if (glass) {
+                        Modifier
+                            .padding(vertical = 8.dp)
+                            .glass(cornerRadius = 100.dp)
+                            .padding(horizontal = 18.dp, vertical = 12.dp)
+                    } else {
+                        Modifier.padding(vertical = 8.dp)
+                    },
+                )
+            } else if (glass) {
+                val addSource = remember { MutableInteractionSource() }
+                FtwText(
+                    text = stringResource(R.string.tasks_add_row),
+                    style = FtwTheme.typography.textMedium,
+                    textAlign = textAlign,
+                    alpha = 0.7f,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(vertical = 8.dp)
+                        .glassPress(addSource)
+                        .glass(cornerRadius = 100.dp)
+                        .clickable(interactionSource = addSource, indication = null, role = Role.Button) { openComposer() }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 )
             } else {
                 FtwText(
@@ -479,6 +510,10 @@ fun HomeTasksList(
     if (laterCount > 0) laterShownCount = laterCount
 
     val labelStyle = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.75f) }
+    val glass = isGlass
+    // Glass cards follow what is on screen, not what is leaving: a card that
+    // vanished under a shrinking row would take the row's onLeft with it.
+    val anyOpen = tasks.any { !it.done || it.id in lingering }
 
     Column(
         modifier = modifier
@@ -550,8 +585,9 @@ fun HomeTasksList(
                     .padding(vertical = 24.dp),
                 verticalArrangement = Arrangement.Bottom,
             ) {
+                TaskGroup(glass = glass, shown = anyOpen || planning) {
                 AnimatedVisibility(
-                    visible = tasks.isNotEmpty() || planning,
+                    visible = if (glass) anyOpen || planning else tasks.isNotEmpty() || planning,
                     enter = fadeIn(tween(200)),
                     exit = fadeOut(tween(150)),
                 ) {
@@ -635,7 +671,9 @@ fun HomeTasksList(
                         modifier = Modifier.padding(horizontal = ROW_INSET, vertical = 8.dp),
                     )
                 }
+                }
 
+                TaskGroup(glass = glass, shown = doneTasks.isNotEmpty()) {
                 AnimatedVisibility(
                     visible = doneTasks.isNotEmpty(),
                     enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
@@ -688,7 +726,9 @@ fun HomeTasksList(
                         }
                     }
                 }
+                }
 
+                TaskGroup(glass = glass, shown = laterCount > 0) {
                 AnimatedVisibility(
                     visible = laterCount > 0,
                     enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
@@ -739,7 +779,9 @@ fun HomeTasksList(
                         }
                     }
                 }
+                }
 
+                TaskGroup(glass = glass, shown = othersCount > 0) {
                 OtherProfilesFold(
                     others = others,
                     count = othersCount,
@@ -753,6 +795,7 @@ fun HomeTasksList(
                         onOtherToggle(task)
                     },
                 )
+                }
             }
         }
     }
@@ -829,11 +872,13 @@ private fun FoldToggle(label: String, expanded: Boolean, onClick: () -> Unit) {
         label = "doneChevron",
     )
     val style = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.85f) }
+    val source = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
+            .then(if (isGlass) Modifier.glassPress(source, pressedScale = 1.04f) else Modifier)
             .clip(RoundedCornerShape(12.dp))
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = source,
                 indication = null,
                 onClickLabel = if (expanded) "Hide $label" else "Show $label",
                 role = Role.Button,
@@ -876,6 +921,10 @@ private fun HabitPill(item: HabitOnHome, onClick: () -> Unit) {
     )
     val ink = FtwTheme.colors.primary
     val style = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.85f) }
+    if (isGlass) {
+        GlassHabitPill(item, done, fill, interaction, style, onClick)
+        return
+    }
     Box(
         modifier = Modifier
             .graphicsLayer {
@@ -944,13 +993,25 @@ private fun TaskCheckRow(
     onToggle: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    val glass = isGlass
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed) (if (glass) 1.03f else 0.96f) else 1f,
+        animationSpec = if (glass) spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
+        else spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
         label = "taskPress",
     )
+    // Glass: checking or unchecking gives the row a small springy bounce.
+    val pop = remember { Animatable(1f) }
+    var lastDone by remember { mutableStateOf(task.done) }
+    LaunchedEffect(task.done) {
+        if (glass && task.done != lastDone) {
+            pop.snapTo(1.045f)
+            pop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMediumLow))
+        }
+        lastDone = task.done
+    }
     val textAlpha by animateFloatAsState(
         targetValue = when {
             editing -> TASK_ALPHA_EDITING
@@ -978,15 +1039,16 @@ private fun TaskCheckRow(
     // The box centres on the first line: cap height is about 0.7em, so the
     // middle of a capital sits 0.35em above the baseline.
     val capMiddlePx = with(density) { (style.fontSize.toPx() * 0.35f).roundToInt() }
-    val surface = dockSurface()
+    // On glass the current task sits in a lighter lens, so it reads brighter.
+    val surface = if (glass) glassLensFill() else dockSurface()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                scaleX = pressScale * pop.value
+                scaleY = pressScale * pop.value
             }
             .clip(RoundedCornerShape(18.dp))
             .background(surface.copy(alpha = surface.alpha * highlight))
@@ -1059,16 +1121,34 @@ private fun TaskCheck(done: Boolean) {
     val tickPath = remember { Path() }
     val tickPart = remember { Path() }
     val measure = remember { PathMeasure() }
-    Canvas(modifier = Modifier.size(CHECK_SIZE)) {
+    val glass = isGlass
+    val lens = if (glass) {
+        // A small clear lens that swells with the fill's overshoot.
+        Modifier
+            .graphicsLayer {
+                val swell = 1f + (fill - 1f).coerceIn(0f, 0.2f) * 1.6f
+                scaleX = swell
+                scaleY = swell
+            }
+            .glass(cornerRadius = CHECK_SIZE / 2, blur = 8.dp, lensDepth = 5.dp)
+    } else {
+        Modifier
+    }
+    Canvas(modifier = lens.size(CHECK_SIZE)) {
         val radius = size.minDimension / 2f
         val ring = 1.5.dp.toPx()
-        drawCircle(
-            color = ink.copy(alpha = 0.45f * (1f - fill.coerceIn(0f, 1f))),
-            radius = radius - ring / 2f,
-            style = Stroke(ring),
-        )
+        if (!glass) {
+            drawCircle(
+                color = ink.copy(alpha = 0.45f * (1f - fill.coerceIn(0f, 1f))),
+                radius = radius - ring / 2f,
+                style = Stroke(ring),
+            )
+        }
         if (fill > 0f) {
-            drawCircle(color = ink.copy(alpha = 0.6f), radius = radius * fill.coerceAtMost(1.12f))
+            drawCircle(
+                color = ink.copy(alpha = if (glass) 0.82f else 0.6f),
+                radius = radius * fill.coerceAtMost(if (glass) 1f else 1.12f),
+            )
         }
         if (tick > 0f) {
             tickPath.reset()
@@ -1242,5 +1322,85 @@ private fun rememberFittedStyle(
             size -= TASK_SIZE_STEP.value
         }
         base.copy(fontSize = floorSp.sp)
+    }
+}
+
+/**
+ * Glass only: a group of task rows on one glass card. On Paper it adds
+ * nothing and the rows sit in the page column as before. Always composed, so
+ * rows inside keep running their exit and onLeft even while the card fades.
+ */
+@Composable
+private fun ColumnScope.TaskGroup(
+    glass: Boolean,
+    shown: Boolean,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (!glass) {
+        content()
+        return
+    }
+    val appear by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+        label = "taskGroup",
+    )
+    val t = appear.coerceIn(0f, 1f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp * t)
+            .graphicsLayer {
+                alpha = t
+                val scale = 0.94f + 0.06f * appear
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(if (t > 0.01f) Modifier.glass(cornerRadius = 26.dp) else Modifier)
+            .padding(horizontal = 4.dp * t, vertical = 6.dp * t),
+        horizontalAlignment = horizontalAlignment,
+    ) {
+        content()
+    }
+}
+
+/** The lighter lens fill that marks the current task on glass. */
+@Composable
+private fun glassLensFill(): Color =
+    if (FtwTheme.colors.primaryInverse == Color.Black) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.55f)
+
+/** A habit as a glass capsule: clear until marked, then it fills with ink and swells on press. */
+@Composable
+private fun GlassHabitPill(
+    item: HabitOnHome,
+    done: Boolean,
+    fill: Float,
+    interaction: MutableInteractionSource,
+    style: TextStyle,
+    onClick: () -> Unit,
+) {
+    val ink = FtwTheme.colors.primary
+    val clear = if (FtwTheme.colors.primaryInverse == Color.Black) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.38f)
+    Box(
+        modifier = Modifier
+            .glassPress(interaction)
+            .glass(cornerRadius = 100.dp, tint = lerp(clear, ink.copy(alpha = 0.85f), fill))
+            .toggleable(
+                value = done,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Checkbox,
+                onValueChange = { onClick() },
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        FtwText(
+            text = item.definition.name,
+            style = style,
+            color = lerp(ink.copy(alpha = 0.9f), FtwTheme.colors.primaryInverse, fill),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
