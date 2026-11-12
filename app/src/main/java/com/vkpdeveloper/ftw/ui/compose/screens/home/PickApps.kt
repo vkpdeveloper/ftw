@@ -1,7 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
-import com.vkpdeveloper.ftw.ui.compose.glass.GlassScene
+import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,16 +58,20 @@ fun PickApps(apps: List<AppModel>, room: Int, onAdd: (List<AppModel>) -> Unit, o
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val glass = isGlass
+    // Glass: a dense veil over the wallpaper hides home, so the list reads on its own.
+    val cover = when {
+        !glass -> Color.Black
+        glassDark() -> Color.Black.copy(alpha = 0.82f)
+        else -> Color.White.copy(alpha = 0.85f)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (glass) Modifier else Modifier.background(Color.Black))
+            .background(cover)
             // Nothing under the page reacts while it is up.
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
-        // Covers home with the same scene the glass bends, so it reads as one backdrop.
-        if (glass) GlassScene()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = top + 20.dp, bottom = bottom + DOCK_HEIGHT + 40.dp),

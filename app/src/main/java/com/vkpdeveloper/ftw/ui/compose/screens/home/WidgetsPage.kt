@@ -304,7 +304,7 @@ private fun WidgetCell(
                         .padding(top = 8.dp)
                         .glassPress(press, pressedScale = 1.25f)
                         .size(width = 40.dp, height = 6.dp)
-                        .glass(cornerRadius = 3.dp, blur = 6.dp, lensDepth = 0.dp, tint = Color.White.copy(alpha = 0.7f)),
+                        .glass(cornerRadius = 3.dp, tint = Color.White.copy(alpha = 0.7f)),
                 )
             }
         }

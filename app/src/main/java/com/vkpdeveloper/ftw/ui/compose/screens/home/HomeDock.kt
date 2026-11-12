@@ -719,7 +719,7 @@ private fun SwitcherLens(index: Int, count: Int, rowWidth: Dp, modifier: Modifie
                 .width(SWITCHER_BUBBLE + stretch)
                 .height(SWITCHER_BUBBLE)
                 .graphicsLayer { scaleY = 1f - (stretch / 22.dp) * 0.08f }
-                .glass(cornerRadius = SWITCHER_BUBBLE, lensDepth = 10.dp, tint = Color.White.copy(alpha = 0.16f)),
+                .glass(cornerRadius = SWITCHER_BUBBLE, tint = Color.White.copy(alpha = 0.16f)),
         )
     }
 }

@@ -21,14 +21,14 @@ import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
  * keyboard. The top is left alone: these screens already carry their own top
  * spacing for the status bar.
  *
- * In the Glass style the page sits on a [GlassScaffold] instead, so every
- * glass surface on it has the scene to bend.
+ * In the Glass style the page sits on a [GlassScaffold] instead: the
+ * wallpaper shows behind it, dimmed for reading.
  */
 @Composable
 fun FtwPage(content: @Composable () -> Unit) {
     FtwTheme {
         if (isGlass) {
-            GlassScaffold(Modifier.fillMaxSize()) {
+            GlassScaffold(Modifier.fillMaxSize(), reading = true) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

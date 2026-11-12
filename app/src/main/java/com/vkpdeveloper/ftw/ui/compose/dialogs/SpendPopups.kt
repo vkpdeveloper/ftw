@@ -540,7 +540,7 @@ private fun GlassTile(label: String, selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .heightIn(min = 48.dp)
             .glassPress(source, pressedScale = 1.08f)
-            .glass(cornerRadius = 18.dp, lensDepth = 10.dp, tint = glassControlTint(bright = selected))
+            .glass(cornerRadius = 18.dp, tint = glassControlTint(bright = selected))
             .clip(RoundedCornerShape(18.dp))
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 13.dp),

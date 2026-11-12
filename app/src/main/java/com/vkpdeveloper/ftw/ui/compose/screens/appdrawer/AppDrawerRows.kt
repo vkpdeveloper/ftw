@@ -161,7 +161,7 @@ fun AppRow(
     val lens = if (highlight) {
         Modifier
             .padding(horizontal = GLASS_CARD_MARGIN)
-            .glass(cornerRadius = 100.dp, blur = 12.dp, lensDepth = 8.dp, tint = Color.White.copy(alpha = 0.04f))
+            .glass(cornerRadius = 100.dp, tint = Color.White.copy(alpha = 0.04f))
     } else {
         Modifier
     }
@@ -535,7 +535,7 @@ private fun Modifier.glassResultCard(
             .fillMaxWidth()
             .padding(horizontal = GLASS_CARD_MARGIN, vertical = 4.dp)
             .glassPress(source, pressedScale = 1.03f)
-            .glass(cornerRadius = GLASS_CARD_RADIUS, blur = 16.dp, lensDepth = 10.dp, tint = glassLight(source, rest = 0.06f, lit = 0.14f))
+            .glass(cornerRadius = GLASS_CARD_RADIUS, tint = glassLight(source, rest = 0.06f, lit = 0.14f))
             .combinedClickable(interactionSource = source, indication = null, onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 18.dp, vertical = vertical)
     },

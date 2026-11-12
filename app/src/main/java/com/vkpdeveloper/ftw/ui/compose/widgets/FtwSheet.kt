@@ -49,15 +49,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import com.vkpdeveloper.ftw.ui.compose.glass.GlassBackdrop
-import com.vkpdeveloper.ftw.ui.compose.glass.GlassScene
-import com.vkpdeveloper.ftw.ui.compose.glass.LocalGlassBackdrop
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
@@ -210,13 +203,10 @@ private fun SheetWindow(onDismiss: () -> Unit, panel: @Composable (maxHeight: Dp
         if (statusBarHidden) HideStatusBarInDialog()
         // The sheet is its own window, so toasts from inside it need their own host.
         ToastHost()
-        val body: @Composable () -> Unit = {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                panel(maxHeight - top - TOP_GAP)
-            }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            panel(maxHeight - top - TOP_GAP)
         }
-        if (isGlass) OverlayBackdrop(ownWindow = true, content = body) else body()
     }
 }
 
@@ -268,7 +258,7 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
                     onClick = onDismiss,
                 ),
         )
-        OverlayBackdropIf(glass, ownWindow = false) { SheetPanel(
+        SheetPanel(
             title = title,
             titleMaxLines = titleMaxLines,
             titleIcon = titleIcon,
@@ -286,7 +276,7 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
                     onClick = {},
                 ),
             content = content,
-        ) }
+        )
     }
 }
 
@@ -459,7 +449,7 @@ private fun Modifier.glassSheetSurface(): Modifier = this
     .glass(cornerRadius = GLASS_SHEET_RADIUS, tint = glassPanelTint())
     .clip(RoundedCornerShape(GLASS_SHEET_RADIUS))
 
-/** Denser than plain glass so a sheet's rows stay easy to read over a busy scene. */
+/** Denser than plain glass so a sheet's rows stay easy to read over a busy wallpaper. */
 @Composable
 internal fun glassPanelTint(): Color =
     if (isDarkInk()) Color(0xFF15161B).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.62f)
@@ -496,41 +486,5 @@ internal fun Modifier.glassSpringIn(origin: TransformOrigin = TransformOrigin(0.
         scaleY = scale
         alpha = p.coerceIn(0f, 1f)
         transformOrigin = origin
-    }
-}
-
-@Composable
-private fun OverlayBackdropIf(glass: Boolean, ownWindow: Boolean, content: @Composable () -> Unit) {
-    if (glass) OverlayBackdrop(ownWindow, content) else content()
-}
-
-/**
- * Glass needs a scene to bend. An overlay in its own window (sheet, toast,
- * pop-up host), or one with no [com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold]
- * above it, records a dimmed [GlassScene] of its own: never drawn, only seen
- * through the glass, so it reads like the Glass screens under it. An overlay
- * in the same window as a scaffold bends the real one.
- */
-@Composable
-internal fun OverlayBackdrop(ownWindow: Boolean, content: @Composable () -> Unit) {
-    // A layer from another window can't be drawn here, so windows always get their own.
-    if (!ownWindow && LocalGlassBackdrop.current != null) {
-        content()
-        return
-    }
-    val layer = rememberGraphicsLayer()
-    val backdrop = remember(layer) { GlassBackdrop(layer) }
-    val shade = FtwTheme.colors.dialogShade
-    Box {
-        Box(
-            Modifier
-                .matchParentSize()
-                .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
-                .drawWithContent { layer.record { this@drawWithContent.drawContent() } },
-        ) {
-            GlassScene()
-            Box(Modifier.fillMaxSize().background(shade))
-        }
-        CompositionLocalProvider(LocalGlassBackdrop provides backdrop) { content() }
     }
 }

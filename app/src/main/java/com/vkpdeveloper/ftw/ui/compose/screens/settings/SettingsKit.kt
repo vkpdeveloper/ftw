@@ -101,7 +101,7 @@ import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
-import com.vkpdeveloper.ftw.ui.compose.glass.LocalGlassBackdrop
+import com.vkpdeveloper.ftw.ui.compose.glass.LocalInGlassScaffold
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -153,20 +153,20 @@ internal fun Modifier.cardSurface(shape: Shape? = null): Modifier {
 /** Glass card corners: big and continuous, like iOS grouped panels. */
 internal val GlassCardCorner = 26.dp
 
-/** Glass pages sit in a scaffold so their surfaces have a scene to bend, even standalone. */
+/** Glass pages sit in a scaffold so the wallpaper behind them is dimmed for text, even standalone. */
 @Composable
 internal fun GlassFrame(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    if (LocalGlassBackdrop.current == null) GlassScaffold(modifier.fillMaxSize(), content = content)
+    if (!LocalInGlassScaffold.current) GlassScaffold(modifier.fillMaxSize(), content = content)
     else Box(modifier.fillMaxSize(), content = content)
 }
 
 /**
- * Glass: one scene behind all of Settings, so it stays still while pages
- * slide. Paper, or a scene already provided by home, passes [content] through.
+ * Glass: one scrim behind all of Settings, so it stays still while pages
+ * slide. Paper, or a scaffold already provided by home, passes [content] through.
  */
 @Composable
 internal fun SettingsBackdrop(content: @Composable () -> Unit) {
-    if (isGlass && LocalGlassBackdrop.current == null) GlassScaffold(Modifier.fillMaxSize()) { content() }
+    if (isGlass && !LocalInGlassScaffold.current) GlassScaffold(Modifier.fillMaxSize()) { content() }
     else content()
 }
 
@@ -375,7 +375,7 @@ private fun CardSlice(first: Boolean, last: Boolean, modifier: Modifier, content
             .then(
                 // Each slice shows its part of one glass panel: no lens or rim of its own,
                 // the outline above draws the whole card's edge.
-                if (glass) Modifier.glass(cornerRadius = corner, lensDepth = 0.dp, shape = shape, rim = false).clip(shape)
+                if (glass) Modifier.glass(cornerRadius = corner, shape = shape, rim = false).clip(shape)
                 else Modifier.clip(shape).background(cardColor()),
             ),
     ) { content() }
@@ -651,7 +651,7 @@ fun PillButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit)
             maxLines = 1,
             modifier = modifier
                 .glassPressGlow(source, pressedScale = 1.08f, corner = 50.dp)
-                .glass(cornerRadius = 50.dp, blur = 12.dp, lensDepth = 6.dp)
+                .glass(cornerRadius = 50.dp)
                 .clip(CircleShape)
                 .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 15.dp, vertical = 8.dp),
@@ -922,8 +922,6 @@ private fun GlassSegmented(options: List<String>, selected: Int, modifier: Modif
                     }
                     .glass(
                         cornerRadius = 50.dp,
-                        blur = 8.dp,
-                        lensDepth = 10.dp,
                         tint = Color.White.copy(alpha = if (dark) 0.16f else 0.55f),
                     ),
             )

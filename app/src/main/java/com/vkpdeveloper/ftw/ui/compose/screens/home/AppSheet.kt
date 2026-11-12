@@ -408,7 +408,7 @@ private fun AliasChip(alias: String, onRemove: () -> Unit) {
                 if (isGlass) {
                     Modifier
                         .glassPress(source, pressedScale = 1.08f)
-                        .glass(cornerRadius = 18.dp, lensDepth = 8.dp)
+                        .glass(cornerRadius = 18.dp)
                         .clip(CircleShape)
                         .clickable(interactionSource = source, indication = null, onClickLabel = "Remove $alias", onClick = onRemove)
                 } else {
@@ -475,7 +475,7 @@ private fun EditField(
             .height(52.dp)
             .then(
                 // Glass: the field is a glass capsule, like iOS 26 search fields.
-                if (isGlass) Modifier.glass(cornerRadius = 26.dp, lensDepth = 10.dp).clip(CircleShape)
+                if (isGlass) Modifier.glass(cornerRadius = 26.dp).clip(CircleShape)
                 else Modifier.clip(RoundedCornerShape(16.dp)).background(dockSurface()),
             )
             .padding(start = 16.dp),

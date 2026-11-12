@@ -343,7 +343,7 @@ fun AppDrawerScreen(
         modifier = Modifier
             .fillMaxSize()
             // Plain black, same as home; search no longer shows the wallpaper.
-            // Glass: the scaffold's scene shows through instead.
+            // Glass: the wallpaper shows through instead.
             .then(if (glass) Modifier else Modifier.background(Color.Black))
             // Swipe-down-to-close from anywhere the list doesn't consume:
             // the search bar and, when results are short, the empty space
@@ -632,9 +632,9 @@ fun AppDrawerScreen(
 }
 
 /**
- * Glass: search draws on the glass scene instead of black. Search is always
+ * Glass: search draws over the wallpaper instead of black. Search is always
  * dark ink (see AppDrawerFragment), so the glass is told it is night too,
- * whatever the system theme, or a light scene would sit under white text.
+ * whatever the system theme, or light glass would sit under white text.
  */
 @Composable
 fun AppDrawerBackdrop(content: @Composable () -> Unit) {
@@ -702,8 +702,6 @@ private fun SearchBar(
                             .glassPress(fieldSource, pressedScale = 1.04f)
                             .glass(
                                 cornerRadius = DOCK_HEIGHT,
-                                blur = 20.dp,
-                                lensDepth = 14.dp,
                                 tint = glassLight(fieldSource, rest = 0.08f, lit = 0.16f, forceLit = focused),
                             )
                     } else {
@@ -757,7 +755,7 @@ private fun SearchBar(
                     modifier = if (glass) {
                         Modifier
                             .glassPress(renameSource)
-                            .glass(cornerRadius = 22.dp, blur = 10.dp, lensDepth = 6.dp, tint = glassLight(renameSource, rest = 0.10f, lit = 0.20f))
+                            .glass(cornerRadius = 22.dp, tint = glassLight(renameSource, rest = 0.10f, lit = 0.20f))
                             .clickable(interactionSource = renameSource, indication = null, onClick = onRename)
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     } else {
@@ -810,7 +808,7 @@ private fun GlassComposerButton(action: ComposerAction, onClick: () -> Unit) {
         modifier = Modifier
             .size(DOCK_HEIGHT)
             .glassPress(source, pressedScale = 1.1f)
-            .glass(cornerRadius = DOCK_HEIGHT, blur = 16.dp, lensDepth = 12.dp, tint = tint)
+            .glass(cornerRadius = DOCK_HEIGHT, tint = tint)
             .clickable(
                 interactionSource = source,
                 indication = null,
@@ -1153,7 +1151,7 @@ private fun NoMatch(onWebSearch: () -> Unit, glass: Boolean, modifier: Modifier 
                 Modifier
                     .padding(top = 10.dp)
                     .glassPress(source)
-                    .glass(cornerRadius = 24.dp, blur = 14.dp, lensDepth = 10.dp, tint = glassLight(source, rest = 0.08f, lit = 0.18f))
+                    .glass(cornerRadius = 24.dp, tint = glassLight(source, rest = 0.08f, lit = 0.18f))
                     .clickable(interactionSource = source, indication = null, onClick = onWebSearch)
                     .padding(horizontal = 20.dp, vertical = 10.dp)
             } else {

@@ -1138,7 +1138,7 @@ private fun TaskCheck(done: Boolean) {
                 scaleX = swell
                 scaleY = swell
             }
-            .glass(cornerRadius = CHECK_SIZE / 2, blur = 8.dp, lensDepth = 5.dp)
+            .glass(cornerRadius = CHECK_SIZE / 2)
     } else {
         Modifier
     }
