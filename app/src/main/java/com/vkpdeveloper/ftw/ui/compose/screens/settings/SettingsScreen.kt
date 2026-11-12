@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
@@ -191,6 +192,13 @@ fun SettingsScreen(
     val parent = pane.parent
     BackHandler(enabled = parent != null) { if (parent != null) pane = parent }
     val up: () -> Unit = { parent?.let { pane = it } }
+    // Pages on the way back (Settings under Setup, say) keep their scroll, so
+    // back lands where you left. Any other page opens fresh from the top.
+    val pageStates = rememberSaveableStateHolder()
+    LaunchedEffect(pane) {
+        val path = generateSequence(pane) { it.parent }.toSet()
+        SettingsPane.entries.filterNot { it in path }.forEach { pageStates.removeState(it.name) }
+    }
 
     CompositionLocalProvider(LocalPrivacyMode provides privacyMode, LocalSettingsInsets provides insets) {
         CapabilityEnabler(prefs) { enable ->
@@ -208,101 +216,103 @@ fun SettingsScreen(
                         (slideOutHorizontally(slide) { -dir * it / 6 } + fadeOut(fade))
                 },
             ) { current ->
-                when (current) {
-                    SettingsPane.MAIN -> SettingsRoot(
-                        prefs = prefs,
-                        enable = enable,
-                        aiName = prefs.aiMode.let { if (it == AiMode.ON) chatGptState.persona.botName else it.label },
-                        onOpen = { pane = it },
-                        onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
-                    )
-                    SettingsPane.HABITS -> HabitsPage(
-                        onBack = up,
-                        onNew = { pane = SettingsPane.NEW_HABIT },
-                        onOpen = {
-                            habitId = it
-                            pane = SettingsPane.HABIT
-                        },
-                    )
-                    SettingsPane.NEW_HABIT -> NewHabitPage(onEnable = enable, onBack = up, onAdded = up)
-                    SettingsPane.HABIT -> HabitPage(
-                        habitId = habitId,
-                        onEnable = enable,
-                        onBack = up,
-                        onOpenHistory = { pane = SettingsPane.HABIT_HISTORY },
-                    )
-                    SettingsPane.HABIT_HISTORY -> HabitHistoryPage(habitId = habitId, onBack = up)
-                    SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
-                    SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onEnable = enable, onBack = up)
-                    SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it })
-                    SettingsPane.SPENDING -> SpendingPage(onBack = up)
-                    SettingsPane.BUDGET -> BudgetPage(
-                        prefs = prefs,
-                        onEnable = enable,
-                        onBack = up,
-                        onOpenSubscriptions = { pane = SettingsPane.SUBSCRIPTIONS },
-                    )
-                    SettingsPane.SUBSCRIPTIONS -> SubscriptionsPage(onEnable = enable, onBack = up)
-                    SettingsPane.CURRENCY -> CurrencyPage(prefs, onBack = up)
-                    SettingsPane.AI -> AiPage(
-                        prefs = prefs,
-                        state = chatGptState,
-                        onBack = up,
-                        onOpenChat = onOpenChat,
-                        onMeetYourBot = onMeetYourBot,
-                        onRefresh = chatGptViewModel::refreshLocalSettings,
-                        onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
-                        onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
-                        onSignOut = chatGptViewModel::disconnect,
-                        onOpenScopes = { pane = SettingsPane.AI_SCOPES },
-                    )
-                    SettingsPane.AI_SCOPES -> AiScopesPage(prefs, onBack = up)
-                    SettingsPane.SETUP -> SetupPage(
-                        prefs = prefs,
-                        onEnable = enable,
-                        onBack = up,
-                        onShowTour = {
-                            pane = SettingsPane.MAIN
-                            onShowTour()
-                        },
-                    )
-                    SettingsPane.SPEND_WIZARD -> SpendTrackerSetupPage(prefs, onEnable = enable, onDone = up)
-                    SettingsPane.BACKUP -> BackupPage(
-                        prefs = prefs,
-                        applyLoadedLock = ::applyLoadedLock,
-                        onBack = up,
-                        // Recreate so the restored Prefs (text size, font, ink,
-                        // currency, aliases) are read again from the start.
-                        onRestoreFinished = { (context as? android.app.Activity)?.recreate() },
-                    )
-                    SettingsPane.SYSTEM -> SystemPage(
-                        prefs = prefs,
-                        applyLoadedLock = ::applyLoadedLock,
-                        onEnable = enable,
-                        onBack = up,
-                        onOpenPausedApps = {
-                            viewModel.getAppList()
-                            pane = SettingsPane.PAUSED_APPS
-                        },
-                        onOpenAppLock = ::openAppLock,
-                        onRebuildMoney = viewModel::rebuildSpentsDatabase,
-                    )
-                    SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
-                    SettingsPane.APP_LOCK -> AppLockPage(
-                        viewModel = viewModel,
-                        prefs = prefs,
-                        changes = appLock,
-                        onEnable = enable,
-                        onBack = up,
-                    )
-                    SettingsPane.OFFERS -> OffersPage(prefs, onEnable = enable, onBack = up)
-                    SettingsPane.PROFILES -> ProfilesPage(onBack = up, onOpen = {
-                        profileId = it
-                        pane = SettingsPane.PROFILE
-                    })
-                    SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
-                    SettingsPane.COMPUTERS -> ComputersPage(prefs, onEnable = enable, onBack = up, onPair = { pane = SettingsPane.PAIR_COMPUTER })
-                    SettingsPane.PAIR_COMPUTER -> PairComputerPage(onBack = up)
+                pageStates.SaveableStateProvider(current.name) {
+                    when (current) {
+                        SettingsPane.MAIN -> SettingsRoot(
+                            prefs = prefs,
+                            enable = enable,
+                            aiName = prefs.aiMode.let { if (it == AiMode.ON) chatGptState.persona.botName else it.label },
+                            onOpen = { pane = it },
+                            onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
+                        )
+                        SettingsPane.HABITS -> HabitsPage(
+                            onBack = up,
+                            onNew = { pane = SettingsPane.NEW_HABIT },
+                            onOpen = {
+                                habitId = it
+                                pane = SettingsPane.HABIT
+                            },
+                        )
+                        SettingsPane.NEW_HABIT -> NewHabitPage(onEnable = enable, onBack = up, onAdded = up)
+                        SettingsPane.HABIT -> HabitPage(
+                            habitId = habitId,
+                            onEnable = enable,
+                            onBack = up,
+                            onOpenHistory = { pane = SettingsPane.HABIT_HISTORY },
+                        )
+                        SettingsPane.HABIT_HISTORY -> HabitHistoryPage(habitId = habitId, onBack = up)
+                        SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
+                        SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onEnable = enable, onBack = up)
+                        SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it })
+                        SettingsPane.SPENDING -> SpendingPage(onBack = up)
+                        SettingsPane.BUDGET -> BudgetPage(
+                            prefs = prefs,
+                            onEnable = enable,
+                            onBack = up,
+                            onOpenSubscriptions = { pane = SettingsPane.SUBSCRIPTIONS },
+                        )
+                        SettingsPane.SUBSCRIPTIONS -> SubscriptionsPage(onEnable = enable, onBack = up)
+                        SettingsPane.CURRENCY -> CurrencyPage(prefs, onBack = up)
+                        SettingsPane.AI -> AiPage(
+                            prefs = prefs,
+                            state = chatGptState,
+                            onBack = up,
+                            onOpenChat = onOpenChat,
+                            onMeetYourBot = onMeetYourBot,
+                            onRefresh = chatGptViewModel::refreshLocalSettings,
+                            onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
+                            onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
+                            onSignOut = chatGptViewModel::disconnect,
+                            onOpenScopes = { pane = SettingsPane.AI_SCOPES },
+                        )
+                        SettingsPane.AI_SCOPES -> AiScopesPage(prefs, onBack = up)
+                        SettingsPane.SETUP -> SetupPage(
+                            prefs = prefs,
+                            onEnable = enable,
+                            onBack = up,
+                            onShowTour = {
+                                pane = SettingsPane.MAIN
+                                onShowTour()
+                            },
+                        )
+                        SettingsPane.SPEND_WIZARD -> SpendTrackerSetupPage(prefs, onEnable = enable, onDone = up)
+                        SettingsPane.BACKUP -> BackupPage(
+                            prefs = prefs,
+                            applyLoadedLock = ::applyLoadedLock,
+                            onBack = up,
+                            // Recreate so the restored Prefs (text size, font, ink,
+                            // currency, aliases) are read again from the start.
+                            onRestoreFinished = { (context as? android.app.Activity)?.recreate() },
+                        )
+                        SettingsPane.SYSTEM -> SystemPage(
+                            prefs = prefs,
+                            applyLoadedLock = ::applyLoadedLock,
+                            onEnable = enable,
+                            onBack = up,
+                            onOpenPausedApps = {
+                                viewModel.getAppList()
+                                pane = SettingsPane.PAUSED_APPS
+                            },
+                            onOpenAppLock = ::openAppLock,
+                            onRebuildMoney = viewModel::rebuildSpentsDatabase,
+                        )
+                        SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
+                        SettingsPane.APP_LOCK -> AppLockPage(
+                            viewModel = viewModel,
+                            prefs = prefs,
+                            changes = appLock,
+                            onEnable = enable,
+                            onBack = up,
+                        )
+                        SettingsPane.OFFERS -> OffersPage(prefs, onEnable = enable, onBack = up)
+                        SettingsPane.PROFILES -> ProfilesPage(onBack = up, onOpen = {
+                            profileId = it
+                            pane = SettingsPane.PROFILE
+                        })
+                        SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
+                        SettingsPane.COMPUTERS -> ComputersPage(prefs, onEnable = enable, onBack = up, onPair = { pane = SettingsPane.PAIR_COMPUTER })
+                        SettingsPane.PAIR_COMPUTER -> PairComputerPage(onBack = up)
+                    }
                 }
             }
         }
