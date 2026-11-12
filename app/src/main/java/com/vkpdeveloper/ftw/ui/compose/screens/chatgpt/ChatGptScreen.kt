@@ -166,6 +166,9 @@ import com.vkpdeveloper.ftw.chatgpt.composerBackLabel
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.GroupLabel
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 
 @Composable
@@ -210,6 +213,7 @@ fun ChatGptScreen(
     var titleMenu by remember { mutableStateOf(false) }
     val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
     val emptyChat = state.messages.isEmpty() && state.responsePhase == null && state.meetYourBotStage == null
+    ChatGlassRoot {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -223,7 +227,7 @@ fun ChatGptScreen(
         ChatTopBar(
             onBack = onBack,
             trailing = if (emptyChat) null else {
-                { RoundIconButton(R.drawable.ic_hi_plus, "New chat", onClick = onNewChat) }
+                { RoundIconButton(R.drawable.ic_hi_plus, "New chat", inBar = true, onClick = onNewChat) }
             },
             centerTitle = false,
         ) {
@@ -312,6 +316,7 @@ fun ChatGptScreen(
             -> SignedOutState(state.statusMessage, onConnect)
         }
     }
+    }
 }
 
 /**
@@ -326,17 +331,29 @@ internal fun ChatTopBar(
     centerTitle: Boolean = true,
     title: @Composable () -> Unit,
 ) {
+    val glass = isGlass
+    // Glass: the whole bar floats as one capsule, back and the button inside it.
+    val backSource = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp),
+        modifier = if (glass) {
+            Modifier.fillMaxWidth().glass(cornerRadius = 24.dp).height(48.dp).padding(horizontal = 2.dp)
+        } else {
+            Modifier.fillMaxWidth().height(44.dp)
+        },
     ) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
+                .then(if (glass) Modifier.glassPress(backSource, pressedScale = 1.12f) else Modifier)
                 .size(44.dp)
                 .clip(CircleShape)
-                .clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack),
+                .then(
+                    if (glass) {
+                        Modifier.clickable(backSource, indication = null, onClickLabel = "Back", role = Role.Button, onClick = onBack)
+                    } else {
+                        Modifier.clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -361,7 +378,7 @@ internal fun ChatTopBar(
             ) { title() }
         }
         trailing?.let {
-            Box(modifier = Modifier.align(Alignment.CenterEnd)) { it() }
+            Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = if (glass) 2.dp else 0.dp)) { it() }
         }
     }
 }
@@ -373,14 +390,30 @@ internal fun RoundIconButton(
     size: Dp = 40.dp,
     filled: Boolean = false,
     enabled: Boolean = true,
+    // Sits inside a glass bar: in Glass it only swells, the bar is its glass.
+    inBar: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
+    val source = remember { MutableInteractionSource() }
+    val modifier = if (!isGlass) {
+        Modifier
             .size(size)
             .clip(CircleShape)
             .background(if (filled) FtwTheme.colors.primary else dockSurface())
-            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
+    } else {
+        val surface = when {
+            filled -> Modifier.glassPress(source).clip(CircleShape).background(FtwTheme.colors.primary)
+            inBar -> Modifier.glassPress(source, pressedScale = 1.12f).clip(CircleShape)
+            else -> Modifier.glassPress(source).glass(cornerRadius = size / 2, tint = pressedTint(source)).clip(CircleShape)
+        }
+        Modifier
+            .size(size)
+            .then(surface)
+            .clickable(source, indication = null, enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
+    }
+    Box(
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -1058,8 +1091,9 @@ private fun BoxScope.JumpToLatest(visible: Boolean, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .then(if (isGlass) Modifier.glass(cornerRadius = 20.dp) else Modifier)
                 .clip(CircleShape)
-                .background(raisedSurface())
+                .background(if (isGlass) Color.Transparent else raisedSurface())
                 .clickable(onClickLabel = "Jump to latest", role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -1178,14 +1212,18 @@ internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGp
             if (message.attachments.isNotEmpty()) MessageAttachments(message.attachments, USER_BUBBLE_MAX_WIDTH)
             // Only as wide as the text, up to most of the row.
             if (message.text.isNotBlank() || message.attachments.isEmpty()) {
+                val bubble = if (isGlass) {
+                    Modifier.glass(cornerRadius = 22.dp, tint = chatGlassTint(lighter = true)).clip(RoundedCornerShape(22.dp))
+                } else {
+                    Modifier.clip(RoundedCornerShape(22.dp)).background(dockSurface())
+                }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                     MarkdownText(
                         markdown = message.text,
                         color = FtwTheme.colors.primary,
                         modifier = Modifier
                             .widthIn(max = maxWidth * USER_BUBBLE_MAX_WIDTH)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(dockSurface())
+                            .then(bubble)
                             .then(copyOnLongPress)
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
@@ -1351,6 +1389,14 @@ private fun MessageComposer(
     }
     val voicePhase = dictation?.phase
     val talking = voicePhase != null && voicePhase != Dictation.Phase.IDLE
+    val glass = isGlass
+    // Glass: the capsule brightens while it has focus, like iOS Messages.
+    var focused by remember { mutableStateOf(false) }
+    val pill = if (glass) {
+        Modifier.glass(cornerRadius = DOCK_HEIGHT / 2, tint = chatGlassTint(lighter = focused)).clip(RoundedCornerShape(DOCK_HEIGHT / 2))
+    } else {
+        Modifier.clip(RoundedCornerShape(DOCK_HEIGHT / 2)).background(dockSurface())
+    }
 
     Row(
         modifier = Modifier
@@ -1365,8 +1411,7 @@ private fun MessageComposer(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = DOCK_HEIGHT)
-                    .clip(RoundedCornerShape(DOCK_HEIGHT / 2))
-                    .background(dockSurface()),
+                    .then(pill),
             ) {
                 if (attachments.isNotEmpty()) {
                     ComposerAttachments(
@@ -1412,7 +1457,10 @@ private fun MessageComposer(
                                     .fillMaxWidth()
                                     .heightIn(max = 144.dp)
                                     .focusRequester(focusRequester)
-                                    .onFocusChanged { if (it.isFocused) onFocused() }
+                                    .onFocusChanged {
+                                        focused = it.isFocused
+                                        if (it.isFocused) onFocused()
+                                    }
                                     // Hardware keyboards keep the familiar contract: Enter
                                     // sends, Shift+Enter breaks the line.
                                     .onPreviewKeyEvent { event ->
@@ -1470,7 +1518,7 @@ private fun MessageComposer(
             canClose = onClose != null,
         )
         CapabilityEnabler(prefs) { enable ->
-            ComposerButton(action = action, enabled = enabled) {
+            ComposerButton(action = action, enabled = enabled, glass = glass) {
                 when (action) {
                     ComposerAction.STOP -> {
                         context.hapticTick()
@@ -1502,8 +1550,9 @@ private fun ToolApproval(text: ApprovalText, onApprove: () -> Unit, onDeny: () -
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(dockSurface())
+            .then(
+                if (isGlass) Modifier.glass(cornerRadius = 28.dp) else Modifier.clip(RoundedCornerShape(28.dp)).background(dockSurface()),
+            )
             .padding(18.dp),
     ) {
         FtwText(text = "Allow this change?", style = FtwTheme.typography.textMedium)
@@ -1584,11 +1633,22 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
  * as a different control.
  */
 @Composable
-fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () -> Unit) {
+fun ComposerButton(
+    action: ComposerAction,
+    enabled: Boolean = true,
+    // Glass: a glass circle that swells on press; Send and Stop fill it with ink.
+    glass: Boolean = false,
+    onClick: () -> Unit,
+) {
     // Close and the mic stay quiet grey; only something ready to act on is filled.
     val filled = enabled && action != ComposerAction.CLOSE && action != ComposerAction.MIC
+    val source = remember { MutableInteractionSource() }
     val fill by animateColorAsState(
-        if (filled) FtwTheme.colors.primary else dockSurface(),
+        when {
+            filled -> FtwTheme.colors.primary
+            glass -> Color.Transparent
+            else -> dockSurface()
+        },
         tween(MORPH_MS),
         label = "composerFill",
     )
@@ -1601,12 +1661,23 @@ fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () 
         tween(MORPH_MS),
         label = "composerTint",
     )
-    Box(
-        modifier = Modifier
+    val modifier = if (glass) {
+        Modifier
+            .size(DOCK_HEIGHT)
+            .glassPress(source)
+            .glass(cornerRadius = DOCK_HEIGHT / 2, tint = pressedTint(source))
+            .clip(CircleShape)
+            .background(fill)
+            .clickable(source, indication = null, enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
             .size(DOCK_HEIGHT)
             .clip(CircleShape)
             .background(fill)
-            .clickable(enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick)
+    }
+    Box(
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
