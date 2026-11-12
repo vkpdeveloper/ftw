@@ -28,7 +28,7 @@ export function Calls() {
     <Page title="Calls">
       {call ? (
         <Rise>
-          <div className="mt-2 flex items-center gap-4 rounded-[20px] bg-ink/[0.07] px-5 py-4">
+          <div className="mt-2 flex items-center gap-4 rounded-[20px] bg-ink/[0.07] px-5 py-4 liquid:bg-surface liquid:glass-rim">
             <div className="min-w-0 flex-1">
               <div className="text-[12.5px] text-ink/45">{call.state === 'ringing' ? 'Incoming call' : 'On a call'}</div>
               <div className="truncate text-[20px]">{call.name || call.number || 'Unknown number'}</div>
