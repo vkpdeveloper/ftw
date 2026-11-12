@@ -267,7 +267,7 @@ function AddSpend() {
             onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
             onKeyDown={(e) => e.key === 'Enter' && save()}
             placeholder="Amount"
-            className="selectable h-12 w-28 shrink-0 rounded-full bg-surface px-5 text-[14.5px] tabular-nums outline-none focus:bg-surface-strong"
+            className="selectable h-12 w-28 shrink-0 rounded-full bg-surface px-5 text-[14.5px] tabular-nums outline-none focus:bg-surface-strong liquid:glass liquid:focus:bg-surface-strong"
           />
           <div className="min-w-0 flex-1">
             <PillField

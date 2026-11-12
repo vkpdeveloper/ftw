@@ -114,7 +114,7 @@ function AppRow({ app, onOpened }: { app: PhoneApp; onOpened: (pkg: string) => v
                 <span className="text-[13px] text-ink/40">No shortcuts</span>
               ) : (
                 shortcuts.map((s) => (
-                  <button key={s.id} onClick={() => launch(s.id)} className="h-8 rounded-full bg-surface px-3 text-[13px] hover:bg-surface-strong">
+                  <button key={s.id} onClick={() => launch(s.id)} className="h-8 rounded-full bg-surface px-3 text-[13px] hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong">
                     {s.label}
                   </button>
                 ))
