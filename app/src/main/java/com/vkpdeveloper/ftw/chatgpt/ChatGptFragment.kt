@@ -33,6 +33,7 @@ import com.vkpdeveloper.ftw.chatgpt.history.ChatTiming
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatGptScreen
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatHistoryScreen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 /**
  * The ChatGPT page. Lives inside MainActivity so the launcher stays a single
@@ -74,11 +75,11 @@ class ChatGptFragment : Fragment() {
                 val historyState = viewModel.historyState.collectAsStateWithLifecycle().value
 
                 // The chat screens handle their own insets; this only paints
-                // the page behind them.
+                // the page behind them. Glass leaves it clear for the wallpaper.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(FtwTheme.colors.primaryInverse),
+                        .then(if (isGlass) Modifier else Modifier.background(FtwTheme.colors.primaryInverse)),
                 ) {
                     // History and a chat opened from it are two pages: back from the
                     // chat returns to the list, back from the list leaves this page.

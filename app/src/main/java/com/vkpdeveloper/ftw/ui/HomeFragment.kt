@@ -70,7 +70,7 @@ class HomeFragment : Fragment() {
                 }
             }
             FtwTheme(darkTheme = true) {
-                // Glass: every home view sits on one scene its glass bends. Paper: as before.
+                // Glass: every home view sits on one scrim over the wallpaper. Paper: as before.
                 if (isGlass) GlassScaffold(Modifier.fillMaxSize()) { home() } else home()
             }
         }

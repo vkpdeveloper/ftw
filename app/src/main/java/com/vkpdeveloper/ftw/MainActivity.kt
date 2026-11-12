@@ -13,6 +13,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+import android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
+import android.graphics.drawable.ColorDrawable
+import androidx.compose.runtime.snapshotFlow
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import androidx.activity.result.ActivityResultLauncher
@@ -215,6 +218,28 @@ class MainActivity : AppCompatActivity() {
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
+        followStyleWithWallpaper()
+    }
+
+    /**
+     * Glass shows the phone's wallpaper behind the launcher; Paper keeps the
+     * theme's solid window with the wallpaper hidden. Follows the live style,
+     * so switching needs no restart.
+     */
+    private fun followStyleWithWallpaper() {
+        val paperBackground = window.decorView.background
+        lifecycleScope.launch {
+            snapshotFlow { com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController.selected }.collect { style ->
+                if (style == com.vkpdeveloper.ftw.ui.compose.theme.FtwStyle.GLASS) {
+                    com.vkpdeveloper.ftw.ui.compose.glass.WallpaperTint.start(this@MainActivity)
+                    window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                    window.addFlags(FLAG_SHOW_WALLPAPER)
+                } else {
+                    window.clearFlags(FLAG_SHOW_WALLPAPER)
+                    window.setBackgroundDrawable(paperBackground)
+                }
+            }
+        }
     }
 
     // The Widgets page's bind prompt and configure screens answer here: the

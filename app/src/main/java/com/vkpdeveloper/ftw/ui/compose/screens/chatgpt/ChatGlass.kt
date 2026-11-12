@@ -11,17 +11,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
-import com.vkpdeveloper.ftw.ui.compose.glass.LocalGlassBackdrop
+import com.vkpdeveloper.ftw.ui.compose.glass.LocalInGlassScaffold
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 /**
- * Chat in Glass: gives the screen its own scene unless a host (home, search)
- * already put one behind it. Paper passes straight through.
+ * Chat in Glass: the wallpaper shows behind it, dimmed for reading, unless a
+ * host (home, search) already put a scaffold behind it. Paper passes straight through.
  */
 @Composable
 internal fun ChatGlassRoot(content: @Composable () -> Unit) {
-    if (isGlass && LocalGlassBackdrop.current == null) {
-        GlassScaffold(Modifier.fillMaxSize()) { content() }
+    if (isGlass && !LocalInGlassScaffold.current) {
+        GlassScaffold(Modifier.fillMaxSize(), reading = true) { content() }
     } else {
         content()
     }

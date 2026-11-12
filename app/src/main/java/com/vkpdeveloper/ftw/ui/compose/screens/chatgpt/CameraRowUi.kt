@@ -536,7 +536,7 @@ private val SMALL_PREVIEW = ResolutionSelector.Builder()
     )
     .build()
 
-/** Glass: a glass tile (frosted inside a sheet with no scene behind it). */
+/** Glass: a frosted glass tile. */
 @Composable
 private fun tileSurface(): Modifier =
     if (isGlass) Modifier.glass(cornerRadius = 18.dp).clip(TILE_SHAPE) else Modifier.clip(TILE_SHAPE).background(dockSurface())

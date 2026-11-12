@@ -626,7 +626,7 @@ private fun AnswerCard(
         modifier.fillMaxWidth()
             .offset { IntOffset(0, (pull * 0.5f).toInt()) }
             .then(
-                if (glass) Modifier.glass(cornerRadius = 28.dp, blur = 24.dp).clip(GLASS_CARD)
+                if (glass) Modifier.glass(cornerRadius = 28.dp).clip(GLASS_CARD)
                 else Modifier.edgeLight(CARD).clip(CARD).background(sheetSurface())
             )
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}

@@ -39,7 +39,6 @@ import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
 import com.vkpdeveloper.ftw.ui.compose.screens.home.isDarkInk
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
-import com.vkpdeveloper.ftw.ui.compose.widgets.OverlayBackdrop
 import com.vkpdeveloper.ftw.ui.compose.widgets.glassPanelTint
 import com.vkpdeveloper.ftw.ui.compose.widgets.glassSpringIn
 import androidx.compose.ui.unit.Dp
@@ -141,19 +140,17 @@ fun PopupLink(text: String, color: Color = dimColor(), onClick: () -> Unit) {
 /** The pop-up card in the Glass style: a glass card that springs up from the middle. */
 @Composable
 private fun GlassCard(content: @Composable ColumnScope.() -> Unit) {
-    OverlayBackdrop(ownWindow = false) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .glassSpringIn(origin = TransformOrigin.Center, from = 0.9f)
-                .glass(cornerRadius = 28.dp, tint = glassPanelTint())
-                .clip(RoundedCornerShape(28.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 18.dp),
-            content = content,
-        )
-    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassSpringIn(origin = TransformOrigin.Center, from = 0.9f)
+            .glass(cornerRadius = 28.dp, tint = glassPanelTint())
+            .clip(RoundedCornerShape(28.dp))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 18.dp),
+        content = content,
+    )
 }
 
 /** Fill of a resting glass control; [bright] is the main one, a clearer, lighter lens. */

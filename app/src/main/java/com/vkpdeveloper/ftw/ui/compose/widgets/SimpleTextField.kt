@@ -104,8 +104,6 @@ fun SimpleTextField(
                     }
                     .glass(
                         cornerRadius = 22.dp,
-                        blur = 14.dp,
-                        lensDepth = 8.dp,
                         tint = Color.White.copy(alpha = rest + (bright - rest) * lit),
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp)

@@ -321,7 +321,7 @@ private fun HistoryDock(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            // Glass: no solid band; the pill and the button float on the scene.
+            // Glass: no solid band; the pill and the button float on the wallpaper.
             .then(if (glass) Modifier else Modifier.background(FtwTheme.colors.primaryInverse))
             .navigationBarsPadding()
             .imePadding()

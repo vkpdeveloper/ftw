@@ -965,7 +965,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // Glass: see-through, so the scene behind home (HomeFragment's GlassScaffold) shows.
+            // Glass: see-through, so the wallpaper behind home (HomeFragment's GlassScaffold) shows.
             .then(if (glass) Modifier else Modifier.background(Color.Black))
             .ftwGestures(rootGestures)
     ) {
@@ -2682,7 +2682,7 @@ private fun <T> androidx.lifecycle.LiveData<T>.observeAsStateNullable(): android
     return state
 }
 
-/** Glass: clock and date float a little off the scene, a soft shadow below them. */
+/** Glass: clock and date float a little off the wallpaper, a soft shadow below them. */
 private val GLASS_LIFT = androidx.compose.ui.graphics.Shadow(
     color = Color.Black.copy(alpha = 0.35f),
     offset = androidx.compose.ui.geometry.Offset(0f, 6f),

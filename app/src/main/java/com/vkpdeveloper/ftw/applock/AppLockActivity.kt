@@ -53,6 +53,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.onboarding.GlassCapsuleButton
 import androidx.compose.animation.core.Spring
@@ -286,9 +287,10 @@ private fun AppLockScreen(label: String, hint: String, onUnlock: () -> Unit) {
 }
 
 /**
- * Glass take on the lock screen: the scene behind, the name in a floating
- * glass card, and the unlock button as a glass capsule that swells on press.
- * Follows the system's light or dark, since glass is drawn for it.
+ * Glass take on the lock screen: the name in a floating glass card, and the
+ * unlock button as a glass capsule that swells on press. Follows the system's
+ * light or dark, since glass is drawn for it. No wallpaper here: the window
+ * stays opaque so the locked app is covered from the first frame.
  */
 @Composable
 private fun GlassAppLockScreen(label: String, hint: String, onUnlock: () -> Unit) {
@@ -301,7 +303,8 @@ private fun GlassAppLockScreen(label: String, hint: String, onUnlock: () -> Unit
         animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
         label = "lockRise",
     )
-    GlassScaffold(Modifier.fillMaxSize()) {
+    val base = if (glassDark()) Color(0xFF07080C) else Color(0xFFEDEFF4)
+    GlassScaffold(Modifier.fillMaxSize().background(base)) {
         Column(
             modifier = Modifier
                 .align(Alignment.Center)

@@ -266,41 +266,38 @@ private fun ToastPill(toast: ToastMessage, modifier: Modifier = Modifier) {
 private fun GlassToastPill(toast: ToastMessage) {
     val style = rowStyle()
     val long = toast.text.length + toast.bold.length > 40
-    // The toast is its own window, so it brings its own scene for the glass.
-    OverlayBackdrop(ownWindow = true) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .glass(cornerRadius = if (long) 24.dp else 28.dp, tint = Color(0xFF16171C).copy(alpha = 0.66f))
-                .clip(if (long) RoundedCornerShape(24.dp) else CircleShape)
-                .padding(start = 22.dp, end = if (toast.action != null) 6.dp else 22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val plain = toast.bold.isEmpty()
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = if (plain) Color.White else Color.White.copy(alpha = 0.72f))) { append(toast.text) }
-                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) { append(toast.bold) }
-                },
-                style = style.copy(color = Color.White),
-                modifier = Modifier.weight(1f).padding(vertical = 16.dp),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .glass(cornerRadius = if (long) 24.dp else 28.dp, tint = Color(0xFF16171C).copy(alpha = 0.66f))
+            .clip(if (long) RoundedCornerShape(24.dp) else CircleShape)
+            .padding(start = 22.dp, end = if (toast.action != null) 6.dp else 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val plain = toast.bold.isEmpty()
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = if (plain) Color.White else Color.White.copy(alpha = 0.72f))) { append(toast.text) }
+                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) { append(toast.bold) }
+            },
+            style = style.copy(color = Color.White),
+            modifier = Modifier.weight(1f).padding(vertical = 16.dp),
+        )
+        if (toast.action != null) {
+            FtwText(
+                text = toast.action,
+                style = style.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                modifier = Modifier
+                    .glass(cornerRadius = 22.dp, tint = Color.White.copy(alpha = 0.14f))
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        FtwToast.dismiss()
+                        toast.onAction()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             )
-            if (toast.action != null) {
-                FtwText(
-                    text = toast.action,
-                    style = style.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    modifier = Modifier
-                        .glass(cornerRadius = 22.dp, lensDepth = 8.dp, tint = Color.White.copy(alpha = 0.14f))
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) {
-                            FtwToast.dismiss()
-                            toast.onAction()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                )
-            }
         }
     }
 }

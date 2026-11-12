@@ -226,7 +226,7 @@ internal fun WorkBlock(work: ChatRow.Work) {
 
     // Glass: the steps sit on a compact glass card; the answer stays plain text.
     val card = if (isGlass) {
-        Modifier.fillMaxWidth().glass(cornerRadius = 22.dp, blur = 16.dp).padding(horizontal = 14.dp, vertical = 8.dp)
+        Modifier.fillMaxWidth().glass(cornerRadius = 22.dp).padding(horizontal = 14.dp, vertical = 8.dp)
     } else {
         Modifier.fillMaxWidth().padding(horizontal = 4.dp)
     }
