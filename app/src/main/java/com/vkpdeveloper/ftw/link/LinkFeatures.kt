@@ -13,6 +13,9 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
  * while its switch is on and Android has granted what it needs.
  */
 object LinkFeatures {
+    /** Videos in photos.recent. Sent only to a computer whose hello lists it, so older ones never see one. */
+    const val VIDEOS = "videos"
+
     fun current(context: Context): List<String> {
         val prefs = Prefs(context)
         fun granted(capability: Capability) = PermissionStatus.isGranted(context, prefs, capability)
@@ -27,6 +30,7 @@ object LinkFeatures {
             add("files")
             add("links")
             if (photos(context)) add("photos")
+            if (photos(context) && PermissionStatus.isVideosGranted(context)) add(VIDEOS)
             if (LinkPhoneFiles.enabled(context)) add("phonefiles")
             add("device")
             if (listener) add("media")

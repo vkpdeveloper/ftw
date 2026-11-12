@@ -91,6 +91,21 @@ object PermissionStatus {
         else -> isPermissionGranted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
+    /**
+     * Videos ride on the Photos switch. Partial access on 14+ covers the
+     * videos the person picked, but Android keeps that grant next to full
+     * photo access too, so it only counts while photos are partial as well.
+     */
+    fun isVideosGranted(context: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+            isPermissionGranted(context, Manifest.permission.READ_MEDIA_VIDEO) ||
+                (isPermissionGranted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) &&
+                    !isPermissionGranted(context, Manifest.permission.READ_MEDIA_IMAGES))
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+            isPermissionGranted(context, Manifest.permission.READ_MEDIA_VIDEO)
+        else -> isPermissionGranted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
     fun isDndAccessGranted(context: Context): Boolean =
         context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
 
@@ -167,9 +182,13 @@ object PermissionStatus {
                 arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.CALL_PHONE)
             else arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE)
         Capability.PHOTOS -> when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
-                arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            )
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
             else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
         Capability.POST_NOTIFICATIONS ->
