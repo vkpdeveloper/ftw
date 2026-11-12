@@ -64,10 +64,12 @@ import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ranker.SearchPick
+import com.vkpdeveloper.ftw.ranker.UsageIds
 import com.vkpdeveloper.ftw.ranker.UsageStore
 import com.vkpdeveloper.ftw.ranker.usageId
 import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerScreen
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
+import com.vkpdeveloper.ftw.ui.compose.screens.home.SearchMarks
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -180,6 +182,7 @@ class AppDrawerFragment : Fragment() {
                                 Essentials.list(prefs).firstOrNull { it.pkg == app.appPackage && it.user == app.user.toString() }?.slot
                             },
                             onAppToggleEssential = ::onToggleEssential,
+                            searchMarksOf = ::searchMarksOf,
                             onAppLongClickInfo = ::onAppInfo,
                             onAppLongClickDelete = ::onAppDelete,
                             onAppLongClickRename = ::onAppRename,
@@ -483,6 +486,26 @@ class AppDrawerFragment : Fragment() {
         }
         viewModel.refreshHome(false)
     }
+
+    /** Pin and never-suggest, only where search learns: the launch drawer. */
+    private fun searchMarksOf(app: AppModel): SearchMarks? {
+        if (flag != Constants.FLAG_LAUNCH_APP) return null
+        val id = UsageIds.app(app.appPackage, app.user)
+        return SearchMarks(
+            pinned = id in prefs.searchPinned,
+            neverSuggest = id in prefs.searchNeverSuggest,
+            onTogglePin = {
+                prefs.searchPinned = prefs.searchPinned.toggle(id)
+                loadUsage()
+            },
+            onToggleNeverSuggest = {
+                prefs.searchNeverSuggest = prefs.searchNeverSuggest.toggle(id)
+                loadUsage()
+            },
+        )
+    }
+
+    private fun Set<String>.toggle(id: String) = if (id in this) this - id else this + id
 
     private fun onAppDelete(appModel: AppModel) {
         requireContext().apply {
