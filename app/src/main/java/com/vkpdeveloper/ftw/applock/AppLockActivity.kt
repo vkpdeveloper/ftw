@@ -50,6 +50,19 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.onboarding.GlassCapsuleButton
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 
 /**
  * The lock screen for a locked app. Raised from the drawer before the app
@@ -92,14 +105,21 @@ class AppLockActivity : AppCompatActivity() {
         val prefs = Prefs(this)
         FtwFontController.init(prefs)
         FtwInkController.init(prefs)
+        FtwStyleController.init(prefs)
 
         prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), callback)
         onBackPressedDispatcher.addCallback(this) { leave() }
         val hint = if (AppLock.hasFingerprint(this)) "Touch the sensor" else "Tap to unlock"
 
         setContent {
-            FtwTheme(darkTheme = true) {
-                AppLockScreen(label = label, hint = hint, onUnlock = ::showPrompt)
+            if (isGlass) {
+                FtwTheme(darkTheme = isSystemInDarkTheme()) {
+                    GlassAppLockScreen(label = label, hint = hint, onUnlock = ::showPrompt)
+                }
+            } else {
+                FtwTheme(darkTheme = true) {
+                    AppLockScreen(label = label, hint = hint, onUnlock = ::showPrompt)
+                }
             }
         }
     }
@@ -261,6 +281,67 @@ private fun AppLockScreen(label: String, hint: String, onUnlock: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
             FtwText(text = hint, style = FtwTheme.typography.textSmall, color = ink.copy(alpha = 0.45f))
+        }
+    }
+}
+
+/**
+ * Glass take on the lock screen: the scene behind, the name in a floating
+ * glass card, and the unlock button as a glass capsule that swells on press.
+ * Follows the system's light or dark, since glass is drawn for it.
+ */
+@Composable
+private fun GlassAppLockScreen(label: String, hint: String, onUnlock: () -> Unit) {
+    val ink = FtwTheme.colors.primary
+    // Springs up into place once, when the screen opens.
+    var risen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { risen = true }
+    val rise by animateFloatAsState(
+        targetValue = if (risen) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+        label = "lockRise",
+    )
+    GlassScaffold(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 24.dp)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = (1f - rise) * 48.dp.toPx()
+                    val scale = 0.94f + 0.06f * rise
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = rise.coerceIn(0f, 1f)
+                }
+                .glass(cornerRadius = 32.dp)
+                .padding(horizontal = 24.dp, vertical = 36.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            FtwText(
+                text = "$label is locked",
+                style = FtwTheme.typography.textLarge.copy(fontWeight = FtwTheme.typography.appName.fontWeight),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(36.dp))
+            GlassCapsuleButton(
+                label = "Unlock",
+                onClick = onUnlock,
+                modifier = Modifier.fillMaxWidth(),
+                height = 60.dp,
+                prominent = true,
+                leading = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_fingerprint),
+                        contentDescription = null,
+                        tint = ink,
+                        modifier = Modifier.size(24.dp),
+                    )
+                },
+            )
+            Spacer(Modifier.height(14.dp))
+            FtwText(text = hint, style = FtwTheme.typography.textSmall, color = ink.copy(alpha = 0.55f))
         }
     }
 }

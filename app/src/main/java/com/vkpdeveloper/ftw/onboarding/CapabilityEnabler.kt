@@ -24,6 +24,7 @@ import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 
@@ -181,7 +182,8 @@ private fun PermissionSheet(
 ) {
     FtwSheet(onDismiss = onDismiss, title = title) {
         lines.forEach { SheetText(it) }
-        PopupButtons(ghost = "Not now", solid = action, onGhost = onDismiss, onSolid = onContinue)
+        if (isGlass) GlassCapsuleButtons(ghost = "Not now", solid = action, onGhost = onDismiss, onSolid = onContinue)
+        else PopupButtons(ghost = "Not now", solid = action, onGhost = onDismiss, onSolid = onContinue)
     }
 }
 
