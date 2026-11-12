@@ -1,5 +1,11 @@
 package com.vkpdeveloper.ftw.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -41,7 +47,9 @@ class HomeFragment : Fragment() {
     ): View = ComposeView(requireContext()).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent {
-            FtwTheme(darkTheme = true) {
+            // Movable, so switching Paper and Glass keeps home where it was (Settings stays open).
+            val home = remember {
+                movableContentOf {
                 HomeScreen(
                     viewModel = viewModel,
                     onNavigateToAppDrawer = { flag, rename ->
@@ -59,6 +67,11 @@ class HomeFragment : Fragment() {
                         )
                     },
                 )
+                }
+            }
+            FtwTheme(darkTheme = true) {
+                // Glass: every home view sits on one scene its glass bends. Paper: as before.
+                if (isGlass) GlassScaffold(Modifier.fillMaxSize()) { home() } else home()
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -173,18 +174,27 @@ private fun BoxScope.TourPanel(
     onPrimary: () -> Unit,
     onSecondary: () -> Unit,
 ) {
+    val glass = isGlass
     Column(
         modifier = Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(sheetSurface())
+            .then(
+                // Glass: a floating sheet, inset from the edges with all corners round.
+                if (glass) Modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                    .homeSurface(RoundedCornerShape(34.dp), 34.dp)
+                else Modifier
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(sheetSurface()),
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {},
             )
-            .navigationBarsPadding()
+            .then(if (glass) Modifier else Modifier.navigationBarsPadding())
             .padding(horizontal = 24.dp)
             .padding(top = 28.dp, bottom = 20.dp),
     ) {
