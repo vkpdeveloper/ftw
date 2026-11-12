@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -122,6 +123,10 @@ fun Modifier.glass(
     blur: Dp = 18.dp,
     lensDepth: Dp = 14.dp,
     tint: Color = Color.Unspecified,
+    /** Any outline; [cornerRadius] still sets the lens curve. */
+    shape: Shape = RoundedCornerShape(cornerRadius),
+    /** Off for slices of a longer surface, whose own rim is drawn elsewhere. */
+    rim: Boolean = true,
 ): Modifier = composed {
     val backdrop = LocalGlassBackdrop.current
     val dark = isSystemInDarkTheme()
@@ -130,14 +135,13 @@ fun Modifier.glass(
     val rimBottom = if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.08f)
     val slice = rememberGraphicsLayer()
     var position by remember { mutableStateOf(Offset.Zero) }
-    val shape = RoundedCornerShape(cornerRadius)
     this
         .onGloballyPositioned { position = it.positionInRoot() }
         .drawWithCache {
             val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
             val radiusPx = cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
             val effect = glassEffect(blur.toPx(), lensDepth.toPx(), radiusPx, size.width, size.height)
-            val rim = Brush.linearGradient(listOf(rimTop, rimBottom, rimTop.copy(alpha = rimTop.alpha * 0.4f)), Offset.Zero, Offset(size.width, size.height))
+            val rimBrush = Brush.linearGradient(listOf(rimTop, rimBottom, rimTop.copy(alpha = rimTop.alpha * 0.4f)), Offset.Zero, Offset(size.width, size.height))
             val stroke = Stroke(width = 1.dp.toPx())
             onDrawWithContent {
                 clipPath(path) {
@@ -154,7 +158,7 @@ fun Modifier.glass(
                         drawRect(if (dark) Color(0xCC1A1C22) else Color(0xD9F4F5F8))
                     }
                 }
-                drawPath(path, rim, style = stroke)
+                if (rim) drawPath(path, rimBrush, style = stroke)
                 drawContent()
             }
         }

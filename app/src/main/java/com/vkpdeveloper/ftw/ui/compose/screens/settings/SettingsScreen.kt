@@ -202,6 +202,8 @@ fun SettingsScreen(
 
     CompositionLocalProvider(LocalPrivacyMode provides privacyMode, LocalSettingsInsets provides insets) {
         CapabilityEnabler(prefs) { enable ->
+            // Glass: one scene behind every page, so it stays put while pages slide.
+            SettingsBackdrop {
             AnimatedContent(
                 targetState = pane,
                 label = "settingsPane",
@@ -314,6 +316,7 @@ fun SettingsScreen(
                         SettingsPane.PAIR_COMPUTER -> PairComputerPage(onBack = up)
                     }
                 }
+            }
             }
         }
     }
