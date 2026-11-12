@@ -146,6 +146,11 @@ class Prefs(context: Context) {
     private val DRAWER_SHORTCUT_SCOPE = "DRAWER_SHORTCUT_SCOPE"
     private val DRAWER_SHORTCUT_DISABLED_PACKAGES = "DRAWER_SHORTCUT_DISABLED_PACKAGES"
     private val DRAWER_SHORTCUT_ENABLED_PACKAGES = "DRAWER_SHORTCUT_ENABLED_PACKAGES"
+    private val SEARCH_LEARNS = "SEARCH_LEARNS"
+    private val SEARCH_SUGGESTS = "SEARCH_SUGGESTS"
+    private val SEARCH_COUNTS_ALL_OPENS = "SEARCH_COUNTS_ALL_OPENS"
+    private val SEARCH_PINNED = "SEARCH_PINNED"
+    private val SEARCH_NEVER_SUGGEST = "SEARCH_NEVER_SUGGEST"
     private val CHAT_GPT_ENABLED = "CHAT_GPT_ENABLED"
     private val CHAT_GPT_MODEL = "CHAT_GPT_MODEL"
     private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
@@ -752,25 +757,19 @@ class Prefs(context: Context) {
         get() = prefs.getString(LAST_MONTHLY_SPEND_REPORT_MONTH, "").toString()
         set(value) = prefs.edit { putString(LAST_MONTHLY_SPEND_REPORT_MONTH, value).apply() }
 
-    fun getAppOpenCount(packageName: String): Int =
-        prefs.getInt("$OPEN_COUNT_PREFIX$packageName", 0)
-
-    fun incrementAppOpenCount(packageName: String) =
-        prefs.edit { putInt("$OPEN_COUNT_PREFIX$packageName", getAppOpenCount(packageName) + 1) }
-
-    fun getTimeBucketAffinity(packageName: String, bucket: Int): Float {
-        val count = getTimeBucketOpenCount(packageName, bucket)
-        if (count == 0) return 0f
-        val maxBucket = (0..3).maxOf { getTimeBucketOpenCount(packageName, it) }
-        return if (maxBucket == 0) 0f else count.toFloat() / maxBucket
+    /**
+     * The per-launch counters search kept here before its usage tables
+     * (`open_count_<key>`, `tb_<part of day>_<package>`), removed as they are
+     * read. Old Drive backups still carry them, so this runs after a restore too.
+     */
+    fun takeLegacyUsageCounters(): Map<String, Int> {
+        val counters = HashMap<String, Int>()
+        for ((key, value) in prefs.all) {
+            if (isUsageCounterKey(key) && value is Int) counters[key] = value
+        }
+        if (counters.isNotEmpty()) prefs.edit { counters.keys.forEach { remove(it) } }
+        return counters
     }
-
-    /** Raw opens of [packageName] recorded in the six-hour [bucket] (0 = 00:00–05:59). */
-    fun getTimeBucketOpenCount(packageName: String, bucket: Int): Int =
-        prefs.getInt("$TIME_BUCKET_PREFIX${bucket}_$packageName", 0)
-
-    fun recordTimeBucketOpen(packageName: String, bucket: Int) =
-        prefs.edit { putInt("$TIME_BUCKET_PREFIX${bucket}_$packageName", prefs.getInt("$TIME_BUCKET_PREFIX${bucket}_$packageName", 0) + 1) }
 
     var budgetIncome: Double
         get() = java.lang.Double.longBitsToDouble(prefs.getLong(BUDGET_INCOME, 0L))
@@ -966,6 +965,31 @@ class Prefs(context: Context) {
     var drawerShortcutEnabledPackages: Set<String>
         get() = prefs.getStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, value.toSortedSet()).apply() }
+
+    /** Search orders results by what you open. Off: nothing is recorded and nothing learned is used. */
+    var searchLearns: Boolean
+        get() = prefs.getBoolean(SEARCH_LEARNS, true)
+        set(value) = prefs.edit { putBoolean(SEARCH_LEARNS, value).apply() }
+
+    /** The empty drawer shows only the few things you are likely to open next. */
+    var searchSuggests: Boolean
+        get() = prefs.getBoolean(SEARCH_SUGGESTS, false)
+        set(value) = prefs.edit { putBoolean(SEARCH_SUGGESTS, value).apply() }
+
+    /** Apps opened outside FTW count too, read from usage access. Needs that grant to do anything. */
+    var searchCountsAllOpens: Boolean
+        get() = prefs.getBoolean(SEARCH_COUNTS_ALL_OPENS, false)
+        set(value) = prefs.edit { putBoolean(SEARCH_COUNTS_ALL_OPENS, value).apply() }
+
+    /** Usage ids (see UsageIds) listed first whenever they match. */
+    var searchPinned: Set<String>
+        get() = prefs.getStringSet(SEARCH_PINNED, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(SEARCH_PINNED, value.toSortedSet()).apply() }
+
+    /** Usage ids that never rise by usage and never show as suggestions. They still match. */
+    var searchNeverSuggest: Set<String>
+        get() = prefs.getStringSet(SEARCH_NEVER_SUGGEST, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(SEARCH_NEVER_SUGGEST, value.toSortedSet()).apply() }
 
     var chatGptEnabled: Boolean
         get() = prefs.getBoolean(CHAT_GPT_ENABLED, false)
@@ -1176,13 +1200,14 @@ class Prefs(context: Context) {
         const val COMPANION_FILES = "COMPANION_FILES"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
 
-        private const val OPEN_COUNT_PREFIX = "open_count_"
-        private const val TIME_BUCKET_PREFIX = "tb_"
+        const val OPEN_COUNT_PREFIX = "open_count_"
+        const val TIME_BUCKET_PREFIX = "tb_"
 
         /**
-         * Per-app usage counters, written on every launch. Their keys hold the
-         * package name, so they contain a dot like rename keys do; listeners
-         * that react to dotted keys must skip these.
+         * The old per-app usage counters (see takeLegacyUsageCounters). Their
+         * keys hold the package name, so they contain a dot like rename keys
+         * do; listeners that react to dotted keys must skip them while they
+         * are removed.
          */
         fun isUsageCounterKey(key: String): Boolean =
             key.startsWith(OPEN_COUNT_PREFIX) || key.startsWith(TIME_BUCKET_PREFIX)

@@ -36,6 +36,9 @@ import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
 import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
+import com.vkpdeveloper.ftw.ranker.SearchPick
+import com.vkpdeveloper.ftw.ranker.UsageIds
+import com.vkpdeveloper.ftw.ranker.UsageStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -76,11 +79,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var autoLaunchUndoQuery: String? = null
     var autoLaunchUndoTimestamp: Long = 0L
 
-    fun selectedApp(appModel: AppModel, flag: Int) {
+    /** [pick] is set when the app was found by searching, so the typed letters are learned too. */
+    fun selectedApp(appModel: AppModel, flag: Int, pick: SearchPick? = null) {
         when (flag) {
             Constants.FLAG_LAUNCH_APP -> {
-                prefs.incrementAppOpenCount(appModel.appPackage)
-                prefs.recordTimeBucketOpen(appModel.appPackage, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) / 6)
+                UsageStore.recordOpen(appContext, UsageIds.app(appModel.appPackage, appModel.user), pick)
                 launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
             }
 

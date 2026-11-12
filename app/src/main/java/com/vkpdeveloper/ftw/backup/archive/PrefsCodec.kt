@@ -10,9 +10,10 @@ import org.json.JSONObject
  *
  * Driven off `SharedPreferences.all` rather than a hand-written key list, which
  * matters because several key families are dynamic and could never be
- * enumerated: app rename labels stored under the raw package name, `open_count_*`
- * launch tallies, `tb_*` time-bucket affinities, and `PERMISSION_ASKED_AT_*`
- * timestamps. It also means keys that exist on disk but have no `Prefs` property
+ * enumerated: app rename labels stored under the raw package name and
+ * `PERMISSION_ASKED_AT_*` timestamps. (Search's open counts lived here as
+ * `open_count_*` and `tb_*` until they moved to ranker.db; see UsageCodec.
+ * Archives that still carry them are folded in by UsageStore after restore.) It also means keys that exist on disk but have no `Prefs` property
  * (the dead `SWIPE_LEFT_ENABLED` family, still listed in
  * `AppConfigStore.TRACKED_KEYS`) round-trip correctly by construction.
  *

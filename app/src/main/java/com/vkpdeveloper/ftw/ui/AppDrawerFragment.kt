@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
-import android.os.UserHandle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -65,15 +64,13 @@ import com.vkpdeveloper.ftw.helper.uninstall
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
-import com.vkpdeveloper.ftw.ranker.DrawerItem
-import com.vkpdeveloper.ftw.ranker.FeatureExtractor
-import com.vkpdeveloper.ftw.ranker.NeuralRanker
-import com.vkpdeveloper.ftw.ranker.RankerDatabase
-import com.vkpdeveloper.ftw.ranker.RankerStore
-import com.vkpdeveloper.ftw.ranker.SelectionEvent
-import com.vkpdeveloper.ftw.ranker.SmartType
+import com.vkpdeveloper.ftw.ranker.SearchPick
+import com.vkpdeveloper.ftw.ranker.UsageIds
+import com.vkpdeveloper.ftw.ranker.UsageStore
+import com.vkpdeveloper.ftw.ranker.usageId
 import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerScreen
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
+import com.vkpdeveloper.ftw.ui.compose.screens.home.SearchMarks
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.EnterAction
@@ -89,7 +86,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 
 class AppDrawerFragment : Fragment() {
 
@@ -99,25 +95,8 @@ class AppDrawerFragment : Fragment() {
     private var flag = Constants.FLAG_LAUNCH_APP
     private var canRename = false
 
-    // ── Neural ranker ──
-    private var neuralRanker: NeuralRanker? = null
-    private var selectionCount: Int = 0
-    private var mruList: MutableList<String> = mutableListOf()
-    private var transitionScores: Map<String, Float> = emptyMap()
-    private var lastOpenedItemId: String? = null
-
-    companion object {
-        private const val PREF_SELECTION_COUNT = "neural_selection_count"
-        private const val PREF_LAST_ITEM = "neural_last_item_id"
-        private const val PREF_MRU_LIST = "neural_mru_list"
-        private const val MRU_MAX_SIZE = 100
-
-        /** Unchosen items trained against per pick, top ranked first. */
-        private const val MAX_TRAINING_NEGATIVES = 20
-
-        /** Visible ids kept per selection event; nothing reads past the top few. */
-        private const val MAX_LOGGED_VISIBLE = 10
-    }
+    /** Set once something was opened from this search; a search closed without one is a give-up. */
+    private var picked = false
 
     private val viewModel: MainViewModel by activityViewModels()
     private val chatGptViewModel: ChatGptViewModel by activityViewModels()
@@ -161,7 +140,7 @@ class AppDrawerFragment : Fragment() {
         }
         drawerState = AppDrawerState(requireContext(), flag)
 
-        initRankerIfNeeded()
+        loadUsage()
         initObservers()
 
         // Undo auto-launch: if the user came back within 500ms, restore the query
@@ -211,6 +190,7 @@ class AppDrawerFragment : Fragment() {
                                 Essentials.list(prefs).firstOrNull { it.pkg == app.appPackage && it.user == app.user.toString() }?.slot
                             },
                             onAppToggleEssential = ::onToggleEssential,
+                            searchMarksOf = ::searchMarksOf,
                             onAppLongClickInfo = ::onAppInfo,
                             onAppLongClickDelete = ::onAppDelete,
                             onAppLongClickRename = ::onAppRename,
@@ -334,24 +314,35 @@ class AppDrawerFragment : Fragment() {
     private fun onAppClick(appModel: AppModel) {
         if (appModel.appPackage.isEmpty()) return
         if (flag == Constants.FLAG_LAUNCH_APP) {
-            val itemId = appItemId(appModel.appPackage, appModel.user)
-            val rank = drawerState.currentResults.indexOfFirst {
-                it is SearchResult.App && it.appPackage == appModel.appPackage && it.user == appModel.user
-            }
-            val visibleIds = drawerState.currentResults.map { it.toDrawerItemId() }
-            recordSelection(itemId, "app", query, rank, visibleIds)
             used(Analytics.Feature.APP_OPEN)
-        }
-        if (flag == Constants.FLAG_LAUNCH_APP) {
+            val pick = pickOf(SearchResult.App(appModel.appLabel, appModel.appPackage, appModel.activityClassName, null, appModel.user))
             // Close and commit the drawer before launching the external app.
             // Otherwise the launcher can be stopped while the pop is still
             // pending, leaving a stale drawer destination when the user returns.
-            closeDrawerThenLaunch { viewModel.selectedApp(appModel, flag) }
+            closeDrawerThenLaunch { viewModel.selectedApp(appModel, flag, pick) }
         } else {
             // Set-home-app flows don't launch anything; commit and pop inline.
             viewModel.selectedApp(appModel, flag)
             findNavController().popBackStack()
         }
+    }
+
+    /**
+     * Ends this search on [result]: what was typed and the row it sat in, for
+     * the open call to record. Null outside launch search.
+     */
+    private fun pickOf(result: SearchResult): SearchPick? {
+        picked = true
+        if (flag != Constants.FLAG_LAUNCH_APP) return null
+        val id = result.usageId()
+        return SearchPick(query, drawerState.currentResults.indexOfFirst { it.usageId() == id })
+    }
+
+    /** For results search opens itself, with no shared open path to record them. */
+    private fun recordPick(result: SearchResult) {
+        val pick = pickOf(result) ?: return
+        val id = result.usageId() ?: return
+        UsageStore.recordOpen(requireContext(), id, pick)
     }
 
     /**
@@ -368,28 +359,26 @@ class AppDrawerFragment : Fragment() {
 
     private fun onLinkClick(link: SavedLink) {
         used(Analytics.Feature.LINK)
-        closeDrawerThenLaunch { LinkOpener.open(requireContext(), link) }
+        val pick = pickOf(SearchResult.Link(link))
+        closeDrawerThenLaunch { LinkOpener.open(requireContext(), link, pick) }
     }
 
     private fun onShortcutClick(shortcut: PinnedShortcut) {
         used(Analytics.Feature.PINNED_SHORTCUT)
-        closeDrawerThenLaunch { PinnedShortcuts.open(requireContext(), shortcut) }
+        val pick = pickOf(SearchResult.Shortcut(shortcut))
+        closeDrawerThenLaunch { PinnedShortcuts.open(requireContext(), shortcut, pick) }
     }
 
     private fun onContactClick(contact: SearchResult.Contact) {
         if (flag == Constants.FLAG_LAUNCH_APP) {
-            val itemId = "contact:${contact.phoneNumber}"
-            val rank = drawerState.currentResults.indexOfFirst {
-                it is SearchResult.Contact && it.phoneNumber == contact.phoneNumber
-            }
-            val visibleIds = drawerState.currentResults.map { it.toDrawerItemId() }
-            recordSelection(itemId, "contact", query, rank, visibleIds)
+            recordPick(contact)
             used(Analytics.Feature.CONTACT_CALL)
         }
         makeCall(contact.phoneNumber)
     }
 
     private fun onSettingsClick(settings: SearchResult.Settings) {
+        recordPick(settings)
         used(if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) Analytics.Feature.APP_LOCK else Analytics.Feature.DEVICE_SETTING)
         if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) {
             viewModel.openAppLock.value = true
@@ -426,6 +415,7 @@ class AppDrawerFragment : Fragment() {
         }
         val launched = SystemCommandHelper.perform(requireContext(), command.id)
         if (launched) {
+            recordPick(command)
             used(if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) Analytics.Feature.DEEP_MODE else Analytics.Feature.SYSTEM_COMMAND)
             if (command.id == SystemCommandHelper.ID_DEEP_MODE_OFF) {
                 viewModel.showDeepModeEndDialog.call()
@@ -442,6 +432,7 @@ class AppDrawerFragment : Fragment() {
 
     private fun onAppActionClick(action: SearchResult.AppAction) {
         if (AppActionHelper.launch(requireContext(), action)) {
+            recordPick(action)
             used(Analytics.Feature.APP_SHORTCUT)
             findNavController().popBackStack(R.id.mainFragment, false)
         } else {
@@ -496,6 +487,26 @@ class AppDrawerFragment : Fragment() {
         }
         viewModel.refreshHome(false)
     }
+
+    /** Pin and never-suggest, only where search learns: the launch drawer. */
+    private fun searchMarksOf(app: AppModel): SearchMarks? {
+        if (flag != Constants.FLAG_LAUNCH_APP) return null
+        val id = UsageIds.app(app.appPackage, app.user)
+        return SearchMarks(
+            pinned = id in prefs.searchPinned,
+            neverSuggest = id in prefs.searchNeverSuggest,
+            onTogglePin = {
+                prefs.searchPinned = prefs.searchPinned.toggle(id)
+                loadUsage()
+            },
+            onToggleNeverSuggest = {
+                prefs.searchNeverSuggest = prefs.searchNeverSuggest.toggle(id)
+                loadUsage()
+            },
+        )
+    }
+
+    private fun Set<String>.toggle(id: String) = if (id in this) this - id else this + id
 
     private fun onAppDelete(appModel: AppModel) {
         requireContext().apply {
@@ -818,121 +829,26 @@ class AppDrawerFragment : Fragment() {
         loadSubscriptionItems()
     }
 
-    // ── Neural ranker ──
+    // ── Usage ──
 
-    private fun initRankerIfNeeded() {
-        if (flag != Constants.FLAG_LAUNCH_APP) return
+    /** What you open, read once per drawer: it orders the results and, when on, the suggestions. */
+    private fun loadUsage() {
         val ctx = requireContext().applicationContext
-
-        val sp = ctx.getSharedPreferences("neural_ranker", android.content.Context.MODE_PRIVATE)
-        selectionCount = sp.getInt(PREF_SELECTION_COUNT, 0)
-        lastOpenedItemId = sp.getString(PREF_LAST_ITEM, null)
-        val mruJson = sp.getString(PREF_MRU_LIST, "[]") ?: "[]"
-        mruList = parseMruJson(mruJson).toMutableList()
-
+        drawerState.pinned = prefs.searchPinned
+        drawerState.suggests = flag == Constants.FLAG_LAUNCH_APP && prefs.searchLearns && prefs.searchSuggests
+        if (drawerState.suggests) ensureContactsLoaded()
         viewLifecycleOwner.lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                neuralRanker = RankerStore.ranker(ctx)
-                lastOpenedItemId?.let { prev ->
-                    transitionScores = loadTransitionScores(ctx, prev)
-                }
-            }
-            pushRankerToState()
-        }
-        RankerStore.launch { RankerStore.pruneIfDue(ctx) }
-    }
-
-    private fun pushRankerToState() {
-        drawerState.neuralRanker = neuralRanker
-        drawerState.selectionCount = selectionCount
-        drawerState.featureExtractorFactory = {
-            FeatureExtractor(
-                openCountOf = drawerState::openCount,
-                mruList = mruList.toList(),
-                transitionScores = transitionScores,
-                maxOpenCount = drawerState.maxOpenCount
-            )
-        }
-        refreshResults()
-    }
-
-    private fun recordSelection(
-        itemId: String,
-        itemType: String,
-        query: String,
-        rank: Int,
-        visibleItemIds: List<String>
-    ) {
-        val ctx = requireContext().applicationContext
-        val sp = ctx.getSharedPreferences("neural_ranker", android.content.Context.MODE_PRIVATE)
-        val prev = lastOpenedItemId
-
-        mruList.remove(itemId)
-        mruList.add(0, itemId)
-        if (mruList.size > MRU_MAX_SIZE) mruList = mruList.take(MRU_MAX_SIZE).toMutableList()
-
-        selectionCount++
-        lastOpenedItemId = itemId
-
-        sp.edit()
-            .putInt(PREF_SELECTION_COUNT, selectionCount)
-            .putString(PREF_LAST_ITEM, itemId)
-            .putString(PREF_MRU_LIST, buildMruJson(mruList))
-            .apply()
-
-        drawerState.selectionCount = selectionCount
-
-        // Snapshot what training needs now: picking an app closes the drawer
-        // straight away, so this runs on the process scope, not the view's.
-        val ranker = neuralRanker ?: return
-        val state = drawerState
-        val results = state.currentResults
-        val resultsById = LinkedHashMap<String, SearchResult>(results.size * 2)
-        for (result in results) resultsById.putIfAbsent(result.toDrawerItemId(), result)
-        val mru = mruList.toList()
-        val chosenItem = visibleItemIdToDrawerItem(itemId, query, resultsById, state)
-        val negatives = visibleItemIds.asSequence()
-            .filter { it != itemId }
-            .mapNotNull { id -> visibleItemIdToDrawerItem(id, query, resultsById, state) }
-            .take(MAX_TRAINING_NEGATIVES)
-            .toList()
-
-        RankerStore.launch {
-            val db = RankerDatabase.getInstance(ctx)
-            db.selectionEventDao().insert(
-                SelectionEvent(
-                    itemId = itemId,
-                    itemType = itemType,
-                    query = query,
-                    rankAtSelection = rank,
-                    visibleItems = JSONArray(visibleItemIds.take(MAX_LOGGED_VISIBLE)).toString(),
-                    timestamp = System.currentTimeMillis()
-                )
-            )
-
-            var scores = transitionScores
-            if (prev != null) {
-                db.transitionDao().upsert(prev, itemId)
-                scores = loadTransitionScores(ctx, prev)
-                transitionScores = scores
-            }
-
-            if (chosenItem == null) return@launch
-            val extractor = FeatureExtractor(
-                openCountOf = state::openCount,
-                mruList = mru,
-                transitionScores = scores,
-                maxOpenCount = state.maxOpenCount
-            )
-            ranker.train(
-                extractor.extract(chosenItem, query),
-                negatives.map { extractor.extract(it, query) },
-                steps = 4
-            )
+            drawerState.usage = UsageStore.snapshot(ctx)
+            refreshResults()
         }
     }
 
     override fun onDestroyView() {
+        // Typed, saw results to open, and left without one.
+        if (flag == Constants.FLAG_LAUNCH_APP && !picked && !chatOpen && query.isNotBlank() &&
+            !drawerState.clipboardMode && !drawerState.subscriptionsMode &&
+            drawerState.currentResults.any { it.usageId() != null }
+        ) UsageStore.recordGiveUp(requireContext(), query)
         enableCapability = null
         queryFilterJob?.cancel()
         clipboardCollectJob?.cancel()
@@ -957,135 +873,4 @@ class AppDrawerFragment : Fragment() {
         val triggers = listOf("subscriptions", "subscription", "subs")
         return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
-
-    private suspend fun loadTransitionScores(context: android.content.Context, prev: String): Map<String, Float> {
-        val transitions = RankerDatabase.getInstance(context).transitionDao().getTransitionsFrom(prev)
-        if (transitions.isEmpty()) return emptyMap()
-        val total = transitions.sumOf { it.count }.toFloat().coerceAtLeast(1f)
-        return transitions.associate { it.nextItem to it.count / total }
-    }
-
-    private fun visibleItemIdToDrawerItem(
-        itemId: String,
-        query: String,
-        resultsById: Map<String, SearchResult>,
-        state: AppDrawerState,
-    ): DrawerItem? {
-        resultsById[itemId]?.let { searchResult ->
-            return when (searchResult) {
-                is SearchResult.App -> DrawerItem.App(
-                    packageName = searchResult.appPackage,
-                    appLabel = searchResult.appLabel,
-                    isWorkProfile = searchResult.user != android.os.Process.myUserHandle()
-                )
-                is SearchResult.Contact -> DrawerItem.Contact(
-                    phoneNumber = searchResult.phoneNumber,
-                    name = searchResult.name
-                )
-                is SearchResult.Calculator -> DrawerItem.SmartResult(
-                    type = SmartType.CALCULATOR, query = query, displayText = searchResult.label
-                )
-                is SearchResult.Currency -> DrawerItem.SmartResult(
-                    type = SmartType.CURRENCY, query = query, displayText = searchResult.label
-                )
-                is SearchResult.TimeZone -> DrawerItem.SmartResult(
-                    type = SmartType.TIMEZONE, query = query, displayText = searchResult.label
-                )
-                is SearchResult.Settings -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS, query = query, displayText = searchResult.settingsLabel
-                )
-                is SearchResult.DateMath -> DrawerItem.SmartResult(
-                    type = SmartType.CALCULATOR, query = query, displayText = searchResult.label
-                )
-                is SearchResult.SystemCommand -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS, query = query, displayText = searchResult.title
-                )
-                is SearchResult.AppAction -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS, query = query, displayText = searchResult.title
-                )
-                is SearchResult.ClipboardHistory,
-                is SearchResult.ClipboardBack,
-                is SearchResult.ClipboardItem,
-                is SearchResult.ChatGptNewChat,
-                is SearchResult.ChatGptHistory,
-                is SearchResult.SubscriptionsList,
-                is SearchResult.SubscriptionsBack,
-                is SearchResult.SubscriptionItem,
-                is SearchResult.QuickLog,
-                is SearchResult.WorkoutSuggestion,
-                is SearchResult.Link,
-                is SearchResult.Shortcut,
-                is SearchResult.SaveLink,
-                is SearchResult.PhoneCall,
-                is SearchResult.WhatsApp -> null
-            }
-        }
-
-        return when {
-            itemId.startsWith("app:") -> {
-                val appKey = itemId.removePrefix("app:")
-                val packageName = appKey.substringBefore("|")
-                val userString = appKey.substringAfter("|", "")
-                val app = state.appsList.find {
-                    it.appPackage == packageName && (userString.isBlank() || it.user.toString() == userString)
-                }
-                app?.let {
-                    DrawerItem.App(
-                        packageName = it.appPackage,
-                        appLabel = it.appLabel,
-                        isWorkProfile = it.user != android.os.Process.myUserHandle()
-                    )
-                }
-            }
-            itemId.startsWith("contact:") -> {
-                val phone = itemId.removePrefix("contact:")
-                val contact = resultsById[itemId] as? SearchResult.Contact
-                DrawerItem.Contact(phoneNumber = phone, name = contact?.name ?: phone)
-            }
-            itemId.startsWith("smart:") -> {
-                val typeName = itemId.removePrefix("smart:")
-                val type = runCatching { SmartType.valueOf(typeName) }.getOrNull() ?: return null
-                DrawerItem.SmartResult(type = type, query = query, displayText = typeName)
-            }
-            else -> null
-        }
-    }
-
-    private fun appItemId(packageName: String, userHandle: UserHandle): String =
-        "app:$packageName|$userHandle"
-
-    private fun SearchResult.toDrawerItemId(): String = when (this) {
-        is SearchResult.App -> appItemId(appPackage, user)
-        is SearchResult.Contact -> "contact:$phoneNumber"
-        is SearchResult.Link -> "link:${link.id}"
-        is SearchResult.Shortcut -> shortcut.key
-        is SearchResult.SaveLink -> "savelink"
-        is SearchResult.Calculator -> "smart:${SmartType.CALCULATOR.name}"
-        is SearchResult.Currency -> "smart:${SmartType.CURRENCY.name}"
-        is SearchResult.TimeZone -> "smart:${SmartType.TIMEZONE.name}"
-        is SearchResult.Settings -> "smart:${SmartType.SETTINGS.name}:$settingsLabel"
-        is SearchResult.DateMath -> "datemath:$expression"
-        is SearchResult.SystemCommand -> "syscmd:$id"
-        is SearchResult.AppAction -> "appaction:$packageName:$title"
-        is SearchResult.ClipboardHistory -> "clipboard:history"
-        is SearchResult.ClipboardBack -> "clipboard:back"
-        is SearchResult.ClipboardItem -> "clipboard:item:$id"
-        is SearchResult.ChatGptNewChat -> "chatgpt:new"
-        is SearchResult.ChatGptHistory -> "chatgpt:history"
-        is SearchResult.SubscriptionsList -> "subs:list"
-        is SearchResult.SubscriptionsBack -> "subs:back"
-        is SearchResult.SubscriptionItem -> "subs:item:$name"
-        is SearchResult.PhoneCall -> "phonecall:$e164"
-        is SearchResult.WhatsApp -> "whatsapp:$e164"
-        is SearchResult.QuickLog -> "quicklog:$kind"
-        is SearchResult.WorkoutSuggestion -> "workoutsug:$exercise"
-    }
-
-    private fun buildMruJson(list: List<String>): String = JSONArray(list).toString()
-
-    private fun parseMruJson(json: String): List<String> = try {
-        val arr = JSONArray(json)
-        (0 until arr.length()).map { arr.getString(it) }
-    } catch (_: Exception) { emptyList() }
-
 }

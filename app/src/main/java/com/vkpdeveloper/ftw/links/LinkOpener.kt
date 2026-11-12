@@ -7,8 +7,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Browser
-import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ranker.SearchPick
+import com.vkpdeveloper.ftw.ranker.UsageIds
+import com.vkpdeveloper.ftw.ranker.UsageStore
 
 /**
  * Opens a saved link in the app that owns it (GitHub, YouTube, installed
@@ -16,9 +18,10 @@ import com.vkpdeveloper.ftw.helper.showToast
  * browser.
  */
 object LinkOpener {
-    fun open(context: Context, link: SavedLink) {
-        // Same counter apps use, so often-opened links rise in the drawer.
-        Prefs(context).incrementAppOpenCount(LinkController.essentialKey(link.id))
+    /** [pick] is set when the link was found by searching. */
+    fun open(context: Context, link: SavedLink, pick: SearchPick? = null) {
+        // Learned like apps, so often-opened links rise in the drawer.
+        UsageStore.recordOpen(context, UsageIds.link(link.id), pick)
         val view = viewIntent(link)
         if (openInApp(context, view)) return
         if (!tryStart(context, view)) context.showToast("No app can open this link")
