@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScene
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,14 +57,17 @@ fun PickApps(apps: List<AppModel>, room: Int, onAdd: (List<AppModel>) -> Unit, o
     var picked by remember { mutableStateOf(emptyList<AppModel>()) }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val glass = isGlass
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .then(if (glass) Modifier else Modifier.background(Color.Black))
             // Nothing under the page reacts while it is up.
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
+        // Covers home with the same scene the glass bends, so it reads as one backdrop.
+        if (glass) GlassScene()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = top + 20.dp, bottom = bottom + DOCK_HEIGHT + 40.dp),
@@ -82,8 +87,10 @@ fun PickApps(apps: List<AppModel>, room: Int, onAdd: (List<AppModel>) -> Unit, o
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .padding(vertical = 5.dp)
-                        .clip(CircleShape)
-                        .background(if (on) dockSurface() else Color.Transparent)
+                        .then(
+                            if (glass && on) Modifier.homeSurface()
+                            else Modifier.clip(CircleShape).background(if (on) dockSurface() else Color.Transparent),
+                        )
                         .clickable(role = Role.Checkbox) {
                             picked = when {
                                 on -> picked - app
@@ -113,7 +120,7 @@ fun PickApps(apps: List<AppModel>, room: Int, onAdd: (List<AppModel>) -> Unit, o
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color.Black)
+                .then(if (glass) Modifier else Modifier.background(Color.Black))
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {

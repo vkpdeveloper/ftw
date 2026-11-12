@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -97,7 +100,16 @@ fun ProfileOverlays(sheetOpen: Boolean, onSheetOpenChange: (Boolean) -> Unit, mo
         exit = fadeOut(tween(500)),
         modifier = modifier,
     ) {
-        FtwText(text = name, style = FtwTheme.typography.appName, maxLines = 1)
+        if (isGlass) {
+            FtwText(
+                text = name,
+                style = FtwTheme.typography.appName,
+                maxLines = 1,
+                modifier = Modifier.homeSurface().padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+        } else {
+            FtwText(text = name, style = FtwTheme.typography.appName, maxLines = 1)
+        }
     }
 
     if (sheetOpen) ProfileListSheet(onDismiss = { onSheetOpenChange(false) })
