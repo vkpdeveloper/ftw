@@ -1,12 +1,15 @@
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import { calm, request, useSnapshot } from '../lib/calm'
+import { useLiquid } from '../lib/look'
 import { spring } from '../ui/kit'
 
 /** Small always-on-top card for a ringing phone. Main hides the window when the call stops ringing. */
 export function CallPopup() {
   const call = useSnapshot().phone?.call
   const [busy, setBusy] = useState(false)
+  // In Liquid glass the window is the card on native glass, which cannot slide with the page.
+  const liquid = useLiquid()
   const act = (t: 'call.answer' | 'call.decline') => {
     setBusy(true)
     void request(t, {}).finally(() => setBusy(false))
@@ -14,12 +17,12 @@ export function CallPopup() {
   const who = call?.name || call?.number || 'Unknown number'
   const number = call?.number
   return (
-    <div className="p-2">
+    <div className="p-2 liquid:p-0">
       <motion.div
-        initial={{ opacity: 0, y: -10, scale: 0.98 }}
+        initial={liquid ? false : { opacity: 0, y: -10, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={spring}
-        className="drag flex h-[108px] items-center gap-3 rounded-[24px] bg-bg px-5 shadow-[0_10px_30px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)]"
+        className="drag flex h-[108px] items-center gap-3 rounded-[24px] bg-bg px-5 shadow-[0_10px_30px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)] liquid:bg-[var(--page)] liquid:glass-rim"
       >
         <div className="min-w-0 flex-1">
           <div className="no-drag text-[12.5px] text-ink/50">
@@ -37,7 +40,7 @@ export function CallPopup() {
           {call?.name && call.number ? <div className="truncate text-[12.5px] text-ink/45">{call.number}</div> : null}
         </div>
         <div className="no-drag flex gap-2">
-          <button disabled={busy} onClick={() => act('call.decline')} className="h-10 rounded-full bg-surface px-4 text-[14px] hover:bg-surface-strong disabled:opacity-40">
+          <button disabled={busy} onClick={() => act('call.decline')} className="h-10 rounded-full bg-surface px-4 text-[14px] hover:bg-surface-strong disabled:opacity-40 liquid:glass liquid:hover:bg-surface-strong">
             Decline
           </button>
           <button disabled={busy} onClick={() => act('call.answer')} className="h-10 rounded-full bg-ink px-4 text-[14px] font-medium text-bg hover:opacity-90 disabled:opacity-40">

@@ -36,7 +36,7 @@ import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { liquidOn } from './glass'
 import type { Rect } from './placement'
-import { BAR_WIDTH, createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
+import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
@@ -273,7 +273,7 @@ function dockToBackground() {
 
 function toggleBar() {
   if (!barWindow || barWindow.isDestroyed()) {
-    barWindow = createBarWindow()
+    barWindow = createBarWindow(liquidOn(settings))
     barWindow.on('blur', () => barWindow?.hide())
     barWindow.webContents.once('did-finish-load', () => toggleBar())
     return
@@ -300,7 +300,7 @@ function showCall() {
     return
   }
   if (!callWindow || callWindow.isDestroyed()) {
-    callWindow = createCallWindow()
+    callWindow = createCallWindow(liquidOn(settings))
     callWindow.webContents.once('did-finish-load', () => callWindow?.showInactive())
     return
   }
@@ -1161,7 +1161,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async resizeBar(height) {
     if (!barWindow) return
-    barWindow.setSize(BAR_WIDTH, Math.max(76, Math.min(560, Math.round(height))))
+    const [width] = barWindow.getSize()
+    barWindow.setSize(width, Math.max(56, Math.min(560, Math.round(height))))
   },
   async openMain(view) {
     barWindow?.hide()

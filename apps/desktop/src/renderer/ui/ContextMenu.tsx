@@ -12,14 +12,16 @@ export const ContextMenuTrigger = Menu.Trigger
 export const ContextMenuSub = Menu.Sub
 
 // Opaque, a step off the page colour, so it reads as floating over anything.
+// In Liquid glass it is a glass panel, and the row under the pointer a brighter capsule with a rim.
 const surface =
   'z-50 min-w-[210px] max-w-[300px] overflow-y-auto rounded-[16px] p-1.5 text-[13.5px] text-ink outline-none ' +
   'max-h-[var(--radix-context-menu-content-available-height)] [background:color-mix(in_srgb,var(--ink)_9%,var(--bg))] ' +
-  'shadow-[0_0_0_1px_color-mix(in_srgb,var(--ink)_8%,transparent),0_14px_40px_rgb(0_0_0/0.4)]'
+  'shadow-[0_0_0_1px_color-mix(in_srgb,var(--ink)_8%,transparent),0_14px_40px_rgb(0_0_0/0.4)] liquid:glass-panel'
 
 const row =
   'flex h-9 w-full cursor-default select-none items-center gap-2.5 rounded-[10px] px-3 outline-none ' +
-  'data-[highlighted]:bg-ink/[0.09] data-[disabled]:opacity-40 data-[state=open]:bg-ink/[0.09]'
+  'data-[highlighted]:bg-ink/[0.09] data-[disabled]:opacity-40 data-[state=open]:bg-ink/[0.09] ' +
+  'liquid:data-[highlighted]:bg-surface-strong liquid:data-[highlighted]:glass-rim liquid:data-[state=open]:bg-surface-strong liquid:data-[state=open]:glass-rim'
 
 const rise = {
   initial: { opacity: 0, scale: 0.96 },
