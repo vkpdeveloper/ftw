@@ -141,7 +141,7 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
         ) : (
           <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <div className="px-1 pb-3 text-[14px] leading-relaxed text-ink/60">{'On your phone: Settings > Computers > Pair a computer.'}</div>
-            <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">
+            <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] liquid:bg-surface liquid:glass-rim [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">
               {candidates.map((c, i) => (
                 <Rise key={c.key} index={i}>
                   <CandidateRow candidate={c} />
@@ -324,7 +324,7 @@ function Chips({ items, onRemove }: { items: string[]; onRemove: (item: string) 
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.9 }}
             transition={softSpring}
-            className="inline-flex h-8 items-center gap-1 rounded-full bg-surface-strong pl-3 pr-1 text-[13.5px]"
+            className="inline-flex h-8 items-center gap-1 rounded-full bg-surface-strong pl-3 pr-1 text-[13.5px] liquid:glass-rim"
           >
             {item}
             <button onClick={() => onRemove(item)} aria-label={`Remove ${item}`} className="grid h-6 w-6 place-items-center rounded-full text-ink/50 hover:text-ink">

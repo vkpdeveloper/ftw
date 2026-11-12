@@ -147,14 +147,14 @@ function Header() {
     <header className={`drag flex shrink-0 items-center gap-3 pr-5 text-[12.5px] text-ink/55 ${mac ? 'h-[52px] pl-[88px]' : 'h-11 pl-6'}`}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {deep ? (
-          <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="truncate text-ink/80">
+          <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="truncate text-ink/80 liquid:glass liquid:rounded-full liquid:px-3 liquid:py-1.5">
             Deep mode{deep.goal ? `: ${deep.goal}` : ''}
             {left !== null ? `, ${left} min left` : ''}
           </motion.span>
         ) : null}
       </div>
       {phone ? (
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 liquid:glass liquid:rounded-full liquid:py-1.5 liquid:pl-2.5 liquid:pr-3 liquid:text-ink/70">
           <span className={`h-1.5 w-1.5 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/30'}`} />
           <span className="truncate">
             {phone.name}

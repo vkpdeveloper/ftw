@@ -105,7 +105,7 @@ function DeepMode() {
     return (
       <section>
         <GroupLabel>Deep mode</GroupLabel>
-        <motion.div layout className="rounded-[20px] bg-ink/[0.07] px-5 pb-5 pt-4">
+        <motion.div layout className="rounded-[20px] bg-ink/[0.07] px-5 pb-5 pt-4 liquid:bg-surface liquid:glass-rim">
           <div className="display text-[26px] leading-snug">{deep.goal || 'Focus'}</div>
           {deep.endsAt ? (
             <div className="mt-1 font-mono text-[40px] font-light tabular-nums tracking-tight">
@@ -125,7 +125,7 @@ function DeepMode() {
   return (
     <section>
       <GroupLabel>Deep mode</GroupLabel>
-      <motion.div layout className="flex flex-col gap-3 rounded-[20px] bg-ink/[0.07] p-4">
+      <motion.div layout className="flex flex-col gap-3 rounded-[20px] bg-ink/[0.07] p-4 liquid:bg-surface liquid:glass-rim">
         <PillField value={goal} onChange={setGoal} placeholder="What will you work on?" />
         <div className="flex items-center gap-3">
           <div className="flex-1">
@@ -205,7 +205,7 @@ function NowPlaying() {
   return (
     <section>
       <GroupLabel>Now playing</GroupLabel>
-      <motion.div layout className="flex items-center gap-4 rounded-[20px] bg-ink/[0.07] p-3 pr-4">
+      <motion.div layout className="flex items-center gap-4 rounded-[20px] bg-ink/[0.07] p-3 pr-4 liquid:bg-surface liquid:glass-rim">
         {media.art ? (
           <img src={`data:image/jpeg;base64,${media.art}`} className="h-16 w-16 shrink-0 rounded-[14px] object-cover" alt="" />
         ) : (
@@ -250,7 +250,7 @@ function Tile({ icon, label, tip, on, onClick, children }: { icon: IconSvgElemen
         aria-label={label}
         aria-pressed={on}
         onClick={onClick}
-        className={`inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-full text-[14px] font-medium transition-colors ${children ? 'pl-3.5 pr-4' : ''} ${on ? 'bg-ink text-bg' : 'bg-surface hover:bg-surface-strong'}`}
+        className={`inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-full text-[14px] font-medium transition-colors ${children ? 'pl-3.5 pr-4' : ''} ${on ? 'bg-ink text-bg' : 'bg-surface hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong'}`}
       >
         <Icon icon={icon} size={20} />
         {children}
@@ -262,7 +262,7 @@ function Tile({ icon, label, tip, on, onClick, children }: { icon: IconSvgElemen
 function RingerPicker({ value, onChange }: { value: Ringer; onChange: (mode: Ringer) => void }) {
   const id = useId()
   return (
-    <div role="group" aria-label="Ringer" className="flex min-w-0 max-w-[260px] flex-1 gap-1 rounded-[18px] bg-surface p-1">
+    <div role="group" aria-label="Ringer" className="flex min-w-0 max-w-[260px] flex-1 gap-1 rounded-[18px] bg-surface p-1 liquid:glass">
       {RINGERS.map((ringer) => {
         const selected = ringer.value === value
         return (
@@ -273,7 +273,7 @@ function RingerPicker({ value, onChange }: { value: Ringer; onChange: (mode: Rin
               onClick={() => onChange(ringer.value)}
               className={`relative grid h-9 min-w-9 flex-1 place-items-center rounded-[14px] transition-colors ${selected ? '' : 'text-ink/50 hover:text-ink'}`}
             >
-              {selected ? <motion.span layoutId={`ringer-${id}`} className="absolute inset-0 rounded-[14px] bg-surface-strong" transition={spring} /> : null}
+              {selected ? <motion.span layoutId={`ringer-${id}`} className="absolute inset-0 rounded-[14px] bg-surface-strong liquid:bg-[var(--glass-rim)] liquid:shadow-[inset_0_0_0_0.5px_var(--glass-edge),0_1px_4px_-1px_var(--glass-shadow)]" transition={spring} /> : null}
               <Icon icon={ringer.icon} size={19} className="relative" />
             </button>
           </Tip>
