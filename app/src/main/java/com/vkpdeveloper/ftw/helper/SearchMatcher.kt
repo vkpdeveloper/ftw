@@ -4,7 +4,9 @@ import java.text.Normalizer
 
 object SearchMatcher {
     private val diacriticsRegex = Regex("\\p{InCombiningDiacriticalMarks}+")
-    private val separatorsRegex = Regex("[^a-z0-9]+")
+    // Letters, digits and the combining marks Indic scripts write vowels with
+    // (Devanagari "ि", "्"). Latin accents are gone by now, so "é" still meets "e".
+    private val separatorsRegex = Regex("[^\\p{L}\\p{M}\\p{N}]+")
     private val whitespaceRegex = Regex("\\s+")
 
     fun normalize(value: String): String {
