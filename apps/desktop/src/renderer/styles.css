@@ -219,6 +219,23 @@
   font-weight: 700;
 }
 
+/* Tooltips fade in once from their trigger and close at once, so nothing keeps painting. */
+.tooltip {
+  transform-origin: var(--radix-tooltip-content-transform-origin);
+  animation: tooltip-in 120ms ease-out;
+}
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tooltip {
+    animation: none;
+  }
+}
+
 /* Photo tiles and file rows off screen skip layout and paint until scrolled near. */
 .tile {
   content-visibility: auto;
