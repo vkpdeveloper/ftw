@@ -498,21 +498,6 @@ class AppDrawerState(
         else -> null
     }
 
-    /**
-     * A link matches by name, by domain ("github", "github.com"), or, for
-     * longer queries, by any part of its address.
-     */
-    private fun linkMatchScore(link: SavedLink, query: SearchMatcher.Prepared): Int {
-        val compactQuery = query.compact
-        val inAddress = compactQuery.length >= 4 &&
-            SearchMatcher.compact(link.url.substringAfter("://")).contains(compactQuery)
-        return maxOf(
-            SearchMatcher.matchScore(query, SearchMatcher.Prepared(link.name)),
-            SearchMatcher.matchScore(query, SearchMatcher.Prepared(LinkUrls.host(link.url))),
-            if (inAddress) 72 else 0,
-        )
-    }
-
     private fun shouldHideAppFromLauncherSearch(app: AppModel, normalizedLabel: String): Boolean {
         if (flag != Constants.FLAG_LAUNCH_APP) return false
         if (normalizedLabel != "settings" && normalizedLabel != "system settings") return false
@@ -567,6 +552,26 @@ internal fun matchesChatGptTrigger(query: String, botName: String): Boolean {
     if (q == "ai" || q == "chat" || q == botName.trim().lowercase()) return true
     return listOf("new chat", "newchat").any { it.startsWith(q) }
 }
+
+/**
+ * A link matches by name, by domain ("github", "github.com"), or, for
+ * longer queries, by any part of its address. A domain match sits a tier
+ * below names, so "g" lists Gmail above a github.com link, unless the whole
+ * domain was typed.
+ */
+internal fun linkMatchScore(link: SavedLink, query: SearchMatcher.Prepared): Int {
+    val compactQuery = query.compact
+    val inAddress = compactQuery.length >= 4 &&
+        SearchMatcher.compact(link.url.substringAfter("://")).contains(compactQuery)
+    val host = SearchMatcher.matchScore(query, SearchMatcher.Prepared(LinkUrls.host(link.url)))
+    return maxOf(
+        SearchMatcher.nameScore(query, SearchMatcher.Prepared(link.name)),
+        if (host == 100) host else minOf(host, LINK_ADDRESS_SCORE),
+        if (inAddress) 72 else 0,
+    )
+}
+
+private const val LINK_ADDRESS_SCORE = 84
 
 /** The result a query opens on its own: the only one left, when it is an app, saved link, or pinned shortcut or PWA. */
 internal fun singleAutoOpenTarget(results: List<SearchResult>): SearchResult? =
