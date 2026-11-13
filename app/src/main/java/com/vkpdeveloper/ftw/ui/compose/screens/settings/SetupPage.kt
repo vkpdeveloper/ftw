@@ -21,6 +21,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 
 private data class SetupItem(val capability: Capability, val title: String, val why: String)
@@ -98,7 +99,9 @@ fun SetupPage(
     val granted = rememberGrantCheck(prefs)
     val on = SETUP_CAPABILITIES.count(granted)
     SettingsPage(title = "Setup", onBack = onBack) {
-        Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 18.dp)) {
+        // Glass: the note already lines up with the rows, so no extra inset.
+        val inset = if (isGlass) 0.dp else 4.dp
+        Column(Modifier.padding(start = inset, end = inset, bottom = 18.dp)) {
             SettingsNote("$on of ${SETUP_CAPABILITIES.size} on. Nothing here is required. Tap a row to see what it's for.")
             Spacer(Modifier.height(10.dp))
             ProgressBar(on / SETUP_CAPABILITIES.size.toFloat(), height = 6.dp)

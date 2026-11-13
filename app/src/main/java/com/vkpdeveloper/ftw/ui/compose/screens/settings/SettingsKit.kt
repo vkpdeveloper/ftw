@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.absoluteValue
 import androidx.compose.foundation.background
@@ -103,6 +105,7 @@ import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
 import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
 import com.vkpdeveloper.ftw.ui.compose.glass.LocalInGlassScaffold
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
 import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
@@ -138,37 +141,83 @@ internal fun cardColor(): Color = if (LocalInSheet.current) dockSurface() else F
 
 /**
  * A card: its fill, with the light that runs once around the edge as it appears.
- * In Glass it is a glass panel with bigger corners; a passed [shape] still wins.
+ * Glass draws no panel: the content sits on the dimmed wallpaper like the
+ * rows around it, so a page is not a stack of boxes. A passed [shape] still
+ * clips, for press feedback.
  */
 @Composable
 internal fun Modifier.cardSurface(shape: Shape? = null): Modifier {
-    if (isGlass) {
-        val glassShape = shape ?: RoundedCornerShape(GlassCardCorner)
-        return glass(cornerRadius = GlassCardCorner, shape = glassShape).clip(glassShape)
-    }
+    if (isGlass) return clip(shape ?: RoundedCornerShape(GlassCardCorner))
     val paperShape = shape ?: RoundedCornerShape(20.dp)
     return edgeLight(paperShape).clip(paperShape).background(cardColor())
 }
 
-/** Glass card corners: big and continuous, like iOS grouped panels. */
+/** Glass corners for press feedback and the few true surfaces left. */
 internal val GlassCardCorner = 26.dp
 
-/** Glass pages sit in a scaffold so the wallpaper behind them is dimmed for text, even standalone. */
+/**
+ * Glass pages put their rows straight on the wallpaper, so they need the
+ * reading scrim. Standalone that is a reading [GlassScaffold]; inside home's
+ * lighter scaffold one more layer brings it to about the same density.
+ */
 @Composable
 internal fun GlassFrame(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    if (!LocalInGlassScaffold.current) GlassScaffold(modifier.fillMaxSize(), content = content)
+    if (!LocalInGlassScaffold.current) GlassScaffold(modifier.fillMaxSize(), reading = true, content = content)
     else Box(modifier.fillMaxSize(), content = content)
 }
 
 /**
  * Glass: one scrim behind all of Settings, so it stays still while pages
- * slide. Paper, or a scaffold already provided by home, passes [content] through.
+ * slide. Paper passes [content] through.
  */
 @Composable
 internal fun SettingsBackdrop(content: @Composable () -> Unit) {
-    if (isGlass && !LocalInGlassScaffold.current) GlassScaffold(Modifier.fillMaxSize()) { content() }
-    else content()
+    when {
+        !isGlass -> content()
+        !LocalInGlassScaffold.current -> GlassScaffold(Modifier.fillMaxSize(), reading = true) { content() }
+        else -> Box(Modifier.fillMaxSize().background(glassReadingLayer())) { content() }
+    }
 }
+
+/** What home's light scrim needs on top to read like a reading scaffold. */
+@Composable
+internal fun glassReadingLayer(): Color = if (glassDark()) Color.Black.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.5f)
+
+/**
+ * Dim ink for secondary text. Glass rows have no card behind them, only the
+ * dimmed wallpaper, so dim text keeps more ink there to stay readable.
+ */
+@Composable
+internal fun dimInk(paper: Float, glass: Float = (paper + 0.25f).coerceAtMost(0.8f)): Color =
+    FtwTheme.colors.primary.copy(alpha = if (isGlass) glass else paper)
+
+/**
+ * iOS-style scroll edges for Glass pages: content fades out under the
+ * floating title and under the dock instead of showing through them.
+ * Put it before the scroll modifier so it covers the viewport.
+ */
+internal fun Modifier.glassEdgeFade(topClear: Dp, bottomClear: Dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val h = size.height
+        if (h <= 0f) return@drawWithContent
+        val ramp = 22.dp.toPx()
+        val top = topClear.toPx()
+        val bottom = h - bottomClear.toPx()
+        fun at(y: Float) = (y / h).coerceIn(0f, 1f)
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                at(top - ramp * 2) to Color.Transparent,
+                at(top) to Color.Black,
+                at(bottom - ramp) to Color.Black,
+                at(bottom + ramp) to Color.Transparent,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 /** Top padding that clears the floating glass title. */
 private val GlassTitleClearance = 10.dp + 52.dp + 12.dp
@@ -188,7 +237,7 @@ internal fun Modifier.glassPressGlow(
         animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
         label = "glassGlow",
     )
-    val alpha = if (isSystemInDarkTheme()) 0.10f else 0.45f
+    val alpha = if (glassDark()) 0.10f else 0.45f
     glassPress(source, pressedScale).drawBehind {
         if (glow > 0f) {
             drawRoundRect(Color.White.copy(alpha = alpha * glow), cornerRadius = CornerRadius(corner.toPx()))
@@ -200,7 +249,7 @@ internal fun Modifier.glassPressGlow(
 internal fun raisedColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.12f)
 
 @Composable
-internal fun dimColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.5f)
+internal fun dimColor(): Color = dimInk(0.5f, 0.75f)
 
 /** Destructive rows only: Delete, Disconnect. */
 internal val DangerColor = Color(0xFFFF6B6B)
@@ -238,6 +287,7 @@ fun SettingsPage(
             Column(
                 modifier = modifier
                     .fillMaxSize()
+                    .glassEdgeFade(insets.calculateTopPadding() + GlassTitleClearance, insets.calculateBottomPadding())
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp)
                     .padding(top = insets.calculateTopPadding() + GlassTitleClearance, bottom = insets.calculateBottomPadding() + 24.dp),
@@ -276,7 +326,9 @@ fun LazySettingsPage(
     if (isGlass) {
         GlassFrame {
             LazyColumn(
-                modifier = modifier.fillMaxSize(),
+                modifier = modifier
+                    .fillMaxSize()
+                    .glassEdgeFade(insets.calculateTopPadding() + GlassTitleClearance, insets.calculateBottomPadding()),
                 contentPadding = PaddingValues(
                     start = 18.dp,
                     end = 18.dp,
@@ -323,7 +375,7 @@ internal fun <T> LazyListScope.settingsCardItems(
 ) {
     item(key = "label:$label") {
         Box(if (animate) Modifier.animateItem() else Modifier) {
-            if (label != null) GroupLabel(label) else Spacer(Modifier.height(10.dp))
+            if (label != null) GroupLabel(label, Modifier.rowLabelIndent()) else Spacer(Modifier.height(10.dp))
         }
     }
     itemsIndexed(items, key = { _, item -> key(item) }) { index, item ->
@@ -346,8 +398,21 @@ private fun CardSlice(first: Boolean, last: Boolean, modifier: Modifier, content
         else -> RectangleShape
     }
     val ink = FtwTheme.colors.primary
-    val divider = ink.copy(alpha = 0.07f)
+    val divider = dividerColor()
     val card = RoundedCornerShape(corner)
+    if (glass) {
+        // Glass: plain rows on the wallpaper, a hairline between each pair.
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .drawWithContent {
+                    drawContent()
+                    if (!first) drawLine(divider, Offset(18.dp.toPx(), 0f), Offset(size.width, 0f), 1.dp.toPx())
+                }
+                .clip(shape),
+        ) { content() }
+        return
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -372,12 +437,8 @@ private fun CardSlice(first: Boolean, last: Boolean, modifier: Modifier, content
                     }
                 }
             }
-            .then(
-                // Each slice shows its part of one glass panel: no lens or rim of its own,
-                // the outline above draws the whole card's edge.
-                if (glass) Modifier.glass(cornerRadius = corner, shape = shape, rim = false).clip(shape)
-                else Modifier.clip(shape).background(cardColor()),
-            ),
+            .clip(shape)
+            .background(cardColor()),
     ) { content() }
 }
 
@@ -453,7 +514,7 @@ fun GroupLabel(text: String, modifier: Modifier = Modifier) {
     FtwText(
         text = text.uppercase(),
         style = labelStyle(),
-        color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+        color = dimInk(0.45f, 0.7f),
         modifier = modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp),
     )
 }
@@ -469,8 +530,8 @@ fun SettingsCard(
     label: String? = null,
     content: @Composable () -> Unit,
 ) {
-    if (label != null) GroupLabel(label) else Spacer(Modifier.height(10.dp))
-    val divider = FtwTheme.colors.primary.copy(alpha = 0.07f)
+    if (label != null) GroupLabel(label, Modifier.rowLabelIndent()) else Spacer(Modifier.height(10.dp))
+    val divider = dividerColor()
     // Written during layout and read while drawing the same frame, so it
     // needs no state: any change to the rows re-runs both.
     val lines = remember { DividerPositions() }
@@ -505,6 +566,14 @@ fun SettingsCard(
         }
     }
 }
+
+/** Glass rows have no card edge, so a label or note beside them lines up with their text. */
+@Composable
+private fun Modifier.rowLabelIndent(): Modifier = if (isGlass) padding(start = 12.dp) else this
+
+/** Hairline between rows. Glass has no card fill to separate them, so it is a little stronger. */
+@Composable
+internal fun dividerColor(): Color = dimInk(0.07f, 0.14f)
 
 private class DividerPositions {
     var ys: List<Float> = emptyList()
@@ -556,7 +625,7 @@ fun SettingsItem(
             FtwText(text = title, style = rowStyle(), color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
-                FtwText(text = subtitle, style = subStyle(), color = FtwTheme.colors.primary.copy(alpha = 0.45f))
+                FtwText(text = subtitle, style = subStyle(), color = dimInk(0.45f, 0.7f))
             }
         }
         trailing()
@@ -586,7 +655,7 @@ internal fun Chevron() {
     FtwText(
         text = "›",
         style = FtwTheme.typography.textMedium,
-        color = FtwTheme.colors.primary.copy(alpha = 0.3f),
+        color = dimInk(0.3f, 0.55f),
         modifier = Modifier.padding(start = 8.dp),
     )
 }
@@ -741,7 +810,7 @@ fun GhostButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit
 /** A row with a thin bar under it, for shares of a total. */
 @Composable
 fun BarRow(title: String, value: String, fraction: Float, onClick: (() -> Unit)? = null) {
-    val track = FtwTheme.colors.primary.copy(alpha = 0.1f)
+    val track = dimInk(0.1f, 0.22f)
     val fill = FtwTheme.colors.primary.copy(alpha = 0.75f)
     Column(
         modifier = Modifier
@@ -762,7 +831,7 @@ fun BarRow(title: String, value: String, fraction: Float, onClick: (() -> Unit)?
 fun ProgressBar(
     fraction: Float,
     modifier: Modifier = Modifier,
-    track: Color = FtwTheme.colors.primary.copy(alpha = 0.14f),
+    track: Color = dimInk(0.14f, 0.24f),
     fill: Color = FtwTheme.colors.primary,
     height: Dp = 8.dp,
 ) {
@@ -892,7 +961,7 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
  */
 @Composable
 private fun GlassSegmented(options: List<String>, selected: Int, modifier: Modifier, onSelect: (Int) -> Unit) {
-    val dark = isSystemInDarkTheme()
+    val dark = glassDark()
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -956,8 +1025,8 @@ fun SettingsNote(text: String, modifier: Modifier = Modifier) {
     FtwText(
         text = text,
         style = subStyle(),
-        color = FtwTheme.colors.primary.copy(alpha = 0.5f),
-        modifier = modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+        color = dimInk(0.5f, 0.75f),
+        modifier = modifier.rowLabelIndent().padding(horizontal = 6.dp, vertical = 10.dp),
     )
 }
 
