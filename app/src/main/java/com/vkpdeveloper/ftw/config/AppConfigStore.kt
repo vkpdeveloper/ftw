@@ -60,6 +60,7 @@ object AppConfigStore {
         "APP_FONT",
         "APP_INK",
         "APP_STYLE",
+        "GLASS_BLUR",
         "APP_CURRENCY",
         "APP_ALIASES",
         "SAVED_LINKS",
@@ -457,6 +458,7 @@ object AppConfigStore {
             font = prefs.appFont,
             ink = prefs.appInk,
             style = prefs.appStyle,
+            blur = prefs.glassBlur,
             nowPlaying = prefs.nowPlayingEnabled,
             nextEvent = prefs.eventLineEnabled,
             ordersAndRides = prefs.ordersLineEnabled,
@@ -614,6 +616,7 @@ object AppConfigStore {
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
         prefs.appStyle = config.appearance.style
+        prefs.glassBlur = config.appearance.blur
         prefs.nowPlayingEnabled = config.appearance.nowPlaying
         prefs.eventLineEnabled = config.appearance.nextEvent
         prefs.ordersLineEnabled = config.appearance.ordersAndRides

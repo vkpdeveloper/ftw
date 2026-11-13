@@ -316,6 +316,10 @@ fun HomeScreen(
     // Essentials / Notifications / Tasks / Settings all live on this one
     // screen; the dock at the bottom switches between them.
     var homeView by rememberSaveable { mutableStateOf(HomeView.ESSENTIALS) }
+    // Glass: home and Widgets keep the wallpaper sharp, like iOS; the pages of text blur it.
+    com.vkpdeveloper.ftw.ui.compose.glass.BlurWallpaper(
+        isGlass && homeView != HomeView.ESSENTIALS && homeView != HomeView.WIDGETS,
+    )
     var dockExpanded by remember { mutableStateOf(false) }
     var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
     var linkSheet by remember { mutableStateOf<SavedLink?>(null) }

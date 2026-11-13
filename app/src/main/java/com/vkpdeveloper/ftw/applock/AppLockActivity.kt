@@ -54,7 +54,6 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
 import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
-import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.onboarding.GlassCapsuleButton
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -287,8 +286,8 @@ private fun AppLockScreen(label: String, hint: String, onUnlock: () -> Unit) {
 }
 
 /**
- * Glass take on the lock screen: the name in a floating glass card, and the
- * unlock button as a glass capsule that swells on press. Follows the system's
+ * Glass take on the lock screen: the name on the backdrop, and the unlock
+ * button as a glass capsule that swells on press. Follows the system's
  * light or dark, since glass is drawn for it. No wallpaper here: the window
  * stays opaque so the locked app is covered from the first frame.
  */
@@ -304,7 +303,7 @@ private fun GlassAppLockScreen(label: String, hint: String, onUnlock: () -> Unit
         label = "lockRise",
     )
     val base = if (glassDark()) Color(0xFF07080C) else Color(0xFFEDEFF4)
-    GlassScaffold(Modifier.fillMaxSize().background(base)) {
+    GlassScaffold(Modifier.fillMaxSize().background(base), blur = false) {
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -317,7 +316,7 @@ private fun GlassAppLockScreen(label: String, hint: String, onUnlock: () -> Unit
                     scaleY = scale
                     alpha = rise.coerceIn(0f, 1f)
                 }
-                .glass(cornerRadius = 32.dp)
+                // No card: the words sit on the backdrop and the Unlock capsule is the glass.
                 .padding(horizontal = 24.dp, vertical = 36.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,

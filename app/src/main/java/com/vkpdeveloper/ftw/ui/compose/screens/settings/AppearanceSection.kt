@@ -25,6 +25,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyle
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
+import com.vkpdeveloper.ftw.ui.compose.theme.GlassBlur
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -92,6 +93,14 @@ fun AppearancePage(
                     delay(320)
                     FtwStyleController.select(prefs, stylePick)
                 }
+            }
+            GroupLabel("Blur")
+            Segmented(
+                options = GlassBlur.entries.map { it.displayName },
+                selected = GlassBlur.entries.indexOf(FtwStyleController.blur),
+            ) {
+                // Applies live: the window blur and every glass surface follow it.
+                FtwStyleController.selectBlur(prefs, GlassBlur.entries[it])
             }
         }
         SettingsCard {

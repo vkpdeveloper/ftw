@@ -330,6 +330,8 @@ data class AppearanceConfig(
     val ink: String = "paper",
     /** Launcher look id: "paper" (flat) or "glass". */
     val style: String = "paper",
+    /** Glass blur: "off", "low", "medium" or "high". Only Glass uses it. */
+    val blur: String = "medium",
     /** The music line above home's dock. Off until turned on in Appearance. */
     val nowPlaying: Boolean = false,
     /** Home lines above the dock. On by default; each still needs its access granted. */
@@ -346,6 +348,7 @@ data class AppearanceConfig(
         .put("font", font)
         .put("ink", ink)
         .put("style", style)
+        .put("blur", blur)
         .put("nowPlaying", nowPlaying)
         .put("nextEvent", nextEvent)
         .put("ordersAndRides", ordersAndRides)
@@ -362,6 +365,7 @@ data class AppearanceConfig(
                 font = json.optString("font", "system").ifBlank { "system" },
                 ink = json.optString("ink", "paper").ifBlank { "paper" },
                 style = json.optString("style", "paper").ifBlank { "paper" },
+                blur = json.optString("blur", "medium").ifBlank { "medium" },
                 nowPlaying = json.optBoolean("nowPlaying", false),
                 nextEvent = json.optBoolean("nextEvent", true),
                 ordersAndRides = json.optBoolean("ordersAndRides", true),

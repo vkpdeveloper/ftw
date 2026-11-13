@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import com.vkpdeveloper.ftw.ui.compose.glass.BlurWallpaper
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
@@ -183,6 +184,7 @@ fun FtwLazySheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SheetWindow(onDismiss: () -> Unit, panel: @Composable (maxHeight: Dp) -> Unit) {
+    BlurWallpaper(isGlass)
     // Read before the sheet opens its own window, which would show the bar.
     val hostView = LocalView.current
     val statusBarHidden = remember {
@@ -233,6 +235,7 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
         scope.launch { dragOffset.snapTo((dragOffset.value + delta).coerceAtLeast(0f)) }
     }
     val glass = isGlass
+    BlurWallpaper(glass)
 
     Box(
         modifier = Modifier

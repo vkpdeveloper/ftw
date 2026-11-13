@@ -520,8 +520,10 @@ internal fun glassLight(source: InteractionSource, rest: Float, lit: Float, forc
 }
 
 /**
- * Glass only: a smart result as a compact floating card that swells and
- * brightens under the finger. Paper rows never use this.
+ * Glass only: a smart result as a row straight on the wallpaper, like an app
+ * row, that swells and lights up under the finger. No card at rest: a box
+ * around every contact and setting buried the one lens that marks the top
+ * match. Paper rows never use this.
  */
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.glassResultCard(
@@ -535,7 +537,8 @@ private fun Modifier.glassResultCard(
             .fillMaxWidth()
             .padding(horizontal = GLASS_CARD_MARGIN, vertical = 4.dp)
             .glassPress(source, pressedScale = 1.03f)
-            .glass(cornerRadius = GLASS_CARD_RADIUS, tint = glassLight(source, rest = 0.06f, lit = 0.14f))
+            .clip(RoundedCornerShape(GLASS_CARD_RADIUS))
+            .background(glassLight(source, rest = 0f, lit = 0.12f))
             .combinedClickable(interactionSource = source, indication = null, onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 18.dp, vertical = vertical)
     },

@@ -49,6 +49,7 @@ class Prefs(context: Context) {
     private val APP_FONT = "APP_FONT"
     private val APP_INK = "APP_INK"
     private val APP_STYLE = "APP_STYLE"
+    private val GLASS_BLUR = "GLASS_BLUR"
     private val APP_CURRENCY = "APP_CURRENCY"
     private val APP_CURRENCY_SETTLED = "APP_CURRENCY_SETTLED"
     private val APP_ALIASES = "APP_ALIASES"
@@ -400,6 +401,11 @@ class Prefs(context: Context) {
     var appStyle: String
         get() = prefs.getString(APP_STYLE, "paper").orEmpty().ifBlank { "paper" }
         set(value) = prefs.edit { putString(APP_STYLE, value).apply() }
+
+    /** Glass blur id: "off", "low", "medium" or "high". */
+    var glassBlur: String
+        get() = prefs.getString(GLASS_BLUR, "medium").orEmpty().ifBlank { "medium" }
+        set(value) = prefs.edit { putString(GLASS_BLUR, value).apply() }
 
     /** Display currency ISO code (e.g. "INR", "USD"). Blank until first detected. */
     var appCurrency: String
