@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 import android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
+import com.vkpdeveloper.ftw.ui.compose.glass.followGlassBlur
 import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import androidx.compose.runtime.snapshotFlow
@@ -233,6 +234,8 @@ class MainActivity : AppCompatActivity() {
         // cleared between frames (old pages ghost through) and never show the
         // wallpaper. Paper still paints its solid background, so it looks the same.
         window.setFormat(PixelFormat.TRANSLUCENT)
+        // Glass: blur the wallpaper behind open pages and sheets where the phone can.
+        followGlassBlur()
         val paperBackground = window.decorView.background
         lifecycleScope.launch {
             snapshotFlow { com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController.selected }.collect { style ->

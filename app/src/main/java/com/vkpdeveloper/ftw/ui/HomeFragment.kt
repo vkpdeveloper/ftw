@@ -70,8 +70,9 @@ class HomeFragment : Fragment() {
                 }
             }
             FtwTheme(darkTheme = true) {
-                // Glass: every home view sits on one scrim over the wallpaper. Paper: as before.
-                if (isGlass) GlassScaffold(Modifier.fillMaxSize()) { home() } else home()
+                // Glass: every home view sits on one scrim over the wallpaper, which stays sharp
+                // on home; HomeScreen blurs it while a page or sheet is open. Paper: as before.
+                if (isGlass) GlassScaffold(Modifier.fillMaxSize(), blur = false) { home() } else home()
             }
         }
     }
