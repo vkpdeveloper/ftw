@@ -292,7 +292,6 @@ fun HomeTasksColumn(
                 )
             }
 
-            TaskGroup(glass = glass, shown = tasks.isNotEmpty(), horizontalAlignment = horizontalAlignment) {
             tasks.forEach { task ->
                 // Keyed so a row keeps its identity (and therefore its strike
                 // animation state) across the reload that follows every write.
@@ -329,7 +328,6 @@ fun HomeTasksColumn(
                         )
                     }
                 }
-            }
             }
 
             if (planning) {
@@ -517,10 +515,6 @@ fun HomeTasksList(
     if (laterCount > 0) laterShownCount = laterCount
 
     val labelStyle = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.75f) }
-    val glass = isGlass
-    // Glass cards follow what is on screen, not what is leaving: a card that
-    // vanished under a shrinking row would take the row's onLeft with it.
-    val anyOpen = tasks.any { !it.done || it.id in lingering }
 
     Column(
         modifier = modifier
@@ -593,9 +587,8 @@ fun HomeTasksList(
                     .padding(vertical = 24.dp),
                 verticalArrangement = Arrangement.Bottom,
             ) {
-                TaskGroup(glass = glass, shown = anyOpen || planning) {
                 AnimatedVisibility(
-                    visible = if (glass) anyOpen || planning else tasks.isNotEmpty() || planning,
+                    visible = tasks.isNotEmpty() || planning,
                     enter = fadeIn(tween(200)),
                     exit = fadeOut(tween(150)),
                 ) {
@@ -679,9 +672,7 @@ fun HomeTasksList(
                         modifier = Modifier.padding(horizontal = ROW_INSET, vertical = 8.dp),
                     )
                 }
-                }
 
-                TaskGroup(glass = glass, shown = doneTasks.isNotEmpty()) {
                 AnimatedVisibility(
                     visible = doneTasks.isNotEmpty(),
                     enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
@@ -734,9 +725,7 @@ fun HomeTasksList(
                         }
                     }
                 }
-                }
 
-                TaskGroup(glass = glass, shown = laterCount > 0) {
                 AnimatedVisibility(
                     visible = laterCount > 0,
                     enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
@@ -787,9 +776,7 @@ fun HomeTasksList(
                         }
                     }
                 }
-                }
 
-                TaskGroup(glass = glass, shown = othersCount > 0) {
                 OtherProfilesFold(
                     others = others,
                     count = othersCount,
@@ -803,7 +790,6 @@ fun HomeTasksList(
                         onOtherToggle(task)
                     },
                 )
-                }
             }
         }
     }
@@ -1130,28 +1116,25 @@ private fun TaskCheck(done: Boolean) {
     val tickPart = remember { Path() }
     val measure = remember { PathMeasure() }
     val glass = isGlass
-    val lens = if (glass) {
-        // A small clear lens that swells with the fill's overshoot.
-        Modifier
-            .graphicsLayer {
-                val swell = 1f + (fill - 1f).coerceIn(0f, 0.2f) * 1.6f
-                scaleX = swell
-                scaleY = swell
-            }
-            .glass(cornerRadius = CHECK_SIZE / 2)
+    // Glass: a ring straight on the wallpaper, like Paper's but brighter, that
+    // swells with the fill's overshoot. A frosted dot per row read as a blob.
+    val swell = if (glass) {
+        Modifier.graphicsLayer {
+            val swell = 1f + (fill - 1f).coerceIn(0f, 0.2f) * 1.6f
+            scaleX = swell
+            scaleY = swell
+        }
     } else {
         Modifier
     }
-    Canvas(modifier = lens.size(CHECK_SIZE)) {
+    Canvas(modifier = swell.size(CHECK_SIZE)) {
         val radius = size.minDimension / 2f
-        val ring = 1.5.dp.toPx()
-        if (!glass) {
-            drawCircle(
-                color = ink.copy(alpha = 0.45f * (1f - fill.coerceIn(0f, 1f))),
-                radius = radius - ring / 2f,
-                style = Stroke(ring),
-            )
-        }
+        val ring = (if (glass) 1.75.dp else 1.5.dp).toPx()
+        drawCircle(
+            color = ink.copy(alpha = (if (glass) 0.75f else 0.45f) * (1f - fill.coerceIn(0f, 1f))),
+            radius = radius - ring / 2f,
+            style = Stroke(ring),
+        )
         if (fill > 0f) {
             drawCircle(
                 color = ink.copy(alpha = if (glass) 0.82f else 0.6f),
@@ -1330,46 +1313,6 @@ private fun rememberFittedStyle(
             size -= TASK_SIZE_STEP.value
         }
         base.copy(fontSize = floorSp.sp)
-    }
-}
-
-/**
- * Glass only: a group of task rows on one glass card. On Paper it adds
- * nothing and the rows sit in the page column as before. Always composed, so
- * rows inside keep running their exit and onLeft even while the card fades.
- */
-@Composable
-private fun ColumnScope.TaskGroup(
-    glass: Boolean,
-    shown: Boolean,
-    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    if (!glass) {
-        content()
-        return
-    }
-    val appear by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
-        label = "taskGroup",
-    )
-    val t = appear.coerceIn(0f, 1f)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp * t)
-            .graphicsLayer {
-                alpha = t
-                val scale = 0.94f + 0.06f * appear
-                scaleX = scale
-                scaleY = scale
-            }
-            .then(if (t > 0.01f) Modifier.glass(cornerRadius = 26.dp) else Modifier)
-            .padding(horizontal = 4.dp * t, vertical = 6.dp * t),
-        horizontalAlignment = horizontalAlignment,
-    ) {
-        content()
     }
 }
 
