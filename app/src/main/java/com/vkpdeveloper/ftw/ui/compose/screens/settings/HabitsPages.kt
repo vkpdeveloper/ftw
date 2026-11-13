@@ -350,7 +350,7 @@ private fun HabitLineField(
         decorationBox = { inner ->
             Box {
                 if (value.text.isEmpty()) {
-                    FtwText(text = "read 20 pages weekdays by 9pm", style = style, color = FtwTheme.colors.primary.copy(alpha = 0.3f))
+                    FtwText(text = "read 20 pages weekdays by 9pm", style = style, color = dimInk(0.3f, 0.5f))
                 }
                 inner()
             }
@@ -621,7 +621,7 @@ private fun Snapshot(data: HabitData) {
 @Composable
 private fun NoteRow(label: String, note: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        FtwText(text = label, style = subStyle(), color = FtwTheme.colors.primary.copy(alpha = 0.45f))
+        FtwText(text = label, style = subStyle(), color = dimInk(0.45f, 0.7f))
         Spacer(Modifier.height(3.dp))
         FtwText(text = note, style = rowStyle())
     }
@@ -711,12 +711,13 @@ private fun MonthBlock(first: String, data: HabitData) {
 private fun Dot(status: HabitDayStatus, size: Dp) {
     val ink = FtwTheme.colors.primary
     val base = Modifier.size(size).clip(CircleShape)
+    // Glass dots sit on the wallpaper, not a card, so the faint ones keep more ink.
     val styled = when (status) {
         HabitDayStatus.DONE -> base.background(ink)
-        HabitDayStatus.MISSED -> base.border(1.5.dp, ink.copy(alpha = 0.5f), CircleShape)
-        HabitDayStatus.OFF -> base.background(ink.copy(alpha = 0.2f))
-        HabitDayStatus.PENDING -> base.border(1.5.dp, ink.copy(alpha = 0.3f), CircleShape)
-        HabitDayStatus.NONE -> base.background(ink.copy(alpha = 0.07f))
+        HabitDayStatus.MISSED -> base.border(1.5.dp, dimInk(0.5f, 0.7f), CircleShape)
+        HabitDayStatus.OFF -> base.background(dimInk(0.2f, 0.32f))
+        HabitDayStatus.PENDING -> base.border(1.5.dp, dimInk(0.3f, 0.5f), CircleShape)
+        HabitDayStatus.NONE -> base.background(dimInk(0.07f, 0.18f))
     }
     Box(styled)
 }
@@ -744,14 +745,14 @@ private fun DayGrid(
                     FtwText(
                         text = it,
                         style = subStyle().copy(fontSize = subStyle().fontSize * 0.92f),
-                        color = FtwTheme.colors.primary.copy(alpha = 0.35f),
+                        color = dimInk(0.35f, 0.6f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
         }
-        val ring = FtwTheme.colors.primary.copy(alpha = 0.35f)
+        val ring = dimInk(0.35f, 0.55f)
         days.chunked(7).forEach { week ->
             Row(Modifier.fillMaxWidth()) {
                 (0 until 7).forEach { i ->

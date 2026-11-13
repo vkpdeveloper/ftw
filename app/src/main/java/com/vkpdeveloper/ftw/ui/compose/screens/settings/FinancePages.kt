@@ -258,7 +258,7 @@ private fun SnapshotCard(
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(CircleShape)
-                .background(FtwTheme.colors.primary.copy(alpha = 0.14f)),
+                .background(dimInk(0.14f, 0.24f)),
         ) {
             if (investedPart > 0f) Box(Modifier.fillMaxHeight().weight(investedPart).background(dimColor()))
             if (spentPart > 0f) Box(Modifier.fillMaxHeight().weight(spentPart).background(FtwTheme.colors.primary))
@@ -268,7 +268,7 @@ private fun SnapshotCard(
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Legend(FtwTheme.colors.primary, "Spent")
             Legend(dimColor(), "Invested")
-            Legend(FtwTheme.colors.primary.copy(alpha = 0.14f), "Left of income")
+            Legend(dimInk(0.14f, 0.24f), "Left of income")
         }
     }
 }

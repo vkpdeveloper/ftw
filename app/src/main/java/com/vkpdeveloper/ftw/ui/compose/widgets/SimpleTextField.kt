@@ -33,10 +33,10 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 /**
@@ -89,7 +89,7 @@ fun SimpleTextField(
         animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
         label = "fieldFocus",
     )
-    val dark = isSystemInDarkTheme()
+    val dark = glassDark()
     CompositionLocalProvider(LocalTextSelectionColors provides colors) {
         Box(
             modifier = if (glass) {

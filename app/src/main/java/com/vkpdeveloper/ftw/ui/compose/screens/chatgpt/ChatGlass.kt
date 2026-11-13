@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -12,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
 import com.vkpdeveloper.ftw.ui.compose.glass.LocalInGlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 /**
@@ -33,7 +33,8 @@ internal fun ChatGlassRoot(content: @Composable () -> Unit) {
  */
 @Composable
 internal fun chatGlassTint(lighter: Boolean = false, pressed: Boolean = false): Color {
-    val dark = isSystemInDarkTheme()
+    // Glass follows ink, not the system theme (see glassDark).
+    val dark = glassDark()
     val alpha = when {
         dark -> 0.08f + (if (lighter) 0.08f else 0f) + (if (pressed) 0.08f else 0f)
         else -> 0.38f + (if (lighter) 0.22f else 0f) + (if (pressed) 0.15f else 0f)
