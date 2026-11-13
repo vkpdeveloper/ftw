@@ -93,7 +93,8 @@ private fun GlassSwitch(
         label = "switchLens",
     )
     val track by animateColorAsState(
-        targetValue = if (checked) ink.copy(alpha = 0.55f) else ink.copy(alpha = 0.14f),
+        // Off keeps enough ink to read as a switch on a bright or busy wallpaper.
+        targetValue = if (checked) ink.copy(alpha = 0.55f) else ink.copy(alpha = 0.24f),
         animationSpec = tween(220),
         label = "switchTrack",
     )
