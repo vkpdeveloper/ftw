@@ -2,7 +2,8 @@ package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.GroupLabel
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimInk
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.glassEdgeFade
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -161,13 +162,17 @@ private fun ChatList(
         if (searching) listOf(chatCount(state.items.size) to state.items) else groupByAge(state.items)
     }
     val times = remember(state.items) { ChatTimes(context) }
-    val glass = isGlass
     // The theme has no ripple, and the default press overlay is black: on the
     // dark card a tapped row showed nothing at all.
     CompositionLocalProvider(LocalIndication provides ripple(color = FtwTheme.colors.primary)) {
+        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val dockClear = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + DOCK_HEIGHT + DOCK_BOTTOM_MARGIN
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            // Glass: rows fade out under the status bar and the floating dock.
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isGlass) Modifier.glassEdgeFade(statusTop, dockClear) else Modifier),
             contentPadding = PaddingValues(
                 start = 18.dp,
                 end = 18.dp,
@@ -184,35 +189,8 @@ private fun ChatList(
             if (state.items.isEmpty()) {
                 item(key = "loading") { LoadingRows() }
             }
-            if (glass) {
-                // Glass: one glass card per group, like iOS grouped lists.
-                groups.forEach { (label, chats) ->
-                    item(key = "group:$label") {
-                        Column {
-                            GroupLabel(label)
-                            Column(Modifier.fillMaxWidth().glass(cornerRadius = 26.dp).clip(RoundedCornerShape(26.dp))) {
-                                chats.forEachIndexed { index, chat ->
-                                    if (index > 0) {
-                                        Box(
-                                            Modifier
-                                                .padding(start = 18.dp)
-                                                .fillMaxWidth()
-                                                .height(1.dp)
-                                                .background(FtwTheme.colors.primary.copy(alpha = 0.08f)),
-                                        )
-                                    }
-                                    HistoryRow(
-                                        chat = chat,
-                                        time = times.label(chat.updatedAt),
-                                        onClick = { onSelectChat(chat.id) },
-                                        onLongClick = { onLongPressChat(chat) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else groups.forEach { (label, chats) ->
+            // Glass draws these as plain rows on the wallpaper (see settingsCardItems).
+            groups.forEach { (label, chats) ->
                 settingsCardItems(chats, key = { it.id }, label = label) { chat ->
                     HistoryRow(
                         chat = chat,
@@ -253,7 +231,7 @@ private fun HistoryRow(chat: ChatHistoryMeta, time: String, onClick: () -> Unit,
             FtwText(
                 text = time,
                 style = subStyle(),
-                color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+                color = dimInk(0.45f, 0.7f),
                 maxLines = 1,
                 modifier = Modifier.padding(start = 12.dp),
             )
@@ -262,7 +240,7 @@ private fun HistoryRow(chat: ChatHistoryMeta, time: String, onClick: () -> Unit,
             Spacer(Modifier.height(3.dp))
             BasicText(
                 text = previewText(chat, FtwTheme.colors.primary.copy(alpha = 0.85f)),
-                style = subStyle().copy(color = FtwTheme.colors.primary.copy(alpha = 0.45f)),
+                style = subStyle().copy(color = dimInk(0.45f, 0.7f)),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
