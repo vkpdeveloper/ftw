@@ -4,6 +4,13 @@ import com.vkpdeveloper.ftw.data.SearchResult
 import java.util.TimeZone
 
 object TimeZoneHelper {
+    private val whitespaceRegex = Regex("\\s+")
+    // TIME TZ1 to/in TZ2 (explicit source + target)
+    private val p3 = Regex("""^(\d{1,4}(?::\d{2})?)\s*([a-z_]+)\s+(?:to|in)\s+([a-z_]+)$""")
+    // TIME TZ1 TZ2 (no keyword, space-separated)
+    private val p3b = Regex("""^(\d{1,4}(?::\d{2})?)\s+([a-z_]+)\s+([a-z_]+)$""")
+    // TIME in TZ or TIME TZ (local → target)
+    private val p2 = Regex("""^(\d{1,4}(?::\d{2})?)(?:\s+in)?\s+([a-z_]+)$""")
 
     // UTC offsets in minutes for all major timezone abbreviations
     private val tzOffsets = mapOf(
@@ -193,14 +200,7 @@ object TimeZoneHelper {
      *  - "14:30 JST to UTC"  → 14:30 JST, convert TO UTC
      */
     fun parseAndConvert(query: String): SearchResult.TimeZone? {
-        val normalized = query.trim().lowercase().replace(Regex("\\s+"), " ")
-
-        // Pattern: TIME TZ1 to/in TZ2 (explicit source + target)
-        val p3 = Regex("""^(\d{1,4}(?::\d{2})?)\s*([a-z_]+)\s+(?:to|in)\s+([a-z_]+)$""")
-        // Pattern: TIME TZ1 TZ2 (no keyword, space-separated)
-        val p3b = Regex("""^(\d{1,4}(?::\d{2})?)\s+([a-z_]+)\s+([a-z_]+)$""")
-        // Pattern: TIME in TZ or TIME TZ (local → target)
-        val p2 = Regex("""^(\d{1,4}(?::\d{2})?)(?:\s+in)?\s+([a-z_]+)$""")
+        val normalized = query.trim().lowercase().replace(whitespaceRegex, " ")
 
         // Try 3-token patterns first
         p3.find(normalized)?.let { m ->

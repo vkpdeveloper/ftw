@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.actions
 
+import com.vkpdeveloper.ftw.ranker.UsageIds
+import com.vkpdeveloper.ftw.ranker.UsageStore
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -19,7 +21,6 @@ import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalFiniteDouble
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
-import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.AppAliasController
@@ -50,7 +51,6 @@ sealed interface ActionResult {
  */
 class ActionTools(context: Context, private val canRun: () -> Boolean = { true }) {
     private val app = context.applicationContext
-    private val prefs = Prefs(app)
 
     suspend fun execute(name: String, args: JSONObject): ActionResult = when (name) {
         MESSAGE_CONTACT -> messageContact(args)
@@ -124,7 +124,12 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
             val (component, intent) = handlers.getValue(option.packageName)
             return ActionResult.Done(launched(Intent(intent).setComponent(component), option, done(option)))
         }
-        return when (val pick = AppPicker.pick(handlers.keys.map { label(it) }, named) { prefs.getAppOpenCount(it.packageName) }) {
+        val opens = HashMap<String, Double>()
+        UsageStore.recent(app).first.forEach { row ->
+            UsageIds.packageOf(row.itemId)?.let { opens.merge(it, row.opens, Double::plus) }
+        }
+        // Tenths of an open, so two lightly used apps still rank apart.
+        return when (val pick = AppPicker.pick(handlers.keys.map { label(it) }, named) { ((opens[it.packageName] ?: 0.0) * 10).toInt() }) {
             AppPick.None -> throw ToolInputException("app_not_found", missing)
             is AppPick.NotFound -> throw ToolInputException("app_not_found", "${pick.named} can't do that on this phone.")
             is AppPick.One -> openLaunched(pick.app, ::open)

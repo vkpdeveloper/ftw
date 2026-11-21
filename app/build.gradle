@@ -51,6 +51,9 @@ android {
         // project key that is meant to ship inside apps; it cannot read data.
         buildConfigField "String", "POSTHOG_PROJECT_KEY", "\"phc_znSpaWKL6qC7Y4oSRyHw5eyBBfef4G2a7h9bEiMC8mo7\""
         buildConfigField "String", "POSTHOG_HOST", "\"https://us.i.posthog.com\""
+        // CalmOS Link (the :link app) holds the SMS permissions for Computers.
+        buildConfigField "String", "LINK_PACKAGE", "\"com.vkpdeveloper.ftw.link\""
+        manifestPlaceholders = [linkPackage: "com.vkpdeveloper.ftw.link"]
     }
 
     buildTypes {
@@ -58,12 +61,15 @@ android {
             signingConfig signingConfigs.release
             debuggable false
             minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
             debuggable true
             minifyEnabled false
             applicationIdSuffix ".debug"
+            buildConfigField "String", "LINK_PACKAGE", "\"com.vkpdeveloper.ftw.link.debug\""
+            manifestPlaceholders = [linkPackage: "com.vkpdeveloper.ftw.link.debug"]
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -71,6 +77,11 @@ android {
         viewBinding = true
         buildConfig = true
         compose = true
+        aidl = true
+    }
+    // The SMS bridge's interface lives with CalmOS Link; both apps compile it.
+    sourceSets {
+        main.aidl.srcDirs += '../link/src/main/aidl'
     }
     lint {
         disable "MissingTranslation", "NullSafeMutableLiveData"
@@ -125,6 +136,9 @@ dependencies {
     // App lock: fingerprint or device PIN before a locked app opens.
     // 1.1.0 is the current stable; 1.4.0 is still in beta.
     implementation 'androidx.biometric:biometric:1.1.0'
+
+    // Computers: X25519 for the Noise handshake. Android only has it from API 33.
+    implementation 'com.google.crypto.tink:tink-android:1.24.0'
 
     // Chat + sheet: live camera tile and the in-app camera. 1.6.2 is the
     // current stable; it needs compileSdk 36 and AGP 8.9.1, which we have.

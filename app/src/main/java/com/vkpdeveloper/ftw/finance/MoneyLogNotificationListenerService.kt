@@ -27,6 +27,7 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         NotifiedApps.onConnected(active, packageName)
         LiveLines.onConnected(this, active, packageName)
         dndHider.onConnected()
+        com.vkpdeveloper.ftw.link.LinkNotifications.onConnected(this)
     }
 
     override fun onListenerDisconnected() {
@@ -45,8 +46,9 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val notification = sbn ?: return
-        NotifiedApps.onRemoved(notification, runCatching { activeNotifications }.getOrNull(), packageName)
+        NotifiedApps.onRemoved(notification)
         LiveLines.onRemoved(notification)
+        com.vkpdeveloper.ftw.link.LinkNotifications.onRemoved(notification)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -57,6 +59,8 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         // Read codes even on the way back from a Do Not Disturb hide: the SMS app
         // may have added one while it was hidden. A code read before is ignored.
         OtpOnHome.onNotification(this, notification)
+        // Computers get what is still in the shade a moment later, after Offers and DND had their say.
+        com.vkpdeveloper.ftw.link.LinkNotifications.onPosted(this, notification)
         // The rest read it when it first arrived.
         if (returning) return
         OfferFilter.onPosted(this, notification)

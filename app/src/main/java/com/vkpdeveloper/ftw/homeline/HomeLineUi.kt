@@ -30,6 +30,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +77,8 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Date
 
@@ -81,12 +86,17 @@ import java.util.Date
 data class HomeLineState(val lines: List<HomeLine>, val now: Long)
 
 /**
- * Every line home could show right now. Reads the calendar once a minute and
- * only while home is started; live notifications and music push their own
- * changes. Settings and "Not now" are followed live from Prefs.
+ * Every line home could show right now. Reads the calendar only while home is
+ * started, every few minutes and again when the shown event drops out; the
+ * clock ticks each minute only while an event's "in 40 min" needs it. Live
+ * notifications and music push their own changes. Settings and "Not now" are
+ * followed live from Prefs.
+ *
+ * A State, read by the pager, so a tick or a new song recomposes the line and
+ * not the screen that holds it.
  */
 @Composable
-fun rememberHomeLines(music: NowPlayingSession?): HomeLineState {
+fun rememberHomeLines(music: State<NowPlayingSession?>): State<HomeLineState> {
     val context = LocalContext.current
     val prefs = remember(context) { Prefs(context) }
     var kindsOn by remember { mutableStateOf(prefs.lineKindsOn) }
@@ -102,24 +112,45 @@ fun rememberHomeLines(music: NowPlayingSession?): HomeLineState {
         onDispose { file.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    val live by LiveLines.lines.collectAsStateWithLifecycle()
+    val live = LiveLines.lines.collectAsStateWithLifecycle()
     var event by remember { mutableStateOf<EventLine?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val eventsOn = HomeLineKind.EVENT in kindsOn
-    LaunchedEffect(eventsOn, lifecycleOwner) {
+    LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                now = System.currentTimeMillis()
-                event = if (eventsOn) withContext(Dispatchers.IO) { NextEvent.query(context, now) } else null
-                delay(MINUTE_MS - now % MINUTE_MS)
+            now = System.currentTimeMillis()
+            launch {
+                snapshotFlow { HomeLineKind.EVENT in kindsOn }.collectLatest { eventsOn ->
+                    if (!eventsOn) {
+                        event = null
+                        return@collectLatest
+                    }
+                    while (true) {
+                        val at = System.currentTimeMillis()
+                        val next = withContext(Dispatchers.IO) { NextEvent.query(context, at) }
+                        event = next
+                        delay(NextEvent.requeryIn(next, at))
+                    }
+                }
+            }
+            // Only an event's line reads the time, so only then does the clock tick.
+            snapshotFlow { event != null }.collectLatest { hasEvent ->
+                while (hasEvent) {
+                    now = System.currentTimeMillis()
+                    delay(MINUTE_MS - now % MINUTE_MS)
+                }
             }
         }
     }
 
-    return remember(music, live, event, kindsOn, hidden, now) {
-        val all = listOfNotNull<HomeLine>(music?.let(::MusicLine), event) + live.values
-        HomeLineState(HomeLines.arrange(all, kindsOn, hidden, now), now)
+    return remember {
+        derivedStateOf {
+            val time = now
+            // A kept event leaves on time even between calendar reads.
+            val shownEvent = event?.takeIf { NextEvent.stillShown(it, time) }
+            val all = listOfNotNull<HomeLine>(music.value?.let(::MusicLine), shownEvent) + live.value.values
+            HomeLineState(HomeLines.arrange(all, kindsOn, hidden, time), time)
+        }
     }
 }
 
@@ -133,12 +164,13 @@ private const val MINUTE_MS = 60_000L
  */
 @Composable
 fun HomeLinePager(
-    state: HomeLineState,
+    lines: State<HomeLineState>,
     visible: Boolean,
     onOpenApp: (packageName: String) -> Unit,
     onMenu: (HomeLine) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val state = lines.value
     // Kept so the line can fade out with its words still on it.
     var last by remember { mutableStateOf(state) }
     if (state.lines.isNotEmpty()) last = state

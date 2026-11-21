@@ -59,6 +59,8 @@ object AppConfigStore {
         "TEXT_SIZE_SCALE",
         "APP_FONT",
         "APP_INK",
+        "APP_STYLE",
+        "GLASS_BLUR",
         "APP_CURRENCY",
         "APP_ALIASES",
         "SAVED_LINKS",
@@ -79,6 +81,12 @@ object AppConfigStore {
         "DRAWER_SHORTCUT_SCOPE",
         "DRAWER_SHORTCUT_DISABLED_PACKAGES",
         "DRAWER_SHORTCUT_ENABLED_PACKAGES",
+        Prefs.SEARCH_TYPES_OFF,
+        "SEARCH_LEARNS",
+        "SEARCH_SUGGESTS",
+        "SEARCH_COUNTS_ALL_OPENS",
+        "SEARCH_PINNED",
+        "SEARCH_NEVER_SUGGEST",
         // AI
         "CHAT_GPT_ENABLED",
         "ASSISTANT_MODEL",
@@ -111,6 +119,13 @@ object AppConfigStore {
         Prefs.SHARE_USAGE,
         // labs
         "WIDGETS_LAB",
+        // computers
+        Prefs.COMPANION_ENABLED,
+        Prefs.COMPANION_NOTIFICATIONS,
+        Prefs.COMPANION_CALLS,
+        Prefs.COMPANION_PHOTOS,
+        Prefs.COMPANION_SCREEN_TIME,
+        Prefs.COMPANION_CLIPBOARD,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -347,8 +362,9 @@ object AppConfigStore {
             if (key == null) return@OnSharedPreferenceChangeListener
             // Tracked schema key, or a rename event (rename stores label under
             // the package name as key — package names always contain a dot,
-            // none of our schema keys do).
-            if (key !in TRACKED_KEYS && !key.contains('.')) return@OnSharedPreferenceChangeListener
+            // none of our schema keys do). Launch counters carry the package
+            // name too but never reach config.json.
+            if (key !in TRACKED_KEYS && (!key.contains('.') || Prefs.isUsageCounterKey(key))) return@OnSharedPreferenceChangeListener
             scheduleMirror(appContext)
         }
         listener = handler
@@ -441,6 +457,8 @@ object AppConfigStore {
             autoShowKeyboard = prefs.autoShowKeyboard,
             font = prefs.appFont,
             ink = prefs.appInk,
+            style = prefs.appStyle,
+            blur = prefs.glassBlur,
             nowPlaying = prefs.nowPlayingEnabled,
             nextEvent = prefs.eventLineEnabled,
             ordersAndRides = prefs.ordersLineEnabled,
@@ -457,6 +475,12 @@ object AppConfigStore {
             shortcutScope = prefs.drawerShortcutScope,
             disabledShortcutPackages = prefs.drawerShortcutDisabledPackages.toList().sorted(),
             enabledShortcutPackages = prefs.drawerShortcutEnabledPackages.toList().sorted(),
+            typesOff = prefs.searchTypesOff,
+            learn = prefs.searchLearns,
+            suggest = prefs.searchSuggests,
+            countAllOpens = prefs.searchCountsAllOpens,
+            pinned = prefs.searchPinned.toList().sorted(),
+            neverSuggest = prefs.searchNeverSuggest.toList().sorted(),
         ),
         glanceBar = GlanceBarConfig(
             showBattery = prefs.glanceShowBattery,
@@ -495,6 +519,15 @@ object AppConfigStore {
         ai = com.vkpdeveloper.ftw.ai.AiConfig(prefs.aiMode, prefs.aiScopesOff),
         privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
         labs = LabsConfig(widgets = prefs.widgetsEnabled),
+        companion = CompanionConfig(
+            enabled = prefs.companionEnabled,
+            notifications = prefs.companionNotifications,
+            calls = prefs.companionCalls,
+            photos = prefs.companionPhotos,
+            screenTime = prefs.companionScreenTime,
+            files = prefs.companionFiles,
+            clipboard = prefs.companionClipboard,
+        ),
     )
 
     /**
@@ -582,6 +615,8 @@ object AppConfigStore {
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
+        prefs.appStyle = config.appearance.style
+        prefs.glassBlur = config.appearance.blur
         prefs.nowPlayingEnabled = config.appearance.nowPlaying
         prefs.eventLineEnabled = config.appearance.nextEvent
         prefs.ordersLineEnabled = config.appearance.ordersAndRides
@@ -594,6 +629,12 @@ object AppConfigStore {
         prefs.drawerShortcutScope = config.search.shortcutScope
         prefs.drawerShortcutDisabledPackages = config.search.disabledShortcutPackages.toSet()
         prefs.drawerShortcutEnabledPackages = config.search.enabledShortcutPackages.toSet()
+        prefs.searchTypesOff = config.search.typesOff
+        prefs.searchLearns = config.search.learn
+        prefs.searchSuggests = config.search.suggest
+        prefs.searchCountsAllOpens = config.search.countAllOpens
+        prefs.searchPinned = config.search.pinned.toSet()
+        prefs.searchNeverSuggest = config.search.neverSuggest.toSet()
         // Glance bar
         prefs.glanceShowBattery = config.glanceBar.showBattery
         prefs.glanceShowSpend = config.glanceBar.showSpend
@@ -631,6 +672,16 @@ object AppConfigStore {
         config.privacy?.let { prefs.shareUsage = it.shareUsage }
         // Turning Widgets off here removes every placed widget, as the switch does.
         config.labs?.let { com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets) }
+        config.companion?.let {
+            prefs.companionNotifications = it.notifications
+            prefs.companionCalls = it.calls
+            prefs.companionPhotos = it.photos
+            prefs.companionScreenTime = it.screenTime
+            prefs.companionFiles = it.files
+            prefs.companionClipboard = it.clipboard
+            prefs.companionEnabled = it.enabled
+            com.vkpdeveloper.ftw.link.Link.sync(context)
+        }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
@@ -774,6 +825,7 @@ object AppConfigStore {
             profiles = next.profiles ?: existingConfig.profiles,
             ai = next.ai ?: existingConfig.ai,
             privacy = next.privacy ?: existingConfig.privacy,
+            companion = next.companion ?: existingConfig.companion,
         )
     }
 

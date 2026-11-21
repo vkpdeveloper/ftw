@@ -60,6 +60,8 @@ import com.vkpdeveloper.ftw.finance.isDayEndCheck
 import com.vkpdeveloper.ftw.finance.metaLine
 import com.vkpdeveloper.ftw.finance.whenLabel
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.assistant.DockHandoff
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.Chevron
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.DangerColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.EditValueSheet
@@ -78,6 +80,10 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -109,8 +115,8 @@ fun SpendQueue(onEmpty: () -> Unit, onCardShown: (Boolean) -> Unit = {}) {
     }
     current?.let { pending ->
         key(pending.id) {
-            PopupCard(onDismiss = { repo.leaveForLater(pending) }) {
-                SpendCard(pending, onLater = { repo.leaveForLater(pending) })
+            PopupCard(onDismiss = { leaveForLater(context, pending) }) {
+                SpendCard(pending, onLater = { leaveForLater(context, pending) })
             }
         }
     }
@@ -118,8 +124,16 @@ fun SpendQueue(onEmpty: () -> Unit, onCardShown: (Boolean) -> Unit = {}) {
 
 /** Leaves the showing spend for later, for hosts that catch Back themselves. */
 fun leaveFirstSpendForLater(context: Context) {
-    val repo = MoneyLogRepository(context.applicationContext)
-    repo.firstPending()?.let(repo::leaveForLater)
+    MoneyLogRepository(context.applicationContext).firstPending()?.let { leaveForLater(context, it) }
+}
+
+/** Parks [pending] in Notifications and says so, or the card just seems to vanish. */
+private fun leaveForLater(context: Context, pending: PendingMoneyTransaction) {
+    val app = context.applicationContext
+    MoneyLogRepository(app).leaveForLater(pending)
+    FtwToast.show(app, ToastMessage("Saved for later in ", "Notifications", action = "View", onAction = {
+        DockHandoff.openHome(app, HomeView.NOTIFICATIONS)
+    }))
 }
 
 /** Everything the user can change about a spend before saving it. */
@@ -143,13 +157,19 @@ private fun rememberSpendDraft(pending: PendingMoneyTransaction): SpendDraft {
         val loaded = AppConfigStore.loadCategories(context).ifEmpty { AppConfig.DEFAULT_CATEGORIES }
         val mapped = AppConfigStore.loadMerchantCategory(context, pending.merchant)
         draft.categories = loaded
-        // A typed-in spend's "merchant" is the word typed after the amount, often a category.
-        draft.category = mapped?.takeIf { it in loaded }
-            ?: loaded.firstOrNull { it.equals(pending.merchant.trim(), ignoreCase = true) }
-            ?: if (pending.isDayEndCheck) loaded.lastOrNull { it.equals("Other", ignoreCase = true) } ?: loaded.first() else loaded.first()
+        draft.category = suggestedCategory(loaded, mapped, pending.merchant)
     }
     return draft
 }
+
+/**
+ * The category to start a spend on, or null when there is no real guess:
+ * a pre-filled first chip made an unknown shop look already sorted.
+ * A typed-in spend's "merchant" is the word typed after the amount, often a category.
+ */
+internal fun suggestedCategory(categories: List<String>, mapped: String?, merchant: String): String? =
+    mapped?.takeIf { it in categories }
+        ?: categories.firstOrNull { it.equals(merchant.trim(), ignoreCase = true) }
 
 /** Saves the draft. [amountOverride] is the day-end check's "Nothing" (0). */
 private suspend fun SpendDraft.save(context: Context, amountOverride: Double? = null): Boolean {
@@ -162,7 +182,13 @@ private suspend fun SpendDraft.save(context: Context, amountOverride: Double? = 
         context.showToast("Add the bank account")
         return false
     }
-    val chosen = category ?: categories.first()
+    // "Nothing" on the day-end check saves no money, so any category will do.
+    val chosen = category
+        ?: if (amount == 0.0) categories.lastOrNull { it.equals("Other", ignoreCase = true) } ?: categories.first() else null
+    if (chosen == null) {
+        context.showToast("Pick a category")
+        return false
+    }
     // Saving removes the spend, which takes this card (and its scope) off screen.
     // Finish regardless, or the category memory and the toast are lost.
     return withContext(NonCancellable) { finishSave(context, amount, chosen) }
@@ -250,8 +276,10 @@ private fun CategoryChips(draft: SpendDraft, onPick: (String) -> Unit = { draft.
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val glass = isGlass
         draft.categories.forEach { category ->
-            FtwChip(category, selected = category == draft.category) { onPick(category) }
+            if (glass) GlassTile(category, selected = category == draft.category) { onPick(category) }
+            else FtwChip(category, selected = category == draft.category) { onPick(category) }
         }
     }
 }
@@ -359,12 +387,14 @@ fun SpendCard(pending: PendingMoneyTransaction, onLater: () -> Unit) {
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
     )
+    val glass = isGlass
     if (pending.isDayEndCheck) {
-        GhostButton("Nothing missed", modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-            scope.launch { draft.save(context, 0.0) }
-        }
+        val nothingMissed = { scope.launch { draft.save(context, 0.0) }; Unit }
+        if (glass) GlassCapsuleButton("Nothing missed", modifier = Modifier.padding(top = 14.dp), onClick = nothingMissed)
+        else GhostButton("Nothing missed", modifier = Modifier.fillMaxWidth().padding(top = 14.dp), onClick = nothingMissed)
     } else {
-        GhostButton("Later", modifier = Modifier.fillMaxWidth().padding(top = 14.dp), onClick = onLater)
+        if (glass) GlassCapsuleButton("Later", modifier = Modifier.padding(top = 14.dp), onClick = onLater)
+        else GhostButton("Later", modifier = Modifier.fillMaxWidth().padding(top = 14.dp), onClick = onLater)
         PopupLinks(
             "Edit amount" to { amountFocus.requestFocus() },
             "Add note" to { if (noteOpen) noteFocus.requestFocus() else noteOpen = true },
@@ -500,4 +530,22 @@ private fun SpendSheet(pending: PendingMoneyTransaction, onClose: () -> Unit) {
 @Composable
 private fun Indented(content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.Column(modifier = Modifier.padding(horizontal = 4.dp)) { content() }
+}
+
+/** A category in the Glass style: a glass tile that swells while pressed; the picked one is brighter. */
+@Composable
+private fun GlassTile(label: String, selected: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .glassPress(source, pressedScale = 1.08f)
+            .glass(cornerRadius = 18.dp, tint = glassControlTint(bright = selected))
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        FtwText(text = label, style = rowStyle(), maxLines = 1)
+    }
 }

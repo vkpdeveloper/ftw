@@ -1,0 +1,44 @@
+appId: com.vkpdeveloper.calmos
+productName: CalmOS
+directories:
+  output: release
+  buildResources: resources
+files:
+  - out/**
+  - resources/**
+  - package.json
+# Tray and app icons are read from disk by path, so they stay outside the asar.
+asarUnpack:
+  - resources/**
+extraResources:
+  - from: extension
+    to: extension
+icon: resources/icon.png
+artifactName: ${productName}-${version}-${arch}.${ext}
+
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  extendInfo:
+    NSLocalNetworkUsageDescription: CalmOS finds your phone on this network.
+    NSBonjourServices:
+      - _calmos._tcp
+
+linux:
+  category: Utility
+  syncDesktopName: true
+  maintainer: vkpdeveloper
+  target:
+    - target: AppImage
+      arch: x64
+    - target: deb
+      arch: x64
+
+win:
+  target:
+    - target: nsis
+      arch: x64

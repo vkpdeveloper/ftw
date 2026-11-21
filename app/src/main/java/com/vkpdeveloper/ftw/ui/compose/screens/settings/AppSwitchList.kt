@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import android.os.Process
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -32,41 +33,48 @@ internal fun rememberAppList(viewModel: MainViewModel): List<AppModel>? {
 }
 
 /**
- * Picks apps with a switch each, for per-app lists like paused apps and app
- * lock. Apps in [selected] come first, ordered once per app list load so
- * rows don't jump while toggling. [checked] can differ from [selected] when a
- * change is still pending.
+ * [apps] as [appSwitchItems] lists them: this user's apps, [selected] first,
+ * ordered once per app list load so rows don't jump while toggling. Null
+ * while the list loads.
  */
 @Composable
-internal fun AppSwitchCard(
+internal fun rememberSwitchApps(
+    apps: List<AppModel>?,
+    selected: Set<String>,
+    exclude: Set<String> = emptySet(),
+): List<AppModel>? = remember(apps) {
+    apps?.filter { it.user == Process.myUserHandle() && it.appPackage !in exclude }
+        ?.distinctBy { it.appPackage }
+        ?.sortedBy { it.appPackage !in selected }
+}
+
+/**
+ * Picks apps with a switch each, for per-app lists like paused apps and app
+ * lock, as lazy rows of one card. [checked] can differ from [selected] when a
+ * change is still pending. [subtitle] runs inside its own row, so state it
+ * reads only recomposes that row.
+ */
+internal fun LazyListScope.appSwitchItems(
     apps: List<AppModel>?,
     selected: Set<String>,
     onToggle: (AppModel) -> Unit,
-    exclude: Set<String> = emptySet(),
     checked: (String) -> Boolean = { it in selected },
-    subtitle: (String) -> String? = { null },
+    subtitle: @Composable (String) -> String? = { null },
 ) {
-    val list = remember(apps) {
-        apps?.filter { it.user == Process.myUserHandle() && it.appPackage !in exclude }
-            ?.distinctBy { it.appPackage }
-            ?.sortedBy { it.appPackage !in selected }
-    }
-    if (list == null) {
-        SettingsNote("Loading apps")
+    if (apps == null) {
+        item(key = "loading") { SettingsNote("Loading apps") }
         return
     }
-    SettingsCard(label = "Apps") {
-        list.forEach { app ->
-            val isSelected = app.appPackage in selected
-            SettingsItem(
-                title = app.appLabel,
-                subtitle = subtitle(app.appPackage),
-                titleColor = if (isSelected) FtwTheme.colors.primary else dimColor(),
-                onClick = { onToggle(app) },
-            ) {
-                Spacer(Modifier.width(12.dp))
-                FtwSwitch(checked = checked(app.appPackage), onCheckedChange = null)
-            }
+    settingsCardItems(apps, key = { it.appPackage }, label = "Apps") { app ->
+        val isSelected = app.appPackage in selected
+        SettingsItem(
+            title = app.appLabel,
+            subtitle = subtitle(app.appPackage),
+            titleColor = if (isSelected) FtwTheme.colors.primary else dimColor(),
+            onClick = { onToggle(app) },
+        ) {
+            Spacer(Modifier.width(12.dp))
+            FtwSwitch(checked = checked(app.appPackage), onCheckedChange = null)
         }
     }
 }

@@ -9,13 +9,13 @@ import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.DateMathHelper
 import com.vkpdeveloper.ftw.helper.DayOfWeekHelper
-import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkUrls
 import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.logs.QuickLogParser
@@ -26,16 +26,15 @@ import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.TimeZoneHelper
-import com.vkpdeveloper.ftw.ranker.DrawerItem
-import com.vkpdeveloper.ftw.ranker.FeatureExtractor
-import com.vkpdeveloper.ftw.ranker.NeuralRanker
-import com.vkpdeveloper.ftw.ranker.SmartType
+import com.vkpdeveloper.ftw.ranker.UsageSnapshot
+import com.vkpdeveloper.ftw.ranker.usageId
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
-import kotlin.math.exp
 
 class AppDrawerState(
     private val context: Context,
@@ -45,21 +44,34 @@ class AppDrawerState(
     private val myUserHandle: UserHandle = Process.myUserHandle()
 
     var appsList: MutableList<AppModel> = mutableListOf()
-    private var allContacts: List<SearchResult.Contact> = emptyList()
+    private var allContacts: List<IndexedContact> = emptyList()
+
+    /** A contact with its name and number normalized once, not per keystroke. */
+    private class IndexedContact(val contact: SearchResult.Contact) {
+        val name = SearchMatcher.Prepared(contact.name)
+        val phoneDigits = dialableChars(contact.phoneNumber)
+    }
+
+    /**
+     * What you open, faded to when the drawer opened. Read once per drawer
+     * session: a launch closes the drawer, so it doesn't go stale while open.
+     */
+    @Volatile var usage: UsageSnapshot = UsageSnapshot.EMPTY
+
+    /** Result ids listed first whenever they match. */
+    @Volatile var pinned: Set<String> = emptySet()
+
+    /** The empty drawer shows only the best few guesses (S12). */
+    @Volatile var suggests: Boolean = false
+
+    /** Set when the only result left matched by a typo: it must not open by itself. */
+    @Volatile private var onlyTypoLeft = false
 
     /** Saved links, listed and searched alongside apps in the launch drawer. */
     var links: List<SavedLink> = emptyList()
 
     /** Shortcuts pinned to FTW, listed the same way. */
     var shortcuts: List<PinnedShortcut> = emptyList()
-
-    var neuralRanker: NeuralRanker? = null
-    var selectionCount: Int = 0
-    var featureExtractorFactory: (() -> FeatureExtractor)? = null
-
-    // Context signals for boosting
-    var isCharging: Boolean = false
-    var lastOpenedApp: String? = null
 
     var clipboardMode: Boolean = false
     var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
@@ -85,15 +97,16 @@ class AppDrawerState(
     }
 
     fun setContacts(contacts: List<SearchResult.Contact>) {
-        this.allContacts = contacts
+        this.allContacts = contacts.map(::IndexedContact)
     }
 
     val currentResults: List<SearchResult> get() = _searchResults.value
 
     suspend fun filter(rawQuery: String) {
         _lastQuery.value = rawQuery
+        val off = prefs.searchTypesOff
         val results = withContext(Dispatchers.Default) {
-            PerfLog.measure("drawer.filter") { performFiltering(rawQuery) }
+            PerfLog.measure("drawer.filter") { performFiltering(rawQuery, off) }
         }
         if (_lastQuery.value == rawQuery) {
             _searchResults.value = results
@@ -101,6 +114,7 @@ class AppDrawerState(
             // the drawer matched it.
             _aiPromptReady.value = flag == Constants.FLAG_LAUNCH_APP &&
                 prefs.chatGptEnabled &&
+                SearchType.AI_CHATS !in off &&
                 !clipboardMode &&
                 !subscriptionsMode &&
                 rawQuery.isNotBlank() &&
@@ -124,6 +138,7 @@ class AppDrawerState(
         linkClickListener: (SavedLink) -> Unit,
         shortcutClickListener: (PinnedShortcut) -> Unit,
     ): Boolean {
+        if (onlyTypoLeft) return false
         when (val single = singleAutoOpenTarget(_searchResults.value)) {
             is SearchResult.App -> appClickListener(
                 AppModel(
@@ -142,8 +157,14 @@ class AppDrawerState(
         return true
     }
 
-    private fun performFiltering(rawQuery: String): List<SearchResult> {
+    /** A result headed for ranking, with its text-match score already worked out. */
+    private class Rankable(val result: SearchResult, val lexicalScore: Int, val sortKey: String)
+
+    private suspend fun performFiltering(rawQuery: String, off: Set<SearchType>): List<SearchResult> {
+        fun on(type: SearchType) = type !in off
+
         val query = rawQuery.trimStart()
+        val preparedQuery = SearchMatcher.Prepared(query)
 
         if (clipboardMode) {
             val q = query.lowercase()
@@ -165,57 +186,88 @@ class AppDrawerState(
             return results
         }
 
-        val appResults = mutableListOf<SearchResult.App>()
-        val contactResults = mutableListOf<SearchResult.Contact>()
+        val blank = query.isBlank()
+        onlyTypoLeft = false
+        val appResults = mutableListOf<Rankable>()
+        val contactResults = mutableListOf<Rankable>()
         val smartResults = mutableListOf<SearchResult>()
         val settingsResults = mutableListOf<SearchResult>()
         val systemCommandResults = mutableListOf<SearchResult.SystemCommand>()
         val appActionResults = mutableListOf<SearchResult.AppAction>()
 
+        val index = AppIndex.indexByKey()
         appsList.forEach { app ->
-            if (shouldHideAppFromLauncherSearch(app)) return@forEach
-            val indexedApp = indexedAppFor(app)
-            if (query.isBlank() || AppIndex.matchScore(indexedApp, query) > 0) {
+            val indexed = index[AppIndex.keyOf(app)] ?: AppIndex.indexedAppFor(app)
+            // The index may hold a newer label than this list; match on the list's, as shown.
+            val indexedApp = if (indexed.model.appLabel == app.appLabel) indexed else indexed.copy(label = SearchMatcher.Prepared(app.appLabel))
+            val label = indexedApp.label
+            if (shouldHideAppFromLauncherSearch(app, label.normalized)) return@forEach
+            // One alias-aware score filters and ranks, so an app found by its
+            // alias keeps that tier instead of dropping below label matches.
+            val score = if (blank) 0 else AppIndex.matchScore(indexedApp, preparedQuery)
+            if (blank || score > 0) {
                 appResults.add(
-                    SearchResult.App(
-                        appLabel = app.appLabel,
-                        appPackage = app.appPackage,
-                        activityClassName = app.activityClassName,
-                        icon = null,
-                        user = app.user
+                    Rankable(
+                        SearchResult.App(
+                            appLabel = app.appLabel,
+                            appPackage = app.appPackage,
+                            activityClassName = app.activityClassName,
+                            icon = null,
+                            user = app.user
+                        ),
+                        lexicalScore = score,
+                        sortKey = label.normalized,
                     )
                 )
             }
         }
+        currentCoroutineContext().ensureActive()
 
-        val linkResults = if (flag == Constants.FLAG_LAUNCH_APP) {
-            links.filter { query.isBlank() || linkMatchScore(it, query) > 0 }.map { SearchResult.Link(it) }
+        val linkResults = if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.LINKS)) {
+            links.mapNotNull { link ->
+                val score = if (blank) 0 else linkMatchScore(link, preparedQuery)
+                if (blank || score > 0) rankable(SearchResult.Link(link), score) else null
+            }
         } else emptyList()
-        val shortcutResults = if (flag == Constants.FLAG_LAUNCH_APP) {
-            shortcuts.filter { query.isBlank() || SearchMatcher.matchScore(query, it.label) > 0 }.map { SearchResult.Shortcut(it) }
+        val shortcutResults = if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.PINNED)) {
+            shortcuts.mapNotNull { shortcut ->
+                val score = if (blank) 0 else SearchMatcher.nameScore(preparedQuery, SearchMatcher.Prepared(shortcut.label))
+                if (blank || score > 0) rankable(SearchResult.Shortcut(shortcut), score) else null
+            }
         } else emptyList()
 
-        if (query.isNotBlank()) {
-            if (hasContactsPermission()) {
-                val contactQuery = stripContactVerb(query) ?: query
+        if (!blank) {
+            if (on(SearchType.PEOPLE) && allContacts.isNotEmpty() && hasContactsPermission()) {
+                val strippedQuery = stripContactVerb(query)
+                val contactQuery = strippedQuery?.let { SearchMatcher.Prepared(it) } ?: preparedQuery
+                val contactQueryDigits = dialableChars(strippedQuery ?: query)
+                val queryDigits = dialableChars(query)
                 allContacts.forEach { contact ->
-                    if (contactMatchScore(contact, contactQuery) > 0) {
-                        contactResults.add(contact)
+                    if (contactMatchScore(contact, contactQuery, contactQueryDigits) > 0) {
+                        // Ranked on the whole query, verb included, as before.
+                        val score = if (strippedQuery == null) contactMatchScore(contact, contactQuery, contactQueryDigits)
+                        else contactMatchScore(contact, preparedQuery, queryDigits)
+                        contactResults.add(Rankable(contact.contact, score, contact.name.normalized))
                     }
                 }
             }
+            currentCoroutineContext().ensureActive()
 
-            val filteredSettings = SettingsHelper.searchSettings(context, query)
-            settingsResults.addAll(filteredSettings.take(3).map { settingsItem ->
-                SearchResult.Settings(settingsItem.label, settingsItem.intent)
-            })
+            if (on(SearchType.SETTINGS)) {
+                val filteredSettings = SettingsHelper.searchSettings(context, query)
+                settingsResults.addAll(filteredSettings.take(3).map { settingsItem ->
+                    SearchResult.Settings(settingsItem.label, settingsItem.intent, settingsItem.place)
+                })
+            }
 
-            Calculator.evaluate(query)?.let { smartResults.add(it) }
-            CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
-            TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
-            DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
-            DayOfWeekHelper.evaluate(query)?.let { smartResults.add(it) }
-            if (flag == Constants.FLAG_LAUNCH_APP) {
+            if (on(SearchType.CALCULATOR)) Calculator.evaluate(query)?.let { smartResults.add(it) }
+            if (on(SearchType.CURRENCY)) CurrencyHelper.parseAndConvert(query, context)?.let { smartResults.add(it) }
+            if (on(SearchType.TIME_ZONES)) TimeZoneHelper.parseAndConvert(query)?.let { smartResults.add(it) }
+            if (on(SearchType.DATES)) {
+                DateMathHelper.evaluate(query)?.let { smartResults.add(it) }
+                DayOfWeekHelper.evaluate(query)?.let { smartResults.add(it) }
+            }
+            if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.QUICK_LOGS)) {
                 val workoutSuggestions = QuickLogParser.workoutSuggestions(query)
                 if (workoutSuggestions != null) {
                     val (reps, exercises) = workoutSuggestions
@@ -238,50 +290,50 @@ class AppDrawerState(
             }
 
             if (flag == Constants.FLAG_LAUNCH_APP) {
-                systemCommandResults.addAll(SystemCommandHelper.search(context, query))
+                if (on(SearchType.CONTROLS)) systemCommandResults.addAll(SystemCommandHelper.search(context, query))
                 val installed = appsList.mapTo(mutableSetOf()) { it.appPackage }
                 appActionResults.addAll(AppActionHelper.search(context, query, installed))
             }
         }
+        currentCoroutineContext().ensureActive()
 
-        val allRankable = mutableListOf<SearchResult>()
-        allRankable.addAll(appActionResults)
-        allRankable.addAll(systemCommandResults)
-        allRankable.addAll(appResults)
-        allRankable.addAll(linkResults)
-        allRankable.addAll(shortcutResults)
-        allRankable.addAll(contactResults)
-        allRankable.addAll(settingsResults)
-
-        val ranked = rankResults(allRankable, query) { sr ->
-            when (sr) {
-                is SearchResult.App -> appMatchScore(sr.appLabel, query)
-                is SearchResult.Link -> linkMatchScore(sr.link, query)
-                is SearchResult.Shortcut -> SearchMatcher.matchScore(query, sr.shortcut.label)
-                is SearchResult.Contact -> contactMatchScore(sr, query)
-                is SearchResult.Settings -> SearchMatcher.matchScore(query, sr.settingsLabel)
-                is SearchResult.SystemCommand -> SearchMatcher.matchScore(query, sr.title)
-                is SearchResult.AppAction -> SearchMatcher.matchScore(query, sr.title)
-                else -> 0
-            }
+        // A smart answer (calculator, currency, ...) replaces the ranked list,
+        // so ranking is skipped outright when one matched.
+        val ranked = if (smartResults.isNotEmpty()) emptyList() else if (blank && suggests && flag == Constants.FLAG_LAUNCH_APP) {
+            suggestions(appResults + linkResults + shortcutResults)
+        } else {
+            val allRankable = mutableListOf<Rankable>()
+            appActionResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.title))) }
+            systemCommandResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.title))) }
+            allRankable.addAll(appResults)
+            allRankable.addAll(linkResults)
+            allRankable.addAll(shortcutResults)
+            allRankable.addAll(contactResults)
+            settingsResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.label))) }
+            onlyTypoLeft = allRankable.singleOrNull()?.lexicalScore == SearchMatcher.TYPO
+            rankResults(allRankable, query)
         }
 
         val clipboardEntryHit = flag == Constants.FLAG_LAUNCH_APP &&
+            on(SearchType.CLIPBOARD) &&
             query.isNotBlank() &&
             matchesClipboardTrigger(query)
 
         val chatGptHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
+            on(SearchType.AI_CHATS) &&
             query.isNotBlank() &&
             matchesChatGptTrigger(query, prefs.chatGptBotName)
 
         val chatGptHistoryHit = flag == Constants.FLAG_LAUNCH_APP &&
             prefs.chatGptEnabled &&
+            on(SearchType.AI_CHATS) &&
             query.isNotBlank() &&
             matchesChatGptHistoryTrigger(query)
 
 
         val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
+            on(SearchType.SUBSCRIPTIONS) &&
             query.isNotBlank() &&
             subscriptionItems.isNotEmpty() &&
             matchesSubscriptionsTrigger(query)
@@ -291,11 +343,12 @@ class AppDrawerState(
         // top. Gated to the launcher drawer and skipped when a deterministic
         // smart answer (calc/currency/etc.) already matched so "100-50" style
         // expressions never masquerade as numbers.
-        val detectedPhone = if (flag == Constants.FLAG_LAUNCH_APP && query.isNotBlank() && smartResults.isEmpty()) {
+        val detectedPhone = if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.PHONE_NUMBERS) && query.isNotBlank() && smartResults.isEmpty()) {
             PhoneNumberHelper.detect(query, context)
         } else null
 
         val offerSaveLink = flag == Constants.FLAG_LAUNCH_APP &&
+            on(SearchType.SAVE_LINK) &&
             LinkUrls.isUrl(query) &&
             links.none { LinkUrls.same(it.url, query) }
 
@@ -328,61 +381,42 @@ class AppDrawerState(
         return results
     }
 
-    private fun rankResults(
-        items: List<SearchResult>,
-        query: String,
-        lexicalScoreProvider: (SearchResult) -> Int
-    ): List<SearchResult> {
+    private fun rankable(result: SearchResult, lexicalScore: Int) =
+        Rankable(result, lexicalScore, SearchMatcher.normalize(result.label))
+
+    /**
+     * Match tiers stay in charge and usage orders inside a tier (see
+     * UsageSnapshot.order). A pinned result goes above every tier; on a full
+     * tie, personal apps and links come before work-profile ones.
+     */
+    private fun rankResults(items: List<Rankable>, query: String): List<SearchResult> {
         if (items.isEmpty()) return emptyList()
+        val pins = pinned
+        val ids = items.associateWith { it.result.usageId() }
+        val tieBreak = compareBy<Rankable> { if (isPersonal(it.result)) 0 else 1 }.thenBy { it.sortKey }
+        return usage.order(items, query, { ids[it] }, { item ->
+            if (ids[item] in pins) PINNED_TIER + item.lexicalScore else item.lexicalScore
+        }, tieBreak).map { it.result }
+    }
 
-        val ranker = neuralRanker
-        val factory = featureExtractorFactory
-        val maxCount = appsList.maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
-        val extractor = if (ranker != null && factory != null) factory() else null
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-
-        val scored = items.map { sr ->
-            val lexicalScore = if (query.isBlank()) 0 else lexicalScoreProvider(sr)
-            val frecency = when (sr) {
-                is SearchResult.App -> prefs.getAppOpenCount(sr.appPackage).toFloat() / maxCount.coerceAtLeast(1)
-                is SearchResult.Link -> prefs.getAppOpenCount(LinkController.essentialKey(sr.link.id)).toFloat() / maxCount.coerceAtLeast(1)
-                is SearchResult.Shortcut -> prefs.getAppOpenCount(sr.shortcut.key).toFloat() / maxCount.coerceAtLeast(1)
-                else -> 0f
-            }
-            val di = toDrawerItem(sr)
-            val modelScore = if (ranker != null && extractor != null && di != null) {
-                try {
-                    sigmoid(ranker.score(extractor.extract(di, query)))
-                } catch (_: Exception) {
-                    0f
-                }
-            } else {
-                0f
-            }
-            val behavioralScore = when {
-                selectionCount < 20 -> frecency
-                selectionCount < 50 -> 0.7f * frecency + 0.3f * modelScore
-                else -> 0.4f * frecency + 0.6f * modelScore
-            }
-            // Context boost: time-of-day affinity from stored per-bucket counts
-            val contextBoost = if (sr is SearchResult.App) {
-                val bucket = hour / 6 // 0=night, 1=morning, 2=afternoon, 3=evening
-                prefs.getTimeBucketAffinity(sr.appPackage, bucket)
-            } else 0f
-
-            // Work-profile apps and shortcuts sit just below personal ones and links on ties.
-            val personal = (sr is SearchResult.App && sr.user == myUserHandle) ||
-                (sr is SearchResult.Shortcut && sr.shortcut.user == myUserHandle) ||
-                sr is SearchResult.Link
-            val finalScore = lexicalScore * 100f + behavioralScore * 10f + contextBoost * 2f +
-                if (personal) 0.1f else 0f
-            Pair(sr, finalScore)
+    /** The few things you are most likely to open now, best first; everything when nothing is learned yet. */
+    private fun suggestions(listed: List<Rankable>): List<SearchResult> {
+        val byId = LinkedHashMap<String, SearchResult>()
+        listed.forEach { item -> item.result.usageId()?.let { byId.putIfAbsent(it, item.result) } }
+        if (hasContactsPermission()) {
+            allContacts.forEach { byId.putIfAbsent(it.contact.usageId() ?: return@forEach, it.contact) }
         }
+        val pins = byId.keys.filter { it in pinned }
+        val best = (pins + usage.best(byId.keys - pins.toSet(), SUGGESTIONS)).take(SUGGESTIONS)
+        if (best.isEmpty()) return rankResults(listed, "")
+        return best.mapNotNull(byId::get)
+    }
 
-        return scored.sortedWith(
-            compareByDescending<Pair<SearchResult, Float>> { it.second }
-                .thenBy { SearchMatcher.normalize(it.first.label) }
-        ).map { it.first }
+    private fun isPersonal(result: SearchResult): Boolean = when (result) {
+        is SearchResult.App -> result.user == myUserHandle
+        is SearchResult.Shortcut -> result.shortcut.user == myUserHandle
+        is SearchResult.Link -> true
+        else -> false
     }
 
     private fun matchesClipboardTrigger(query: String): Boolean {
@@ -413,73 +447,22 @@ class AppDrawerState(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun toDrawerItem(sr: SearchResult): DrawerItem? = when (sr) {
-        is SearchResult.App -> DrawerItem.App(
-            packageName = sr.appPackage,
-            appLabel = sr.appLabel,
-            isWorkProfile = sr.user != myUserHandle
-        )
-        is SearchResult.Contact -> DrawerItem.Contact(
-            phoneNumber = sr.phoneNumber,
-            name = sr.name
-        )
-        is SearchResult.SystemCommand -> DrawerItem.SmartResult(
-            type = SmartType.COMMAND,
-            query = _lastQuery.value,
-            displayText = sr.title
-        )
-        is SearchResult.Settings -> DrawerItem.SmartResult(
-            type = SmartType.SETTINGS,
-            query = _lastQuery.value,
-            displayText = sr.settingsLabel
-        )
-        is SearchResult.AppAction -> DrawerItem.SmartResult(
-            type = SmartType.APP_ACTION,
-            query = _lastQuery.value,
-            displayText = sr.title
-        )
-        else -> null
-    }
-
-    /**
-     * A link matches by name, by domain ("github", "github.com"), or, for
-     * longer queries, by any part of its address.
-     */
-    private fun linkMatchScore(link: SavedLink, query: String): Int {
-        val compactQuery = SearchMatcher.compact(query)
-        val inAddress = compactQuery.length >= 4 &&
-            SearchMatcher.compact(link.url.substringAfter("://")).contains(compactQuery)
-        return maxOf(
-            SearchMatcher.matchScore(query, link.name),
-            SearchMatcher.matchScore(query, LinkUrls.host(link.url)),
-            if (inAddress) 72 else 0,
-        )
-    }
-
-    private fun appMatchScore(appLabel: String, query: String): Int =
-        SearchMatcher.matchScore(query, appLabel)
-
-    private fun indexedAppFor(app: AppModel) = AppIndex.indexedAppFor(app)
-
-    private fun shouldHideAppFromLauncherSearch(app: AppModel): Boolean {
+    private fun shouldHideAppFromLauncherSearch(app: AppModel, normalizedLabel: String): Boolean {
         if (flag != Constants.FLAG_LAUNCH_APP) return false
-        val normalizedLabel = SearchMatcher.normalize(app.appLabel)
         if (normalizedLabel != "settings" && normalizedLabel != "system settings") return false
         val normalizedPackage = app.appPackage.lowercase()
         val normalizedActivity = app.activityClassName?.lowercase().orEmpty()
         return normalizedPackage.contains("settings") || normalizedActivity.contains("settings")
     }
 
-    private fun contactMatchScore(contact: SearchResult.Contact, query: String): Int =
+    private fun contactMatchScore(contact: IndexedContact, query: SearchMatcher.Prepared, queryDigits: String): Int =
         maxOf(
             SearchMatcher.matchScore(query, contact.name),
-            phoneMatchScore(contact.phoneNumber, query)
+            phoneMatchScore(contact.phoneDigits, queryDigits)
         )
 
-    private fun phoneMatchScore(phoneNumber: String, query: String): Int {
-        val normalizedQuery = query.filter { it.isDigit() || it == '+' }
+    private fun phoneMatchScore(normalizedPhoneNumber: String, normalizedQuery: String): Int {
         if (normalizedQuery.isBlank()) return 0
-        val normalizedPhoneNumber = phoneNumber.filter { it.isDigit() || it == '+' }
         return when {
             normalizedPhoneNumber == normalizedQuery -> 100
             normalizedPhoneNumber.startsWith(normalizedQuery) -> 95
@@ -500,9 +483,14 @@ class AppDrawerState(
         return remainder.ifBlank { null }
     }
 
-    private fun sigmoid(value: Float): Float =
-        (1f / (1f + exp(-value.toDouble()))).toFloat()
+    private companion object {
+        /** Above every match tier and above a learned prefix. */
+        const val PINNED_TIER = 2000
+        const val SUGGESTIONS = 4
+    }
 }
+
+private fun dialableChars(value: String): String = value.filter { it.isDigit() || it == '+' }
 
 /**
  * Prefix-matches "new chat", so "ne", "new", "new c" surface the chat row.
@@ -516,6 +504,26 @@ internal fun matchesChatGptTrigger(query: String, botName: String): Boolean {
     if (q == "ai" || q == "chat" || q == botName.trim().lowercase()) return true
     return listOf("new chat", "newchat").any { it.startsWith(q) }
 }
+
+/**
+ * A link matches by name, by domain ("github", "github.com"), or, for
+ * longer queries, by any part of its address. A domain match sits a tier
+ * below names, so "g" lists Gmail above a github.com link, unless the whole
+ * domain was typed.
+ */
+internal fun linkMatchScore(link: SavedLink, query: SearchMatcher.Prepared): Int {
+    val compactQuery = query.compact
+    val inAddress = compactQuery.length >= 4 &&
+        SearchMatcher.compact(link.url.substringAfter("://")).contains(compactQuery)
+    val host = SearchMatcher.matchScore(query, SearchMatcher.Prepared(LinkUrls.host(link.url)))
+    return maxOf(
+        SearchMatcher.nameScore(query, SearchMatcher.Prepared(link.name)),
+        if (host == 100) host else minOf(host, LINK_ADDRESS_SCORE),
+        if (inAddress) 72 else 0,
+    )
+}
+
+private const val LINK_ADDRESS_SCORE = 84
 
 /** The result a query opens on its own: the only one left, when it is an app, saved link, or pinned shortcut or PWA. */
 internal fun singleAutoOpenTarget(results: List<SearchResult>): SearchResult? =

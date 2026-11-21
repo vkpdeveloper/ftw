@@ -30,6 +30,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 /**
  * A minimal text field that matches the FTW visual language: thin
@@ -73,13 +81,39 @@ fun SimpleTextField(
         handleColor = FtwTheme.colors.primary,
         backgroundColor = FtwTheme.colors.primaryTrans50,
     )
+    val glass = isGlass
+    // Glass: the field is a frosted capsule that brightens and grows a touch while focused.
+    var focused by remember { mutableStateOf(false) }
+    val lit by animateFloatAsState(
+        targetValue = if (glass && focused) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+        label = "fieldFocus",
+    )
+    val dark = glassDark()
     CompositionLocalProvider(LocalTextSelectionColors provides colors) {
         Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(2.dp))
-                .background(FtwTheme.colors.primaryShade)
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+            modifier = if (glass) {
+                val rest = if (dark) 0.06f else 0.30f
+                val bright = if (dark) 0.16f else 0.55f
+                modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val scale = 1f + 0.02f * lit
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .glass(
+                        cornerRadius = 22.dp,
+                        tint = Color.White.copy(alpha = rest + (bright - rest) * lit),
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            } else {
+                modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(FtwTheme.colors.primaryShade)
+                    .padding(horizontal = 8.dp, vertical = 12.dp)
+            },
         ) {
             BasicTextField(
                 value = tfv,
@@ -109,7 +143,8 @@ fun SimpleTextField(
                         onFocusChanged?.let { callback ->
                             Modifier.onFocusChanged { callback(it.isFocused) }
                         } ?: Modifier
-                    ),
+                    )
+                    .then(if (glass) Modifier.onFocusChanged { focused = it.isFocused } else Modifier),
                 decorationBox = { innerTextField ->
                     if (tfv.text.isEmpty() && placeholder.isNotEmpty()) {
                         FtwText(

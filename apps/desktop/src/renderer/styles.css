@@ -1,0 +1,345 @@
+@import 'tailwindcss';
+
+/* The phone app's own font files, so both screens use the same face. */
+@font-face { font-family: 'Geist'; src: url('../../../../app/src/main/res/font/geist.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Geist Serif'; src: url('../../../../app/src/main/res/font/geist_serif.ttf'); font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('../../../../app/src/main/res/font/geist_mono.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Geist Pixel'; src: url('../../../../app/src/main/res/font/geist_pixel.ttf'); font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('../../../../app/src/main/res/font/inter.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Figtree'; src: url('../../../../app/src/main/res/font/figtree.ttf'); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: 'Google Sans Flex'; src: url('../../../../app/src/main/res/font/google_sans_flex.ttf'); font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: 'Outfit'; src: url('../../../../app/src/main/res/font/outfit.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Nunito'; src: url('../../../../app/src/main/res/font/nunito.ttf'); font-weight: 200 1000; font-display: swap; }
+@font-face { font-family: 'Fraunces'; src: url('../../../../app/src/main/res/font/fraunces.ttf'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('../../../../app/src/main/res/font/jetbrains_mono.ttf'); font-weight: 100 800; font-display: swap; }
+
+/* Pure black or white, one ink for text. Ink and font follow the phone once paired. */
+:root {
+  --bg: #000;
+  --ink: #fff;
+  --surface: rgb(255 255 255 / 0.11);
+  --surface-strong: rgb(255 255 255 / 0.16);
+  --font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Cantarell', 'Ubuntu', sans-serif;
+  --display-weight: 300;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --bg: #fff;
+    --ink: #000;
+    --surface: rgb(0 0 0 / 0.07);
+    --surface-strong: rgb(0 0 0 / 0.1);
+    color-scheme: light;
+  }
+}
+:root[data-theme='dark'] {
+  --bg: #000;
+  --surface: rgb(255 255 255 / 0.11);
+  --surface-strong: rgb(255 255 255 / 0.16);
+  color-scheme: dark;
+}
+:root[data-theme='light'] {
+  --bg: #fff;
+  --surface: rgb(0 0 0 / 0.07);
+  --surface-strong: rgb(0 0 0 / 0.1);
+  color-scheme: light;
+}
+
+/*
+ * Liquid glass (macOS only, data-look="liquid"). The main window sits on a
+ * native NSGlassEffectView (main/glass.ts), so the page itself is only a
+ * see-through tint of the phone's black or white. Controls and panels on top
+ * are glass of their own: a light fill over a blur of what is under them, a
+ * thin bright rim that is strongest along the top edge, and a soft shadow.
+ * Like macOS, not iOS: no lens bending, no jelly, quiet motion.
+ * --bg stays solid because text-bg and bg-bg mean "the opposite of ink".
+ */
+:root[data-look='liquid'] {
+  --page: rgb(0 0 0 / 0.7);
+  --surface: rgb(255 255 255 / 0.085);
+  --surface-strong: rgb(255 255 255 / 0.15);
+  --glass-fill: rgb(44 44 48 / 0.38);
+  --glass-fill-strong: rgb(24 24 27 / 0.7);
+  --glass-rim: rgb(255 255 255 / 0.24);
+  --glass-edge: rgb(255 255 255 / 0.07);
+  --glass-shadow: rgb(0 0 0 / 0.38);
+}
+:root[data-look='liquid'][data-theme='light'] {
+  --page: rgb(255 255 255 / 0.66);
+  --surface: rgb(0 0 0 / 0.055);
+  --surface-strong: rgb(0 0 0 / 0.09);
+  --glass-fill: rgb(255 255 255 / 0.45);
+  --glass-fill-strong: rgb(250 250 252 / 0.78);
+  --glass-rim: rgb(255 255 255 / 0.85);
+  --glass-edge: rgb(0 0 0 / 0.08);
+  --glass-shadow: rgb(0 0 0 / 0.16);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-look='liquid']:not([data-theme]) {
+    --page: rgb(255 255 255 / 0.66);
+    --surface: rgb(0 0 0 / 0.055);
+    --surface-strong: rgb(0 0 0 / 0.09);
+    --glass-fill: rgb(255 255 255 / 0.45);
+    --glass-fill-strong: rgb(250 250 252 / 0.78);
+    --glass-rim: rgb(255 255 255 / 0.85);
+    --glass-edge: rgb(0 0 0 / 0.08);
+    --glass-shadow: rgb(0 0 0 / 0.16);
+  }
+}
+
+/* `liquid:` styles an element only while the window draws Liquid glass. */
+@custom-variant liquid (&:where([data-look='liquid'], [data-look='liquid'] *));
+
+/* A control: buttons, pills, fields, the dock. */
+@utility glass {
+  background-color: var(--glass-fill);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    inset 0 0 0 0.5px var(--glass-edge),
+    0 4px 16px -6px var(--glass-shadow);
+}
+/* A panel that floats over the page: sheets, menus, toasts, pop-overs. */
+@utility glass-panel {
+  background-color: var(--glass-fill-strong);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    inset 0 0 0 0.5px var(--glass-edge),
+    0 18px 48px -12px var(--glass-shadow);
+}
+/* Only the rim, for cards that sit flat in the page (setting groups, list cards). */
+@utility glass-rim {
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    inset 0 0 0 0.5px var(--glass-edge);
+}
+
+@theme {
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-surface: var(--surface);
+  --color-surface-strong: var(--surface-strong);
+  --font-sans: var(--font);
+}
+
+/* Element defaults sit in the base layer so utilities such as text-bg win. */
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--page, var(--bg));
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 15px;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+  body.transparent {
+    background: transparent;
+  }
+  /* The window's corners, which the glass under the page is cut to as well (WINDOW_RADIUS). */
+  [data-look='liquid'] body:not(.transparent) {
+    border-radius: 16px;
+  }
+  input,
+  textarea,
+  button {
+    font: inherit;
+    color: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--ink) 55%, transparent);
+    outline-offset: 2px;
+  }
+  /* Text fields sit inside pills and show a caret, so a ring would only box the text. */
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: none;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: color-mix(in srgb, var(--ink) 45%, transparent);
+  }
+}
+/* The dock floats over scrolling content, so its surface is laid on the page colour. */
+.dock-surface {
+  background: linear-gradient(var(--surface), var(--surface)) var(--bg);
+}
+[data-look='liquid'] .dock-surface {
+  background-color: var(--glass-fill);
+  background-image: none;
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    inset 0 0 0 0.5px var(--glass-edge),
+    0 10px 30px -10px var(--glass-shadow);
+}
+.selectable {
+  user-select: text;
+}
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+.display {
+  font-weight: var(--display-weight);
+  letter-spacing: -0.02em;
+}
+.scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent;
+}
+
+/* Chat answers, sized like the phone's markdown: headings are a step up or bold text, code is smaller mono. */
+.md {
+  overflow-wrap: anywhere;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md .md-table {
+  margin: 0.7em 0;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: 1em 0 0.4em;
+  font-size: 1em;
+  font-weight: 700;
+  line-height: 1.38;
+}
+.md h1 {
+  font-size: 1.11em;
+}
+.md ul,
+.md ol {
+  padding-left: 1.3em;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md li + li {
+  margin-top: 0.3em;
+}
+.md li::marker {
+  color: color-mix(in srgb, var(--ink) 55%, transparent);
+}
+.md strong {
+  font-weight: 700;
+}
+.md a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  cursor: pointer;
+}
+.md code {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.86em;
+  padding: 0.1em 0.35em;
+  border-radius: 6px;
+  background: var(--surface);
+}
+.md pre {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  overflow-x: auto;
+}
+.md pre code {
+  padding: 0;
+  background: none;
+  line-height: 1.5;
+}
+/* On glass the page surface is fainter, so code gets the stronger fill and blocks a rim like the other cards. */
+[data-look='liquid'] .md code {
+  background: var(--surface-strong);
+}
+[data-look='liquid'] .md pre {
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-rim),
+    inset 0 0 0 0.5px var(--glass-edge);
+}
+[data-look='liquid'] .md pre code {
+  background: none;
+}
+.md blockquote {
+  padding-left: 12px;
+  border-left: 2px solid color-mix(in srgb, var(--ink) 25%, transparent);
+  color: color-mix(in srgb, var(--ink) 75%, transparent);
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  margin: 1em 0;
+}
+.md .md-table {
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 0.93em;
+}
+.md th,
+.md td {
+  padding: 6px 12px 6px 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.md th {
+  font-weight: 700;
+}
+
+/* Tooltips fade in once from their trigger and close at once, so nothing keeps painting. */
+.tooltip {
+  transform-origin: var(--radix-tooltip-content-transform-origin);
+  animation: tooltip-in 120ms ease-out;
+}
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tooltip {
+    animation: none;
+  }
+}
+
+/* Photo tiles and file rows off screen skip layout and paint until scrolled near. */
+.tile {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 150px;
+}
+.file-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}

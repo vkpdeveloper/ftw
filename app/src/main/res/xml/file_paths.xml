@@ -2,4 +2,8 @@
 <paths>
     <cache-path name="camera" path="camera/" />
     <files-path name="chat" path="chat_attachments/" />
+    <!-- Copied images in clipboard history, so other apps can paste them. -->
+    <files-path name="clipboard" path="clipboard/" />
+    <!-- Files from computers on Android 9 and older (newer ones use MediaStore). -->
+    <external-files-path name="computers" path="Download/CalmOS/" />
 </paths>

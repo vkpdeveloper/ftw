@@ -48,6 +48,8 @@ import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLazySheet
+import androidx.compose.foundation.lazy.items
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import kotlinx.coroutines.launch
@@ -565,14 +567,15 @@ private fun PausedAppsSheet(viewModel: MainViewModel, initial: Set<String>, onDi
         onDispose { viewModel.appList.removeObserver(observer) }
     }
     var chosen by remember { mutableStateOf(initial) }
-    FtwSheet(onDismiss = onDismiss, title = "Paused apps") {
-        SheetText("Opening one of these starts the wait set in Paused apps.")
-        apps.orEmpty().distinctBy { it.appPackage }.forEach { app ->
+    val rows = remember(apps) { apps.orEmpty().distinctBy { it.appPackage } }
+    FtwLazySheet(onDismiss = onDismiss, title = "Paused apps") {
+        item(key = "note") { SheetText("Opening one of these starts the wait set in Paused apps.") }
+        items(rows, key = { it.appPackage }) { app ->
             OptionLine(app.appLabel, selected = app.appPackage in chosen) {
                 chosen = if (app.appPackage in chosen) chosen - app.appPackage else chosen + app.appPackage
             }
         }
-        SolidButton("Save", modifier = Modifier.padding(top = 12.dp)) { onSave(chosen) }
+        item(key = "save") { SolidButton("Save", modifier = Modifier.padding(top = 12.dp)) { onSave(chosen) } }
     }
 }
 

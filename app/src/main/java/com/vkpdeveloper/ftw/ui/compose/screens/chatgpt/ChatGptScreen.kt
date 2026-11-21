@@ -86,6 +86,9 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.rememberUpdatedState
+import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -163,6 +166,9 @@ import com.vkpdeveloper.ftw.chatgpt.composerBackLabel
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.GroupLabel
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 
 @Composable
@@ -207,6 +213,7 @@ fun ChatGptScreen(
     var titleMenu by remember { mutableStateOf(false) }
     val canRename = state.meetYourBotStage == null && state.messages.isNotEmpty()
     val emptyChat = state.messages.isEmpty() && state.responsePhase == null && state.meetYourBotStage == null
+    ChatGlassRoot {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -220,7 +227,7 @@ fun ChatGptScreen(
         ChatTopBar(
             onBack = onBack,
             trailing = if (emptyChat) null else {
-                { RoundIconButton(R.drawable.ic_hi_plus, "New chat", onClick = onNewChat) }
+                { RoundIconButton(R.drawable.ic_hi_plus, "New chat", inBar = true, onClick = onNewChat) }
             },
             centerTitle = false,
         ) {
@@ -309,6 +316,7 @@ fun ChatGptScreen(
             -> SignedOutState(state.statusMessage, onConnect)
         }
     }
+    }
 }
 
 /**
@@ -323,17 +331,29 @@ internal fun ChatTopBar(
     centerTitle: Boolean = true,
     title: @Composable () -> Unit,
 ) {
+    val glass = isGlass
+    // Glass: the whole bar floats as one capsule, back and the button inside it.
+    val backSource = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp),
+        modifier = if (glass) {
+            Modifier.fillMaxWidth().glass(cornerRadius = 24.dp).height(48.dp).padding(horizontal = 2.dp)
+        } else {
+            Modifier.fillMaxWidth().height(44.dp)
+        },
     ) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
+                .then(if (glass) Modifier.glassPress(backSource, pressedScale = 1.12f) else Modifier)
                 .size(44.dp)
                 .clip(CircleShape)
-                .clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack),
+                .then(
+                    if (glass) {
+                        Modifier.clickable(backSource, indication = null, onClickLabel = "Back", role = Role.Button, onClick = onBack)
+                    } else {
+                        Modifier.clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -358,7 +378,7 @@ internal fun ChatTopBar(
             ) { title() }
         }
         trailing?.let {
-            Box(modifier = Modifier.align(Alignment.CenterEnd)) { it() }
+            Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = if (glass) 2.dp else 0.dp)) { it() }
         }
     }
 }
@@ -370,14 +390,30 @@ internal fun RoundIconButton(
     size: Dp = 40.dp,
     filled: Boolean = false,
     enabled: Boolean = true,
+    // Sits inside a glass bar: in Glass it only swells, the bar is its glass.
+    inBar: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
+    val source = remember { MutableInteractionSource() }
+    val modifier = if (!isGlass) {
+        Modifier
             .size(size)
             .clip(CircleShape)
             .background(if (filled) FtwTheme.colors.primary else dockSurface())
-            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
+    } else {
+        val surface = when {
+            filled -> Modifier.glassPress(source).clip(CircleShape).background(FtwTheme.colors.primary)
+            inBar -> Modifier.glassPress(source, pressedScale = 1.12f).clip(CircleShape)
+            else -> Modifier.glassPress(source).glass(cornerRadius = size / 2, tint = pressedTint(source)).clip(CircleShape)
+        }
+        Modifier
+            .size(size)
+            .then(surface)
+            .clickable(source, indication = null, enabled = enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
+    }
+    Box(
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -464,7 +500,7 @@ private fun ColumnScope.Conversation(
     onAddAttachments: ((List<Uri>) -> Unit)?,
     onRemoveAttachment: (String) -> Unit,
 ) {
-    val rows = chatRows(state)
+    val rows = remember(state.messages, state.isResponding, state.pendingApproval) { chatRows(state) }
     // A chat opened with messages starts at its end instead of scrolling there.
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (rows.size - 1).coerceAtLeast(0))
     var opened by remember { mutableStateOf(false) }
@@ -512,7 +548,8 @@ private fun ColumnScope.Conversation(
     var selecting by remember { mutableStateOf<ChatGptMessageUi?>(null) }
     val latestUserMessageId = state.messages.lastOrNull { it.role == ChatGptMessageUi.Role.USER }?.id
     // Errors, Continue and the like sit under the last message, as part of the chat.
-    val hasNotices = state.hasNotices()
+    val notices = state.notices()
+    val hasNotices = notices != null
     val visibleItemCount = rows.size + if (hasNotices) 1 else 0
     // Copy, share and redo show under the newest finished answer only.
     val lastAnswerId = state.messages.lastOrNull()
@@ -532,7 +569,6 @@ private fun ColumnScope.Conversation(
     }
     LaunchedEffect(
         visibleItemCount,
-        renderedTextLength,
         state.responsePhase,
         state.pendingApproval,
         state.statusMessage,
@@ -544,6 +580,14 @@ private fun ColumnScope.Conversation(
     ) {
         if (followLatest) listState.scrollToBottom(visibleItemCount, animate = opened)
         opened = true
+    }
+    // Text streaming into the last row follows without animation: restarting an
+    // animated scroll on every token never lets one finish. A jump already
+    // running (above) is left to land.
+    LaunchedEffect(renderedTextLength) {
+        if (opened && followLatest && !listState.isScrollInProgress) {
+            listState.scrollToBottom(visibleItemCount, animate = false)
+        }
     }
     // Tapping the composer means "I want to be at the end", and the keyboard then
     // animates the viewport shorter under us, so the bottom has to be re-taken
@@ -569,47 +613,37 @@ private fun ColumnScope.Conversation(
             },
             modifier = Modifier.weight(1f),
         )
-        if (hasNotices) {
-            ChatNotices(state, onConnect, onRetry, onContinue, onAnswerMemory)
-        }
+        notices?.let { ChatNotices(it, onConnect, onRetry, onContinue, onAnswerMemory) }
     } else {
+        // Callbacks read through state so the list below sees the same lambdas
+        // every time and skips while only the draft changes.
+        val currentRegenerate by rememberUpdatedState(onRegenerate)
+        val currentConnect by rememberUpdatedState(onConnect)
+        val currentRetry by rememberUpdatedState(onRetry)
+        val currentContinue by rememberUpdatedState(onContinue)
+        val currentAnswerMemory by rememberUpdatedState(onAnswerMemory)
         Box(modifier = Modifier.weight(1f)) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(userScrollConnection),
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(rows, key = { it.key }) { row ->
-                    val isNew = remember(row.key) { row.key !in shown }
-                    SideEffect { shown += row.key }
-                    val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
-                    Box(modifier = if (sent) Modifier.flyUpFrom { composerTop } else Modifier.riseIn(isNew)) {
-                        when (row) {
-                            is ChatRow.Message -> Column {
-                                ConversationMessage(row.message, onLongPress = { optionsFor = it })
-                                if (row.message.id == lastAnswerId) {
-                                    AnswerActions(
-                                        text = row.message.text,
-                                        canRegenerate = state.canRegenerate,
-                                        onRegenerate = {
-                                            context.hapticTick()
-                                            onRegenerate()
-                                        },
-                                    )
-                                }
-                            }
-                            is ChatRow.Work -> WorkBlock(row)
-                        }
+            ConversationList(
+                rows = rows,
+                listState = listState,
+                userScrollConnection = userScrollConnection,
+                shown = shown,
+                composerTop = remember { { composerTop } },
+                lastAnswerId = lastAnswerId,
+                canRegenerate = state.canRegenerate,
+                notices = notices,
+                onLongPress = remember { { message: ChatGptMessageUi -> optionsFor = message } },
+                onRegenerate = remember(context) {
+                    {
+                        context.hapticTick()
+                        currentRegenerate()
                     }
-                }
-                if (hasNotices) {
-                    item(key = "notices") {
-                        ChatNotices(state, onConnect, onRetry, onContinue, onAnswerMemory)
-                    }
-                }
-            }
+                },
+                onConnect = remember { { currentConnect() } },
+                onRetry = remember { { currentRetry() } },
+                onContinue = remember { { currentContinue() } },
+                onAnswerMemory = remember { { keep: Boolean -> currentAnswerMemory(keep) } },
+            )
             JumpToLatest(
                 visible = showJump,
                 onClick = {
@@ -777,6 +811,62 @@ private fun ColumnScope.Conversation(
 }
 
 /**
+ * The messages and steps. Kept apart from the composer so typing a draft, which
+ * changes the screen's state on every key, leaves the conversation untouched.
+ */
+@Composable
+private fun ConversationList(
+    rows: List<ChatRow>,
+    listState: LazyListState,
+    userScrollConnection: NestedScrollConnection,
+    shown: MutableSet<String>,
+    composerTop: () -> Float,
+    lastAnswerId: String?,
+    canRegenerate: Boolean,
+    notices: ChatNoticesUi?,
+    onLongPress: (ChatGptMessageUi) -> Unit,
+    onRegenerate: () -> Unit,
+    onConnect: () -> Unit,
+    onRetry: () -> Unit,
+    onContinue: () -> Unit,
+    onAnswerMemory: (Boolean) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(userScrollConnection),
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(rows, key = { it.key }) { row ->
+            val isNew = remember(row.key) { row.key !in shown }
+            SideEffect { shown += row.key }
+            val sent = isNew && row is ChatRow.Message && row.message.role == ChatGptMessageUi.Role.USER
+            Box(modifier = if (sent) Modifier.flyUpFrom(composerTop) else Modifier.riseIn(isNew)) {
+                when (row) {
+                    is ChatRow.Message -> Column {
+                        ConversationMessage(row.message, onLongPress = onLongPress)
+                        if (row.message.id == lastAnswerId) {
+                            AnswerActions(
+                                text = row.message.text,
+                                canRegenerate = canRegenerate,
+                                onRegenerate = onRegenerate,
+                            )
+                        }
+                    }
+                    is ChatRow.Work -> WorkBlock(row)
+                }
+            }
+        }
+        if (notices != null) {
+            item(key = "notices") {
+                ChatNotices(notices, onConnect, onRetry, onContinue, onAnswerMemory)
+            }
+        }
+    }
+}
+
+/**
  * An empty chat is the way back in: the latest chats, then starters drawn
  * from features the user actually configured, which also hint that the
  * assistant can read the launcher's own spend, habits and screen time. Both
@@ -792,6 +882,7 @@ private fun EmptyConversation(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val times = remember(recent) { ChatTimes(context) }
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
         Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             if (recent.isNotEmpty()) {
@@ -799,7 +890,7 @@ private fun EmptyConversation(
                 recent.forEach { chat ->
                     EmptyChatRow(
                         text = chat.title.ifBlank { "Untitled chat" },
-                        trailing = chatTime(context, chat.updatedAt),
+                        trailing = times.label(chat.updatedAt),
                         onClick = { onOpenChat(chat.id) },
                     )
                 }
@@ -851,9 +942,31 @@ private fun EmptyChatRow(text: String, trailing: String? = null, dim: Boolean = 
  * the error with Retry, Continue, a memory to keep, a missing access, a lost
  * sign-in.
  */
+@Immutable
+private data class ChatNoticesUi(
+    val cutShort: Boolean,
+    val isResponding: Boolean,
+    val statusMessage: String?,
+    val blockedCapability: BlockedCapabilityUi?,
+    val memorySuggestion: MemorySuggestion?,
+    val accountState: ChatGptAccountState,
+    val canRetry: Boolean,
+)
+
+/** Just what the notices read, or null when there are none. */
+private fun ChatGptUiState.notices(): ChatNoticesUi? {
+    val any = (cutShort && !isResponding && statusMessage == null) ||
+        (blockedCapability != null && !isResponding) ||
+        (memorySuggestion != null && !isResponding) ||
+        accountState != ChatGptAccountState.READY ||
+        statusMessage != null
+    if (!any) return null
+    return ChatNoticesUi(cutShort, isResponding, statusMessage, blockedCapability, memorySuggestion, accountState, canRetry)
+}
+
 @Composable
 private fun ChatNotices(
-    state: ChatGptUiState,
+    state: ChatNoticesUi,
     onConnect: () -> Unit,
     onRetry: () -> Unit,
     onContinue: () -> Unit,
@@ -898,13 +1011,6 @@ private fun ChatNotices(
         }
     }
 }
-
-private fun ChatGptUiState.hasNotices(): Boolean =
-    (cutShort && !isResponding && statusMessage == null) ||
-        (blockedCapability != null && !isResponding) ||
-        (memorySuggestion != null && !isResponding) ||
-        accountState != ChatGptAccountState.READY ||
-        statusMessage != null
 
 @Composable
 private fun NoticeRow(text: String, actions: @Composable () -> Unit) {
@@ -985,8 +1091,9 @@ private fun BoxScope.JumpToLatest(visible: Boolean, onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .then(if (isGlass) Modifier.glass(cornerRadius = 20.dp) else Modifier)
                 .clip(CircleShape)
-                .background(raisedSurface())
+                .background(if (isGlass) Color.Transparent else raisedSurface())
                 .clickable(onClickLabel = "Jump to latest", role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -1105,14 +1212,18 @@ internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGp
             if (message.attachments.isNotEmpty()) MessageAttachments(message.attachments, USER_BUBBLE_MAX_WIDTH)
             // Only as wide as the text, up to most of the row.
             if (message.text.isNotBlank() || message.attachments.isEmpty()) {
+                val bubble = if (isGlass) {
+                    Modifier.glass(cornerRadius = 22.dp, tint = chatGlassTint(lighter = true)).clip(RoundedCornerShape(22.dp))
+                } else {
+                    Modifier.clip(RoundedCornerShape(22.dp)).background(dockSurface())
+                }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                     MarkdownText(
                         markdown = message.text,
                         color = FtwTheme.colors.primary,
                         modifier = Modifier
                             .widthIn(max = maxWidth * USER_BUBBLE_MAX_WIDTH)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(dockSurface())
+                            .then(bubble)
                             .then(copyOnLongPress)
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
@@ -1278,6 +1389,14 @@ private fun MessageComposer(
     }
     val voicePhase = dictation?.phase
     val talking = voicePhase != null && voicePhase != Dictation.Phase.IDLE
+    val glass = isGlass
+    // Glass: the capsule brightens while it has focus, like iOS Messages.
+    var focused by remember { mutableStateOf(false) }
+    val pill = if (glass) {
+        Modifier.glass(cornerRadius = DOCK_HEIGHT / 2, tint = chatGlassTint(lighter = focused)).clip(RoundedCornerShape(DOCK_HEIGHT / 2))
+    } else {
+        Modifier.clip(RoundedCornerShape(DOCK_HEIGHT / 2)).background(dockSurface())
+    }
 
     Row(
         modifier = Modifier
@@ -1292,8 +1411,7 @@ private fun MessageComposer(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = DOCK_HEIGHT)
-                    .clip(RoundedCornerShape(DOCK_HEIGHT / 2))
-                    .background(dockSurface()),
+                    .then(pill),
             ) {
                 if (attachments.isNotEmpty()) {
                     ComposerAttachments(
@@ -1339,7 +1457,10 @@ private fun MessageComposer(
                                     .fillMaxWidth()
                                     .heightIn(max = 144.dp)
                                     .focusRequester(focusRequester)
-                                    .onFocusChanged { if (it.isFocused) onFocused() }
+                                    .onFocusChanged {
+                                        focused = it.isFocused
+                                        if (it.isFocused) onFocused()
+                                    }
                                     // Hardware keyboards keep the familiar contract: Enter
                                     // sends, Shift+Enter breaks the line.
                                     .onPreviewKeyEvent { event ->
@@ -1397,7 +1518,7 @@ private fun MessageComposer(
             canClose = onClose != null,
         )
         CapabilityEnabler(prefs) { enable ->
-            ComposerButton(action = action, enabled = enabled) {
+            ComposerButton(action = action, enabled = enabled, glass = glass) {
                 when (action) {
                     ComposerAction.STOP -> {
                         context.hapticTick()
@@ -1429,8 +1550,9 @@ private fun ToolApproval(text: ApprovalText, onApprove: () -> Unit, onDeny: () -
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(dockSurface())
+            .then(
+                if (isGlass) Modifier.glass(cornerRadius = 28.dp) else Modifier.clip(RoundedCornerShape(28.dp)).background(dockSurface()),
+            )
             .padding(18.dp),
     ) {
         FtwText(text = "Allow this change?", style = FtwTheme.typography.textMedium)
@@ -1511,11 +1633,22 @@ enum class ComposerAction(@DrawableRes val icon: Int, val label: String) {
  * as a different control.
  */
 @Composable
-fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () -> Unit) {
+fun ComposerButton(
+    action: ComposerAction,
+    enabled: Boolean = true,
+    // Glass: a glass circle that swells on press; Send and Stop fill it with ink.
+    glass: Boolean = false,
+    onClick: () -> Unit,
+) {
     // Close and the mic stay quiet grey; only something ready to act on is filled.
     val filled = enabled && action != ComposerAction.CLOSE && action != ComposerAction.MIC
+    val source = remember { MutableInteractionSource() }
     val fill by animateColorAsState(
-        if (filled) FtwTheme.colors.primary else dockSurface(),
+        when {
+            filled -> FtwTheme.colors.primary
+            glass -> Color.Transparent
+            else -> dockSurface()
+        },
         tween(MORPH_MS),
         label = "composerFill",
     )
@@ -1528,12 +1661,23 @@ fun ComposerButton(action: ComposerAction, enabled: Boolean = true, onClick: () 
         tween(MORPH_MS),
         label = "composerTint",
     )
-    Box(
-        modifier = Modifier
+    val modifier = if (glass) {
+        Modifier
+            .size(DOCK_HEIGHT)
+            .glassPress(source)
+            .glass(cornerRadius = DOCK_HEIGHT / 2, tint = pressedTint(source))
+            .clip(CircleShape)
+            .background(fill)
+            .clickable(source, indication = null, enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
             .size(DOCK_HEIGHT)
             .clip(CircleShape)
             .background(fill)
-            .clickable(enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, onClickLabel = action.label, role = Role.Button, onClick = onClick)
+    }
+    Box(
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(

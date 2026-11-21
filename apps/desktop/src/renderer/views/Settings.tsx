@@ -1,0 +1,492 @@
+import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, Refresh01Icon } from '@hugeicons/core-free-icons'
+import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
+import { AnimatePresence, motion } from 'motion/react'
+import { useEffect, useState } from 'react'
+import type { CallAudioStatus, Candidate, Snapshot } from '../../shared/bridge'
+import { calm, timeAgo, useNow, useSnapshot } from '../lib/calm'
+import { bytesLabel, pathLabel } from '../lib/format'
+import { acceleratorFromHotkey } from '../lib/shortcut'
+import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Segmented, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
+
+let addOnOpen = false
+/** The next time Settings opens, it opens on the Add a phone sheet. */
+export function openAddPhoneNext() {
+  addOnOpen = true
+}
+
+export function Settings() {
+  const snap = useSnapshot()
+  const [adding, setAdding] = useState(() => {
+    const add = addOnOpen
+    addOnOpen = false
+    return add
+  })
+  // A pairing that finishes or starts elsewhere (tray, phone) should show the sheet.
+  useEffect(() => {
+    if (snap.pairing && snap.pairing.stage !== 'done') setAdding(true)
+  }, [snap.pairing])
+  return (
+    <Page title="Settings">
+      <Phones snap={snap} onAdd={() => setAdding(true)} />
+      <General snap={snap} />
+      <DeepSection snap={snap} />
+      <CallAudio />
+      <Cache />
+      <Group label="About">
+        <Row title="Version" trailing={<span className="text-ink/60">{snap.version}</span>} />
+        <Row title="This computer" sub={snap.fingerprint ? `Key ${snap.fingerprint.match(/.{1,4}/g)?.join(' ')}` : undefined} trailing={<span className="text-ink/60">{snap.desktopName}</span>} />
+      </Group>
+      <AddPhone snap={snap} open={adding} onClose={() => setAdding(false)} />
+    </Page>
+  )
+}
+
+function Phones({ snap, onAdd }: { snap: Snapshot; onAdd: () => void }) {
+  const now = useNow(30_000)
+  const [confirm, setConfirm] = useState<string | null>(null)
+  return (
+    <>
+      <Group label="Phones">
+        {snap.phones.map((phone) => (
+          <Row
+            key={phone.id}
+            title={phone.name}
+            sub={phone.connected ? `${pathLabel(phone.path)}, connected` : `${phone.path ? pathLabel(phone.path) : 'Away'}, last seen ${timeAgo(phone.lastSeen, now).toLowerCase()}`}
+            leading={<span className={`h-2 w-2 shrink-0 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/25'}`} />}
+            trailing={
+              confirm === phone.id ? (
+                <div className="flex gap-2">
+                  <Pill onClick={() => setConfirm(null)}>Keep</Pill>
+                  <Pill
+                    active
+                    onClick={() => {
+                      setConfirm(null)
+                      void calm.invoke('unpair', phone.id)
+                    }}
+                  >
+                    Unpair
+                  </Pill>
+                </div>
+              ) : (
+                <Pill onClick={() => setConfirm(phone.id)}>Unpair</Pill>
+              )
+            }
+          />
+        ))}
+        {snap.keysAvailable ? (
+          <Row title="Add a phone" leading={<Icon icon={Add01Icon} size={18} />} onClick={onAdd} />
+        ) : (
+          <Row title="Pairing is off" sub={snap.notes.keys ?? 'There is no safe place to keep the pairing key.'} dim />
+        )}
+      </Group>
+    </>
+  )
+}
+
+function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onClose: () => void }) {
+  const [refreshing, setRefreshing] = useState(false)
+  const pairing = snap.pairing
+  useEffect(() => {
+    if (!open) return
+    const refresh = () => {
+      setRefreshing(true)
+      void calm.invoke('refreshCandidates').finally(() => setRefreshing(false))
+    }
+    refresh()
+    const timer = setInterval(refresh, 5000)
+    return () => clearInterval(timer)
+  }, [open])
+  useEffect(() => {
+    if (pairing?.stage !== 'done') return
+    const timer = setTimeout(onClose, 1400)
+    return () => clearTimeout(timer)
+  }, [pairing?.stage, onClose])
+
+  const close = () => {
+    if (pairing && pairing.stage !== 'done') void calm.invoke('pairCancel')
+    onClose()
+  }
+  const candidates = snap.candidates.filter((c) => !c.paired)
+  return (
+    <Sheet open={open} onClose={close} title={pairing ? pairing.name : 'Add a phone'}>
+      <AnimatePresence mode="wait" initial={false}>
+        {pairing ? (
+          <motion.div key={pairing.stage} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={softSpring} className="px-1">
+            {pairing.stage === 'connecting' ? <div className="py-6 text-[15px] text-ink/60">Connecting</div> : null}
+            {pairing.stage === 'code' ? (
+              <div className="flex flex-col gap-4 py-2">
+                <div>
+                  <div className="selectable font-mono text-[48px] font-light tracking-[0.2em] tabular-nums">
+                    {pairing.code.slice(0, 3)} {pairing.code.slice(3)}
+                  </div>
+                  <OpenFor until={pairing.until} />
+                </div>
+                <div className="text-[14.5px] leading-relaxed text-ink/60">Tap Pair on the phone if it shows the same code.</div>
+                <div>
+                  <GhostButton onClick={close}>Cancel</GhostButton>
+                </div>
+              </div>
+            ) : null}
+            {pairing.stage === 'done' ? <div className="py-6 text-[17px]">Paired</div> : null}
+            {pairing.stage === 'failed' ? (
+              <div className="flex flex-col gap-4 py-2">
+                <div className="text-[15px] leading-relaxed">{pairing.message}</div>
+                <div className="flex gap-2">
+                  <SolidButton onClick={() => void calm.invoke('pairCancel')}>Try again</SolidButton>
+                  <GhostButton onClick={close}>Close</GhostButton>
+                </div>
+              </div>
+            ) : null}
+          </motion.div>
+        ) : (
+          <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div className="px-1 pb-3 text-[14px] leading-relaxed text-ink/60">{'On your phone: Settings > Computers > Pair a computer.'}</div>
+            <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] liquid:bg-surface liquid:glass-rim [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">
+              {candidates.map((c, i) => (
+                <Rise key={c.key} index={i}>
+                  <CandidateRow candidate={c} />
+                </Rise>
+              ))}
+              <Row
+                title={<span className="text-ink/50">{candidates.length ? 'Looking for more' : 'Looking for phones'}</span>}
+                trailing={
+                  <motion.span animate={{ rotate: refreshing ? 180 : 0 }} transition={softSpring} className="grid text-ink/40">
+                    <Icon icon={Refresh01Icon} size={16} />
+                  </motion.span>
+                }
+              />
+              <TypedAddress />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </Sheet>
+  )
+}
+
+/** "Open for 1:42": the phone's pairing window, counting down under the code. */
+function OpenFor({ until }: { until: number }) {
+  const now = useNow(1000)
+  const left = Math.max(0, Math.ceil((until - now) / 1000))
+  return <div className="pt-1 text-[13.5px] tabular-nums text-ink/50">{`Open for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`}</div>
+}
+
+/** For a phone discovery does not see: its Wi-Fi or Tailscale address, typed in. */
+function TypedAddress() {
+  const toast = useToast()
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const pair = async () => {
+    if (!text.trim()) return
+    if (!(await calm.invoke('pair', `addr:${text.trim()}`))) toast('That is not an address')
+  }
+  if (!open) return <Row title="Not here? Type its address" onClick={() => setOpen(true)} />
+  return (
+    <div className="p-2.5">
+      <PillField
+        value={text}
+        onChange={setText}
+        onSubmit={() => void pair()}
+        autoFocus
+        placeholder="192.168.1.20 or pixel.tailnet.ts.net"
+        trailing={<SolidButton disabled={!text.trim()} onClick={() => void pair()}>Pair</SolidButton>}
+      />
+    </div>
+  )
+}
+
+function CandidateRow({ candidate }: { candidate: Candidate }) {
+  return (
+    <Row
+      title={candidate.name}
+      sub={pathLabel(candidate.path)}
+      onClick={() => void calm.invoke('pair', candidate.key)}
+      trailing={<span className="text-[13.5px] text-ink/60">Pair</span>}
+    />
+  )
+}
+
+function DeepSection({ snap }: { snap: Snapshot }) {
+  const toast = useToast()
+  const [known, setKnown] = useState<string[]>([])
+  const [app, setApp] = useState('')
+  const [site, setSite] = useState('')
+  useEffect(() => {
+    void calm.invoke('desktopApps').then(setKnown)
+  }, [])
+  const { blockedApps, blockedSites, extensionToken } = snap.settings
+  const addApp = (name: string) => {
+    const value = name.trim()
+    if (!value || blockedApps.some((a) => a.toLowerCase() === value.toLowerCase())) return
+    void calm.invoke('setSettings', { blockedApps: [...blockedApps, value] })
+    setApp('')
+  }
+  const addSite = () => {
+    const value = site
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/^www\./, '')
+    if (!value || !value.includes('.') || blockedSites.includes(value)) return
+    void calm.invoke('setSettings', { blockedSites: [...blockedSites, value] })
+    setSite('')
+  }
+  const suggestions = known.filter((k) => !blockedApps.some((a) => a.toLowerCase() === k.toLowerCase())).slice(0, 8)
+  const [sheet, setSheet] = useState<'apps' | 'sites' | null>(null)
+  const listed = (items: string[]) => (items.length ? items.join(', ') : 'None yet')
+
+  return (
+    <>
+      <Group label="Deep mode on this computer">
+        <Row title="Apps to close" sub={listed(blockedApps)} onClick={() => setSheet('apps')} trailing={<Icon icon={ArrowRight01Icon} size={16} className="text-ink/35" />} />
+        <Row
+          title="Sites to block"
+          sub={blockedSites.length || snap.extensionConnected ? listed(blockedSites) : 'None yet, needs the Chrome extension'}
+          onClick={() => setSheet('sites')}
+          trailing={<Icon icon={ArrowRight01Icon} size={16} className="text-ink/35" />}
+        />
+      </Group>
+      <Sheet open={sheet === 'apps'} onClose={() => setSheet(null)} title="Apps to close">
+        <div className="px-1 pb-2">
+          <Chips items={blockedApps} onRemove={(a) => void calm.invoke('setSettings', { blockedApps: blockedApps.filter((x) => x !== a) })} />
+          <div className="pt-3">
+            <PillField value={app} onChange={setApp} onSubmit={() => addApp(app)} placeholder="App name" trailing={<RoundButton icon={Add01Icon} label="Add app" size={38} active={!!app.trim()} onClick={() => addApp(app)} />} />
+          </div>
+          {suggestions.length ? (
+            <div className="flex flex-wrap gap-1.5 pt-2.5">
+              {suggestions.map((s) => (
+                <button key={s} onClick={() => addApp(s)} className="h-7 rounded-full px-2.5 text-[12.5px] text-ink/55 ring-1 ring-ink/15 hover:text-ink hover:ring-ink/35">
+                  {s}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </Sheet>
+      <Sheet open={sheet === 'sites'} onClose={() => setSheet(null)} title="Sites to block">
+        <div className="px-1 pb-3">
+          <Chips items={blockedSites} onRemove={(s) => void calm.invoke('setSettings', { blockedSites: blockedSites.filter((x) => x !== s) })} />
+          <div className="pt-3">
+            <PillField value={site} onChange={setSite} onSubmit={addSite} placeholder="example.com" trailing={<RoundButton icon={Add01Icon} label="Add site" size={38} active={!!site.trim()} onClick={addSite} />} />
+          </div>
+        </div>
+        <Group label="Site blocker for Chrome">
+          <Row
+            title={snap.extensionConnected ? 'Connected' : 'Not connected'}
+            trailing={<Pill onClick={() => void calm.invoke('openExtensionFolder')}>Show folder</Pill>}
+          />
+          <Row
+            title="Extension key"
+            sub={<span className="font-mono">{extensionToken.slice(0, 8)}...</span>}
+            trailing={
+              <div className="flex gap-2">
+                <RoundButton
+                  icon={Copy01Icon}
+                  label="Copy key"
+                  size={34}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(extensionToken)
+                    toast('Key copied')
+                  }}
+                />
+                <Pill
+                  onClick={() => {
+                    const bytes = crypto.getRandomValues(new Uint8Array(16))
+                    void calm.invoke('setSettings', { extensionToken: [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') })
+                    toast('New key made, paste it in the extension again')
+                  }}
+                >
+                  New key
+                </Pill>
+              </div>
+            }
+          />
+        </Group>
+        {snap.extensionConnected ? null : (
+          <div className="px-2 pb-2 pt-3 text-[13px] leading-relaxed text-ink/50">Load the extension folder in chrome://extensions, then paste the key in its options.</div>
+        )}
+      </Sheet>
+    </>
+  )
+}
+
+function Chips({ items, onRemove }: { items: string[]; onRemove: (item: string) => void }) {
+  if (!items.length) return <div className="text-[13px] text-ink/40">None yet</div>
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      <AnimatePresence initial={false}>
+        {items.map((item) => (
+          <motion.span
+            key={item}
+            layout
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            transition={softSpring}
+            className="inline-flex h-8 items-center gap-1 rounded-full bg-surface-strong pl-3 pr-1 text-[13.5px] liquid:glass-rim"
+          >
+            {item}
+            <button onClick={() => onRemove(item)} aria-label={`Remove ${item}`} className="grid h-6 w-6 place-items-center rounded-full text-ink/50 hover:text-ink">
+              <Icon icon={Cancel01Icon} size={13} />
+            </button>
+          </motion.span>
+        ))}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+function General({ snap }: { snap: Snapshot }) {
+  const { settings, os, notes } = snap
+  const recorder = useHotkeyRecorder({
+    validate: (hotkey) => acceleratorFromHotkey(hotkey) !== null,
+    onRecord: (hotkey) => {
+      const shortcut = acceleratorFromHotkey(hotkey)
+      if (shortcut) void calm.invoke('setSettings', { shortcut })
+    },
+  })
+
+  return (
+    <Group label="This computer">
+      <Row
+        title="Share clipboard"
+        sub="Copy on one, paste on the other"
+        trailing={<Switch label="Share clipboard" checked={settings.clipboardSync} onChange={(on) => void calm.invoke('setSettings', { clipboardSync: on })} />}
+      />
+      <Row
+        title="Open at login"
+        trailing={<Switch label="Open at login" checked={settings.startAtLogin} onChange={(on) => void calm.invoke('setSettings', { startAtLogin: on })} />}
+      />
+      {os === 'darwin' ? (
+        <Row
+          title="Style"
+          trailing={
+            <div className="w-[220px]">
+              <Segmented
+                options={[
+                  { value: 'liquid', label: 'Liquid glass' },
+                  { value: 'paper', label: 'Paper' },
+                ]}
+                value={settings.look}
+                onChange={(look) => void calm.invoke('setSettings', { look })}
+              />
+            </div>
+          }
+        />
+      ) : null}
+      {os === 'darwin' ? (
+        <Row
+          title="Hide from Dock in the background"
+          trailing={
+            <Switch
+              label="Hide from Dock in the background"
+              checked={settings.hideDockInBackground}
+              onChange={(on) => void calm.invoke('setSettings', { hideDockInBackground: on })}
+            />
+          }
+        />
+      ) : null}
+      <Row
+        title="Ask your phone"
+        sub={notes.shortcut ?? (recorder.isRecording ? 'Press the new keys, or Esc' : undefined)}
+        trailing={
+          recorder.isRecording ? (
+            <Pill active onClick={recorder.cancelRecording}>
+              Press keys
+            </Pill>
+          ) : (
+            <button onClick={recorder.startRecording} aria-label="Change shortcut" className="rounded-[8px] p-1 transition-opacity hover:opacity-70">
+              <Keys accelerator={settings.shortcut} />
+            </button>
+          )
+        }
+      />
+      <Row title="Send a test notification" onClick={() => void calm.invoke('testNotice')} />
+      <Row
+        title="Share anonymous usage"
+        sub={snap.usagePhoneOff ? 'Off on your phone' : undefined}
+        trailing={<Switch label="Share anonymous usage" checked={settings.shareUsage} onChange={(on) => void calm.invoke('setSettings', { shareUsage: on })} />}
+      />
+      {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}
+      {notes.activity ? <Row title="Screen time" sub={notes.activity} dim /> : null}
+    </Group>
+  )
+}
+
+/** What is kept on disk from the phone (see main/cache.ts), and a way to drop it. */
+function Cache() {
+  const toast = useToast()
+  const [size, setSize] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void calm.invoke('cacheSize').then(setSize)
+  }, [])
+  const clear = async () => {
+    setBusy(true)
+    await calm.invoke('cacheClear')
+    setSize(await calm.invoke('cacheSize'))
+    setBusy(false)
+    toast('Cache cleared')
+  }
+  return (
+    <Group label="Cache">
+      <Row
+        title="Photos, files and lists from the phone"
+        sub="Kept so screens open right away"
+        trailing={
+          <div className="flex items-center gap-3">
+            <span className="text-ink/60">{size === null ? '' : bytesLabel(size)}</span>
+            <Pill disabled={busy || !size} onClick={() => void clear()}>
+              Clear
+            </Pill>
+          </div>
+        }
+      />
+    </Group>
+  )
+}
+
+function CallAudio() {
+  const [status, setStatus] = useState<CallAudioStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void calm.invoke('callAudioStatus').then(setStatus)
+  }, [])
+  if (!status) return null
+  return (
+    <Group label="Call audio">
+      {!status.supported ? (
+        <Row title="Calls stay on the phone" sub={status.reason} dim />
+      ) : (
+        <>
+          {status.checks.map((c) => (
+            <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-ink/40'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
+          ))}
+          <Row
+            title={status.configured ? 'Hands-free is set up' : 'Use this computer for call audio'}
+            sub={
+              status.configured
+                ? 'Pair the phone with this computer over Bluetooth, then pick it as the call device on the phone'
+                : 'Lets PipeWire act as a Bluetooth headset for the phone'
+            }
+            trailing={
+              <Pill
+                disabled={busy || status.checks.some((c) => !c.ok)}
+                onClick={() => {
+                  setBusy(true)
+                  void calm
+                    .invoke('callAudioSetup')
+                    .then(setStatus)
+                    .finally(() => setBusy(false))
+                }}
+              >
+                {status.configured ? 'Set up again' : 'Set up'}
+              </Pill>
+            }
+          />
+        </>
+      )}
+    </Group>
+  )
+}

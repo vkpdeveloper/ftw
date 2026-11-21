@@ -13,6 +13,11 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+import android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
+import com.vkpdeveloper.ftw.ui.compose.glass.followGlassBlur
+import android.graphics.PixelFormat
+import android.graphics.drawable.ColorDrawable
+import androidx.compose.runtime.snapshotFlow
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import androidx.activity.result.ActivityResultLauncher
@@ -122,6 +127,7 @@ class MainActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
         com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController.init(prefs)
+        com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController.init(prefs)
         com.vkpdeveloper.ftw.finance.CurrencyController.init(this, prefs)
         com.vkpdeveloper.ftw.helper.AppAliasController.init(this, prefs)
         com.vkpdeveloper.ftw.backup.BackupController.init(prefs)
@@ -138,15 +144,22 @@ class MainActivity : AppCompatActivity() {
         // None of the previously-granted system
         // permissions (SAF root URI, ROLE_HOME, etc.) survive an uninstall
         // anyway, so the user genuinely needs to redo setup.
-        val firstInstallTime = runCatching {
-            packageManager.getPackageInfo(packageName, 0).firstInstallTime
-        }.getOrDefault(0L)
-        val backupRestored = prefs.firstOpenTime > 0L &&
-            firstInstallTime > 0L &&
-            prefs.firstOpenTime < firstInstallTime - 60_000L
-        if (backupRestored) {
-            prefs.firstOpen = true
-            prefs.firstOpenTime = 0L
+        // Only the first launch of an install can see restored prefs. The
+        // marker sits outside every backup, so later launches skip the
+        // package lookup.
+        val installChecked = java.io.File(noBackupFilesDir, "install_checked")
+        if (!installChecked.exists()) {
+            val firstInstallTime = runCatching {
+                packageManager.getPackageInfo(packageName, 0).firstInstallTime
+            }.getOrDefault(0L)
+            val backupRestored = prefs.firstOpenTime > 0L &&
+                firstInstallTime > 0L &&
+                prefs.firstOpenTime < firstInstallTime - 60_000L
+            if (backupRestored) {
+                prefs.firstOpen = true
+                prefs.firstOpenTime = 0L
+            }
+            runCatching { installChecked.createNewFile() }
         }
 
         super.onCreate(savedInstanceState)
@@ -190,6 +203,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
+        // Only on a fresh start: a recreate redelivers the same intent.
+        if (savedInstanceState == null) {
+            com.vkpdeveloper.ftw.assistant.DockHandoff.requestedPane(intent)?.let { viewModel.openSettingsPane.value = it }
+        }
         // After the nav host has made its graph.
         binding.root.post { openAssistantChat(intent) }
         initClickListeners()
@@ -203,6 +220,35 @@ class MainActivity : AppCompatActivity() {
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(FLAG_LAYOUT_NO_LIMITS)
+        followStyleWithWallpaper()
+    }
+
+    /**
+     * Glass shows the phone's wallpaper behind the launcher; Paper keeps the
+     * theme's solid window with the wallpaper hidden. Follows the live style,
+     * so switching needs no restart.
+     */
+    private fun followStyleWithWallpaper() {
+        // Paper's solid background makes the window surface opaque. A surface
+        // keeps that once created, so a later switch to Glass would never be
+        // cleared between frames (old pages ghost through) and never show the
+        // wallpaper. Paper still paints its solid background, so it looks the same.
+        window.setFormat(PixelFormat.TRANSLUCENT)
+        // Glass: blur the wallpaper behind open pages and sheets where the phone can.
+        followGlassBlur()
+        val paperBackground = window.decorView.background
+        lifecycleScope.launch {
+            snapshotFlow { com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController.selected }.collect { style ->
+                if (style == com.vkpdeveloper.ftw.ui.compose.theme.FtwStyle.GLASS) {
+                    com.vkpdeveloper.ftw.ui.compose.glass.WallpaperTint.start(this@MainActivity)
+                    window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                    window.addFlags(FLAG_SHOW_WALLPAPER)
+                } else {
+                    window.clearFlags(FLAG_SHOW_WALLPAPER)
+                    window.setBackgroundDrawable(paperBackground)
+                }
+            }
+        }
     }
 
     // The Widgets page's bind prompt and configure screens answer here: the
@@ -261,11 +307,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        // Set before the listeners run: a live home clears it, otherwise home reads it when it comes back.
+        val goHome = !com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive
+        if (goHome) {
+            val pane = com.vkpdeveloper.ftw.assistant.DockHandoff.requestedPane(intent)
+            val asked = intent.getStringExtra(com.vkpdeveloper.ftw.assistant.DockHandoff.EXTRA_HOME_VIEW)
+            com.vkpdeveloper.ftw.assistant.DockHandoff.pendingHomeView = when {
+                pane != null -> com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.SETTINGS
+                else -> com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.entries.firstOrNull { it.name == asked }
+                    ?: com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.ESSENTIALS
+            }
+            if (pane != null) viewModel.openSettingsPane.value = pane
+        }
         super.onNewIntent(intent)
         setIntent(intent)
         // Setting FTW as default launcher redelivers a HOME intent here;
         // same guard keeps SetupFragment on screen.
-        if (!com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive) backToHomeScreen()
+        if (goHome) backToHomeScreen()
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
         openAssistantChat(intent)
     }
@@ -289,6 +347,15 @@ class MainActivity : AppCompatActivity() {
                 com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost(aboveDock = true)
             }
         }
+        binding.popupHost.visibility = View.GONE
+    }
+
+    private var popupHostComposed = false
+
+    /** Composed on first use: most launches never show a pop-up. */
+    private fun ensurePopupHost() {
+        if (popupHostComposed) return
+        popupHostComposed = true
         binding.popupHost.setContent {
             com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme(darkTheme = prefs.appTheme != AppCompatDelegate.MODE_NIGHT_NO) {
                 LaunchedEffect(spendPopupOpen, popupMessage) {
@@ -428,6 +495,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMessageDialog(title: Int, message: Int, action: Int, clickListener: () -> Unit) {
+        ensurePopupHost()
         popupMessage = PopupMessage(getString(title), getString(message), getString(action), clickListener)
     }
 
@@ -514,6 +582,7 @@ class MainActivity : AppCompatActivity() {
         if (canShowMoneyLogOverlay()) {
             startService(Intent(this, com.vkpdeveloper.ftw.finance.MoneyLogOverlayService::class.java))
         } else {
+            ensurePopupHost()
             spendPopupOpen = true
         }
     }

@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
@@ -19,6 +21,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -44,11 +52,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.font.FontStyle
@@ -83,21 +94,44 @@ import com.vkpdeveloper.ftw.widgets.WidgetLook
 import com.vkpdeveloper.ftw.widgets.WidgetPlacement
 import com.vkpdeveloper.ftw.widgets.WidgetViewLook
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private val PAGE_PADDING = 16.dp
 private val WIDGET_SHAPE = RoundedCornerShape(20.dp)
 private val WIDGET_PADDING = 12.dp
+/** Glass widgets: iOS-style big continuous corners. */
+private val GLASS_WIDGET_RADIUS = 30.dp
+private val GLASS_WIDGET_SHAPE = RoundedCornerShape(GLASS_WIDGET_RADIUS)
 private const val PREVIEW_SCALE = 0.7f
+/** The sheet's own height above and below the picker's list: gap, handle, title, search field and padding. */
+private val PICKER_CHROME = 200.dp
+private val PICKER_MIN_LIST = 240.dp
 
 /**
- * The Widgets view (Settings > Labs). Blank until widgets are added; while
+ * The Widgets view (Settings > Labs). Says so until widgets are added; while
  * [editing], widgets drag into a new order and a tap opens one's look, size
  * and Remove. Widgets are real app widgets hosted by [WidgetsLab].
+ * A page long enough to scroll owns vertical drags, so pulling up past its
+ * end calls [onPullUpAtBottom] in place of home's swipe up.
  */
 @Composable
-fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
+fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp, onPullUpAtBottom: (() -> Unit)?) {
     val context = LocalContext.current
     val placements by WidgetsLab.placements.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf(false) }
@@ -112,16 +146,26 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
     val ink = FtwTheme.colors.primary.toArgb()
     val background = FtwTheme.colors.primaryInverse.toArgb()
     val typeface = rememberFtwTypeface()
+    val glass = isGlass
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cell = (maxWidth - PAGE_PADDING * 2) / WidgetLook.COLUMNS
         if (placements.isEmpty()) {
-            if (editing) EditHomePrompt(onClick = { picking = true }, text = "Add widget", modifier = Modifier.align(Alignment.Center))
+            HomeEmptyState(
+                icon = R.drawable.ic_hi_widgets,
+                title = "No widgets yet",
+                action = "Add widget",
+                onAction = { picking = true },
+                modifier = Modifier.align(Alignment.Center),
+                actionModifier = if (glass) Modifier.glass(cornerRadius = 100.dp) else Modifier,
+            )
         } else {
             val scroll = rememberScrollState()
+            val pullUp = rememberPullPastEnds(scroll, onPullDown = null, onPullUp = onPullUpAtBottom)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(pullUp)
                     // Only when it overflows, so home's swipes still work on a short page.
                     .verticalScroll(scroll, enabled = scroll.maxValue > 0)
                     .padding(top = topInset, bottom = bottomInset)
@@ -135,8 +179,8 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
                     onReorder = { WidgetsLab.reorder(context, it) },
                     verticalArrangement = Arrangement.Top,
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    rowSpacing = 6.dp,
-                    rowShape = WIDGET_SHAPE,
+                    rowSpacing = if (glass) 8.dp else 6.dp,
+                    rowShape = if (glass) GLASS_WIDGET_SHAPE else WIDGET_SHAPE,
                     modifier = Modifier.fillMaxWidth(),
                 ) { placement, _, rowModifier ->
                     val look = remember(placement.colors, placement.font, dark, ink, background, typeface) {
@@ -160,7 +204,11 @@ fun WidgetsPage(editing: Boolean, topInset: Dp, bottomInset: Dp) {
                 }
                 if (editing) {
                     Spacer(Modifier.height(18.dp))
-                    EditHomePrompt(onClick = { picking = true }, text = "Add widget")
+                    if (glass) {
+                        GlassCapsuleButton(text = "Add widget", onClick = { picking = true })
+                    } else {
+                        EditHomePrompt(onClick = { picking = true }, text = "Add widget")
+                    }
                 }
             }
         }
@@ -199,8 +247,21 @@ private fun WidgetCell(
     val inset = if (placement.padding) WIDGET_PADDING else 0.dp
     val width = cell * spanX
     val height = cell * spanY
+    val glass = isGlass
+    val press = remember { MutableInteractionSource() }
+    // Glass: the widget sits in a glass frame, clipped to big corners, with
+    // the rim light drawn over the widget so opaque widgets still get it.
+    val frame = if (glass) {
+        Modifier
+            .then(if (editing) Modifier.glassPress(press, pressedScale = 1.03f) else Modifier)
+            .glass(cornerRadius = GLASS_WIDGET_RADIUS)
+            .clip(GLASS_WIDGET_SHAPE)
+            .glassRim(GLASS_WIDGET_RADIUS, isDarkInk())
+    } else {
+        Modifier
+    }
 
-    Box(modifier = modifier.size(width, height)) {
+    Box(modifier = modifier.size(width, height).then(frame)) {
         if (info == null) {
             FtwText(
                 text = "Can't load this widget",
@@ -223,7 +284,30 @@ private fun WidgetCell(
             }
         }
         // While editing the widget takes no touches; a tap opens its sheet.
-        if (editing) Box(Modifier.matchParentSize().clickable(onClickLabel = "Edit widget", onClick = onOpen))
+        if (editing) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clickable(
+                        interactionSource = press,
+                        indication = if (glass) null else LocalIndication.current,
+                        onClickLabel = "Edit widget",
+                        onClick = onOpen,
+                    ),
+            )
+            // Glass: a small capsule grip that swells with the press, so the
+            // card reads as something to pick up and move.
+            if (glass) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .glassPress(press, pressedScale = 1.25f)
+                        .size(width = 40.dp, height = 6.dp)
+                        .glass(cornerRadius = 3.dp, tint = Color.White.copy(alpha = 0.7f)),
+                )
+            }
+        }
     }
 }
 
@@ -236,39 +320,50 @@ private fun WidgetPicker(cell: Dp, dark: Boolean, onDismiss: () -> Unit, onPick:
         value = withContext(Dispatchers.IO) { loadProviders(context) }
     }
     var query by remember { mutableStateOf("") }
+    // The sheet scrolls as a whole; the list scrolls inside it, in the room
+    // left under the title and search field.
+    val windowHeight = LocalConfiguration.current.screenHeightDp.dp
+    val bars = WindowInsets.systemBars.asPaddingValues()
+    val listHeight = (windowHeight - bars.calculateTopPadding() - bars.calculateBottomPadding() - PICKER_CHROME).coerceAtLeast(PICKER_MIN_LIST)
     FtwSheet(onDismiss = onDismiss, title = "Add widget") {
         SheetField(value = query, onValueChange = { query = it }, hint = "Search")
         val all = groups ?: return@FtwSheet
         val needle = query.trim().lowercase()
         val shown = if (needle.isEmpty()) all else all.mapNotNull { group ->
             if (needle in group.app.lowercase()) group
-            else group.widgets.filter { needle in it.label.lowercase() }.takeIf { it.isNotEmpty() }?.let { ProviderGroup(group.app, it) }
+            else group.widgets.filter { needle in it.label.lowercase() }.takeIf { it.isNotEmpty() }?.let { ProviderGroup(group.pkg, group.app, it) }
         }
         if (shown.isEmpty()) SettingsNote("No widgets found")
-        shown.forEach { group ->
-            GroupLabel(group.app)
-            // Keyed, so a filtered list never hands one widget's live preview to another.
-            group.widgets.forEach { choice -> key(choice.info.provider, choice.info.profile) {
-                val (x, y) = remember(choice.info, cell) { WidgetLook.spans(choice.info, density, cell.value) }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(cardColor())
-                        .padding(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box {
-                        ProviderPreview(choice.info, cell * x.default, cell * y.default, dark)
-                        // Previews are pictures; the whole card is the button.
-                        Box(Modifier.matchParentSize().clickable(onClickLabel = "Add ${choice.label}") { onPick(choice.info, x.default, y.default) })
+        // Lazy, so only the cards on screen inflate a live preview or decode a picture.
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = listHeight),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            shown.forEach { group ->
+                item(key = "app:${group.pkg}") { GroupLabel(group.app) }
+                // Keyed, so a filtered list never hands one widget's live preview to another.
+                items(group.widgets, key = { "${it.info.provider.flattenToString()}:${it.info.profile}" }) { choice ->
+                    val (x, y) = remember(choice.info, cell) { WidgetLook.spans(choice.info, density, cell.value) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardColor())
+                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box {
+                            ProviderPreview(choice.info, cell * x.default, cell * y.default, dark)
+                            // Previews are pictures; the whole card is the button.
+                            Box(Modifier.matchParentSize().clickable(onClickLabel = "Add ${choice.label}") { onPick(choice.info, x.default, y.default) })
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        FtwText(text = choice.label, style = rowStyle(), maxLines = 2, textAlign = TextAlign.Center)
+                        FtwText(text = "${x.default} × ${y.default}", style = subStyle(), color = dimColor())
                     }
-                    Spacer(Modifier.height(10.dp))
-                    FtwText(text = choice.label, style = rowStyle(), maxLines = 2, textAlign = TextAlign.Center)
-                    FtwText(text = "${x.default} × ${y.default}", style = subStyle(), color = dimColor())
                 }
-            } }
+            }
         }
     }
 }
@@ -305,10 +400,19 @@ private fun ProviderPreview(info: AppWidgetProviderInfo, width: Dp, height: Dp, 
                     },
             )
         } else {
-            val image = remember(info) {
-                runCatching { (info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0))?.toBitmap()?.asImageBitmap() }.getOrNull()
+            // Decoded off the main thread, no bigger than the box it is drawn in.
+            val density = LocalDensity.current
+            val maxWidth = with(density) { (width * PREVIEW_SCALE).roundToPx() }
+            val maxHeight = with(density) { (height * PREVIEW_SCALE).roundToPx() }
+            val image by produceState<ImageBitmap?>(null, info, maxWidth, maxHeight) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching {
+                        (info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0))
+                            ?.toBitmapWithin(maxWidth, maxHeight)?.asImageBitmap()
+                    }.getOrNull()
+                }
             }
-            if (image != null) Image(bitmap = image, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            image?.let { Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
         }
     }
 }
@@ -381,7 +485,7 @@ private fun rememberFtwTypeface(): (Int, Boolean) -> Typeface {
     }
 }
 
-private class ProviderGroup(val app: String, val widgets: List<ProviderChoice>)
+private class ProviderGroup(val pkg: String, val app: String, val widgets: List<ProviderChoice>)
 private class ProviderChoice(val info: AppWidgetProviderInfo, val label: String)
 
 private fun loadProviders(context: Context): List<ProviderGroup> {
@@ -392,7 +496,7 @@ private fun loadProviders(context: Context): List<ProviderGroup> {
         .map { (pkg, infos) ->
             val app = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
             val widgets = infos.map { ProviderChoice(it, it.loadLabel(pm) ?: app) }.sortedBy { it.label.lowercase() }
-            ProviderGroup(app, widgets)
+            ProviderGroup(pkg, app, widgets)
         }
         .sortedBy { it.app.lowercase() }
 }
@@ -424,6 +528,14 @@ private class WidgetContext(base: Context, dark: Boolean) : ContextThemeWrapper(
         if (name == Context.LAYOUT_INFLATER_SERVICE) plainInflater else super.getSystemService(name)
 }
 
+/** This drawable as a bitmap that fits in [maxWidth] x [maxHeight], keeping its shape and never scaling up. */
+private fun Drawable.toBitmapWithin(maxWidth: Int, maxHeight: Int): Bitmap {
+    val width = intrinsicWidth.takeIf { it > 0 } ?: maxWidth
+    val height = intrinsicHeight.takeIf { it > 0 } ?: maxHeight
+    val scale = minOf(1f, maxWidth.toFloat() / width, maxHeight.toFloat() / height)
+    return toBitmap((width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1))
+}
+
 private fun frameworkTheme(dark: Boolean) =
     if (dark) android.R.style.Theme_DeviceDefault else android.R.style.Theme_DeviceDefault_Light
 
@@ -431,4 +543,38 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null
+}
+
+/** Light along the top edge, fading round the sides, drawn above the content. */
+private fun Modifier.glassRim(radius: Dp, dark: Boolean): Modifier = drawWithContent {
+    drawContent()
+    val top = if (dark) Color.White.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.95f)
+    val stroke = 1.dp.toPx()
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            listOf(top, Color.White.copy(alpha = 0.04f), top.copy(alpha = top.alpha * 0.35f)),
+            Offset.Zero,
+            Offset(size.width, size.height),
+        ),
+        topLeft = Offset(stroke / 2f, stroke / 2f),
+        size = Size(size.width - stroke, size.height - stroke),
+        cornerRadius = CornerRadius(radius.toPx().coerceAtMost(size.minDimension / 2f)),
+        style = Stroke(stroke),
+    )
+}
+
+/** Glass capsule button that swells on press. */
+@Composable
+private fun GlassCapsuleButton(text: String, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    FtwText(
+        text = text,
+        style = FtwTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
+        modifier = Modifier
+            .glassPress(source)
+            .glass(cornerRadius = 100.dp)
+            .clip(CircleShape)
+            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 15.dp),
+    )
 }

@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -122,8 +123,7 @@ fun DeepModeActive(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomInset + 32.dp)
-                .clip(CircleShape)
-                .background(FtwTheme.colors.primary.copy(alpha = 0.08f))
+                .homeSurface(paper = FtwTheme.colors.primary.copy(alpha = 0.08f))
                 .ftwGestures(FtwGestures(onLongClick = onEnd))
                 .clearAndSetSemantics {
                     contentDescription = "End deep mode"
@@ -151,12 +151,15 @@ fun DeepModeStartSheet(
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    // Ticks on the minute so "Ends at" stays true while the sheet sits open.
+    // Ticks on the minute so "Ends at" stays true while the sheet sits open and home is in front.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(DeepModeTime.MINUTE_MS - now % DeepModeTime.MINUTE_MS)
-            now = System.currentTimeMillis()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(DeepModeTime.MINUTE_MS - now % DeepModeTime.MINUTE_MS)
+            }
         }
     }
     val style = rowStyle().copy(color = FtwTheme.colors.primary)
@@ -171,8 +174,7 @@ fun DeepModeStartSheet(
             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardColor())
+                .homeSurface(RoundedCornerShape(16.dp), 16.dp, paper = cardColor())
                 .padding(16.dp)
                 .focusRequester(focus),
             decorationBox = { inner ->
@@ -197,9 +199,9 @@ fun DeepModeStartSheet(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
+        // The goal is optional: a session without one shows as "Deep mode".
         SolidButton(
             text = "Start",
-            enabled = goal.isNotBlank(),
             onClick = onStart,
             modifier = Modifier.padding(top = 12.dp),
         )
@@ -236,8 +238,7 @@ fun DeepModeEndSheet(
                 .fillMaxWidth()
                 .padding(top = 8.dp)
                 .heightIn(min = 72.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardColor())
+                .homeSurface(RoundedCornerShape(16.dp), 16.dp, paper = cardColor())
                 .padding(16.dp),
             decorationBox = { inner ->
                 Box {

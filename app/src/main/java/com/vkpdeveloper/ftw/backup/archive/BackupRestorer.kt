@@ -128,6 +128,9 @@ object BackupRestorer {
 
                 readText(zip, HabitsCodec.FILE_NAME)?.let { HabitsCodec.import(context, it) }
                 readText(zip, TasksCodec.FILE_NAME)?.let { TasksCodec.import(context, it) }
+                // Older backups carry the old open_count_* prefs instead;
+                // search folds those in on its next load.
+                readText(zip, UsageCodec.FILE_NAME)?.let { UsageCodec.import(context, it) }
 
                 written
             } finally {

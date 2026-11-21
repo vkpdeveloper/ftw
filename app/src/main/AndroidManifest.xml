@@ -27,9 +27,11 @@
     <!-- Chat + sheet: the live camera tile and FTW's own camera -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <!-- Chat + sheet: the latest photos row. Android 13+ reads images only,
-         14+ can grant a chosen few, older versions read storage. -->
+    <!-- Chat + sheet: the latest photos row. Computers: Photos, which also
+         lists videos. Android 13+ splits images and videos, 14+ can grant a
+         chosen few, older versions read storage. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
@@ -64,7 +66,31 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Health Connect: today's step count for Glance Bar -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <!-- Computers: the "Connected to" service while a computer is connected
+         (CHANGE_NETWORK_STATE is the type's prerequisite), the screen share
+         service, and answering or declining calls from the computer. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- Computers: text messages go through the CalmOS Link app, which holds
+         the SMS permissions. Only apps with ftw's signature may use its bridge;
+         both apps define the permission so either can be installed first. -->
+    <permission
+        android:name="${linkPackage}.permission.SMS_BRIDGE"
+        android:label="Read and send text messages through CalmOS Link"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${linkPackage}.permission.SMS_BRIDGE" />
+    <!-- Computers: phone files go through CalmOS Link, which holds All files
+         access, behind the same kind of signature permission. -->
+    <permission
+        android:name="${linkPackage}.permission.FILES_BRIDGE"
+        android:label="Browse and change files through CalmOS Link"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${linkPackage}.permission.FILES_BRIDGE" />
     <queries>
+        <package android:name="${linkPackage}" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -440,6 +466,54 @@
 
         <!-- Camera shots for the chat land in cache/camera; sent chat files
              open in other apps from files/chat_attachments. -->
+        <!-- Computers -->
+        <service
+            android:name=".link.LinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <service
+            android:name=".link.ScreenMirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <activity
+            android:name=".link.ScreenConsentActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <receiver
+            android:name=".link.LinkDevice$StopRingReceiver"
+            android:exported="false" />
+        <activity
+            android:name=".link.SendToComputerActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/send_to_computer"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".link.ComputerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_computer_tile"
+            android:label="@string/send_to_computer"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

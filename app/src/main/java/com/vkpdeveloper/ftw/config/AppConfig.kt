@@ -7,6 +7,7 @@ import com.vkpdeveloper.ftw.offers.OfferCorrection
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,6 +51,8 @@ data class AppConfig(
     val privacy: PrivacyConfig? = null,
     /** Null when the file predates Labs, so loading it never removes placed widgets. */
     val labs: LabsConfig? = null,
+    /** Null when the file predates Computers, so loading it never turns the link on or off. */
+    val companion: CompanionConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -73,6 +76,7 @@ data class AppConfig(
         .apply { ai?.let { put("ai", it.toJson()) } }
         .apply { privacy?.let { put("privacy", it.toJson()) } }
         .apply { labs?.let { put("labs", it.toJson()) } }
+        .apply { companion?.let { put("companion", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -133,6 +137,7 @@ data class AppConfig(
                 ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
                 privacy = json.optJSONObject("privacy")?.let(PrivacyConfig::fromJson),
                 labs = json.optJSONObject("labs")?.let(LabsConfig::fromJson),
+                companion = json.optJSONObject("companion")?.let(CompanionConfig::fromJson),
             )
         }
     }
@@ -323,6 +328,10 @@ data class AppearanceConfig(
     val font: String = "system",
     /** Launcher-wide text color ("ink") id, e.g. "paper", "rose", "matrix". */
     val ink: String = "paper",
+    /** Launcher look id: "paper" (flat) or "glass". */
+    val style: String = "paper",
+    /** Glass blur: "off", "low", "medium" or "high". Only Glass uses it. */
+    val blur: String = "medium",
     /** The music line above home's dock. Off until turned on in Appearance. */
     val nowPlaying: Boolean = false,
     /** Home lines above the dock. On by default; each still needs its access granted. */
@@ -338,6 +347,8 @@ data class AppearanceConfig(
         .put("autoShowKeyboard", autoShowKeyboard)
         .put("font", font)
         .put("ink", ink)
+        .put("style", style)
+        .put("blur", blur)
         .put("nowPlaying", nowPlaying)
         .put("nextEvent", nextEvent)
         .put("ordersAndRides", ordersAndRides)
@@ -353,6 +364,8 @@ data class AppearanceConfig(
                 autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
                 font = json.optString("font", "system").ifBlank { "system" },
                 ink = json.optString("ink", "paper").ifBlank { "paper" },
+                style = json.optString("style", "paper").ifBlank { "paper" },
+                blur = json.optString("blur", "medium").ifBlank { "medium" },
                 nowPlaying = json.optBoolean("nowPlaying", false),
                 nextEvent = json.optBoolean("nextEvent", true),
                 ordersAndRides = json.optBoolean("ordersAndRides", true),
@@ -483,31 +496,47 @@ data class SearchConfig(
     val shortcutScope: String = SHORTCUT_SCOPE_ALL,
     val disabledShortcutPackages: List<String> = emptyList(),
     val enabledShortcutPackages: List<String> = emptyList(),
+    /** Search types turned off. A file from before this field has none: everything on. */
+    val typesOff: Set<SearchType> = emptySet(),
+    /** Order results by what you open. The counts themselves are app state, never in this file. */
+    val learn: Boolean = true,
+    /** The empty drawer shows a few likely next picks instead of everything. */
+    val suggest: Boolean = false,
+    /** Count apps opened outside FTW, when usage access is granted. */
+    val countAllOpens: Boolean = false,
+    /** Result ids listed first whenever they match. */
+    val pinned: List<String> = emptyList(),
+    /** Result ids that never rise by usage or show as suggestions. */
+    val neverSuggest: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("shortcutsEnabled", shortcutsEnabled)
         .put("shortcutScope", shortcutScope)
         .put("disabledShortcutPackages", JSONArray().apply { disabledShortcutPackages.forEach { put(it) } })
         .put("enabledShortcutPackages", JSONArray().apply { enabledShortcutPackages.forEach { put(it) } })
+        .put("typesOff", JSONArray(typesOff.map { it.id }.sorted()))
+        .put("learn", learn)
+        .put("suggest", suggest)
+        .put("countAllOpens", countAllOpens)
+        .put("pinned", JSONArray().apply { pinned.forEach { put(it) } })
+        .put("neverSuggest", JSONArray().apply { neverSuggest.forEach { put(it) } })
 
     companion object {
         const val SHORTCUT_SCOPE_ALL = "all"
         const val SHORTCUT_SCOPE_SELECTED = "selected"
 
+        private fun strings(json: JSONObject, key: String): List<String> =
+            json.optJSONArray(key)?.let { array ->
+                List(array.length()) { index -> array.optString(index) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .sorted()
+            } ?: emptyList()
+
         fun fromJson(json: JSONObject?): SearchConfig {
             if (json == null) return SearchConfig()
-            val disabled = json.optJSONArray("disabledShortcutPackages")?.let { array ->
-                List(array.length()) { index -> array.optString(index) }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .sorted()
-            } ?: emptyList()
-            val enabled = json.optJSONArray("enabledShortcutPackages")?.let { array ->
-                List(array.length()) { index -> array.optString(index) }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .sorted()
-            } ?: emptyList()
+            val disabled = strings(json, "disabledShortcutPackages")
+            val enabled = strings(json, "enabledShortcutPackages")
             val scope = when (json.optString("shortcutScope", SHORTCUT_SCOPE_ALL)) {
                 SHORTCUT_SCOPE_SELECTED -> SHORTCUT_SCOPE_SELECTED
                 else -> SHORTCUT_SCOPE_ALL
@@ -517,6 +546,14 @@ data class SearchConfig(
                 shortcutScope = scope,
                 disabledShortcutPackages = disabled,
                 enabledShortcutPackages = enabled,
+                typesOff = json.optJSONArray("typesOff")?.let { array ->
+                    List(array.length()) { index -> SearchType.from(array.optString(index)) }.filterNotNull().toSet()
+                } ?: emptySet(),
+                learn = json.optBoolean("learn", true),
+                suggest = json.optBoolean("suggest", false),
+                countAllOpens = json.optBoolean("countAllOpens", false),
+                pinned = strings(json, "pinned"),
+                neverSuggest = strings(json, "neverSuggest"),
             )
         }
     }
@@ -539,6 +576,42 @@ data class TipsConfig(
                 enabled = json.optBoolean("enabled", true),
             )
         }
+    }
+}
+
+/**
+ * Settings > Computers: the master switch and what paired computers may see.
+ * Paired computers and keys are app state and never land here.
+ */
+data class CompanionConfig(
+    val enabled: Boolean = false,
+    val notifications: Boolean = false,
+    val calls: Boolean = false,
+    val photos: Boolean = false,
+    val screenTime: Boolean = false,
+    val files: Boolean = false,
+    val clipboard: Boolean = true,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("notifications", notifications)
+        .put("calls", calls)
+        .put("photos", photos)
+        .put("screenTime", screenTime)
+        .put("files", files)
+        .put("clipboard", clipboard)
+
+    companion object {
+        fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
+            enabled = json.optBoolean("enabled", false),
+            notifications = json.optBoolean("notifications", false),
+            calls = json.optBoolean("calls", false),
+            photos = json.optBoolean("photos", false),
+            screenTime = json.optBoolean("screenTime", false),
+            files = json.optBoolean("files", false),
+            // Missing in configs from before the switch: copies were always shared then.
+            clipboard = json.optBoolean("clipboard", true),
+        )
     }
 }
 

@@ -192,7 +192,7 @@ fun ShowCodesRow(prefs: Prefs, onEnable: EnableCapability) {
         if (asked && smsOn()) switchOn()
         asked = false
     }
-    SwitchRow("Show codes", on) { wantsOn ->
+    SwitchRow("Sign-in codes", on) { wantsOn ->
         when {
             wantsOn && !smsOn() -> {
                 asked = true

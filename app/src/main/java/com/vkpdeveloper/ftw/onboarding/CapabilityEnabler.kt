@@ -17,12 +17,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
 import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 
@@ -153,6 +155,22 @@ fun AccessibilityOffSheet(onDismiss: () -> Unit) {
     )
 }
 
+/** App lock checks the fingerprint or screen lock, so a phone with neither can't turn it on. */
+@Composable
+fun ScreenLockNeededSheet(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    PermissionSheet(
+        title = "App lock needs a screen lock",
+        lines = listOf("Set a PIN, pattern or password on the phone first, then come back."),
+        action = "Set screen lock",
+        onContinue = {
+            onDismiss()
+            AppLock.openScreenLockSettings(context)
+        },
+        onDismiss = onDismiss,
+    )
+}
+
 /** The sheet before FTW sends someone to Android: a title, a few short lines, then Not now and [action]. */
 @Composable
 private fun PermissionSheet(
@@ -164,7 +182,8 @@ private fun PermissionSheet(
 ) {
     FtwSheet(onDismiss = onDismiss, title = title) {
         lines.forEach { SheetText(it) }
-        PopupButtons(ghost = "Not now", solid = action, onGhost = onDismiss, onSolid = onContinue)
+        if (isGlass) GlassCapsuleButtons(ghost = "Not now", solid = action, onGhost = onDismiss, onSolid = onContinue)
+        else PopupButtons(ghost = "Not now", solid = action, onGhost = onDismiss, onSolid = onContinue)
     }
 }
 
@@ -185,6 +204,9 @@ private fun Capability.title(): String = when (this) {
     Capability.DND_ACCESS -> "Do Not Disturb access"
     Capability.CALENDAR -> "Calendar"
     Capability.MICROPHONE -> "Microphone"
+    Capability.PHONE_CALLS -> "Calls"
+    Capability.PHOTOS -> "Photos"
+    Capability.PHONE_FILES -> "Phone files"
 }
 
 // Play policy: accessibility needs a clear disclosure and consent before we
@@ -202,11 +224,14 @@ private fun Capability.nextStep(name: String): String = when (this) {
     Capability.DEFAULT_LAUNCHER -> "On the next screen, pick $name."
     Capability.FINANCE_FOLDER -> "On the next screen, pick or make a folder."
     Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE, Capability.POST_NOTIFICATIONS, Capability.CALENDAR,
-    Capability.MICROPHONE -> "Android asks you next."
+    Capability.MICROPHONE, Capability.PHONE_CALLS, Capability.PHOTOS -> "Android asks you next."
     Capability.BATTERY_OPTIMIZATION -> "On the next screen, choose Allow."
     Capability.OVERLAY -> "On the next screen, turn it on for $name."
     Capability.NOTIFICATION_LISTENER, Capability.USAGE_STATS, Capability.ACCESSIBILITY, Capability.DND_ACCESS ->
         "On the next screen, choose $name and turn it on."
+    Capability.PHONE_FILES ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "On the next screen, turn on Allow access to manage all files."
+        else "CalmOS Link opens and Android asks you next."
 }
 
 // Android 13+ greys out the accessibility switch for apps installed outside a store.

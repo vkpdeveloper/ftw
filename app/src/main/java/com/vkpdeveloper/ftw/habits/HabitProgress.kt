@@ -18,9 +18,14 @@ object HabitDay {
 
     const val ROLLOVER_HOUR = 4
 
-    private val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-        timeZone = TimeZone.getDefault()
+    // SimpleDateFormat is not thread-safe, and habit days are worked out on
+    // the main thread and IO at once, so each thread gets its own.
+    private val isoFmtLocal = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue() = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
     }
+    private val isoFmt: SimpleDateFormat get() = isoFmtLocal.get()!!
 
     /** ISO date for the "habit day" containing [now]. */
     fun today(now: Long = System.currentTimeMillis()): String {

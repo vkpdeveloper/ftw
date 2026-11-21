@@ -1,5 +1,9 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimInk
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.glassEdgeFade
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -68,7 +72,7 @@ import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.EditValueSheet
-import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsCard
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.settingsCardItems
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -93,6 +97,7 @@ fun ChatHistoryScreen(
     var options by remember { mutableStateOf<ChatHistoryMeta?>(null) }
     var renaming by remember { mutableStateOf<ChatHistoryMeta?>(null) }
 
+    ChatGlassRoot {
     Box(modifier = Modifier.fillMaxSize()) {
         when {
             state.items.isEmpty() && state.query.isNotBlank() && !state.isSearching ->
@@ -115,6 +120,7 @@ fun ChatHistoryScreen(
             onNewChat = onNewChat,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
     }
 
     options?.let { chat ->
@@ -155,12 +161,18 @@ private fun ChatList(
     val groups = remember(state.items, searching) {
         if (searching) listOf(chatCount(state.items.size) to state.items) else groupByAge(state.items)
     }
+    val times = remember(state.items) { ChatTimes(context) }
     // The theme has no ripple, and the default press overlay is black: on the
     // dark card a tapped row showed nothing at all.
     CompositionLocalProvider(LocalIndication provides ripple(color = FtwTheme.colors.primary)) {
+        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val dockClear = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + DOCK_HEIGHT + DOCK_BOTTOM_MARGIN
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            // Glass: rows fade out under the status bar and the floating dock.
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isGlass) Modifier.glassEdgeFade(statusTop, dockClear) else Modifier),
             contentPadding = PaddingValues(
                 start = 18.dp,
                 end = 18.dp,
@@ -177,18 +189,15 @@ private fun ChatList(
             if (state.items.isEmpty()) {
                 item(key = "loading") { LoadingRows() }
             }
+            // Glass draws these as plain rows on the wallpaper (see settingsCardItems).
             groups.forEach { (label, chats) ->
-                item(key = "group:$label:${chats.first().id}") {
-                    SettingsCard(label = label) {
-                        chats.forEach { chat ->
-                            HistoryRow(
-                                chat = chat,
-                                time = chatTime(context, chat.updatedAt),
-                                onClick = { onSelectChat(chat.id) },
-                                onLongClick = { onLongPressChat(chat) },
-                            )
-                        }
-                    }
+                settingsCardItems(chats, key = { it.id }, label = label) { chat ->
+                    HistoryRow(
+                        chat = chat,
+                        time = times.label(chat.updatedAt),
+                        onClick = { onSelectChat(chat.id) },
+                        onLongClick = { onLongPressChat(chat) },
+                    )
                 }
             }
         }
@@ -222,7 +231,7 @@ private fun HistoryRow(chat: ChatHistoryMeta, time: String, onClick: () -> Unit,
             FtwText(
                 text = time,
                 style = subStyle(),
-                color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+                color = dimInk(0.45f, 0.7f),
                 maxLines = 1,
                 modifier = Modifier.padding(start = 12.dp),
             )
@@ -231,7 +240,7 @@ private fun HistoryRow(chat: ChatHistoryMeta, time: String, onClick: () -> Unit,
             Spacer(Modifier.height(3.dp))
             BasicText(
                 text = previewText(chat, FtwTheme.colors.primary.copy(alpha = 0.85f)),
-                style = subStyle().copy(color = FtwTheme.colors.primary.copy(alpha = 0.45f)),
+                style = subStyle().copy(color = dimInk(0.45f, 0.7f)),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -286,10 +295,12 @@ private fun HistoryDock(
         backgroundColor = FtwTheme.colors.primaryTrans50,
     )
     val textStyle = FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.9f)
+    val glass = isGlass
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(FtwTheme.colors.primaryInverse)
+            // Glass: no solid band; the pill and the button float on the wallpaper.
+            .then(if (glass) Modifier else Modifier.background(FtwTheme.colors.primaryInverse))
             .navigationBarsPadding()
             .imePadding()
             .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = DOCK_BOTTOM_MARGIN),
@@ -300,8 +311,10 @@ private fun HistoryDock(
             modifier = Modifier
                 .weight(1f)
                 .height(DOCK_HEIGHT)
-                .clip(CircleShape)
-                .background(solidDockSurface())
+                .then(
+                    if (glass) Modifier.glass(cornerRadius = DOCK_HEIGHT / 2).clip(CircleShape)
+                    else Modifier.clip(CircleShape).background(solidDockSurface()),
+                )
                 .padding(start = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -398,13 +411,22 @@ internal fun groupByAge(chats: List<ChatHistoryMeta>, now: Long = System.current
     }.toList()
 }
 
-/** Today and yesterday show the time (the group already says which day); older rows the weekday or date. */
-internal fun chatTime(context: android.content.Context, then: Long, now: Long = System.currentTimeMillis()): String {
-    val today = startOfDay(now)
-    return when {
-        then >= startOfDay(today - 1) -> DateFormat.getTimeFormat(context).format(Date(then))
-        then >= startOfDay(today - 6 * DAY_MS) -> SimpleDateFormat("EEE", Locale.getDefault()).format(Date(then))
-        else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(then))
+/**
+ * A row's time: today and yesterday show the time (the group already says
+ * which day); older rows the weekday or date. Day bounds and formats are built
+ * once per list, not per row.
+ */
+internal class ChatTimes(context: android.content.Context, now: Long = System.currentTimeMillis()) {
+    private val yesterday = startOfDay(startOfDay(now) - 1)
+    private val weekAgo = startOfDay(startOfDay(now) - 6 * DAY_MS)
+    private val time = DateFormat.getTimeFormat(context)
+    private val weekday = SimpleDateFormat("EEE", Locale.getDefault())
+    private val date = SimpleDateFormat("d MMM", Locale.getDefault())
+
+    fun label(then: Long): String = when {
+        then >= yesterday -> time.format(Date(then))
+        then >= weekAgo -> weekday.format(Date(then))
+        else -> date.format(Date(then))
     }
 }
 

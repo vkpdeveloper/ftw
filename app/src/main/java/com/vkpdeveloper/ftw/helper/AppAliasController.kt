@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.helper
 
 import android.content.Context
+import androidx.core.content.edit
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ranker.AppAliasEntity
 import com.vkpdeveloper.ftw.ranker.RankerDatabase
@@ -40,8 +41,14 @@ object AppAliasController {
     @Volatile
     private var loaded = false
 
-    private const val MAX_ALIASES_PER_APP = 8
-    private const val MAX_ALIAS_LENGTH = 30
+    @Volatile
+    private var roomChecked = false
+
+    private const val PREFS_FILE = "com.vkpdeveloper.ftw"
+    private const val ROOM_CHECKED = "APP_ALIASES_ROOM_CHECKED"
+
+    const val MAX_ALIASES_PER_APP = 8
+    const val MAX_ALIAS_LENGTH = 30
 
     /** Raw aliases for an app (for display/editing). */
     fun aliasesFor(packageName: String): List<String> = cache.get()[packageName].orEmpty()
@@ -75,18 +82,24 @@ object AppAliasController {
     private fun loadFromPrefs(context: Context, prefs: Prefs) {
         cache.set(parse(prefs.appAliasesJson))
         loaded = true
-        if (cache.get().isEmpty()) {
-            scope.launch {
-                val fromRoom = withContext(Dispatchers.IO) {
-                    RankerDatabase.getInstance(context).appAliasDao().getAll()
-                        .groupBy({ it.packageName }, { it.alias })
-                }
-                if (fromRoom.isNotEmpty() && parse(prefs.appAliasesJson).isEmpty()) {
-                    cache.set(fromRoom)
-                    prefs.appAliasesJson = serialize(fromRoom)
-                    AppIndex.onAliasesChanged(context)
-                }
+        if (cache.get().isNotEmpty()) return
+        // Room only matters when Prefs lost its aliases. The flag lives in the
+        // same prefs file, so a cleared file brings the check back; otherwise
+        // an install without aliases skips opening the database on every start.
+        val state = context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+        if (roomChecked || state.getBoolean(ROOM_CHECKED, false)) return
+        roomChecked = true
+        scope.launch {
+            val fromRoom = withContext(Dispatchers.IO) {
+                RankerDatabase.getInstance(context).appAliasDao().getAll()
+                    .groupBy({ it.packageName }, { it.alias })
             }
+            if (fromRoom.isNotEmpty() && parse(prefs.appAliasesJson).isEmpty()) {
+                cache.set(fromRoom)
+                prefs.appAliasesJson = serialize(fromRoom)
+                AppIndex.onAliasesChanged(context)
+            }
+            state.edit { putBoolean(ROOM_CHECKED, true) }
         }
     }
 

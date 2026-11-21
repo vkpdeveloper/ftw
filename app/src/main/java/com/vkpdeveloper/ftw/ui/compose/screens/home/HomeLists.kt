@@ -1,11 +1,13 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
+
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +55,8 @@ val APP_ROW_PADDING = 14.dp
  * A scrolling list of app names, used by Library and Notifications. Short
  * lists sit centred (or at the bottom, following the home setting) the same
  * way Essentials does, so switching views doesn't make the names jump around.
+ * The list owns vertical drags, so pulling past its top or bottom stands in
+ * for home's swipe down and swipe up.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -66,16 +70,13 @@ fun AppNameList(
     onOpen: (AppModel) -> Unit,
     onLongPress: (AppModel) -> Unit,
     onPullDownAtTop: () -> Unit,
+    onPullUpAtBottom: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    val pullThresholdPx = with(LocalDensity.current) { PULL_DOWN_THRESHOLD.toPx() }
-    val pullDown = rememberUpdatedState(onPullDownAtTop)
-    val pullConnection = remember(listState, pullThresholdPx) {
-        PullDownAtTop(listState::canScrollBackward, pullThresholdPx) { pullDown.value() }
-    }
-    // No stretch overscroll: it soaks up a pull at the top after the first
-    // frame, so the pull would never reach the shade.
+    val pullConnection = rememberPullPastEnds(listState, onPullDownAtTop, onPullUpAtBottom)
+    // No stretch overscroll: it soaks up a pull at either end after the first
+    // frame, so the pull would never reach the shade or search.
     CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
         LazyColumn(
             state = listState,
@@ -112,37 +113,67 @@ fun AppNameList(
     }
 }
 
-private val PULL_DOWN_THRESHOLD = 48.dp
+private val PULL_THRESHOLD = 48.dp
 
 /**
- * Fires once when a drag that began with the list already at its top keeps
- * pulling down. A drag that scrolls up to the top and carries on does not
- * count, so reaching the top of a long list never drops the shade by itself.
+ * For a home page that scrolls: fires [onPullDown] once when a drag that began
+ * with [state] at its top keeps pulling down, and [onPullUp] once when one that
+ * began at its bottom keeps pulling up. A drag that scrolls to an end and
+ * carries on does not count, so reaching the end of a long list never drops
+ * the shade or opens search by itself. A list that fits starts at both ends.
  */
-private class PullDownAtTop(
-    private val canScrollBackward: () -> Boolean,
+@Composable
+internal fun rememberPullPastEnds(
+    state: ScrollableState,
+    onPullDown: (() -> Unit)?,
+    onPullUp: (() -> Unit)?,
+): NestedScrollConnection {
+    val thresholdPx = with(LocalDensity.current) { PULL_THRESHOLD.toPx() }
+    val down = rememberUpdatedState(onPullDown)
+    val up = rememberUpdatedState(onPullUp)
+    return remember(state, thresholdPx) {
+        PullPastEnds(state, thresholdPx, { down.value?.invoke() }, { up.value?.invoke() })
+    }
+}
+
+private class PullPastEnds(
+    private val state: ScrollableState,
     private val thresholdPx: Float,
-    private val onPull: () -> Unit,
+    private val onPullDown: () -> Unit,
+    private val onPullUp: () -> Unit,
 ) : NestedScrollConnection {
     private var dragging = false
     private var startedAtTop = false
-    private var pulled = 0f
+    private var startedAtBottom = false
+    private var pulledDown = 0f
+    private var pulledUp = 0f
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source == NestedScrollSource.UserInput && !dragging) {
             dragging = true
-            startedAtTop = !canScrollBackward()
-            pulled = 0f
+            startedAtTop = !state.canScrollBackward
+            startedAtBottom = !state.canScrollForward
+            pulledDown = 0f
+            pulledUp = 0f
         }
         return Offset.Zero
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (source == NestedScrollSource.UserInput && startedAtTop && available.y > 0f) {
-            pulled += available.y
-            if (pulled >= thresholdPx) {
+        if (source != NestedScrollSource.UserInput) return Offset.Zero
+        if (startedAtTop && available.y > 0f) {
+            pulledDown += available.y
+            if (pulledDown >= thresholdPx) {
                 startedAtTop = false
-                onPull()
+                startedAtBottom = false
+                onPullDown()
+            }
+        } else if (startedAtBottom && available.y < 0f) {
+            pulledUp -= available.y
+            if (pulledUp >= thresholdPx) {
+                startedAtTop = false
+                startedAtBottom = false
+                onPullUp()
             }
         }
         return Offset.Zero
@@ -162,6 +193,7 @@ fun HomeEmptyState(
     modifier: Modifier = Modifier,
     action: String? = null,
     onAction: () -> Unit = {},
+    actionModifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
@@ -184,11 +216,12 @@ fun HomeEmptyState(
         )
         if (action != null) {
             Spacer(Modifier.height(20.dp))
+            val press = remember { MutableInteractionSource() }
             Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(dockSurface())
-                    .clickable(onClick = onAction)
+                modifier = actionModifier
+                    .homePress(press)
+                    .homeSurface()
+                    .clickable(interactionSource = press, indication = homeIndication(), onClick = onAction)
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
                 FtwText(text = action, style = FtwTheme.typography.textSmallBold)

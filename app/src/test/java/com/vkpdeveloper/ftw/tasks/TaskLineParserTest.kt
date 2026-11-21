@@ -52,6 +52,22 @@ class TaskLineParserTest {
     }
 
     @Test
+    fun `a weekday the task is about stays in the text`() {
+        for (line in listOf("Reply to Priya about Saturday", "Ask if Saturday works for Aman", "Notes from last friday", "Call Priya re sunday")) {
+            val parsed = parse(line)
+            assertFalse(line, parsed.hasWhen)
+            assertEquals(line, parsed.text)
+        }
+        assertLands("Reply to Priya about Saturday on friday", "Reply to Priya about Saturday", "2026-11-06")
+    }
+
+    @Test
+    fun `a weekday last on the line may carry a time`() {
+        assertLands("Standup thursday 9am", "Standup", "2026-11-12", "09:00")
+        assertLands("Run saturday morning", "Run", "2026-11-07", "09:00")
+    }
+
+    @Test
     fun `calendar dates`() {
         for (line in listOf("Dentist 8 nov", "Dentist nov 8", "Dentist 8th november", "Dentist 8 november 26", "Dentist 8/11")) {
             assertLands(line, "Dentist", "2026-11-08")

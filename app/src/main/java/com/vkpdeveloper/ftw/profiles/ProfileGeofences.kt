@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
@@ -25,14 +26,22 @@ object ProfileGeofences {
     @SuppressLint("MissingPermission")
     fun sync(context: Context) {
         val app = context.applicationContext
-        val client = LocationServices.getGeofencingClient(app)
-        val intent = pendingIntent(app)
         val places = ProfileStore.snapshot(app).profiles
             .flatMap { it.switchWhen }
             .filterIsInstance<ProfileRule.Place>()
             .distinctBy(ProfileRules::placeKey)
+        // Without place rules, and with none ever added, there is nothing to
+        // remove: skip binding Play services at all.
+        val state = app.getSharedPreferences(STATE_FILE, Context.MODE_PRIVATE)
+        if (places.isEmpty() && !state.getBoolean(ADDED, true)) return
+        val client = LocationServices.getGeofencingClient(app)
+        val intent = pendingIntent(app)
         client.removeGeofences(intent).addOnCompleteListener {
-            if (places.isEmpty() || !canWatch(app)) return@addOnCompleteListener
+            if (places.isEmpty() || !canWatch(app)) {
+                state.edit { putBoolean(ADDED, false) }
+                return@addOnCompleteListener
+            }
+            state.edit { putBoolean(ADDED, true) }
             val request = GeofencingRequest.Builder()
                 .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
                 .addGeofences(
@@ -61,4 +70,8 @@ object ProfileGeofences {
     }
 
     private const val TAG = "ProfileGeofences"
+    private const val STATE_FILE = "profile_auto"
+
+    /** Whether geofences may be registered. Unknown on old installs, so it starts true. */
+    private const val ADDED = "geofences_added"
 }

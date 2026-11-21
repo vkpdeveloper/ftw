@@ -12,13 +12,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.ContactsContract
-import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.annotation.RequiresApi
 import androidx.core.content.edit
 import androidx.core.os.BundleCompat
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.otp.DefaultSmsApp
 import com.vkpdeveloper.ftw.otp.OtpOnHome
 
 /**
@@ -60,6 +60,20 @@ class DndHider(private val service: NotificationListenerService) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) bringBackCodes()
     }
 
+    /**
+     * Posts and ranking updates come in bursts (a post, then its ranking, then
+     * the ranking after a snooze), and each full pass asks the system for the
+     * whole shade, so they share one pass every [PASS_DELAY_MS].
+     */
+    private val pass = Runnable {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) runPass()
+    }
+
+    /** Hidden notifications that came back since the last pass, decided by the next one. */
+    private val returning = mutableSetOf<String>()
+
+    private var lastPruneAt = 0L
+
     private val settingListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == Prefs.HIDE_NOTIFICATIONS_DURING_DND && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) refresh()
     }
@@ -75,6 +89,8 @@ class DndHider(private val service: NotificationListenerService) {
         handler.removeCallbacks(unmute)
         handler.removeCallbacks(recheck)
         handler.removeCallbacks(checkCodes)
+        handler.removeCallbacks(pass)
+        returning.clear()
     }
 
     fun onInterruptionFilterChanged() {
@@ -85,7 +101,7 @@ class DndHider(private val service: NotificationListenerService) {
     /** Turning DND on reaches the rankings a moment after the filter, so look again here. */
     fun onRankingChanged() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (shouldHide()) hide()
+        if (shouldHide()) schedulePass()
     }
 
     /**
@@ -94,13 +110,30 @@ class DndHider(private val service: NotificationListenerService) {
      */
     fun onPosted(sbn: StatusBarNotification): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        val returning = hidden.contains(sbn.key)
-        // Forget it only once it is back to stay. Android can post the same
+        val isReturning = hidden.contains(sbn.key)
+        if (!shouldHide()) {
+            if (isReturning) hidden.edit { remove(sbn.key) }
+            return isReturning
+        }
+        if (isReturning) returning += sbn.key
+        schedulePass()
+        return isReturning
+    }
+
+    private fun schedulePass() {
+        if (!handler.hasCallbacks(pass)) handler.postDelayed(pass, PASS_DELAY_MS)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun runPass() {
+        val back = returning.toList()
+        returning.clear()
+        val showing = if (shouldHide()) hide() else null
+        // Forget one only once it is back to stay. Android can post the same
         // notification twice in a row (when it groups an app's notifications),
         // and by the second time it may already be hidden again.
-        val staysShown = !shouldHide() || sbn.key in hide()
-        if (returning && staysShown) hidden.edit { remove(sbn.key) }
-        return returning
+        val stays = back.filter { showing == null || it in showing }
+        if (stays.isNotEmpty()) hidden.edit { stays.forEach { remove(it) } }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -124,7 +157,7 @@ class DndHider(private val service: NotificationListenerService) {
         val rankings = service.currentRanking ?: return emptySet()
         val active = runCatching { service.activeNotifications }.getOrNull() ?: return emptySet()
         val now = System.currentTimeMillis()
-        val smsApp = Telephony.Sms.getDefaultSmsPackage(service)
+        val smsApp = DefaultSmsApp.get(service)
         val shown = active.map { it.toShown(rankings, smsApp) }
         val decision = DndHiding.decide(
             service.currentInterruptionFilter,
@@ -140,7 +173,11 @@ class DndHider(private val service: NotificationListenerService) {
         if (keys.isNotEmpty()) {
             val hideFor = DndHiding.hideFor(now)
             hidden.edit {
-                prune(now)
+                // Stale keys only need to go now and then, not on every pass.
+                if (now - lastPruneAt > PRUNE_EVERY_MS) {
+                    prune(now)
+                    lastPruneAt = now
+                }
                 for (key in keys) {
                     // The snooze lands a moment later, and a post and a ranking
                     // update often arrive together: ask once.
@@ -167,7 +204,7 @@ class DndHider(private val service: NotificationListenerService) {
     private fun bringBackCodes() {
         if (!shouldHide()) return
         if (service.getSystemService(PowerManager::class.java).isInteractive) {
-            val smsApp = Telephony.Sms.getDefaultSmsPackage(service) ?: return
+            val smsApp = DefaultSmsApp.get(service) ?: return
             val snoozed = runCatching { service.snoozedNotifications }.getOrNull() ?: return
             val hiddenSms = snoozed.filter { it.packageName == smsApp && hidden.contains(it.key) }
             if (hiddenSms.isEmpty()) return
@@ -285,6 +322,8 @@ class DndHider(private val service: NotificationListenerService) {
         const val ASKED_RECENTLY_MS = 2_000L
         const val RECHECK_SLACK_MS = 100L
         const val CODE_CHECK_MS = 5_000L
+        const val PASS_DELAY_MS = 200L
+        const val PRUNE_EVERY_MS = 60_000L
 
         /** Android looks at no more than this many people per notification. */
         const val MAX_PEOPLE = 10

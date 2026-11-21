@@ -1,0 +1,390 @@
+package com.vkpdeveloper.ftw.link
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.util.Size
+import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.clipboard.ClipImages
+import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+
+/** `files` and `photos`: files both ways through Downloads/CalmOS, and the phone's recent photos and videos. */
+object LinkFiles {
+    private const val CHANNEL = "link_files"
+    private const val FOLDER = "CalmOS"
+    private val senders = Executors.newCachedThreadPool()
+
+    // Computer to phone
+
+    /** A sink for an offered file, or null after replying why not. Runs on the reader thread. */
+    fun receive(context: Context, connection: LinkConnection, offer: JSONObject): LinkStreamSink? {
+        if (offer.optBoolean("clip")) return receiveClipImage(context, connection, offer)
+        val stream = offer.optInt("stream")
+        val name = safeName(offer.optString("name"))
+        val mime = offer.optString("mime").ifBlank { "application/octet-stream" }
+        val target = runCatching { create(context, name, mime) }.getOrNull()
+        if (target == null) {
+            connection.send(JSONObject().put("t", "stream.cancel").put("stream", stream))
+            return null
+        }
+        val (uri, output) = target
+        val digest = MessageDigest.getInstance("SHA-256")
+        return object : LinkStreamSink {
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                digest.update(bytes, offset, length)
+                output.write(bytes, offset, length)
+            }
+
+            override fun end(sha256: String?) {
+                runCatching { output.close() }
+                if (sha256 != null && !sha256.equals(LinkWire.hex(digest.digest()), ignoreCase = true)) {
+                    discard(context, uri)
+                    return
+                }
+                finish(context, uri)
+                notifySaved(context, uri, name, mime, connection.peerName)
+            }
+
+            override fun cancel() {
+                runCatching { output.close() }
+                discard(context, uri)
+            }
+        }
+    }
+
+    /**
+     * `clip: true`: an image for the clipboard, not for Downloads. It is
+     * kept in clipboard history and set as the clip, so any app can paste it.
+     */
+    private fun receiveClipImage(context: Context, connection: LinkConnection, offer: JSONObject): LinkStreamSink? {
+        val stream = offer.optInt("stream")
+        val temp = runCatching { ClipImages.tempFile(context) }.getOrNull()
+        if (temp == null || offer.optLong("size") > ClipImages.MAX_BYTES) {
+            temp?.delete()
+            connection.send(JSONObject().put("t", "stream.cancel").put("stream", stream))
+            return null
+        }
+        val output = temp.outputStream().buffered()
+        val digest = MessageDigest.getInstance("SHA-256")
+        var received = 0L
+        return object : LinkStreamSink {
+            override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                received += length
+                if (received > ClipImages.MAX_BYTES) return
+                digest.update(bytes, offset, length)
+                output.write(bytes, offset, length)
+            }
+
+            override fun end(sha256: String?) {
+                runCatching { output.close() }
+                val intact = sha256 == null || sha256.equals(LinkWire.hex(digest.digest()), ignoreCase = true)
+                if (!intact || received > ClipImages.MAX_BYTES) {
+                    temp.delete()
+                    return
+                }
+                Link.scope.launch {
+                    val prepared = ClipImages.prepare(context, temp) ?: return@launch
+                    ClipboardHistory.addImage(context, prepared)
+                    LinkClipboard.setImage(context, prepared.name)
+                    ClipboardHistory.prune(context)
+                }
+            }
+
+            override fun cancel() {
+                runCatching { output.close() }
+                temp.delete()
+            }
+        }
+    }
+
+    private fun safeName(raw: String): String {
+        val name = raw.substringAfterLast('/').substringAfterLast('\\').replace(Regex("[\\u0000-\\u001f:*?\"<>|]"), "_").trim()
+        return name.takeIf { it.isNotEmpty() && it != "." && it != ".." }?.take(120) ?: "file"
+    }
+
+    /** API 29+: MediaStore Downloads/CalmOS, no permission needed. Older: the app's own Downloads folder. */
+    private fun create(context: Context, name: String, mime: String): Pair<Uri, OutputStream> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("No space")
+            val out = context.contentResolver.openOutputStream(uri, "w") ?: error("Could not write")
+            return uri to out.buffered()
+        }
+        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), FOLDER).apply { mkdirs() }
+        var file = File(dir, name)
+        var n = 1
+        while (file.exists()) file = File(dir, "${name.substringBeforeLast('.')} (${n++})${name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }}")
+        return FileProvider.getUriForFile(context, "${context.packageName}.files", file) to file.outputStream().buffered()
+    }
+
+    private fun finish(context: Context, uri: Uri) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.authority == MediaStore.AUTHORITY) {
+            context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        }
+    }
+
+    private fun discard(context: Context, uri: Uri) {
+        runCatching { context.contentResolver.delete(uri, null, null) }
+    }
+
+    private fun notifySaved(context: Context, uri: Uri, name: String, mime: String, from: String) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Files from computers", NotificationManager.IMPORTANCE_LOW))
+        }
+        val open = PendingIntent.getActivity(
+            context,
+            name.hashCode(),
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_computer_tile)
+            .setContentTitle(name)
+            .setContentText(if (from.isBlank()) "Saved to Downloads" else "From $from, saved to Downloads")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(uri.toString().hashCode(), notification) }
+    }
+
+    // Phone to computer
+
+    /** Offers [uri] to every connected computer and streams it in the background. How many got it. */
+    fun send(context: Context, uri: Uri): Int {
+        val connections = Link.readyConnections
+        if (connections.isEmpty()) return 0
+        val resolver = context.contentResolver
+        var name = "file"
+        var size = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                cursor.getString(0)?.let { name = it }
+                if (!cursor.isNull(1)) size = cursor.getLong(1)
+            }
+        }
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        connections.forEach { connection ->
+            val stream = connection.newStreamId()
+            connection.send(
+                JSONObject().put("t", "file.offer").put("stream", stream).put("name", name).put("size", size).put("mime", mime),
+            )
+            senders.execute {
+                val input = runCatching { resolver.openInputStream(uri) }.getOrNull()
+                if (input == null) connection.cancelStream(stream) else connection.sendStream(stream, input)
+            }
+        }
+        return connections.size
+    }
+
+    /** Offers a clipboard image to [connections] and streams it in the background. */
+    fun sendClipImage(png: ByteArray, connections: List<LinkConnection>) {
+        connections.forEach { connection ->
+            val stream = connection.newStreamId()
+            connection.send(
+                JSONObject().put("t", "file.offer").put("stream", stream).put("name", "Clipboard.png")
+                    .put("size", png.size).put("mime", "image/png").put("clip", true),
+            )
+            senders.execute { connection.sendStream(stream, png.inputStream()) }
+        }
+    }
+
+    // Photos and videos
+
+    /** Video ids carry this prefix so thumb and get know which MediaStore table to read. */
+    const val VIDEO_PREFIX = "video:"
+
+    private fun requirePhotos(context: Context) {
+        if (!LinkFeatures.photos(context)) throw LinkError.denied("Photos are off in Settings > Computers")
+    }
+
+    /** One row of photos.recent, with the second it was added for ordering. */
+    class Media(val added: Long, val json: JSONObject)
+
+    /**
+     * Recent photos, and videos too when [videos] is set (the computer says
+     * it knows them) and Android lets us read them, newest first.
+     */
+    fun recent(context: Context, limit: Int, before: Long?, videos: Boolean): JSONObject {
+        requirePhotos(context)
+        val count = limit.coerceIn(1, 200)
+        val photos = queryMedia(context, video = false, count, before)
+        val clips = if (videos && PermissionStatus.isVideosGranted(context)) queryMedia(context, video = true, count, before) else emptyList()
+        return JSONObject().put("photos", JSONArray(newestFirst(photos, clips, count).map { it.json }))
+    }
+
+    /** Both lists come sorted newest first; the merge keeps that and takes [limit]. */
+    fun newestFirst(a: List<Media>, b: List<Media>, limit: Int): List<Media> = (a + b).sortedByDescending { it.added }.take(limit)
+
+    private fun queryMedia(context: Context, video: Boolean, limit: Int, before: Long?): List<Media> {
+        val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val columns = buildList {
+            add(MediaStore.MediaColumns._ID)
+            add(MediaStore.MediaColumns.DISPLAY_NAME)
+            add(if (video) MediaStore.Video.VideoColumns.DATE_TAKEN else MediaStore.Images.ImageColumns.DATE_TAKEN)
+            add(MediaStore.MediaColumns.DATE_ADDED)
+            add(MediaStore.MediaColumns.WIDTH)
+            add(MediaStore.MediaColumns.HEIGHT)
+            add(MediaStore.MediaColumns.SIZE)
+            if (video) {
+                add(MediaStore.Video.VideoColumns.DURATION)
+                add(MediaStore.MediaColumns.MIME_TYPE)
+            }
+        }.toTypedArray()
+        val selection = before?.let { "${MediaStore.MediaColumns.DATE_ADDED} < ?" }
+        val args = before?.let { arrayOf((it / 1000).toString()) }
+        val rows = mutableListOf<Media>()
+        context.contentResolver.query(table, columns, selection, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
+            while (cursor.moveToNext() && rows.size < limit) {
+                val added = cursor.getLong(3)
+                val taken = cursor.getLong(2).takeIf { it > 0 } ?: (added * 1000)
+                val json = JSONObject()
+                    .put("id", (if (video) VIDEO_PREFIX else "") + cursor.getLong(0))
+                    .put("name", cursor.getString(1).orEmpty())
+                    .put("time", taken)
+                    .put("added", added * 1000)
+                    .put("width", cursor.getInt(4))
+                    .put("height", cursor.getInt(5))
+                    .put("size", cursor.getLong(6))
+                if (video) {
+                    json.put("kind", "video").put("duration", cursor.getLong(7))
+                    cursor.getString(8)?.let { json.put("mime", it) }
+                }
+                rows += Media(added, json)
+            }
+        }
+        return rows
+    }
+
+    /** The content uri for a photos.recent id, and whether it is a video. */
+    private fun mediaUri(context: Context, id: String): Pair<Uri, Boolean> {
+        val video = id.startsWith(VIDEO_PREFIX)
+        val number = id.removePrefix(VIDEO_PREFIX).toLongOrNull() ?: throw LinkError.notFound()
+        if (video && !PermissionStatus.isVideosGranted(context)) throw LinkError.denied("Videos are not allowed for CalmOS")
+        val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        return ContentUris.withAppendedId(table, number) to video
+    }
+
+    fun thumb(context: Context, id: String): JSONObject {
+        requirePhotos(context)
+        val (uri, video) = mediaUri(context, id)
+        val bitmap = runCatching {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> context.contentResolver.loadThumbnail(uri, Size(256, 256), null)
+                video -> @Suppress("DEPRECATION") MediaStore.Video.Thumbnails.getThumbnail(
+                    context.contentResolver,
+                    ContentUris.parseId(uri),
+                    MediaStore.Video.Thumbnails.MINI_KIND,
+                    null,
+                )
+                else -> {
+                    val options = BitmapFactory.Options().apply { inSampleSize = 8 }
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+                }
+            }
+        }.getOrNull() ?: throw LinkError.notFound("That photo is gone")
+        return JSONObject().put("data", LinkMedia.encodeJpeg(bitmap, 256))
+    }
+
+    /**
+     * Replies with the stream id, then streams the original. With [offset]
+     * and [length] only those bytes go, so a computer can play a video while
+     * it streams and jump around in it; `size` stays the whole file's.
+     */
+    fun get(context: Context, connection: LinkConnection, requestId: Int, id: String, offset: Long, length: Long?) {
+        requirePhotos(context)
+        val (uri, video) = mediaUri(context, id)
+        val gone = if (video) "That video is gone" else "That photo is gone"
+        val resolver = context.contentResolver
+        var name = if (video) "video.mp4" else "photo.jpg"
+        var size = -1L
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE), null, null, null)?.use {
+            if (!it.moveToFirst()) throw LinkError.notFound(gone)
+            name = it.getString(0) ?: name
+            size = it.getLong(1)
+        } ?: throw LinkError.notFound(gone)
+        val range = byteRange(offset, length, size)
+        val input = runCatching { resolver.openInputStream(uri) }.getOrNull() ?: throw LinkError.notFound(gone)
+        val stream = connection.newStreamId()
+        connection.openStream(stream)
+        val reply = JSONObject().put("stream", stream).put("name", name).put("size", size)
+            .put("mime", resolver.getType(uri) ?: if (video) "video/mp4" else "image/jpeg")
+        if (range != null) reply.put("offset", range.first).put("length", range.last - range.first + 1)
+        connection.reply(requestId, reply)
+        senders.execute {
+            val body = if (range == null) input else runCatching { RangeInputStream(input, range.first, range.last - range.first + 1) }.getOrNull()
+            if (body == null) connection.cancelStream(stream) else connection.sendStream(stream, body)
+        }
+    }
+
+    /** The bytes a ranged photos.get covers, clamped to the file; null for the whole file. */
+    fun byteRange(offset: Long, length: Long?, size: Long): LongRange? {
+        if (offset <= 0 && length == null) return null
+        if (size < 0) throw LinkError.failed("Size unknown")
+        if (offset >= size) throw LinkError.failed("Past the end")
+        val end = if (length == null || length <= 0) size else minOf(size, offset + length)
+        return offset.coerceAtLeast(0) until end
+    }
+
+    /** [length] bytes of [source] from [offset]. MediaStore files seek; anything else skips. */
+    class RangeInputStream(private val source: InputStream, offset: Long, private var left: Long) : InputStream() {
+        init {
+            if (source is FileInputStream) {
+                source.channel.position(offset)
+            } else {
+                var skipped = 0L
+                while (skipped < offset) {
+                    val step = source.skip(offset - skipped)
+                    if (step <= 0) {
+                        if (source.read() < 0) break
+                        skipped++
+                    } else {
+                        skipped += step
+                    }
+                }
+            }
+        }
+
+        override fun read(): Int {
+            if (left <= 0) return -1
+            return source.read().also { if (it >= 0) left-- }
+        }
+
+        override fun read(buffer: ByteArray, off: Int, len: Int): Int {
+            if (left <= 0) return -1
+            val read = source.read(buffer, off, minOf(len.toLong(), left).toInt())
+            if (read > 0) left -= read
+            return read
+        }
+
+        override fun close() = source.close()
+    }
+}

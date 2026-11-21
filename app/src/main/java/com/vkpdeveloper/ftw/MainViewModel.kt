@@ -36,6 +36,9 @@ import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
 import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
+import com.vkpdeveloper.ftw.ranker.SearchPick
+import com.vkpdeveloper.ftw.ranker.UsageIds
+import com.vkpdeveloper.ftw.ranker.UsageStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -69,15 +72,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     val openAppLock = MutableStateFlow(false)
 
+    /** Set by one of ftw's own settings in drawer search; Settings opens that page and clears it. */
+    val openSettingsPane = MutableStateFlow<com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane?>(null)
+
     // Undo auto-launch: stores query + timestamp so the drawer can restore it
     var autoLaunchUndoQuery: String? = null
     var autoLaunchUndoTimestamp: Long = 0L
 
-    fun selectedApp(appModel: AppModel, flag: Int) {
+    /** [pick] is set when the app was found by searching, so the typed letters are learned too. */
+    fun selectedApp(appModel: AppModel, flag: Int, pick: SearchPick? = null) {
         when (flag) {
             Constants.FLAG_LAUNCH_APP -> {
-                prefs.incrementAppOpenCount(appModel.appPackage)
-                prefs.recordTimeBucketOpen(appModel.appPackage, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) / 6)
+                UsageStore.recordOpen(appContext, UsageIds.app(appModel.appPackage, appModel.user), pick)
                 launchApp(appModel.appPackage, appModel.activityClassName, appModel.user)
             }
 
@@ -190,9 +196,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-        val activityInfo = launcher.getActivityList(packageName, userHandle)
 
         val component = if (activityClassName.isNullOrBlank()) {
+            // Only look the activity up when we don't already know it: it's an IPC on the tap path.
+            val activityInfo = launcher.getActivityList(packageName, userHandle)
             when (activityInfo.size) {
                 0 -> {
                     appContext.showToast(appContext.getString(R.string.app_not_found))
@@ -330,9 +337,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return targetTime.timeInMillis - now.timeInMillis
     }
 
+    /**
+     * Safety net only: every logged spend already syncs its week, and the
+     * Spending page syncs when opened, so once a day is enough. UPDATE moves
+     * existing installs off the old 6 h interval without resetting its timing.
+     */
     fun setSpentsSyncWorker() {
         val workRequest = PeriodicWorkRequestBuilder<SpentsSyncWorker>(
-            6, java.util.concurrent.TimeUnit.HOURS
+            24, java.util.concurrent.TimeUnit.HOURS
         )
             .setBackoffCriteria(BackoffPolicy.LINEAR, 15, java.util.concurrent.TimeUnit.MINUTES)
             .build()
@@ -340,7 +352,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .getInstance(appContext)
             .enqueueUniquePeriodicWork(
                 Constants.SPENTS_SYNC_WORKER_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 workRequest
             )
     }

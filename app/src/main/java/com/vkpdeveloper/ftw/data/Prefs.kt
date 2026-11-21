@@ -48,7 +48,10 @@ class Prefs(context: Context) {
     private val TEXT_SIZE_SCALE = "TEXT_SIZE_SCALE"
     private val APP_FONT = "APP_FONT"
     private val APP_INK = "APP_INK"
+    private val APP_STYLE = "APP_STYLE"
+    private val GLASS_BLUR = "GLASS_BLUR"
     private val APP_CURRENCY = "APP_CURRENCY"
+    private val APP_CURRENCY_SETTLED = "APP_CURRENCY_SETTLED"
     private val APP_ALIASES = "APP_ALIASES"
     private val SAVED_LINKS = "SAVED_LINKS"
     private val PRO_MESSAGE_SHOWN = "PRO_MESSAGE_SHOWN"
@@ -145,6 +148,11 @@ class Prefs(context: Context) {
     private val DRAWER_SHORTCUT_SCOPE = "DRAWER_SHORTCUT_SCOPE"
     private val DRAWER_SHORTCUT_DISABLED_PACKAGES = "DRAWER_SHORTCUT_DISABLED_PACKAGES"
     private val DRAWER_SHORTCUT_ENABLED_PACKAGES = "DRAWER_SHORTCUT_ENABLED_PACKAGES"
+    private val SEARCH_LEARNS = "SEARCH_LEARNS"
+    private val SEARCH_SUGGESTS = "SEARCH_SUGGESTS"
+    private val SEARCH_COUNTS_ALL_OPENS = "SEARCH_COUNTS_ALL_OPENS"
+    private val SEARCH_PINNED = "SEARCH_PINNED"
+    private val SEARCH_NEVER_SUGGEST = "SEARCH_NEVER_SUGGEST"
     private val CHAT_GPT_ENABLED = "CHAT_GPT_ENABLED"
     private val CHAT_GPT_MODEL = "CHAT_GPT_MODEL"
     private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
@@ -272,6 +280,37 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(WIDGETS_LAB, false)
         set(value) = prefs.edit { putBoolean(WIDGETS_LAB, value).apply() }
 
+    /** Settings > Computers. Mirrored to config.json as companion.*; call Link.sync after changing them. */
+    var companionEnabled: Boolean
+        get() = prefs.getBoolean(COMPANION_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_ENABLED, value).apply() }
+
+    var companionNotifications: Boolean
+        get() = prefs.getBoolean(COMPANION_NOTIFICATIONS, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_NOTIFICATIONS, value).apply() }
+
+    var companionCalls: Boolean
+        get() = prefs.getBoolean(COMPANION_CALLS, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CALLS, value).apply() }
+
+    var companionPhotos: Boolean
+        get() = prefs.getBoolean(COMPANION_PHOTOS, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_PHOTOS, value).apply() }
+
+    var companionScreenTime: Boolean
+        get() = prefs.getBoolean(COMPANION_SCREEN_TIME, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_SCREEN_TIME, value).apply() }
+
+    /** Copies made on the phone go to computers on their own. On by default, as before the switch existed. */
+    var companionClipboard: Boolean
+        get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
+        set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
+
+    /** Phone files: a computer's file manager, through CalmOS Link's All files access. */
+    var companionFiles: Boolean
+        get() = prefs.getBoolean(COMPANION_FILES, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_FILES, value).apply() }
+
     /** Home's next calendar event line. Mirrored to config.json as appearance.nextEvent. */
     var eventLineEnabled: Boolean
         get() = prefs.getBoolean(EVENT_LINE, true)
@@ -358,10 +397,25 @@ class Prefs(context: Context) {
         get() = prefs.getString(APP_INK, "paper").orEmpty().ifBlank { "paper" }
         set(value) = prefs.edit { putString(APP_INK, value).apply() }
 
+    /** Launcher look: "paper" (flat) or "glass". */
+    var appStyle: String
+        get() = prefs.getString(APP_STYLE, "paper").orEmpty().ifBlank { "paper" }
+        set(value) = prefs.edit { putString(APP_STYLE, value).apply() }
+
+    /** Glass blur id: "off", "low", "medium" or "high". */
+    var glassBlur: String
+        get() = prefs.getString(GLASS_BLUR, "medium").orEmpty().ifBlank { "medium" }
+        set(value) = prefs.edit { putString(GLASS_BLUR, value).apply() }
+
     /** Display currency ISO code (e.g. "INR", "USD"). Blank until first detected. */
     var appCurrency: String
         get() = prefs.getString(APP_CURRENCY, "").orEmpty()
         set(value) = prefs.edit { putString(APP_CURRENCY, value).apply() }
+
+    /** The currency was picked in Settings or taken from a bank text; a later bank text won't change it. */
+    var appCurrencySettled: Boolean
+        get() = prefs.getBoolean(APP_CURRENCY_SETTLED, false)
+        set(value) = prefs.edit { putBoolean(APP_CURRENCY_SETTLED, value).apply() }
 
     /**
      * Per-app search aliases as a JSON object: `{ "<package>": ["alias1", ...] }`.
@@ -715,25 +769,19 @@ class Prefs(context: Context) {
         get() = prefs.getString(LAST_MONTHLY_SPEND_REPORT_MONTH, "").toString()
         set(value) = prefs.edit { putString(LAST_MONTHLY_SPEND_REPORT_MONTH, value).apply() }
 
-    fun getAppOpenCount(packageName: String): Int =
-        prefs.getInt("open_count_$packageName", 0)
-
-    fun incrementAppOpenCount(packageName: String) =
-        prefs.edit { putInt("open_count_$packageName", getAppOpenCount(packageName) + 1) }
-
-    fun getTimeBucketAffinity(packageName: String, bucket: Int): Float {
-        val count = getTimeBucketOpenCount(packageName, bucket)
-        if (count == 0) return 0f
-        val maxBucket = (0..3).maxOf { getTimeBucketOpenCount(packageName, it) }
-        return if (maxBucket == 0) 0f else count.toFloat() / maxBucket
+    /**
+     * The per-launch counters search kept here before its usage tables
+     * (`open_count_<key>`, `tb_<part of day>_<package>`), removed as they are
+     * read. Old Drive backups still carry them, so this runs after a restore too.
+     */
+    fun takeLegacyUsageCounters(): Map<String, Int> {
+        val counters = HashMap<String, Int>()
+        for ((key, value) in prefs.all) {
+            if (isUsageCounterKey(key) && value is Int) counters[key] = value
+        }
+        if (counters.isNotEmpty()) prefs.edit { counters.keys.forEach { remove(it) } }
+        return counters
     }
-
-    /** Raw opens of [packageName] recorded in the six-hour [bucket] (0 = 00:00–05:59). */
-    fun getTimeBucketOpenCount(packageName: String, bucket: Int): Int =
-        prefs.getInt("tb_${bucket}_$packageName", 0)
-
-    fun recordTimeBucketOpen(packageName: String, bucket: Int) =
-        prefs.edit { putInt("tb_${bucket}_$packageName", prefs.getInt("tb_${bucket}_$packageName", 0) + 1) }
 
     var budgetIncome: Double
         get() = java.lang.Double.longBitsToDouble(prefs.getLong(BUDGET_INCOME, 0L))
@@ -917,6 +965,11 @@ class Prefs(context: Context) {
             ).apply()
         }
 
+    /** Search types turned off in Settings > Search. Stored as the off set so new types start on. */
+    var searchTypesOff: Set<SearchType>
+        get() = prefs.getString(SEARCH_TYPES_OFF, "").orEmpty().split(',').mapNotNull { SearchType.from(it.trim()) }.toSet()
+        set(value) = prefs.edit { putString(SEARCH_TYPES_OFF, value.map { it.id }.sorted().joinToString(",")) }
+
     var drawerShortcutDisabledPackages: Set<String>
         get() = prefs.getStringSet(DRAWER_SHORTCUT_DISABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_DISABLED_PACKAGES, value.toSortedSet()).apply() }
@@ -924,6 +977,31 @@ class Prefs(context: Context) {
     var drawerShortcutEnabledPackages: Set<String>
         get() = prefs.getStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, value.toSortedSet()).apply() }
+
+    /** Search orders results by what you open. Off: nothing is recorded and nothing learned is used. */
+    var searchLearns: Boolean
+        get() = prefs.getBoolean(SEARCH_LEARNS, true)
+        set(value) = prefs.edit { putBoolean(SEARCH_LEARNS, value).apply() }
+
+    /** The empty drawer shows only the few things you are likely to open next. */
+    var searchSuggests: Boolean
+        get() = prefs.getBoolean(SEARCH_SUGGESTS, false)
+        set(value) = prefs.edit { putBoolean(SEARCH_SUGGESTS, value).apply() }
+
+    /** Apps opened outside FTW count too, read from usage access. Needs that grant to do anything. */
+    var searchCountsAllOpens: Boolean
+        get() = prefs.getBoolean(SEARCH_COUNTS_ALL_OPENS, false)
+        set(value) = prefs.edit { putBoolean(SEARCH_COUNTS_ALL_OPENS, value).apply() }
+
+    /** Usage ids (see UsageIds) listed first whenever they match. */
+    var searchPinned: Set<String>
+        get() = prefs.getStringSet(SEARCH_PINNED, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(SEARCH_PINNED, value.toSortedSet()).apply() }
+
+    /** Usage ids that never rise by usage and never show as suggestions. They still match. */
+    var searchNeverSuggest: Set<String>
+        get() = prefs.getStringSet(SEARCH_NEVER_SUGGEST, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(SEARCH_NEVER_SUGGEST, value.toSortedSet()).apply() }
 
     var chatGptEnabled: Boolean
         get() = prefs.getBoolean(CHAT_GPT_ENABLED, false)
@@ -1124,6 +1202,26 @@ class Prefs(context: Context) {
         const val AI_MODE = "AI_MODE"
         const val LEGACY_ASSISTANT_ENABLED = "ASSISTANT_ENABLED"
         const val AI_SCOPES_OFF = "AI_SCOPES_OFF"
+        const val SEARCH_TYPES_OFF = "SEARCH_TYPES_OFF"
         const val SHARE_USAGE = "SHARE_USAGE"
+        const val COMPANION_ENABLED = "COMPANION_ENABLED"
+        const val COMPANION_NOTIFICATIONS = "COMPANION_NOTIFICATIONS"
+        const val COMPANION_CALLS = "COMPANION_CALLS"
+        const val COMPANION_PHOTOS = "COMPANION_PHOTOS"
+        const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
+        const val COMPANION_FILES = "COMPANION_FILES"
+        const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
+
+        const val OPEN_COUNT_PREFIX = "open_count_"
+        const val TIME_BUCKET_PREFIX = "tb_"
+
+        /**
+         * The old per-app usage counters (see takeLegacyUsageCounters). Their
+         * keys hold the package name, so they contain a dot like rename keys
+         * do; listeners that react to dotted keys must skip them while they
+         * are removed.
+         */
+        fun isUsageCounterKey(key: String): Boolean =
+            key.startsWith(OPEN_COUNT_PREFIX) || key.startsWith(TIME_BUCKET_PREFIX)
     }
 }

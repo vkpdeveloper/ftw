@@ -11,6 +11,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.vkpdeveloper.ftw.finance.MoneyLogNotificationListenerService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** A live media session and what home would show for it. */
 class NowPlayingSession(val controller: MediaController, val track: NowPlaying?)
@@ -31,6 +36,10 @@ class NowPlayingWatcher(context: Context, private val onChange: (List<NowPlaying
     private val musicApps = MusicAppDetector(context)
     private var controllers: List<MediaController> = emptyList()
     private var started = false
+    private val scope = MainScope()
+
+    /** The newest session list, while its apps are still being read. */
+    private var pending: List<MediaController>? = null
 
     /**
      * When each session was first seen not playing. A player may publish the
@@ -67,6 +76,8 @@ class NowPlayingWatcher(context: Context, private val onChange: (List<NowPlaying
     fun stop() {
         if (!started) return
         started = false
+        scope.coroutineContext.cancelChildren()
+        pending = null
         manager.removeOnActiveSessionsChangedListener(sessionsChanged)
         controllers.forEach { it.unregisterCallback(sessionChanged) }
         controllers = emptyList()
@@ -75,6 +86,18 @@ class NowPlayingWatcher(context: Context, private val onChange: (List<NowPlaying
 
     private fun follow(next: List<MediaController>) {
         if (!started) return
+        // A package seen for the first time needs package manager calls; make
+        // them off the main thread, then follow the newest list.
+        val unread = next.map { it.packageName }.distinct().filter { musicApps.known(it) == null }
+        if (unread.isNotEmpty()) {
+            pending = next
+            scope.launch {
+                withContext(Dispatchers.IO) { unread.forEach(musicApps::isMusicApp) }
+                if (pending === next) follow(next)
+            }
+            return
+        }
+        pending = null
         controllers.forEach { it.unregisterCallback(sessionChanged) }
         controllers = next.filter { musicApps.isMusicApp(it.packageName) }
         controllers.forEach { it.registerCallback(sessionChanged, handler) }

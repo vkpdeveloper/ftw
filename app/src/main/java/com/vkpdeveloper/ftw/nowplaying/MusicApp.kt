@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import java.util.concurrent.ConcurrentHashMap
 
 /** What the system says about an app that owns a media session. */
 data class PackageFacts(
@@ -35,10 +36,17 @@ object MusicAppRule {
     )
 }
 
-/** Reads [PackageFacts] once per package; installs and removals are rare next to session changes. */
+/**
+ * Reads [PackageFacts] once per package; installs and removals are rare next
+ * to session changes. [isMusicApp] makes several package manager calls the
+ * first time it meets a package, so call it off the main thread; [known] only
+ * looks at what is already read.
+ */
 class MusicAppDetector(context: Context) {
     private val packages = context.packageManager
-    private val cache = HashMap<String, Boolean>()
+    private val cache = ConcurrentHashMap<String, Boolean>()
+
+    fun known(packageName: String): Boolean? = cache[packageName]
 
     // Apps that open any web address are browsers. A music app only claims its own hosts,
     // so an arbitrary host leaves it out.

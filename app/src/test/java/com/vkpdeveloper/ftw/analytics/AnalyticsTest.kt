@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -20,12 +21,32 @@ class AnalyticsTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val prefs = Prefs(context)
 
+    private var switchApplied = 0
+
+    init {
+        Analytics.serial = Dispatchers.Unconfined
+        Analytics.onSwitchApplied = { switchApplied++ }
+    }
+
     private class FakeBackend : Analytics.Backend {
         var started = false
         val events = mutableListOf<Pair<String, Map<String, Any>>>()
         override fun start(context: Context) { started = true }
         override fun stop() { started = false }
         override fun capture(event: String, properties: Map<String, Any>) { events += event to properties }
+        override fun distinctId(): String? = if (started) "019a6f2e-1c2b-7d3e-8f40-123456789abc" else null
+    }
+
+    private fun startedWith(share: Boolean): FakeBackend {
+        val backend = FakeBackend()
+        Analytics.backend = backend
+        Analytics.start(context)
+        // Analytics is one object across tests: go through off so this backend sees the start.
+        prefs.shareUsage = false
+        idle()
+        prefs.shareUsage = share
+        idle()
+        return backend
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -93,5 +114,41 @@ class AnalyticsTest {
         assertEquals(listOf("set_alarm"), props["tools"])
         assertEquals("on_device", props["runtime"])
         assertEquals("voice", props["input"])
+    }
+
+    @Test
+    fun companionHelloCarriesTheIdOnlyWhileOn() {
+        startedWith(share = true)
+        assertEquals(true to "019a6f2e-1c2b-7d3e-8f40-123456789abc", Analytics.companionUsage())
+
+        val before = switchApplied
+        prefs.shareUsage = false
+        idle()
+        // Off: the computer is told to stay quiet and gets no id.
+        assertEquals(false to null, Analytics.companionUsage())
+        assertEquals(before + 1, switchApplied)
+    }
+
+    @Test
+    fun everyEventSaysAndroid() {
+        val backend = startedWith(share = true)
+        Analytics.computerPaired("macos")
+        Analytics.computerPaired("Vaibhav's MacBook")
+        Analytics.companionSetting(Analytics.CompanionSetting.PHOTOS, false)
+        assertTrue(backend.events.all { it.second["platform"] == "android" })
+        assertEquals(listOf("macos", "other"), backend.events.take(2).map { it.second["computer_os"] })
+        assertEquals("photos", backend.events[2].second["setting"])
+    }
+
+    @Test
+    fun computerUseCountsOncePerFeaturePerDay() {
+        val backend = startedWith(share = true)
+        repeat(30) { Analytics.computerUse(context, Analytics.Feature.COMPUTER_PHOTOS) }
+        Analytics.computerUse(context, Analytics.Feature.COMPUTER_SMS)
+        assertEquals(
+            listOf("computer_photos", "computer_sms"),
+            backend.events.filter { it.first == "feature_used" }.map { it.second["feature"] },
+        )
+        assertTrue(backend.events.all { it.second["source"] == "computer" })
     }
 }

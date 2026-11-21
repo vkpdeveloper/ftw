@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -10,6 +12,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
@@ -208,11 +212,10 @@ private fun LiveCameraTile(onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(TILE)
-            .clip(TILE_SHAPE)
-            .background(dockSurface())
+            .then(tileSurface())
             .clickable(onClickLabel = "Open camera", role = Role.Button, onClick = onClick),
     ) {
-        CameraPreview(lensFacing = CameraSelector.LENS_FACING_BACK, modifier = Modifier.fillMaxSize())
+        CameraPreview(lensFacing = CameraSelector.LENS_FACING_BACK, modifier = Modifier.fillMaxSize(), small = true)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -238,8 +241,7 @@ private fun IconTile(label: String, @DrawableRes icon: Int, onClick: () -> Unit)
     Column(
         modifier = Modifier
             .size(TILE)
-            .clip(TILE_SHAPE)
-            .background(dockSurface())
+            .then(tileSurface())
             .clickable(role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
@@ -261,8 +263,7 @@ private fun PhotoTile(uri: Uri, order: Int, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(TILE)
-            .clip(TILE_SHAPE)
-            .background(dockSurface())
+            .then(tileSurface())
             .clickable(onClickLabel = if (order > 0) "Unpick photo" else "Pick photo", role = Role.Checkbox, onClick = onClick),
     ) {
         if (bitmap != null) {
@@ -449,6 +450,7 @@ private fun CameraPreview(
     lensFacing: Int,
     modifier: Modifier,
     capture: ImageCapture? = null,
+    small: Boolean = false,
     onBound: (Camera) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -462,8 +464,11 @@ private fun CameraPreview(
         }
     }
     AndroidView(factory = { view }, modifier = modifier)
-    DisposableEffect(lifecycleOwner, lensFacing, capture) {
-        val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
+    DisposableEffect(lifecycleOwner, lensFacing, capture, small) {
+        val preview = Preview.Builder()
+            .apply { if (small) setResolutionSelector(SMALL_PREVIEW) }
+            .build()
+            .also { it.setSurfaceProvider(view.surfaceProvider) }
         val useCases = listOfNotNull(preview, capture).toTypedArray()
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
@@ -523,3 +528,15 @@ private const val LATEST_PX = 144
 private const val THUMB_CACHE_BYTES = 16 * 1024 * 1024
 private val PICK_WHITE = Color(0xFFF2F2F2)
 private val CAMERA_BUTTON = Color(0xFF1C1C1C)
+
+// The dock tile is 56 dp; a full-resolution stream there only costs power.
+private val SMALL_PREVIEW = ResolutionSelector.Builder()
+    .setResolutionStrategy(
+        ResolutionStrategy(android.util.Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+    )
+    .build()
+
+/** Glass: a frosted glass tile. */
+@Composable
+private fun tileSurface(): Modifier =
+    if (isGlass) Modifier.glass(cornerRadius = 18.dp).clip(TILE_SHAPE) else Modifier.clip(TILE_SHAPE).background(dockSurface())

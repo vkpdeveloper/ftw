@@ -78,7 +78,7 @@ fun AiPage(
         SettingsCard {
             Column(Modifier.padding(8.dp)) {
                 AiMode.entries.forEach { option ->
-                    OptionLine(option.label, option == mode) {
+                    OptionLine(option.label, option == mode, sub = option.hint) {
                         AiGate.setMode(context, option)
                         mode = option
                         // Off takes ftw out of the assistant list, and Android drops it a moment later.
@@ -288,7 +288,7 @@ private fun RadioRow(title: String, subtitle: String, selected: Boolean, onClick
             Column(Modifier.weight(1f)) {
                 FtwText(title, style = rowStyle())
                 Spacer(Modifier.height(2.dp))
-                FtwText(subtitle, style = subStyle(), color = ink.copy(alpha = 0.45f))
+                FtwText(subtitle, style = subStyle(), color = dimInk(0.45f, 0.7f))
             }
             Box(
                 Modifier.padding(start = 12.dp)
@@ -296,7 +296,7 @@ private fun RadioRow(title: String, subtitle: String, selected: Boolean, onClick
                     .clip(CircleShape)
                     .then(
                         if (selected) Modifier.background(ink)
-                        else Modifier.border(1.5.dp, ink.copy(alpha = 0.35f), CircleShape)
+                        else Modifier.border(1.5.dp, dimInk(0.35f, 0.55f), CircleShape)
                     ),
                 contentAlignment = Alignment.Center,
             ) {

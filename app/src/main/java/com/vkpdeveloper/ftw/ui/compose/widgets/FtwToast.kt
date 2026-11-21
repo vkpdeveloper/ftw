@@ -65,6 +65,12 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
+import androidx.compose.ui.graphics.TransformOrigin
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** "Saved to **Food**  Undo": [text] in grey, then [bold] in white, then the action. */
@@ -116,6 +122,9 @@ private class BottomOfWindow(private val host: View) : PopupPositionProvider {
 
     /** Set while measuring the popup, so it always matches the size passed in below. */
     var track = 0
+
+    /** Glass only: room above the pill while it springs, so the overshoot isn't clipped. */
+    var headroom = 0
 
     // Not windowSize: hosts drawn edge to edge with no layout limits report a huge one.
     override fun calculatePosition(
@@ -177,6 +186,7 @@ fun ToastHost(aboveDock: Boolean? = false) {
     // A window takes every touch inside it, so at rest the popup is only as big as the pill,
     // and only a resting pill takes touches (a swipe, or its action). The rest reaches the screen below.
     val resting = visible.isIdle && visible.currentState
+    val glass = isGlass
     val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
         if (resting) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
     Popup(popupPositionProvider = position, properties = PopupProperties(flags = flags)) {
@@ -184,14 +194,21 @@ fun ToastHost(aboveDock: Boolean? = false) {
             content = {
                 AnimatedVisibility(
                     visibleState = visible,
-                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { (it + position.gap) / 3 },
+                    // Glass: rises from below the screen edge on a spring and settles, like an iOS banner.
+                    enter = if (glass) {
+                        fadeIn(tween(140)) +
+                            slideInVertically(spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)) { it + position.gap } +
+                            scaleIn(spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.86f, transformOrigin = TransformOrigin(0.5f, 1f))
+                    } else {
+                        fadeIn(tween(180)) + slideInVertically(tween(220)) { (it + position.gap) / 3 }
+                    },
                     exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { (it + position.gap) / 3 },
                 ) {
                     SwipeAway(
                         key = toast.id,
                         onDismiss = { if (FtwToast.current.value?.id == toast.id) FtwToast.dismiss() },
                     ) {
-                        ToastPill(toast)
+                        if (glass) GlassToastPill(toast) else ToastPill(toast)
                     }
                 }
             },
@@ -200,7 +217,8 @@ fun ToastHost(aboveDock: Boolean? = false) {
             val pill = measurables.single().measure(Constraints.fixedWidth(width))
             // While sliding, the popup keeps the gap below the pill so the window doesn't clip it.
             position.track = if (resting) 0 else position.gap
-            layout(pill.width, pill.height + position.track) { pill.place(0, 0) }
+            position.headroom = if (glass && !resting) 24.dp.roundToPx() else 0
+            layout(pill.width, position.headroom + pill.height + position.track) { pill.place(0, position.headroom) }
         }
     }
 }
@@ -238,6 +256,47 @@ private fun ToastPill(toast: ToastMessage, modifier: Modifier = Modifier) {
                         toast.onAction()
                     }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        }
+    }
+}
+
+/** The toast in the Glass style: a floating dark glass capsule, same words and action. */
+@Composable
+private fun GlassToastPill(toast: ToastMessage) {
+    val style = rowStyle()
+    val long = toast.text.length + toast.bold.length > 40
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .glass(cornerRadius = if (long) 24.dp else 28.dp, tint = Color(0xFF16171C).copy(alpha = 0.66f))
+            .clip(if (long) RoundedCornerShape(24.dp) else CircleShape)
+            .padding(start = 22.dp, end = if (toast.action != null) 6.dp else 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val plain = toast.bold.isEmpty()
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = if (plain) Color.White else Color.White.copy(alpha = 0.72f))) { append(toast.text) }
+                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) { append(toast.bold) }
+            },
+            style = style.copy(color = Color.White),
+            modifier = Modifier.weight(1f).padding(vertical = 16.dp),
+        )
+        if (toast.action != null) {
+            FtwText(
+                text = toast.action,
+                style = style.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                modifier = Modifier
+                    .glass(cornerRadius = 22.dp, tint = Color.White.copy(alpha = 0.14f))
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        FtwToast.dismiss()
+                        toast.onAction()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
     }

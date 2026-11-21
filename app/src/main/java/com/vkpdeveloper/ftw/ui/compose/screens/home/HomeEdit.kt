@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
@@ -40,19 +41,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.launch
 
 /** The small pill a long-press on empty home space shows above the dock. */
 @Composable
 fun EditHomePrompt(onClick: () -> Unit, modifier: Modifier = Modifier, text: String = "Edit home page") {
+    val press = remember { MutableInteractionSource() }
     FtwText(
         text = text,
         style = FtwTheme.typography.textSmall.copy(fontWeight = FontWeight.SemiBold),
         modifier = modifier
-            .clip(CircleShape)
-            .background(dockSurface())
-            .clickable(role = Role.Button, onClick = onClick)
+            .homePress(press)
+            .homeSurface()
+            .clickable(interactionSource = press, indication = homeIndication(), role = Role.Button, onClick = onClick)
             .padding(horizontal = 22.dp, vertical = 14.dp),
     )
 }
@@ -60,20 +64,23 @@ fun EditHomePrompt(onClick: () -> Unit, modifier: Modifier = Modifier, text: Str
 /** Takes the dock's place while home is being edited. */
 @Composable
 fun EditHomeDone(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val glass = isGlass
+    val press = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .padding(horizontal = 20.dp)
+            .homePress(press)
             .fillMaxWidth()
             .height(DOCK_HEIGHT)
-            .clip(CircleShape)
-            .background(FtwTheme.colors.primary)
-            .clickable(role = Role.Button, onClick = onClick),
+            // Glass: a brighter capsule than the dock, so Done still reads as the main action.
+            .homeSurface(tint = Color.White.copy(alpha = 0.24f), paper = FtwTheme.colors.primary)
+            .clickable(interactionSource = press, indication = homeIndication(), role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         FtwText(
             text = "Done",
             style = FtwTheme.typography.textSmall.copy(fontWeight = FontWeight.Bold),
-            color = FtwTheme.colors.primaryInverse,
+            color = if (glass) FtwTheme.colors.primary else FtwTheme.colors.primaryInverse,
         )
     }
 }
@@ -95,6 +102,9 @@ fun <T : Any> ReorderableColumn(
     modifier: Modifier = Modifier,
     /** Shape of a row's edit surface: a pill for names, a rounded card for widgets. */
     rowShape: Shape = CircleShape,
+    /** Above the first row and after the last, in the same column, so they follow its alignment. */
+    header: @Composable () -> Unit = {},
+    footer: @Composable () -> Unit = {},
     row: @Composable (item: T, index: Int, rowModifier: Modifier) -> Unit,
 ) {
     val context = LocalContext.current
@@ -110,6 +120,7 @@ fun <T : Any> ReorderableColumn(
         verticalArrangement = verticalArrangement,
         horizontalAlignment = horizontalAlignment,
     ) {
+        header()
         order.forEachIndexed { index, item ->
             val k = keyOf(item)
             // Keyed so a row keeps its state and its running drag when it changes place.
@@ -125,8 +136,7 @@ fun <T : Any> ReorderableColumn(
                     scaleX = 1f + 0.06f * lift
                     scaleY = 1f + 0.06f * lift
                 }
-                .clip(rowShape)
-                .background(dockSurface().copy(alpha = dockSurface().alpha * (0.5f + 0.5f * lift)))
+                .homeSurface(shape = rowShape, cornerRadius = if (rowShape == CircleShape) 999.dp else 24.dp)
                 .pointerInput(k, items) {
                     detectDragGestures(
                         onDragStart = {
@@ -180,5 +190,6 @@ fun <T : Any> ReorderableColumn(
             row(item, index, placed.padding(vertical = rowSpacing).then(editModifier))
             }
         }
+        footer()
     }
 }

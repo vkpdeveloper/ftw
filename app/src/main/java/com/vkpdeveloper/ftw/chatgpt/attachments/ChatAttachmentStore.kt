@@ -46,10 +46,16 @@ class ChatAttachmentStore(context: Context) {
      * applied); files are copied as they are, up to [ChatAttachments.MAX_FILE_BYTES].
      * [onProgress] gets 0..1 while a file copies.
      */
-    suspend fun import(uri: Uri, onProgress: (Float) -> Unit = {}): ImportResult = withContext(Dispatchers.IO) {
+    suspend fun import(
+        uri: Uri,
+        // A file that came from a computer has no provider to describe it, so its name and type ride along.
+        knownName: String? = null,
+        knownType: String? = null,
+        onProgress: (Float) -> Unit = {},
+    ): ImportResult = withContext(Dispatchers.IO) {
         val (displayName, reportedSize) = describe(uri)
-        val name = displayName ?: "File"
-        val mime = app.contentResolver.getType(uri)
+        val name = knownName ?: displayName ?: "File"
+        val mime = knownType ?: app.contentResolver.getType(uri)
         try {
             if (ChatAttachments.isImage(mime)) {
                 importImage(uri, name)

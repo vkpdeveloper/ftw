@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.applock
 
 import android.app.KeyguardManager
+import android.app.admin.DevicePolicyManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -57,9 +59,11 @@ object AppLock {
     /** Whether opening [packageName] right now has to go through the lock screen first. */
     fun needsUnlock(context: Context, packageName: String): Boolean {
         val prefs = Prefs(context)
-        val locked = prefs.appLockPackages
         // Cheap exit: nearly every window change is an app that isn't locked.
-        if (!prefs.appLockEnabled || packageName !in locked) return false
+        // The enabled flag is one read; the package set is a copy.
+        if (!prefs.appLockEnabled) return false
+        val locked = prefs.appLockPackages
+        if (packageName !in locked) return false
         val open = tracking && sessions.isOpen(packageName, now(), graceMillis(context))
         return AppLockGate.needsUnlock(packageName, enabled = true, locked, alwaysOpen(context), open) &&
             // With no screen lock there is nothing to check against, so
@@ -93,12 +97,30 @@ object AppLock {
     /** Prompt title for App lock changes a config.json load or a restore brought in. */
     const val APPLY_LOADED = "Apply App lock changes"
 
-    /** The gate every App lock settings change goes through, prompting over [context]'s activity. */
-    fun changes(context: Context): AppLockChanges = AppLockChanges(
+    /**
+     * The gate every App lock settings change goes through, prompting over
+     * [context]'s activity. [onNoScreenLock] runs when there is nothing to
+     * check against; Settings shows a sheet there, everything else a toast.
+     */
+    fun changes(
+        context: Context,
+        onNoScreenLock: () -> Unit = { context.showToast(AppLockChanges.NEEDS_SCREEN_LOCK) },
+    ): AppLockChanges = AppLockChanges(
         hasScreenLock = { hasScreenLock(context) },
         authenticate = { title, onResult -> prompt(context, title, onResult) },
-        onNoScreenLock = { context.showToast(AppLockChanges.NEEDS_SCREEN_LOCK) },
+        onNoScreenLock = onNoScreenLock,
     )
+
+    /** Android's screen lock picker, or its security page where the picker can't open directly. */
+    fun openScreenLockSettings(context: Context) {
+        val picker = Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val security = Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(picker)
+        } catch (_: ActivityNotFoundException) {
+            context.startActivity(security)
+        }
+    }
 
     private fun prompt(context: Context, title: String, onResult: (Boolean) -> Unit) {
         val activity = context as? FragmentActivity ?: return onResult(false)

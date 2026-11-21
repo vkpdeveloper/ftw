@@ -47,7 +47,8 @@ sealed class SearchResult {
 
     data class Settings(
         val settingsLabel: String,
-        val intent: android.content.Intent
+        val intent: android.content.Intent,
+        val place: String? = null,
     ) : SearchResult() {
         override val label: String = settingsLabel
     }
@@ -142,6 +143,8 @@ sealed class SearchResult {
         val id: Long,
         val text: String,
         val timestamp: Long,
+        /** File name in ClipImages for an image, null for text. */
+        val image: String? = null,
     ) : SearchResult() {
         override val label: String = text
     }

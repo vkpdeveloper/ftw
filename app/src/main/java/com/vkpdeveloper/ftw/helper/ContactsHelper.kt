@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 
 object ContactsHelper {
     private var cachedContacts: List<SearchResult.Contact>? = null
+    private val nonDialableRegex = Regex("[^0-9+]")
 
     suspend fun searchContacts(context: Context, query: String): List<SearchResult.Contact> {
         return withContext(Dispatchers.IO) {
@@ -74,7 +75,7 @@ object ContactsHelper {
                     val number = cursor.getString(numberIndex) ?: continue
                     val photoUri = cursor.getString(photoUriIndex)
 
-                    val normalizedNumber = number.replace(Regex("[^0-9+]"), "")
+                    val normalizedNumber = number.replace(nonDialableRegex, "")
                     if (normalizedNumber in seenNumbers) continue
                     seenNumbers.add(normalizedNumber)
 

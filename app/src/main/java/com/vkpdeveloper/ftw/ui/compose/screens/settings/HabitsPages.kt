@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -209,7 +210,7 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
     val existing = remember { HabitsRegistry.snapshot() }
     val nameProblem = when {
         parsed.name.isBlank() -> "Add a name"
-        !HabitDefinition.isValidName(parsed.name) -> "Up to 24 letters"
+        !HabitDefinition.isValidName(parsed.name) -> "Too long, 24 max"
         existing.any { it.name.equals(parsed.name, ignoreCase = true) } -> "Already a habit"
         else -> null
     }
@@ -349,7 +350,7 @@ private fun HabitLineField(
         decorationBox = { inner ->
             Box {
                 if (value.text.isEmpty()) {
-                    FtwText(text = "read 20 pages weekdays by 9pm", style = style, color = FtwTheme.colors.primary.copy(alpha = 0.3f))
+                    FtwText(text = "read 20 pages weekdays by 9pm", style = style, color = dimInk(0.3f, 0.5f))
                 }
                 inner()
             }
@@ -399,8 +400,9 @@ private fun PreviewRow(label: String, value: String, dim: Boolean = false, warn:
         FtwText(text = label, style = rowStyle(), color = dimColor(), maxLines = 1, modifier = Modifier.weight(1f))
         FtwText(
             text = value,
-            style = if (warn) rowStyle().copy(fontWeight = FontWeight.SemiBold) else rowStyle(),
-            color = if (dim) dimColor() else FtwTheme.colors.primary,
+            // A problem reads as a hint in the value's place, never as the value itself.
+            style = rowStyle(),
+            color = if (dim || warn) dimColor() else FtwTheme.colors.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.End,
@@ -597,7 +599,7 @@ private fun Snapshot(data: HabitData) {
         if (first == null) {
             val line = when {
                 habit.startDate > data.today -> "Starts ${HabitLine.startLabel(habit.startDate, data.today)}."
-                habit.enabled -> "Starts today. Mark it on home."
+                habit.enabled -> "Starts today. Tap it in Tasks."
                 else -> "Turn on Show on home to start."
             }
             FtwText(text = line, style = subStyle(), color = dimColor())
@@ -619,7 +621,7 @@ private fun Snapshot(data: HabitData) {
 @Composable
 private fun NoteRow(label: String, note: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        FtwText(text = label, style = subStyle(), color = FtwTheme.colors.primary.copy(alpha = 0.45f))
+        FtwText(text = label, style = subStyle(), color = dimInk(0.45f, 0.7f))
         Spacer(Modifier.height(3.dp))
         FtwText(text = note, style = rowStyle())
     }
@@ -651,40 +653,55 @@ private fun monthLabel(date: String, today: String, short: Boolean): String {
 @Composable
 fun HabitHistoryPage(habitId: String, onBack: () -> Unit) {
     val data = rememberHabitData(habitId, onMissing = onBack)
-    SettingsPage(title = "History", onBack = onBack) {
-        if (data == null) return@SettingsPage
-        val today = data.today
-        var month = today.take(7) + "-01"
-        val last = (data.firstDone ?: today).take(7) + "-01"
-        while (month >= last) {
-            MonthBlock(month, data)
-            month = HabitDay.parseAtNoon(month).apply { add(Calendar.MONTH, -1) }.let {
-                "%04d-%02d-01".format(Locale.US, it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1)
-            }
+    val months = remember(data) { data?.let(::historyMonths).orEmpty() }
+    // Lazy: a habit kept for years has a month block for each month.
+    LazySettingsPage(title = "History", onBack = onBack) {
+        if (data == null) return@LazySettingsPage
+        items(months, key = { it }) { month -> MonthBlock(month, data) }
+    }
+}
+
+/** The first day of each month from this one back to the first check-in, newest first. */
+private fun historyMonths(data: HabitData): List<String> = buildList {
+    var month = data.today.take(7) + "-01"
+    val last = (data.firstDone ?: data.today).take(7) + "-01"
+    while (month >= last) {
+        add(month)
+        month = HabitDay.parseAtNoon(month).apply { add(Calendar.MONTH, -1) }.let {
+            "%04d-%02d-01".format(Locale.US, it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1)
         }
     }
 }
 
+private class MonthDays(val days: List<String?>, val done: Int, val owed: Int)
+
 @Composable
 private fun MonthBlock(first: String, data: HabitData) {
-    val length = HabitDay.parseAtNoon(first).getActualMaximum(Calendar.DAY_OF_MONTH)
-    val dates = (0 until length).map { HabitDay.addDays(first, it) }
-    val statuses = dates.map(data::status)
-    val done = statuses.count { it == HabitDayStatus.DONE }
-    val owed = statuses.count { it == HabitDayStatus.DONE || it == HabitDayStatus.MISSED || it == HabitDayStatus.PENDING }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 8.dp)) {
-        FtwText(text = monthLabel(first, data.today, short = false), style = rowStyle(), modifier = Modifier.weight(1f))
-        FtwText(text = "$done of $owed", style = rowStyle(), color = dimColor())
-    }
-    Box(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp, vertical = 12.dp)) {
+    val month = remember(first, data) {
+        val length = HabitDay.parseAtNoon(first).getActualMaximum(Calendar.DAY_OF_MONTH)
+        val dates = (0 until length).map { HabitDay.addDays(first, it) }
+        val statuses = dates.map(data::status)
         val lead = List<String?>(HabitDay.isoWeekday(first) - 1) { null }
-        DayGrid(
+        MonthDays(
             days = lead + dates.map { it.takeIf { d -> d <= data.today } },
-            today = data.today,
-            status = data::status,
-            header = false,
-            cellHeight = 24.dp,
+            done = statuses.count { it == HabitDayStatus.DONE },
+            owed = statuses.count { it == HabitDayStatus.DONE || it == HabitDayStatus.MISSED || it == HabitDayStatus.PENDING },
         )
+    }
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 8.dp)) {
+            FtwText(text = monthLabel(first, data.today, short = false), style = rowStyle(), modifier = Modifier.weight(1f))
+            FtwText(text = "${month.done} of ${month.owed}", style = rowStyle(), color = dimColor())
+        }
+        Box(Modifier.fillMaxWidth().cardSurface().padding(horizontal = 14.dp, vertical = 12.dp)) {
+            DayGrid(
+                days = month.days,
+                today = data.today,
+                status = data::status,
+                header = false,
+                cellHeight = 24.dp,
+            )
+        }
     }
 }
 
@@ -694,12 +711,13 @@ private fun MonthBlock(first: String, data: HabitData) {
 private fun Dot(status: HabitDayStatus, size: Dp) {
     val ink = FtwTheme.colors.primary
     val base = Modifier.size(size).clip(CircleShape)
+    // Glass dots sit on the wallpaper, not a card, so the faint ones keep more ink.
     val styled = when (status) {
         HabitDayStatus.DONE -> base.background(ink)
-        HabitDayStatus.MISSED -> base.border(1.5.dp, ink.copy(alpha = 0.5f), CircleShape)
-        HabitDayStatus.OFF -> base.background(ink.copy(alpha = 0.2f))
-        HabitDayStatus.PENDING -> base.border(1.5.dp, ink.copy(alpha = 0.3f), CircleShape)
-        HabitDayStatus.NONE -> base.background(ink.copy(alpha = 0.07f))
+        HabitDayStatus.MISSED -> base.border(1.5.dp, dimInk(0.5f, 0.7f), CircleShape)
+        HabitDayStatus.OFF -> base.background(dimInk(0.2f, 0.32f))
+        HabitDayStatus.PENDING -> base.border(1.5.dp, dimInk(0.3f, 0.5f), CircleShape)
+        HabitDayStatus.NONE -> base.background(dimInk(0.07f, 0.18f))
     }
     Box(styled)
 }
@@ -727,14 +745,14 @@ private fun DayGrid(
                     FtwText(
                         text = it,
                         style = subStyle().copy(fontSize = subStyle().fontSize * 0.92f),
-                        color = FtwTheme.colors.primary.copy(alpha = 0.35f),
+                        color = dimInk(0.35f, 0.6f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
         }
-        val ring = FtwTheme.colors.primary.copy(alpha = 0.35f)
+        val ring = dimInk(0.35f, 0.55f)
         days.chunked(7).forEach { week ->
             Row(Modifier.fillMaxWidth()) {
                 (0 until 7).forEach { i ->

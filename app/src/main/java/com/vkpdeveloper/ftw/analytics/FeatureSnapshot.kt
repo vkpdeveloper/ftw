@@ -11,6 +11,7 @@ import com.vkpdeveloper.ftw.finance.SubscriptionStore
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
+import com.vkpdeveloper.ftw.link.LinkPeers
 import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
@@ -33,6 +34,8 @@ internal object FeatureSnapshot {
         "theme", "text_size", "screen_time_on", "dock_mode", "status_bar", "swipe_down",
         "drawer_shortcuts", "glance_battery", "glance_spend", "glance_alarm", "glance_steps",
         "daily_tip", "hide_amounts", "double_tap_lock", "backup_daily", "custom_folder",
+        "companion_on", "paired_computers", "companion_notifications", "companion_calls",
+        "companion_photos", "companion_phone_files", "companion_screen_time",
     ) + PermissionStatus.Capability.entries.map { "granted_${it.key}" }
 
     fun collect(context: Context): Map<String, Any> {
@@ -82,6 +85,13 @@ internal object FeatureSnapshot {
             "double_tap_lock" to doubleTapLock,
             "backup_daily" to (prefs.backupDailyEnabled && prefs.driveAccountEmail.isNotBlank()),
             "custom_folder" to granted.getValue("granted_${PermissionStatus.Capability.FINANCE_FOLDER.key}"),
+            "companion_on" to prefs.companionEnabled,
+            "paired_computers" to LinkPeers.also { it.ensureLoaded(context) }.peers.value.size,
+            "companion_notifications" to prefs.companionNotifications,
+            "companion_calls" to prefs.companionCalls,
+            "companion_photos" to prefs.companionPhotos,
+            "companion_phone_files" to prefs.companionFiles,
+            "companion_screen_time" to prefs.companionScreenTime,
         ) + granted
     }
 }

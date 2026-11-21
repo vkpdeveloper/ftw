@@ -57,7 +57,12 @@ object SystemCommandHelper {
         val subtitle: String,
         val keywords: List<String>,
         val available: (Context) -> Boolean = { true },
-    )
+    ) {
+        // Normalized once; search runs on every keystroke.
+        val matchTexts: List<SearchMatcher.Prepared> by lazy {
+            (listOf(title) + keywords).map { SearchMatcher.Prepared(it) }
+        }
+    }
 
     private val specs: List<Spec> = listOf(
         Spec(ID_LOCK, "Lock screen", "Lock the device",
@@ -101,15 +106,13 @@ object SystemCommandHelper {
     )
 
     fun search(context: Context, query: String): List<SearchResult.SystemCommand> {
-        val q = SearchMatcher.normalize(query)
-        if (q.isBlank()) return emptyList()
+        val q = SearchMatcher.Prepared(query)
+        if (q.normalized.isBlank()) return emptyList()
         return specs
             .asSequence()
             .filter { it.available(context) }
             .mapNotNull { spec ->
-                val titleScore = SearchMatcher.matchScore(query, spec.title)
-                val keywordScore = spec.keywords.maxOfOrNull { SearchMatcher.matchScore(query, it) } ?: 0
-                val score = maxOf(titleScore, keywordScore)
+                val score = spec.matchTexts.maxOf { SearchMatcher.matchScore(q, it) }
                 if (score == 0) null else spec to score
             }
             .sortedByDescending { it.second }

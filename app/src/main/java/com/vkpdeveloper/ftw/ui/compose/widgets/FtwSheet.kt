@@ -18,6 +18,10 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -36,6 +40,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import com.vkpdeveloper.ftw.ui.compose.glass.BlurWallpaper
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +79,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -103,13 +123,68 @@ internal val LocalInSheet = staticCompositionLocalOf { false }
  */
 private val SHEET_SHAPE = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FtwSheet(
     onDismiss: () -> Unit,
     title: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    SheetWindow(onDismiss) { maxHeight ->
+        SheetPanel(
+            title = title,
+            titleMaxLines = 2,
+            titleIcon = null,
+            scrollable = true,
+            modifier = Modifier.heightIn(max = maxHeight).then(if (isGlass) Modifier.glassSpringIn() else Modifier),
+            content = content,
+        )
+    }
+}
+
+/**
+ * [FtwSheet] for a long list, such as every installed app: the same panel, but
+ * rows are only composed as they scroll in. Put each row in an `item`.
+ */
+@Composable
+fun FtwLazySheet(
+    onDismiss: () -> Unit,
+    title: String? = null,
+    content: LazyListScope.() -> Unit,
+) {
+    SheetWindow(onDismiss) { maxHeight ->
+        CompositionLocalProvider(LocalInSheet provides true) {
+            val glass = isGlass
+            LazyColumn(
+                modifier = if (glass) {
+                    Modifier.heightIn(max = maxHeight).glassSpringIn().glassSheetSurface()
+                } else {
+                    Modifier
+                        .heightIn(max = maxHeight)
+                        .fillMaxWidth()
+                        .edgeLight(SHEET_SHAPE)
+                        .clip(SHEET_SHAPE)
+                        .background(sheetSurface())
+                        .navigationBarsPadding()
+                        .imePadding()
+                },
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "handle") {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
+                }
+                if (title != null) item(key = "title") { SheetTitle(title, titleMaxLines = 2, titleIcon = null) }
+                content()
+            }
+        }
+    }
+}
+
+/** The window, drag and scrim every windowed sheet shares; [panel] gets the height it may use. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SheetWindow(onDismiss: () -> Unit, panel: @Composable (maxHeight: Dp) -> Unit) {
+    BlurWallpaper(isGlass)
     // Read before the sheet opens its own window, which would show the bar.
     val hostView = LocalView.current
     val statusBarHidden = remember {
@@ -132,14 +207,7 @@ fun FtwSheet(
         ToastHost()
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            SheetPanel(
-                title = title,
-                titleMaxLines = 2,
-                titleIcon = null,
-                scrollable = true,
-                modifier = Modifier.heightIn(max = maxHeight - top - TOP_GAP),
-                content = content,
-            )
+            panel(maxHeight - top - TOP_GAP)
         }
     }
 }
@@ -166,6 +234,8 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
     val dragState = rememberDraggableState { delta ->
         scope.launch { dragOffset.snapTo((dragOffset.value + delta).coerceAtLeast(0f)) }
     }
+    val glass = isGlass
+    BlurWallpaper(glass)
 
     Box(
         modifier = Modifier
@@ -198,7 +268,7 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
             scrollable = false,
             modifier = Modifier
                 .animateEnterExit(
-                    enter = slideInVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) { it },
+                    enter = slideInVertically(spring(dampingRatio = if (glass) 0.72f else 0.9f, stiffness = Spring.StiffnessMediumLow)) { it },
                     exit = slideOutVertically(tween(220)) { it },
                 )
                 .offset { IntOffset(0, dragOffset.value.roundToInt()) }
@@ -215,14 +285,21 @@ fun AnimatedVisibilityScope.FtwSheetInPlace(
 
 /** One full-width action in a sheet: an optional icon, then its label. */
 @Composable
-fun SheetAction(label: String, onClick: () -> Unit, @DrawableRes icon: Int? = null) {
+fun SheetAction(label: String, onClick: () -> Unit, @DrawableRes icon: Int? = null, detail: String? = null) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(dockSurface())
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(
+                if (isGlass) {
+                    glassRowModifier(onClick)
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(dockSurface())
+                        .clickable(role = Role.Button, onClick = onClick)
+                },
+            )
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -236,6 +313,18 @@ fun SheetAction(label: String, onClick: () -> Unit, @DrawableRes icon: Int? = nu
             Spacer(Modifier.width(14.dp))
         }
         FtwText(text = label, style = FtwTheme.typography.textSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (detail != null) {
+            Spacer(Modifier.width(12.dp))
+            FtwText(
+                text = detail,
+                style = FtwTheme.typography.textSmall,
+                color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -262,47 +351,61 @@ private fun SheetPanel(
     CompositionLocalProvider(LocalInSheet provides true) {
         Column(
             modifier = modifier
-                .fillMaxWidth()
-                .edgeLight(SHEET_SHAPE)
-                .clip(SHEET_SHAPE)
-                .background(sheetSurface())
-                .navigationBarsPadding()
-                .imePadding()
+                .then(
+                    if (isGlass) {
+                        Modifier.glassSheetSurface()
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .edgeLight(SHEET_SHAPE)
+                            .clip(SHEET_SHAPE)
+                            .background(sheetSurface())
+                            .navigationBarsPadding()
+                            .imePadding()
+                    },
+                )
                 .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = 20.dp)
                 .padding(top = 12.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(width = 36.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
-            )
-            if (title != null) {
-                Row(
-                    modifier = Modifier.padding(top = 12.dp, bottom = 8.dp, start = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (titleIcon != null) {
-                        Image(
-                            bitmap = titleIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(SHEET_TITLE_ICON_SIZE),
-                        )
-                        Spacer(Modifier.width(14.dp))
-                    }
-                    FtwText(
-                        text = title,
-                        style = FtwTheme.typography.textLarge,
-                        maxLines = titleMaxLines,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            SheetHandle(Modifier.align(Alignment.CenterHorizontally))
+            if (title != null) SheetTitle(title, titleMaxLines, titleIcon)
             content()
         }
+    }
+}
+
+@Composable
+private fun SheetHandle(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(width = 36.dp, height = 4.dp)
+            .clip(CircleShape)
+            .background(FtwTheme.colors.primary.copy(alpha = 0.25f)),
+    )
+}
+
+@Composable
+private fun SheetTitle(title: String, titleMaxLines: Int, titleIcon: ImageBitmap?) {
+    Row(
+        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp, start = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (titleIcon != null) {
+            Image(
+                bitmap = titleIcon,
+                contentDescription = null,
+                modifier = Modifier.size(SHEET_TITLE_ICON_SIZE),
+            )
+            Spacer(Modifier.width(14.dp))
+        }
+        FtwText(
+            text = title,
+            style = FtwTheme.typography.textLarge,
+            maxLines = titleMaxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -335,3 +438,56 @@ val SHEET_TITLE_ICON_SIZE = 32.dp
 private val TOP_GAP = 32.dp
 private val DISMISS_DRAG = 96.dp
 private val DISMISS_VELOCITY = 900.dp
+
+// Glass style.
+
+private val GLASS_SHEET_RADIUS = 34.dp
+
+/** Glass sheets float: inset from the sides and above the navigation bar and keyboard. */
+@Composable
+private fun Modifier.glassSheetSurface(): Modifier = this
+    .fillMaxWidth()
+    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+    .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+    .glass(cornerRadius = GLASS_SHEET_RADIUS, tint = glassPanelTint())
+    .clip(RoundedCornerShape(GLASS_SHEET_RADIUS))
+
+/** Denser than plain glass so a sheet's rows stay easy to read over a busy wallpaper. */
+@Composable
+internal fun glassPanelTint(): Color =
+    if (isDarkInk()) Color(0xFF15161B).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.62f)
+
+/** A text row in a glass sheet: no fill at rest; it swells and lights up a little while pressed. */
+@Composable
+private fun glassRowModifier(onClick: () -> Unit): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val light by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        label = "rowLight",
+    )
+    val ink = FtwTheme.colors.primary
+    return Modifier
+        .glassPress(source, pressedScale = 1.03f)
+        .clip(RoundedCornerShape(18.dp))
+        .drawBehind { drawRect(ink.copy(alpha = 0.09f * light)) }
+        .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+}
+
+/** Glass pop-ins: a short spring up from [origin], once, when the surface first shows. */
+@Composable
+internal fun Modifier.glassSpringIn(origin: TransformOrigin = TransformOrigin(0.5f, 1f), from: Float = 0.94f): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow))
+    }
+    return graphicsLayer {
+        val p = progress.value
+        val scale = from + (1f - from) * p
+        scaleX = scale
+        scaleY = scale
+        alpha = p.coerceIn(0f, 1f)
+        transformOrigin = origin
+    }
+}

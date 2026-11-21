@@ -4,12 +4,23 @@ import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.key
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -53,6 +64,10 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheetInPlace
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SHEET_TITLE_ICON_SIZE
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 /**
  * What a long-press opened the sheet on. [essentialSlot] is set when the app
@@ -65,6 +80,14 @@ data class AppSheetTarget(
     val fromEssentials: Boolean,
 )
 
+/** How search treats an app, set from its drawer sheet. */
+class SearchMarks(
+    val pinned: Boolean,
+    val neverSuggest: Boolean,
+    val onTogglePin: () -> Unit,
+    val onToggleNeverSuggest: () -> Unit,
+)
+
 /** Long-press sheet for an app. */
 @Composable
 fun AnimatedVisibilityScope.AppSheet(
@@ -75,8 +98,10 @@ fun AnimatedVisibilityScope.AppSheet(
     onInfo: () -> Unit,
     onUninstall: () -> Unit,
     onSetAliases: (List<String>) -> Unit,
+    search: SearchMarks? = null,
 ) {
     var editing by remember(target) { mutableStateOf<Editing?>(null) }
+    val aliases = remember(target) { AppAliasController.aliasesFor(target.app.appPackage) }
     FtwSheetInPlace(title = target.app.appLabel, titleMaxLines = 1, onDismiss = onDismiss) {
         when (editing) {
             Editing.RENAME -> EditRow(
@@ -85,15 +110,7 @@ fun AnimatedVisibilityScope.AppSheet(
                 capitalization = KeyboardCapitalization.Words,
                 onSave = { it.takeIf(String::isNotEmpty)?.let(onRename) },
             )
-            Editing.ALIAS -> {
-                val initial = remember(target) { AppAliasController.aliasesFor(target.app.appPackage).joinToString(", ") }
-                EditRow(
-                    initial = initial,
-                    hint = "Other names, comma separated",
-                    capitalization = KeyboardCapitalization.None,
-                    onSave = { text -> onSetAliases(text.split(",").map(String::trim).filter(String::isNotEmpty)) },
-                )
-            }
+            Editing.ALIAS -> AliasEditor(appLabel = target.app.appLabel, initial = aliases, onSave = onSetAliases)
             Editing.LINK, null -> {
                 SheetAction(
                     icon = R.drawable.ic_hi_essentials,
@@ -101,7 +118,24 @@ fun AnimatedVisibilityScope.AppSheet(
                     onClick = onToggleEssential,
                 )
                 SheetAction(icon = R.drawable.ic_hi_rename, label = "Rename", onClick = { editing = Editing.RENAME })
-                SheetAction(icon = R.drawable.ic_hi_search, label = "Other names", onClick = { editing = Editing.ALIAS })
+                SheetAction(
+                    icon = R.drawable.ic_hi_search,
+                    label = "Alias",
+                    detail = aliases.joinToString(", ").ifEmpty { null },
+                    onClick = { editing = Editing.ALIAS },
+                )
+                search?.let {
+                    SheetAction(
+                        icon = R.drawable.ic_hi_arrow_up,
+                        label = if (it.pinned) "Unpin from top of search" else "Pin to top of search",
+                        onClick = it.onTogglePin,
+                    )
+                    SheetAction(
+                        icon = if (it.neverSuggest) R.drawable.ic_hi_check_circle else R.drawable.ic_hi_cancel_circle,
+                        label = if (it.neverSuggest) "Suggest again" else "Never suggest",
+                        onClick = it.onToggleNeverSuggest,
+                    )
+                }
                 SheetAction(icon = R.drawable.ic_hi_info, label = "App info", onClick = onInfo)
                 SheetAction(icon = R.drawable.ic_hi_delete, label = "Uninstall", onClick = onUninstall)
             }
@@ -309,7 +343,96 @@ fun AnimatedVisibilityScope.TaskSheet(
 
 private enum class Editing { RENAME, ALIAS, LINK }
 
-/** Inline text field with Save, used for rename and other names. Empty input saves as empty. */
+/**
+ * Aliases as chips. Enter or a comma turns the typed text into a chip, × removes
+ * one, Done saves. Repeats and the app's own name are skipped: search already
+ * finds the app by its name.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AliasEditor(appLabel: String, initial: List<String>, onSave: (List<String>) -> Unit) {
+    val aliases = remember { initial.toMutableStateList() }
+    var field by remember { mutableStateOf(TextFieldValue("")) }
+    fun add(raw: String) {
+        val alias = raw.trim().take(AppAliasController.MAX_ALIAS_LENGTH)
+        if (alias.isEmpty() || alias.equals(appLabel.trim(), ignoreCase = true)) return
+        if (aliases.size >= AppAliasController.MAX_ALIASES_PER_APP) return
+        if (aliases.none { it.equals(alias, ignoreCase = true) }) aliases += alias
+    }
+    if (aliases.isNotEmpty()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        ) {
+            aliases.forEach { alias -> key(alias) { AliasChip(alias) { aliases.remove(alias) } } }
+        }
+    }
+    EditField(
+        value = field,
+        onValueChange = { next ->
+            if (',' in next.text) {
+                val parts = next.text.split(',')
+                parts.dropLast(1).forEach(::add)
+                val rest = parts.last().trimStart()
+                field = TextFieldValue(rest, selection = TextRange(rest.length))
+            } else {
+                field = next
+            }
+        },
+        capitalization = KeyboardCapitalization.None,
+        hint = if (aliases.size >= AppAliasController.MAX_ALIASES_PER_APP) "That's the most aliases" else "Add alias, like \"mail\"",
+        actionLabel = "Done",
+        onImeDone = {
+            if (field.text.isBlank()) {
+                onSave(aliases.toList())
+            } else {
+                add(field.text)
+                field = TextFieldValue("")
+            }
+        },
+        onSave = {
+            add(field.text)
+            onSave(aliases.toList())
+        },
+    )
+}
+
+@Composable
+private fun AliasChip(alias: String, onRemove: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .height(36.dp)
+            .then(
+                if (isGlass) {
+                    Modifier
+                        .glassPress(source, pressedScale = 1.08f)
+                        .glass(cornerRadius = 18.dp)
+                        .clip(CircleShape)
+                        .clickable(interactionSource = source, indication = null, onClickLabel = "Remove $alias", onClick = onRemove)
+                } else {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(dockSurface())
+                        .clickable(onClickLabel = "Remove $alias", onClick = onRemove)
+                },
+            )
+            .padding(start = 14.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FtwText(text = alias, style = FtwTheme.typography.textSmall, maxLines = 1)
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            painter = painterResource(R.drawable.ic_hi_close),
+            contentDescription = null,
+            tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+            modifier = Modifier.size(14.dp),
+        )
+    }
+}
+
+/** Inline text field with Save, used for rename and links. Empty input saves as empty. */
 @Composable
 private fun EditRow(
     initial: String,
@@ -339,6 +462,9 @@ private fun EditField(
     onSave: () -> Unit,
     hint: String? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
+    actionLabel: String = "Save",
+    /** What the keyboard's Done key does, when it shouldn't just save. */
+    onImeDone: (() -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -347,8 +473,11 @@ private fun EditField(
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(dockSurface())
+            .then(
+                // Glass: the field is a glass capsule, like iOS 26 search fields.
+                if (isGlass) Modifier.glass(cornerRadius = 26.dp).clip(CircleShape)
+                else Modifier.clip(RoundedCornerShape(16.dp)).background(dockSurface()),
+            )
             .padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -363,7 +492,7 @@ private fun EditField(
                 keyboardType = keyboardType,
                 imeAction = ImeAction.Done,
             ),
-            keyboardActions = KeyboardActions(onDone = { save() }),
+            keyboardActions = KeyboardActions(onDone = { (onImeDone ?: save)() }),
             decorationBox = { inner ->
                 if (value.text.isEmpty() && hint != null) {
                     FtwText(
@@ -384,7 +513,7 @@ private fun EditField(
                 .clickable { save() }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            FtwText(text = "Save", style = FtwTheme.typography.textSmallBold)
+            FtwText(text = actionLabel, style = FtwTheme.typography.textSmallBold)
         }
     }
 }

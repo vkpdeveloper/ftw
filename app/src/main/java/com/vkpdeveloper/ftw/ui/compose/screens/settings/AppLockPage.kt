@@ -43,29 +43,30 @@ fun AppLockPage(
         serviceOn = isAccessServiceEnabled(context)
     }
     val alwaysOpen = remember { AppLock.alwaysOpen(context) }
-    val apps = rememberAppList(viewModel)
+    val apps = rememberSwitchApps(rememberAppList(viewModel), selected = locked, exclude = alwaysOpen)
 
-    SettingsPage(title = "App lock", onBack = onBack) {
-        SettingsCard {
-            SwitchRow("Lock apps", enabled) { on ->
-                changes.ask(if (on) "Turn on App lock" else "Turn off App lock") {
-                    prefs.appLockEnabled = on
-                    enabled = on
-                    if (on && !serviceOn) onEnable(access, LOCK_WHY)
+    LazySettingsPage(title = "App lock", onBack = onBack) {
+        item(key = "switches") {
+            SettingsCard {
+                SwitchRow("Lock apps", enabled) { on ->
+                    changes.ask(if (on) "Turn on App lock" else "Turn off App lock") {
+                        prefs.appLockEnabled = on
+                        enabled = on
+                        if (on && !serviceOn) onEnable(access, LOCK_WHY)
+                    }
                 }
-            }
-            // Without the service the drawer still locks, but other ways in
-            // don't until it's on.
-            if (enabled && !serviceOn) {
-                ActionRow("Lock other ways in", "Turn on", subtitle = "Recents, notifications and other apps") {
-                    onEnable(access, LOCK_WHY)
+                // Without the service the drawer still locks, but other ways in
+                // don't until it's on.
+                if (enabled && !serviceOn) {
+                    ActionRow("Lock other ways in", "Turn on", subtitle = "Recents, notifications and other apps") {
+                        onEnable(access, LOCK_WHY)
+                    }
                 }
             }
         }
-        AppSwitchCard(
+        appSwitchItems(
             apps = apps,
             selected = locked,
-            exclude = alwaysOpen,
             onToggle = { app ->
                 val pkg = app.appPackage
                 val lock = pkg !in locked

@@ -1,5 +1,11 @@
 package com.vkpdeveloper.ftw.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -41,7 +47,9 @@ class HomeFragment : Fragment() {
     ): View = ComposeView(requireContext()).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent {
-            FtwTheme(darkTheme = true) {
+            // Movable, so switching Paper and Glass keeps home where it was (Settings stays open).
+            val home = remember {
+                movableContentOf {
                 HomeScreen(
                     viewModel = viewModel,
                     onNavigateToAppDrawer = { flag, rename ->
@@ -59,6 +67,12 @@ class HomeFragment : Fragment() {
                         )
                     },
                 )
+                }
+            }
+            FtwTheme(darkTheme = true) {
+                // Glass: every home view sits on one scrim over the wallpaper, which stays sharp
+                // on home; HomeScreen blurs it while a page or sheet is open. Paper: as before.
+                if (isGlass) GlassScaffold(Modifier.fillMaxSize(), blur = false) { home() } else home()
             }
         }
     }
@@ -86,8 +100,8 @@ class HomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        // Settings writes straight to Prefs; re-read whenever home comes back.
-        viewModel.refreshHome(true)
+        // No refreshHome here: leaving Settings, a config pull and every home
+        // edit already bump it, and a bump re-reads every pref on home.
         viewModel.isFtwDefault()
     }
 

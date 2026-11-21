@@ -9,7 +9,25 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.absoluteValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -34,6 +52,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,7 +102,13 @@ import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.glass.LocalInGlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -106,16 +139,117 @@ internal fun settingsInsets(): PaddingValues = LocalSettingsInsets.current ?: Pa
 @Composable
 internal fun cardColor(): Color = if (LocalInSheet.current) dockSurface() else FtwTheme.colors.primary.copy(alpha = 0.07f)
 
-/** A card: its fill, with the light that runs once around the edge as it appears. */
+/**
+ * A card: its fill, with the light that runs once around the edge as it appears.
+ * Glass draws no panel: the content sits on the dimmed wallpaper like the
+ * rows around it, so a page is not a stack of boxes. A passed [shape] still
+ * clips, for press feedback.
+ */
 @Composable
-internal fun Modifier.cardSurface(shape: Shape = RoundedCornerShape(20.dp)): Modifier =
-    edgeLight(shape).clip(shape).background(cardColor())
+internal fun Modifier.cardSurface(shape: Shape? = null): Modifier {
+    if (isGlass) return clip(shape ?: RoundedCornerShape(GlassCardCorner))
+    val paperShape = shape ?: RoundedCornerShape(20.dp)
+    return edgeLight(paperShape).clip(paperShape).background(cardColor())
+}
+
+/** Glass corners for press feedback and the few true surfaces left. */
+internal val GlassCardCorner = 26.dp
+
+/**
+ * Glass pages put their rows straight on the wallpaper, so they need the
+ * reading scrim. Standalone that is a reading [GlassScaffold]; inside home's
+ * lighter scaffold one more layer brings it to about the same density.
+ */
+@Composable
+internal fun GlassFrame(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    if (!LocalInGlassScaffold.current) GlassScaffold(modifier.fillMaxSize(), reading = true, content = content)
+    else Box(modifier.fillMaxSize(), content = content)
+}
+
+/**
+ * Glass: one scrim behind all of Settings, so it stays still while pages
+ * slide. Paper passes [content] through.
+ */
+@Composable
+internal fun SettingsBackdrop(content: @Composable () -> Unit) {
+    when {
+        !isGlass -> content()
+        !LocalInGlassScaffold.current -> GlassScaffold(Modifier.fillMaxSize(), reading = true) { content() }
+        else -> Box(Modifier.fillMaxSize().background(glassReadingLayer())) { content() }
+    }
+}
+
+/** What home's light scrim needs on top to read like a reading scaffold. */
+@Composable
+internal fun glassReadingLayer(): Color = if (glassDark()) Color.Black.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.5f)
+
+/**
+ * Dim ink for secondary text. Glass rows have no card behind them, only the
+ * dimmed wallpaper, so dim text keeps more ink there to stay readable.
+ */
+@Composable
+internal fun dimInk(paper: Float, glass: Float = (paper + 0.25f).coerceAtMost(0.8f)): Color =
+    FtwTheme.colors.primary.copy(alpha = if (isGlass) glass else paper)
+
+/**
+ * iOS-style scroll edges for Glass pages: content fades out under the
+ * floating title and under the dock instead of showing through them.
+ * Put it before the scroll modifier so it covers the viewport.
+ */
+internal fun Modifier.glassEdgeFade(topClear: Dp, bottomClear: Dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val h = size.height
+        if (h <= 0f) return@drawWithContent
+        val ramp = 22.dp.toPx()
+        val top = topClear.toPx()
+        val bottom = h - bottomClear.toPx()
+        fun at(y: Float) = (y / h).coerceIn(0f, 1f)
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                at(top - ramp * 2) to Color.Transparent,
+                at(top) to Color.Black,
+                at(bottom - ramp) to Color.Black,
+                at(bottom + ramp) to Color.Transparent,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/** Top padding that clears the floating glass title. */
+private val GlassTitleClearance = 10.dp + 52.dp + 12.dp
+
+/**
+ * Press feedback for glass rows and buttons: a soft swell plus a little light
+ * inside [shape]'s bounds. Pair it with `clickable(interactionSource = source, indication = null)`.
+ */
+internal fun Modifier.glassPressGlow(
+    source: MutableInteractionSource,
+    pressedScale: Float = 1.02f,
+    corner: Dp = 18.dp,
+): Modifier = composed {
+    val pressed by source.collectIsPressedAsState()
+    val glow by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        label = "glassGlow",
+    )
+    val alpha = if (glassDark()) 0.10f else 0.45f
+    glassPress(source, pressedScale).drawBehind {
+        if (glow > 0f) {
+            drawRoundRect(Color.White.copy(alpha = alpha * glow), cornerRadius = CornerRadius(corner.toPx()))
+        }
+    }
+}
 
 @Composable
 internal fun raisedColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.12f)
 
 @Composable
-internal fun dimColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.5f)
+internal fun dimColor(): Color = dimInk(0.5f, 0.75f)
 
 /** Destructive rows only: Delete, Disconnect. */
 internal val DangerColor = Color(0xFFFF6B6B)
@@ -148,6 +282,21 @@ fun SettingsPage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val insets = settingsInsets()
+    if (isGlass) {
+        GlassFrame {
+            Column(
+                modifier = modifier
+                    .fillMaxSize()
+                    .glassEdgeFade(insets.calculateTopPadding() + GlassTitleClearance, insets.calculateBottomPadding())
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
+                    .padding(top = insets.calculateTopPadding() + GlassTitleClearance, bottom = insets.calculateBottomPadding() + 24.dp),
+                content = content,
+            )
+            FloatingTitle(title, onBack, insets)
+        }
+        return
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -161,8 +310,144 @@ fun SettingsPage(
     }
 }
 
+/**
+ * [SettingsPage] for a page that lists every installed app: the same look,
+ * but rows are only composed as they scroll in. Use [settingsCardItems] for
+ * the long card and `item {}` for everything else.
+ */
+@Composable
+fun LazySettingsPage(
+    title: String,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    content: LazyListScope.() -> Unit,
+) {
+    val insets = settingsInsets()
+    if (isGlass) {
+        GlassFrame {
+            LazyColumn(
+                modifier = modifier
+                    .fillMaxSize()
+                    .glassEdgeFade(insets.calculateTopPadding() + GlassTitleClearance, insets.calculateBottomPadding()),
+                contentPadding = PaddingValues(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = insets.calculateTopPadding() + GlassTitleClearance,
+                    bottom = insets.calculateBottomPadding() + 24.dp,
+                ),
+                content = content,
+            )
+            FloatingTitle(title, onBack, insets)
+        }
+        return
+    }
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = insets.calculateTopPadding() + 34.dp,
+            bottom = insets.calculateBottomPadding() + 24.dp,
+        ),
+    ) {
+        item(key = "title") {
+            Column {
+                PageTitle(title, onBack)
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+        content()
+    }
+}
+
+/**
+ * A [SettingsCard] whose rows are lazy items: each row paints its slice of the
+ * card (fill, rounded ends, outline, the hairline above it), so the stack
+ * looks like one card.
+ */
+internal fun <T> LazyListScope.settingsCardItems(
+    items: List<T>,
+    key: (T) -> Any,
+    label: String? = null,
+    // Fades the card in and out as it is added or dropped.
+    animate: Boolean = false,
+    row: @Composable (T) -> Unit,
+) {
+    item(key = "label:$label") {
+        Box(if (animate) Modifier.animateItem() else Modifier) {
+            if (label != null) GroupLabel(label, Modifier.rowLabelIndent()) else Spacer(Modifier.height(10.dp))
+        }
+    }
+    itemsIndexed(items, key = { _, item -> key(item) }) { index, item ->
+        CardSlice(
+            first = index == 0,
+            last = index == items.lastIndex,
+            modifier = if (animate) Modifier.animateItem() else Modifier,
+        ) { row(item) }
+    }
+}
+
+@Composable
+private fun CardSlice(first: Boolean, last: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    val glass = isGlass
+    val corner = if (glass) GlassCardCorner else 20.dp
+    val shape = when {
+        first && last -> RoundedCornerShape(corner)
+        first -> RoundedCornerShape(topStart = corner, topEnd = corner)
+        last -> RoundedCornerShape(bottomStart = corner, bottomEnd = corner)
+        else -> RectangleShape
+    }
+    val ink = FtwTheme.colors.primary
+    val divider = dividerColor()
+    val card = RoundedCornerShape(corner)
+    if (glass) {
+        // Glass: plain rows on the wallpaper, a hairline between each pair.
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .drawWithContent {
+                    drawContent()
+                    if (!first) drawLine(divider, Offset(18.dp.toPx(), 0f), Offset(size.width, 0f), 1.dp.toPx())
+                }
+                .clip(shape),
+        ) { content() }
+        return
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            // Drawn outside the clip, like [cardSurface]'s outline and [SettingsCard]'s lines.
+            .drawWithContent {
+                drawContent()
+                val stroke = 1.dp.toPx()
+                if (!first) drawLine(divider, Offset(18.dp.toPx(), 0f), Offset(size.width, 0f), stroke)
+                // The whole card's outline, stretched past this row's open ends and cut to it.
+                val reach = corner.toPx() * 4
+                val top = if (first) 0f else -reach
+                val bottom = if (last) size.height else size.height + reach
+                clipRect(
+                    left = -stroke,
+                    top = if (first) -stroke else 0f,
+                    right = size.width + stroke,
+                    bottom = if (last) size.height + stroke else size.height,
+                ) {
+                    translate(top = top) {
+                        val outline = card.createOutline(Size(size.width, bottom - top), layoutDirection, this)
+                        drawOutline(outline, ink.copy(alpha = ink.alpha * 0.12f), style = Stroke(stroke))
+                    }
+                }
+            }
+            .clip(shape)
+            .background(cardColor()),
+    ) { content() }
+}
+
 @Composable
 fun PageTitle(title: String, onBack: (() -> Unit)?) {
+    if (isGlass) {
+        GlassTitle(title, onBack)
+        return
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -181,13 +466,55 @@ fun PageTitle(title: String, onBack: (() -> Unit)?) {
     }
 }
 
+/** The page title floating over a Glass page, clear of the status bar. */
+@Composable
+private fun BoxScope.FloatingTitle(title: String, onBack: (() -> Unit)?, insets: PaddingValues) {
+    Box(
+        Modifier
+            .align(Alignment.TopStart)
+            .padding(start = 14.dp, end = 14.dp, top = insets.calculateTopPadding() + 10.dp),
+    ) { GlassTitle(title, onBack) }
+}
+
+/** A glass capsule holding the back arrow and title; the whole capsule is the back button. */
+@Composable
+private fun GlassTitle(title: String, onBack: (() -> Unit)?) {
+    val source = remember { MutableInteractionSource() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .then(if (onBack != null) Modifier.glassPress(source) else Modifier)
+            .height(52.dp)
+            .glass(cornerRadius = 26.dp)
+            .clip(CircleShape)
+            .then(
+                if (onBack != null) {
+                    Modifier.clickable(
+                        interactionSource = source,
+                        indication = null,
+                        onClickLabel = "Back",
+                        role = Role.Button,
+                        onClick = onBack,
+                    )
+                } else Modifier,
+            )
+            .padding(start = if (onBack != null) 16.dp else 22.dp, end = 22.dp),
+    ) {
+        if (onBack != null) {
+            FtwText(text = "‹", style = FtwTheme.typography.textMedium, color = dimColor())
+            Spacer(Modifier.width(10.dp))
+        }
+        FtwText(text = title, style = FtwTheme.typography.textMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /** Small caps label above a card. */
 @Composable
 fun GroupLabel(text: String, modifier: Modifier = Modifier) {
     FtwText(
         text = text.uppercase(),
         style = labelStyle(),
-        color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+        color = dimInk(0.45f, 0.7f),
         modifier = modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp),
     )
 }
@@ -203,8 +530,8 @@ fun SettingsCard(
     label: String? = null,
     content: @Composable () -> Unit,
 ) {
-    if (label != null) GroupLabel(label) else Spacer(Modifier.height(10.dp))
-    val divider = FtwTheme.colors.primary.copy(alpha = 0.07f)
+    if (label != null) GroupLabel(label, Modifier.rowLabelIndent()) else Spacer(Modifier.height(10.dp))
+    val divider = dividerColor()
     // Written during layout and read while drawing the same frame, so it
     // needs no state: any change to the rows re-runs both.
     val lines = remember { DividerPositions() }
@@ -240,6 +567,14 @@ fun SettingsCard(
     }
 }
 
+/** Glass rows have no card edge, so a label or note beside them lines up with their text. */
+@Composable
+private fun Modifier.rowLabelIndent(): Modifier = if (isGlass) padding(start = 12.dp) else this
+
+/** Hairline between rows. Glass has no card fill to separate them, so it is a little stronger. */
+@Composable
+internal fun dividerColor(): Color = dimInk(0.07f, 0.14f)
+
 private class DividerPositions {
     var ys: List<Float> = emptyList()
 }
@@ -257,15 +592,30 @@ fun SettingsItem(
     titleColor: Color = FtwTheme.colors.primary,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    /** Glass only: lets the trailing control (a switch) react to the row's press. */
+    interactionSource: MutableInteractionSource? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
+    val glass = isGlass
+    val source = interactionSource ?: remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 54.dp)
             .then(
                 if (onClick != null || onLongClick != null) {
-                    Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+                    if (glass) {
+                        Modifier
+                            .glassPressGlow(source)
+                            .combinedClickable(
+                                interactionSource = source,
+                                indication = null,
+                                onClick = { onClick?.invoke() },
+                                onLongClick = onLongClick,
+                            )
+                    } else {
+                        Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+                    }
                 } else Modifier,
             )
             .padding(horizontal = 18.dp, vertical = 10.dp),
@@ -275,7 +625,7 @@ fun SettingsItem(
             FtwText(text = title, style = rowStyle(), color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
-                FtwText(text = subtitle, style = subStyle(), color = FtwTheme.colors.primary.copy(alpha = 0.45f))
+                FtwText(text = subtitle, style = subStyle(), color = dimInk(0.45f, 0.7f))
             }
         }
         trailing()
@@ -305,7 +655,7 @@ internal fun Chevron() {
     FtwText(
         text = "›",
         style = FtwTheme.typography.textMedium,
-        color = FtwTheme.colors.primary.copy(alpha = 0.3f),
+        color = dimInk(0.3f, 0.55f),
         modifier = Modifier.padding(start = 8.dp),
     )
 }
@@ -338,9 +688,10 @@ fun ValueRow(
 
 @Composable
 fun SwitchRow(title: String, checked: Boolean, subtitle: String? = null, onCheckedChange: (Boolean) -> Unit) {
-    SettingsItem(title = title, subtitle = subtitle, onClick = { onCheckedChange(!checked) }) {
+    val source = remember { MutableInteractionSource() }
+    SettingsItem(title = title, subtitle = subtitle, onClick = { onCheckedChange(!checked) }, interactionSource = source) {
         Spacer(Modifier.width(12.dp))
-        FtwSwitch(checked = checked, onCheckedChange = null)
+        FtwSwitch(checked = checked, onCheckedChange = null, interactionSource = source)
     }
 }
 
@@ -361,6 +712,21 @@ fun AddRow(title: String, onClick: () -> Unit) {
 
 @Composable
 fun PillButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    if (isGlass) {
+        val source = remember { MutableInteractionSource() }
+        FtwText(
+            text = text,
+            style = subStyle().copy(fontSize = subStyle().fontSize * 1.05f),
+            maxLines = 1,
+            modifier = modifier
+                .glassPressGlow(source, pressedScale = 1.08f, corner = 50.dp)
+                .glass(cornerRadius = 50.dp)
+                .clip(CircleShape)
+                .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+                .padding(horizontal = 15.dp, vertical = 8.dp),
+        )
+        return
+    }
     FtwText(
         text = text,
         style = subStyle().copy(fontSize = subStyle().fontSize * 1.05f),
@@ -381,6 +747,22 @@ fun SolidButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = 
         if (enabled) FtwTheme.colors.primaryInverse else FtwTheme.colors.primary.copy(alpha = 0.35f),
         label = "solidFg",
     )
+    if (isGlass) {
+        val source = remember { MutableInteractionSource() }
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .glassPress(source, 1.04f)
+                .clip(CircleShape)
+                .background(bg)
+                .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            FtwText(text = text, style = FtwTheme.typography.textSmallBold, color = fg)
+        }
+        return
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -396,6 +778,22 @@ fun SolidButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = 
 
 @Composable
 fun GhostButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    if (isGlass) {
+        val source = remember { MutableInteractionSource() }
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .glassPressGlow(source, pressedScale = 1.04f, corner = 50.dp)
+                .glass(cornerRadius = 50.dp)
+                .clip(CircleShape)
+                .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            FtwText(text = text, style = FtwTheme.typography.textSmallBold)
+        }
+        return
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -412,7 +810,7 @@ fun GhostButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit
 /** A row with a thin bar under it, for shares of a total. */
 @Composable
 fun BarRow(title: String, value: String, fraction: Float, onClick: (() -> Unit)? = null) {
-    val track = FtwTheme.colors.primary.copy(alpha = 0.1f)
+    val track = dimInk(0.1f, 0.22f)
     val fill = FtwTheme.colors.primary.copy(alpha = 0.75f)
     Column(
         modifier = Modifier
@@ -433,7 +831,7 @@ fun BarRow(title: String, value: String, fraction: Float, onClick: (() -> Unit)?
 fun ProgressBar(
     fraction: Float,
     modifier: Modifier = Modifier,
-    track: Color = FtwTheme.colors.primary.copy(alpha = 0.14f),
+    track: Color = dimInk(0.14f, 0.24f),
     fill: Color = FtwTheme.colors.primary,
     height: Dp = 8.dp,
 ) {
@@ -498,7 +896,7 @@ fun ChoiceRow(
 }
 
 @Composable
-fun OptionLine(text: String, selected: Boolean, style: TextStyle? = null, onClick: () -> Unit) {
+fun OptionLine(text: String, selected: Boolean, style: TextStyle? = null, sub: String? = null, onClick: () -> Unit) {
     val bg by animateColorAsState(if (selected) raisedColor() else Color.Transparent, label = "optionBg")
     Row(
         modifier = Modifier
@@ -507,10 +905,13 @@ fun OptionLine(text: String, selected: Boolean, style: TextStyle? = null, onClic
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 14.dp, vertical = if (sub != null) 10.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FtwText(text = text, style = style ?: rowStyle(), color = style?.color?.takeIf { it != Color.Unspecified } ?: FtwTheme.colors.primary, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            FtwText(text = text, style = style ?: rowStyle(), color = style?.color?.takeIf { it != Color.Unspecified } ?: FtwTheme.colors.primary)
+            if (sub != null) FtwText(text = sub, style = subStyle(), color = dimColor())
+        }
         if (selected) FtwText(text = "✓", style = rowStyle())
     }
 }
@@ -518,6 +919,10 @@ fun OptionLine(text: String, selected: Boolean, style: TextStyle? = null, onClic
 /** Two to four options side by side, one selected. */
 @Composable
 fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    if (isGlass) {
+        GlassSegmented(options, selected, modifier, onSelect)
+        return
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -549,14 +954,79 @@ fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifie
     }
 }
 
+/**
+ * Glass [Segmented]: a glass capsule whose chosen option sits in a lighter
+ * lens pill. The pill slides to a new option on a spring and stretches a
+ * little while it travels, like iOS tab bars.
+ */
+@Composable
+private fun GlassSegmented(options: List<String>, selected: Int, modifier: Modifier, onSelect: (Int) -> Unit) {
+    val dark = glassDark()
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .glass(cornerRadius = 50.dp)
+            .padding(4.dp),
+    ) {
+        val itemWidth = maxWidth / options.size.coerceAtLeast(1)
+        val target = itemWidth * selected.coerceAtLeast(0)
+        val x by animateDpAsState(
+            targetValue = target,
+            animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+            label = "lensX",
+        )
+        // 0 at rest, up to 1 a full option away from where it is heading.
+        val travel = ((x - target).value.absoluteValue / itemWidth.value.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        if (selected >= 0) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .wrapContentWidth(Alignment.Start, unbounded = true)
+                    .offset(x = x)
+                    .width(itemWidth)
+                    .graphicsLayer {
+                        scaleX = 1f + 0.16f * travel
+                        scaleY = 1f - 0.06f * travel
+                    }
+                    .glass(
+                        cornerRadius = 50.dp,
+                        tint = Color.White.copy(alpha = if (dark) 0.16f else 0.55f),
+                    ),
+            )
+        }
+        Row(Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, option ->
+                val source = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .glassPress(source, 1.05f)
+                        .clip(CircleShape)
+                        .clickable(interactionSource = source, indication = null, role = Role.Tab) { onSelect(index) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FtwText(
+                        text = option,
+                        style = subStyle().copy(fontSize = subStyle().fontSize * 1.1f),
+                        color = if (index == selected) FtwTheme.colors.primary else dimColor(),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** Dim explanatory line inside a page, used sparingly. */
 @Composable
 fun SettingsNote(text: String, modifier: Modifier = Modifier) {
     FtwText(
         text = text,
         style = subStyle(),
-        color = FtwTheme.colors.primary.copy(alpha = 0.5f),
-        modifier = modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+        color = dimInk(0.5f, 0.75f),
+        modifier = modifier.rowLabelIndent().padding(horizontal = 6.dp, vertical = 10.dp),
     )
 }
 
