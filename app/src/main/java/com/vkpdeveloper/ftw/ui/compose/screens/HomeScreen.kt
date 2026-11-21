@@ -148,6 +148,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.State
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -371,6 +372,8 @@ fun HomeScreen(
         prefs.homeTourStep = step?.name
     }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
+    var lineBounds by remember { mutableStateOf<Rect?>(null) }
+    var lineShown by remember { mutableStateOf(false) }
     var firstNameBounds by remember { mutableStateOf<Rect?>(null) }
     var findAppsBounds by remember { mutableStateOf<Rect?>(null) }
     // Find apps, and Add app while editing: tick names, then add them all at once.
@@ -915,6 +918,7 @@ fun HomeScreen(
     // taps entirely. Otherwise the smallest drag while typing — reaching for a
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
+    val lineGapPx = with(LocalDensity.current) { 20.dp.toPx() }
     val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, shortcutSheet, editPrompt, editingHome, editingWidgets, profileState, deepModeActive) {
         if (deepModeActive) {
             FtwGestures(onDoubleClick = onDoubleTapToLock, onSwipeDown = { expandNotificationDrawer(context) })
@@ -960,6 +964,13 @@ fun HomeScreen(
                 },
                 onSwipeRight = if (!profileState.multiple) null else {
                     { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(-1).id, Analytics.Source.HOME) }
+                },
+                // The home line pages sideways itself, and the dock below it has its
+                // own gestures: profile swipes start above both, with 20dp to spare
+                // over the line. With no line, the dock's top is the edge.
+                sidewaysAbove = {
+                    val line = lineBounds?.takeIf { lineShown }
+                    line?.let { it.top - lineGapPx } ?: dockBounds?.top ?: Float.POSITIVE_INFINITY
                 },
             )
         }
@@ -1730,6 +1741,8 @@ fun HomeScreen(
 
         // Essentials only: Tasks and Notifications already use this slot.
         val lineVisible = homeView == HomeView.ESSENTIALS && !dockActive && !deepModeActive && !editPrompt && !editingHome && !taskComposing && !imeVisible
+        // Hidden, the line leaves composition and its last bounds go stale.
+        SideEffect { lineShown = lineVisible && hasLines }
         val openLineApp: (String) -> Unit = { pkg ->
             Analytics.use(context, Analytics.Feature.NOW_PLAYING, Analytics.Source.HOME)
             viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
@@ -1741,7 +1754,8 @@ fun HomeScreen(
             onMenu = { lineMenu = it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP),
+                .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP)
+                .onGloballyPositioned { lineBounds = it.boundsInRoot() },
         )
 
         // At the top, clear of the dock and Now playing, so Copy is hard to miss.

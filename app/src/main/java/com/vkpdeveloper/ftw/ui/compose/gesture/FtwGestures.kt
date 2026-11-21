@@ -47,6 +47,9 @@ data class FtwGestures(
     val onSwipeDown: (() -> Unit)? = null,
     val onSwipeLeft: (() -> Unit)? = null,
     val onSwipeRight: (() -> Unit)? = null,
+    // Sideways swipes fire only when the touch went down above this y, in the
+    // modifier's own coordinates. Read at release, so it may follow layout.
+    val sidewaysAbove: (() -> Float)? = null,
     // Live travel of the unconsumed drag since touch-down, then its end (true
     // when it fired onSwipeUp). Lets a surface follow the finger.
     val onDrag: ((Offset) -> Unit)? = null,
@@ -146,7 +149,8 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
                         if (childDragged) {
                             // Owned by a child; see the note at the top.
                         } else if (dxAbs > dyAbs) {
-                            if (dxAbs > swipeDistancePx || vxAbs > swipeVelocityPx) {
+                            val sidewaysAbove = updatedGestures.value.sidewaysAbove?.invoke() ?: Float.POSITIVE_INFINITY
+                            if (startPosition.y < sidewaysAbove && (dxAbs > swipeDistancePx || vxAbs > swipeVelocityPx)) {
                                 if (totalDx > 0) updatedGestures.value.onSwipeRight?.invoke()
                                 else updatedGestures.value.onSwipeLeft?.invoke()
                             }
