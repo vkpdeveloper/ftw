@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { env } from "../lib/index.js";
+import { env, isDev } from "../lib/index.js";
 import { getStats, parseRange, statsConfigured } from "./stats.js";
 import { dashboardPage, loginPage, notConnectedPage } from "./view.js";
 
@@ -59,7 +59,8 @@ dashboard.post("/", async (c) => {
   await setSignedCookie(c, COOKIE, String(Date.now() + SESSION_SECONDS * 1000), cfg.secret, {
     path: "/dashboard",
     httpOnly: true,
-    secure: true,
+    // Browsers drop Secure cookies on plain http, which local dev hosts (portless) use.
+    secure: !isDev,
     sameSite: "Strict",
     maxAge: SESSION_SECONDS,
   });
@@ -67,6 +68,6 @@ dashboard.post("/", async (c) => {
 });
 
 dashboard.post("/logout", (c) => {
-  deleteCookie(c, COOKIE, { path: "/dashboard", secure: true });
+  deleteCookie(c, COOKIE, { path: "/dashboard", secure: !isDev });
   return c.redirect("/dashboard", 303);
 });

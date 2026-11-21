@@ -88,7 +88,9 @@ const valueLabel = (id: string) =>
 
 // --- Pieces -----------------------------------------------------------------
 
-const FONT = `Roboto, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+// Figtree, the app's font, served from /fonts so the page loads nothing from other hosts.
+const FONT = `Figtree, system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+const FONT_FACE = `@font-face{font-family:Figtree;font-style:normal;font-weight:300 900;font-display:swap;src:url(/fonts/figtree-latin.woff2) format("woff2")}`;
 
 const shell = (title: string, body: string, scripts = "") => `<!doctype html>
 <html lang="en">
@@ -99,6 +101,8 @@ const shell = (title: string, body: string, scripts = "") => `<!doctype html>
     <meta name="theme-color" content="#000000" />
     <meta name="robots" content="noindex, nofollow" />
     <title>${esc(title)}</title>
+    <link rel="preload" href="/fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <style>${FONT_FACE}</style>
     <link rel="stylesheet" href="/styles.css" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
   </head>
@@ -619,6 +623,17 @@ const helpsSection = (stats: Stats) => {
 
 const OS_LABELS: Record<string, string> = { macos: "macOS", linux: "Linux", windows: "Windows" };
 
+/** Phone feature groups a computer asks for (`computer_*` on the phone, prefix dropped). */
+const PHONE_ASKS: Record<string, string> = {
+  sms: "SMS",
+  phone_files: "Phone files",
+  files: "Sent files",
+  links: "Sent links",
+  device: "Phone controls",
+  deep: "Deep mode",
+  screen: "Screen mirror",
+};
+
 /** The desktop app, and how phones use it. */
 const companionSection = (stats: Stats) => {
   const head = sectionHead("companion", "Companion");
@@ -645,7 +660,7 @@ const companionSection = (stats: Stats) => {
     ? bars(c.features.map((f) => ({ label: featureLabel(f.feature), value: f.people, of: c.people, right: `${fmt(f.uses)} uses` })))
     : empty("No desktop feature used");
   const phoneAsks = c.phoneAsks.length
-    ? bars(c.phoneAsks.map((f) => ({ label: words(f.feature), value: f.installs, of: c.withComputer || f.installs, right: installs(f.installs) })))
+    ? bars(c.phoneAsks.map((f) => ({ label: PHONE_ASKS[f.feature] ?? words(f.feature), value: f.installs, of: c.withComputer || f.installs, right: installs(f.installs) })))
     : empty("No requests from a computer");
   const os = splitBar("Desktop people", c.os.map((o) => ({ label: OS_LABELS[o.os] ?? words(o.os), n: o.people }))) || empty("No desktop use in this range");
   return (
@@ -736,7 +751,7 @@ export const dashboardPage = (stats: Stats) => {
           ${NAV.map((n) => navLink(n, "shrink-0 rounded-md px-2.5 py-1 text-white/65 hover:bg-white/[0.06] hover:text-white")).join("")}
         </nav>
       </header>
-      <main class="grid grid-cols-12 gap-3 p-3 sm:p-4 lg:p-6 xl:gap-4">
+      <main class="grid grid-cols-12 items-stretch gap-3 p-3 sm:p-4 lg:p-6 xl:gap-4">
         ${[overviewSection, engagementSection, retentionSection, featuresSection, discoverySection, aiSection, powerSection, helpsSection, companionSection]
           .map((render) => render(stats))
           .join("")}
