@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -158,8 +159,8 @@ private const val MINUTE_MS = 60_000L
 
 /**
  * Home's one line above the dock. With more than one, it pages sideways under
- * the finger; that drag stays on the line, so sideways swipes anywhere else on
- * home still switch profiles. A tap does the obvious thing; a long-press asks
+ * the finger. Sideways drags on the line never leave it: home only switches
+ * profiles from swipes that start above the line. A tap does the obvious thing; a long-press asks
  * [onMenu] for the line's actions.
  */
 @Composable
@@ -189,7 +190,14 @@ fun HomeLinePager(
         LaunchedEffect(topId) {
             if (pager.currentPage != 0) pager.animateScrollToPage(0)
         }
-        Box(Modifier.fillMaxWidth().height(NOW_PLAYING_HEIGHT)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(NOW_PLAYING_HEIGHT)
+                // A sideways drag on the line is the line's, even with one page and
+                // the pager off: taking it stops the tap from opening the app.
+                .pointerInput(Unit) { detectHorizontalDragGestures { change, _ -> change.consume() } },
+        ) {
             HorizontalPager(
                 state = pager,
                 key = { shown.lines.getOrNull(it)?.id ?: it },
