@@ -17,6 +17,8 @@ import androidx.core.content.IntentCompat
 import com.vkpdeveloper.ftw.clipboard.ClipImages
 import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import kotlinx.coroutines.Dispatchers
@@ -28,19 +30,51 @@ import kotlinx.coroutines.withContext
  * computer": text, links and files), and the quick settings tile or the
  * connection notification's "Send clipboard", which open
  * this see-through screen for a moment because only the focused app may read
- * the clipboard. A copied image goes as an image, ready to paste.
+ * the clipboard. A copied image goes as an image, ready to paste. The
+ * notification's "Send screenshot" comes here too, to ask for photo access
+ * when ftw does not have it yet.
  */
 class SendToComputerActivity : Activity() {
     private var clipPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent.action == ACTION_CLIPBOARD) {
+        when (intent.action) {
             // Read once the window has focus; before that Android hands back nothing.
-            clipPending = true
-            return
+            ACTION_CLIPBOARD -> clipPending = true
+            ACTION_SCREENSHOT -> sendScreenshot()
+            else -> {
+                handleShare(intent)
+                finish()
+            }
         }
-        handleShare(intent)
+    }
+
+    private fun sendScreenshot() {
+        if (PermissionStatus.isPhotosGranted(this)) return sendLatestScreenshot()
+        requestPermissions(PermissionStatus.runtimePermissions(Capability.PHOTOS), PHOTOS_REQUEST)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != PHOTOS_REQUEST) return
+        if (PermissionStatus.isPhotosGranted(this)) return sendLatestScreenshot()
+        say("Allow photos to send screenshots")
+        finish()
+    }
+
+    private fun sendLatestScreenshot() {
+        val app = applicationContext
+        Link.scope.launch {
+            val count = LinkScreenshots.sendLatest(app)
+            withContext(Dispatchers.Main) {
+                when {
+                    count == null -> say("No screenshot found")
+                    count == 0 && Link.hasReady -> say("Update CalmOS on your computer to send images")
+                    else -> sent(count)
+                }
+            }
+        }
         finish()
     }
 
@@ -117,6 +151,8 @@ class SendToComputerActivity : Activity() {
 
     companion object {
         const val ACTION_CLIPBOARD = "com.vkpdeveloper.ftw.link.SEND_CLIPBOARD"
+        const val ACTION_SCREENSHOT = "com.vkpdeveloper.ftw.link.SEND_SCREENSHOT"
+        private const val PHOTOS_REQUEST = 1
     }
 }
 

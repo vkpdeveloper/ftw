@@ -126,6 +126,14 @@ class LinkService : Service() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
+            val sendScreenshot = PendingIntent.getActivity(
+                context,
+                2,
+                Intent(context, SendToComputerActivity::class.java)
+                    .setAction(SendToComputerActivity.ACTION_SCREENSHOT)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
             val openComputers = PendingIntent.getActivity(
                 context,
                 1,
@@ -137,6 +145,7 @@ class LinkService : Service() {
                 .setContentTitle("Connected to $who")
                 .setContentIntent(openComputers)
                 .addAction(0, "Send clipboard", sendClipboard)
+                .addAction(0, "Send screenshot", sendScreenshot)
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setSilent(true)
                 .setOngoing(true)
