@@ -39,7 +39,8 @@ object HabitsRegistry {
     private val mutex = Mutex()
 
     @Volatile
-    private var loaded: Boolean = false
+    var loaded: Boolean = false
+        private set
 
     val listeners = CopyOnWriteArrayList<() -> Unit>()
 

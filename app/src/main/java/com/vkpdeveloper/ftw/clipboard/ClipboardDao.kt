@@ -10,11 +10,20 @@ interface ClipboardDao {
     @Query("SELECT * FROM clipboard_history ORDER BY timestamp DESC")
     fun observeAll(): Flow<List<ClipboardEntry>>
 
-    @Query("SELECT text FROM clipboard_history ORDER BY timestamp DESC LIMIT 1")
-    suspend fun latestText(): String?
+    @Query("SELECT * FROM clipboard_history ORDER BY timestamp DESC LIMIT 1")
+    suspend fun latest(): ClipboardEntry?
+
+    @Query("SELECT * FROM clipboard_history WHERE image = :image LIMIT 1")
+    suspend fun findImage(image: String): ClipboardEntry?
+
+    @Query("SELECT image FROM clipboard_history WHERE image IS NOT NULL")
+    suspend fun images(): List<String>
 
     @Insert
     suspend fun insert(entry: ClipboardEntry): Long
+
+    @Query("UPDATE clipboard_history SET timestamp = :timestamp WHERE id = :id")
+    suspend fun touch(id: Long, timestamp: Long)
 
     @Query("DELETE FROM clipboard_history WHERE id = :id")
     suspend fun deleteById(id: Long)

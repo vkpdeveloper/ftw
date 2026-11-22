@@ -1,347 +1,308 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import com.vkpdeveloper.ftw.chatgpt.humanizeModelId
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.assistant.PhoneAssistant
+import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
-import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.assistant.AssistantActivity
-import com.vkpdeveloper.ftw.assistant.AssistantOverlayService
-import com.vkpdeveloper.ftw.config.AppConfigStore
-import com.vkpdeveloper.ftw.helper.isDefaultLauncher
-import kotlinx.coroutines.launch
+import com.vkpdeveloper.ftw.chatgpt.resetTimeLabel
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
+import androidx.compose.ui.text.style.TextAlign
+import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 
 @Composable
-fun ChatGptSettingsScreen(
+fun AiPage(
     prefs: Prefs,
     state: ChatGptUiState,
+    onBack: () -> Unit,
     onOpenChat: () -> Unit,
     onMeetYourBot: () -> Unit,
     onRefresh: () -> Unit,
-    onSelectModel: (String) -> Unit,
-    onSelectReasoning: (String) -> Unit,
+    onSelectDefaultModel: (String) -> Unit,
+    onSelectDefaultReasoning: (String) -> Unit,
     onSignOut: () -> Unit,
+    onOpenScopes: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(true) }
-    var enabled by remember(state.accountState) { mutableStateOf(prefs.chatGptEnabled) }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var assistantEnabled by remember { mutableStateOf(prefs.assistantEnabled) }
-    var defaultLauncher by remember { mutableStateOf(context.isDefaultLauncher()) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                enabled = prefs.chatGptEnabled
-                assistantEnabled = prefs.assistantEnabled
-                defaultLauncher = context.isDefaultLauncher()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    var mode by remember(state.accountState) { mutableStateOf(prefs.aiMode) }
+    var defaultModel by remember { mutableStateOf(prefs.chatGptModel) }
+    var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
+    var phoneAssistant by remember { mutableStateOf(PhoneAssistant.isFtw(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        mode = prefs.aiMode
+        phoneAssistant = PhoneAssistant.isFtw(context)
     }
-    var showModelSelector by remember { mutableStateOf(false) }
-    var showReasoningSelector by remember { mutableStateOf(false) }
-    var showPersonaSelector by remember { mutableStateOf(false) }
-    var showBotNameEditor by remember { mutableStateOf(false) }
-    var botName by remember(state.persona.botName) { mutableStateOf(state.persona.botName) }
-    var customPersona by remember(state.persona.customInstructions) {
-        mutableStateOf(state.persona.customInstructions)
-    }
-
-    // Signing out drops stored credentials, so it asks once rather than
-    // acting on the tap that lands next to "Account".
+    var assistantModel by remember { mutableStateOf(prefs.assistantModel) }
+    var pickAssistantModel by remember { mutableStateOf(false) }
+    var editName by remember { mutableStateOf(false) }
+    var editCustom by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    // Chat and the bot need the cloud model, so only with AI fully on.
+    val enabled = mode == AiMode.ON
+    val ready = enabled && state.accountState == ChatGptAccountState.READY
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
-    ) {
-        HiddenSubScreenTitleSpace("AI")
-
-        AccordionSection(
-            title = "AI",
-            expanded = expanded,
-            onToggle = { expanded = !expanded },
-        ) {
-            SettingsRow(
-                label = "Assistant over apps",
-                value = when {
-                    !defaultLauncher -> "Requires default launcher"
-                    assistantEnabled -> "On"
-                    else -> "Off"
-                },
-                onClick = {
-                    if (defaultLauncher && prefs.assistantEnabled) {
-                        prefs.assistantEnabled = false
-                        assistantEnabled = false
-                        AssistantOverlayService.sync(context)
-                        scope.launch { runCatching { AppConfigStore.snapshotNow(context) } }
-                    } else context.startActivity(AssistantActivity.intent(context, enable = true))
-                },
-            )
-            if (state.accountState == ChatGptAccountState.READY) {
-                UsageRemaining(
-                    remainingPercent = state.usageRemainingPercent,
-                    label = state.usageWindowLabel,
-                    secondaryRemainingPercent = state.secondaryUsageRemainingPercent,
-                    secondaryLabel = state.secondaryUsageWindowLabel,
-                )
-                Spacer(Modifier.height(12.dp))
-            }
-
-            SettingsRow(
-                label = "Integration",
-                value = if (enabled) "On" else "Off",
-                onClick = {
-                    enabled = !enabled
-                    prefs.chatGptEnabled = enabled
-                    if (!enabled) {
-                        prefs.assistantEnabled = false
-                        assistantEnabled = false
-                        AssistantOverlayService.sync(context)
+    SettingsPage(title = "AI", onBack = onBack) {
+        SettingsCard {
+            Column(Modifier.padding(8.dp)) {
+                AiMode.entries.forEach { option ->
+                    OptionLine(option.label, option == mode, sub = option.hint) {
+                        AiGate.setMode(context, option)
+                        mode = option
+                        // Off takes ftw out of the assistant list, and Android drops it a moment later.
+                        if (option == AiMode.OFF) phoneAssistant = false
+                        onRefresh()
                     }
-                    showModelSelector = false
-                    showReasoningSelector = false
-                    onRefresh()
-                },
-            )
-
-            SettingsRow(
-                label = "Account",
-                value = when {
-                    !enabled -> "Enable first"
-                    state.accountState == ChatGptAccountState.READY -> "Connected"
-                    else -> "Connect"
-                },
-                onClick = onOpenChat.takeIf { enabled },
-            )
-
-            SettingsRow(
-                label = "Model",
-                value = if (state.accountState == ChatGptAccountState.READY) state.modelLabel else "Connect first",
-                onClick = {
-                    if (enabled && state.accountState == ChatGptAccountState.READY && state.availableModels.isNotEmpty()) {
-                        showModelSelector = !showModelSelector
-                        showReasoningSelector = false
-                    }
-                },
-            )
-            if (showModelSelector) {
-                state.availableModels.chunked(2).forEach { row ->
-                    OptionSelector(
-                        options = row.map { it.label },
-                        selectedIndex = row.indexOfFirst { it.label == state.modelLabel },
-                        onSelect = { index ->
-                            onSelectModel(row[index].id)
-                            showModelSelector = false
-                        },
-                    )
-                    Spacer(Modifier.height(4.dp))
                 }
             }
+        }
 
-            SettingsRow(
-                label = "Reasoning",
-                value = reasoningLabel(state.reasoningEffort),
-                onClick = {
-                    if (enabled) {
-                        showReasoningSelector = !showReasoningSelector
-                        showModelSelector = false
-                    }
-                },
-            )
-            if (showReasoningSelector) {
-                val values = state.availableReasoningEfforts
-                val labels = values.map(::reasoningLabel)
-                OptionSelector(
-                    options = labels,
-                    selectedIndex = values.indexOf(state.reasoningEffort),
-                    onSelect = { index ->
-                        onSelectReasoning(values[index])
-                        showReasoningSelector = false
-                    },
-                )
-            }
-
-            SettingsRow(
-                label = "Bot name",
-                value = state.persona.botName,
-                onClick = {
-                    botName = state.persona.botName
-                    showBotNameEditor = !showBotNameEditor
-                },
-            )
-            if (showBotNameEditor) {
-                CompactTextEditor(
-                    value = botName,
-                    placeholder = "Ponshi",
-                    onValueChange = { botName = it.take(ChatGptPersona.MAX_BOT_NAME_LENGTH) },
-                    onSave = {
-                        prefs.chatGptBotName = botName
-                        prefs.chatGptPersonaOnboardingDone = true
-                        showBotNameEditor = false
-                        onRefresh()
-                    },
-                )
-            }
-
-            val selectedPersona = state.persona.preset
-            SettingsRow(
-                label = "Voice",
-                value = selectedPersona.label,
-                onClick = { showPersonaSelector = !showPersonaSelector },
-            )
-            if (showPersonaSelector) {
-                ChatGptPersonaPreset.settingsChoices.chunked(2).forEach { row ->
-                    OptionSelector(
-                        options = row.map { it.label },
-                        selectedIndex = row.indexOf(selectedPersona),
-                        onSelect = { index ->
-                            val selected = row[index]
-                            prefs.chatGptPersonaPreset = selected.id
-                            prefs.chatGptPersonaOnboardingDone = true
-                            showPersonaSelector = selected == ChatGptPersonaPreset.CUSTOM
-                            onRefresh()
-                        },
-                    )
-                    Spacer(Modifier.height(4.dp))
+        if (enabled) {
+            SettingsCard {
+                if (ready) {
+                    NavRow("Account", value = "Connected", onClick = onOpenChat)
+                } else {
+                    ActionRow("Account", "Connect", onClick = onOpenChat)
                 }
             }
-            if (selectedPersona == ChatGptPersonaPreset.CUSTOM) {
-                CompactTextEditor(
-                    value = customPersona,
-                    placeholder = "talk like my sarcastic flatmate who's into F1",
-                    onValueChange = { customPersona = it.take(ChatGptPersona.MAX_CUSTOM_LENGTH) },
-                    onSave = {
-                        prefs.chatGptCustomPersona = customPersona
-                        prefs.chatGptPersonaOnboardingDone = true
-                        onRefresh()
+        }
+
+        // Timers, calls and apps need no AI account, so this stays with AI on this phone only (A32).
+        if (mode != AiMode.OFF) SettingsCard(label = "Assistant") {
+            if (phoneAssistant) {
+                NavRow("Phone assistant", value = "ftw") { PhoneAssistant.openSettings(context) }
+            } else {
+                ActionRow("Phone assistant", "Set up") { PhoneAssistant.openSettings(context) }
+            }
+            if (enabled) {
+                NavRow("Assistant model", value = if (assistantModel == "chat") "Same as chat" else "Fast") {
+                    pickAssistantModel = true
+                }
+            }
+        }
+
+        if (mode != AiMode.OFF) {
+            SettingsCard { NavRow("What AI can use", onClick = onOpenScopes) }
+        }
+
+        if (ready) {
+            UsageCard(state)
+            // The default for new chats, always from Prefs, never the open chat's own model (C11).
+            SettingsCard(label = "New chats") {
+                val models = state.availableModels
+                ChoiceRow(
+                    title = "Default model",
+                    options = models.map { it.label },
+                    selected = models.indexOfFirst { it.id == defaultModel },
+                    onSelect = {
+                        onSelectDefaultModel(models[it].id)
+                        defaultModel = prefs.chatGptModel
+                        defaultThinking = prefs.chatGptReasoningEffort
                     },
                 )
-            }
-
-            SettingsRow(
-                label = "Meet your bot",
-                value = "Run again",
-                onClick = onMeetYourBot.takeIf { state.accountState == ChatGptAccountState.READY },
-            )
-            FtwText(
-                text = "Voice changes apply to new chats.",
-                style = FtwTheme.typography.textSmall,
-                color = FtwTheme.colors.primaryTrans50,
-                modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
-            )
-
-            // Only offered once there is a session to end.
-            if (state.accountState == ChatGptAccountState.READY) {
-                SettingsRow(
-                    label = "Sign out",
-                    value = if (confirmSignOut) "Tap to confirm" else "",
-                    onClick = {
-                        if (confirmSignOut) {
-                            confirmSignOut = false
-                            showModelSelector = false
-                            showReasoningSelector = false
-                            // Signing out turns the integration off too. Leaving
-                            // it "On" with no account reads as still working, and
-                            // every AI-backed surface would keep offering
-                            // itself only to fail at the point of use.
-                            enabled = false
-                            prefs.chatGptEnabled = false
-                            onSignOut()
-                        } else {
-                            confirmSignOut = true
-                        }
+                val efforts = models.firstOrNull { it.id == defaultModel }?.reasoningEfforts
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf("low", "medium", "high")
+                ChoiceRow(
+                    title = "Default thinking",
+                    options = efforts.map(::reasoningLabel),
+                    selected = efforts.indexOf(defaultThinking),
+                    onSelect = {
+                        onSelectDefaultReasoning(efforts[it])
+                        defaultThinking = prefs.chatGptReasoningEffort
                     },
                 )
             }
         }
 
-        Spacer(Modifier.height(64.dp))
+        if (enabled) {
+            val preset = state.persona.preset
+            val presets = ChatGptPersonaPreset.settingsChoices
+            SettingsCard(label = "Your bot") {
+                ValueRow("Name", state.persona.botName) { editName = true }
+                ChoiceRow(
+                    title = "Voice",
+                    subtitle = "Applies to new chats",
+                    options = presets.map { it.label },
+                    selected = presets.indexOf(preset),
+                    onSelect = {
+                        prefs.chatGptPersonaPreset = presets[it].id
+                        prefs.chatGptPersonaOnboardingDone = true
+                        onRefresh()
+                        if (presets[it] == ChatGptPersonaPreset.CUSTOM) editCustom = true
+                    },
+                )
+                if (preset == ChatGptPersonaPreset.CUSTOM) {
+                    ValueRow("Your words", state.persona.customInstructions.ifBlank { "Not set" }) { editCustom = true }
+                }
+                if (ready) NavRow("Meet your bot", value = "Run again", onClick = onMeetYourBot)
+            }
+        }
+
+        if (ready) {
+            SettingsCard {
+                SettingsItem("Sign out", titleColor = DangerColor, onClick = { confirmSignOut = true })
+            }
+        }
+    }
+
+    if (editName) {
+        EditValueSheet(
+            title = "Bot name",
+            initial = state.persona.botName,
+            hint = "Ponshi",
+            onDismiss = { editName = false },
+            onSave = {
+                prefs.chatGptBotName = it.take(ChatGptPersona.MAX_BOT_NAME_LENGTH)
+                prefs.chatGptPersonaOnboardingDone = true
+                editName = false
+                onRefresh()
+            },
+        )
+    }
+    if (editCustom) {
+        EditValueSheet(
+            title = "How should it talk?",
+            initial = state.persona.customInstructions,
+            hint = "like my sarcastic flatmate who's into F1",
+            onDismiss = { editCustom = false },
+            onSave = {
+                prefs.chatGptCustomPersona = it.take(ChatGptPersona.MAX_CUSTOM_LENGTH)
+                prefs.chatGptPersonaOnboardingDone = true
+                editCustom = false
+                onRefresh()
+            },
+        )
+    }
+    if (pickAssistantModel) {
+        val chatModel =
+            state.availableModels.firstOrNull { it.id == defaultModel }?.label ?: humanizeModelId(defaultModel)
+        FtwSheet(onDismiss = { pickAssistantModel = false }, title = "Assistant model") {
+            listOf(
+                Triple("fast", "Fast", "Quick one-line answers"),
+                Triple("chat", "Same as chat", "$chatModel, Thinking: ${reasoningLabel(defaultThinking)}"),
+            ).forEach { (id, title, subtitle) ->
+                RadioRow(title, subtitle, selected = assistantModel == id) {
+                    assistantModel = id
+                    prefs.assistantModel = id
+                }
+            }
+            SolidButton("Done", modifier = Modifier.padding(top = 16.dp)) { pickAssistantModel = false }
+        }
+    }
+    if (confirmSignOut) {
+        FtwSheet(onDismiss = { confirmSignOut = false }, title = "Sign out?") {
+            SheetText("AI stays on this phone only until you connect again. Your chats stay on this phone.")
+            SolidButton("Sign out", modifier = Modifier.padding(top = 12.dp)) {
+                confirmSignOut = false
+                // Leaving AI on with no account would make every AI surface
+                // offer itself and then fail.
+                AiGate.setMode(context, AiMode.LOCAL)
+                mode = AiMode.LOCAL
+                onSignOut()
+            }
+        }
     }
 }
 
 @Composable
-private fun CompactTextEditor(
-    value: String,
-    placeholder: String,
-    onValueChange: (String) -> Unit,
-    onSave: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(FtwTheme.colors.primaryShadeDark)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 36.dp, max = 112.dp),
-            textStyle = FtwTheme.typography.textSmall.copy(color = FtwTheme.colors.primary),
-            cursorBrush = SolidColor(FtwTheme.colors.primary),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            decorationBox = { inner ->
-                Box {
-                    if (value.isBlank()) {
-                        FtwText(
-                            text = placeholder,
-                            style = FtwTheme.typography.textSmall,
-                            color = FtwTheme.colors.primaryTrans50,
-                        )
-                    }
-                    inner()
+private fun UsageCard(state: ChatGptUiState) {
+    val limits = listOfNotNull(
+        state.usageRemainingPercent?.let { Triple(it, state.usageWindowLabel ?: "Usage", state.usageResetsAtMs) },
+        state.secondaryUsageRemainingPercent?.let {
+            Triple(it, state.secondaryUsageWindowLabel ?: "Weekly", state.secondaryUsageResetsAtMs)
+        },
+    )
+    val is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
+    SettingsCard(label = "Usage left") {
+        if (limits.isEmpty()) {
+            ValueRow("Usage", "Not available")
+        }
+        limits.forEach { (percent, label, resetsAt) ->
+            val left = percent.coerceIn(0, 100)
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    FtwText(label, style = rowStyle(), modifier = Modifier.weight(1f))
+                    FtwText("$left%", style = rowStyle(), color = dimColor())
                 }
-            },
-        )
-        FtwText(
-            text = "Save",
-            style = FtwTheme.typography.textSmallBold,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(FtwTheme.colors.primaryShade)
-                .clickable(onClick = onSave)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-        )
+                Spacer(Modifier.height(10.dp))
+                ProgressBar(left / 100f, height = 6.dp)
+                resetsAt?.takeIf { it > System.currentTimeMillis() }?.let {
+                    Spacer(Modifier.height(6.dp))
+                    FtwText(
+                        "Resets ${resetTimeLabel(it, is24Hour = is24Hour)}",
+                        style = FtwTheme.typography.textSmall,
+                        color = dimColor(),
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A sheet row with a hairline above and a radio circle on the right. */
+@Composable
+private fun RadioRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+    val ink = FtwTheme.colors.primary
+    Column(Modifier.drawBehind { drawLine(ink.copy(alpha = 0.12f), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }) {
+        Row(
+            Modifier.fillMaxWidth()
+                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                FtwText(title, style = rowStyle())
+                Spacer(Modifier.height(2.dp))
+                FtwText(subtitle, style = subStyle(), color = dimInk(0.45f, 0.7f))
+            }
+            Box(
+                Modifier.padding(start = 12.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .then(
+                        if (selected) Modifier.background(ink)
+                        else Modifier.border(1.5.dp, dimInk(0.35f, 0.55f), CircleShape)
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) Box(Modifier.size(8.dp).clip(CircleShape).background(FtwTheme.colors.primaryInverse))
+            }
+        }
     }
 }
 
@@ -350,62 +311,4 @@ private fun reasoningLabel(value: String): String = when (value) {
     "minimal" -> "Minimal"
     "xhigh" -> "Extra high"
     else -> value.replaceFirstChar(Char::uppercase)
-}
-
-@Composable
-private fun UsageRemaining(
-    remainingPercent: Int?,
-    label: String?,
-    secondaryRemainingPercent: Int?,
-    secondaryLabel: String?,
-) {
-    val remaining = remainingPercent?.coerceIn(0, 100)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(FtwTheme.colors.primaryShadeDark)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        FtwText(
-            text = remaining?.let { "$it% left" } ?: "Usage unavailable",
-            style = FtwTheme.typography.textMedium,
-        )
-        label?.let {
-            Spacer(Modifier.height(2.dp))
-            FtwText(text = it, style = FtwTheme.typography.textSmall)
-        }
-        Spacer(Modifier.height(8.dp))
-        RemainingBar(remaining)
-        secondaryRemainingPercent?.coerceIn(0, 100)?.let { secondary ->
-            Spacer(Modifier.height(12.dp))
-            FtwText(
-                text = "$secondary% left · ${secondaryLabel ?: "Secondary limit"}",
-                style = FtwTheme.typography.textSmallBold,
-            )
-            Spacer(Modifier.height(7.dp))
-            RemainingBar(secondary)
-        }
-    }
-}
-
-@Composable
-private fun RemainingBar(remaining: Int?) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(7.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(FtwTheme.colors.primaryShade),
-    ) {
-        if (remaining != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(remaining / 100f)
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(FtwTheme.colors.primary),
-            )
-        }
-    }
 }

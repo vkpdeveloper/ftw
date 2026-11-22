@@ -27,8 +27,24 @@ private fun variableFamily(resId: Int) = FontFamily(
     Font(resId, FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
 )
 
+/**
+ * Builds a [FontFamily] from a face that ships in one weight only. The same
+ * file is registered for every weight so a Bold request still matches real
+ * outlines; otherwise Compose would fake-bold it, which smears serifs and
+ * pixel edges.
+ */
+private fun singleWeightFamily(resId: Int) = FontFamily(
+    listOf(FontWeight.Light, FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold)
+        .map { Font(resId, it) },
+)
+
 private val InterFamily by lazy { variableFamily(R.font.inter) }
 private val GeistFamily by lazy { variableFamily(R.font.geist) }
+private val GeistMonoFamily by lazy { variableFamily(R.font.geist_mono) }
+private val GeistSerifFamily by lazy { singleWeightFamily(R.font.geist_serif) }
+private val GeistPixelFamily by lazy { singleWeightFamily(R.font.geist_pixel) }
+private val GoogleSansFlexFamily by lazy { variableFamily(R.font.google_sans_flex) }
+private val FigtreeFamily by lazy { variableFamily(R.font.figtree) }
 private val OutfitFamily by lazy { variableFamily(R.font.outfit) }
 private val NunitoFamily by lazy { variableFamily(R.font.nunito) }
 private val FrauncesFamily by lazy { variableFamily(R.font.fraunces) }
@@ -62,8 +78,13 @@ data class FontTuning(
  */
 enum class FtwFont(val id: String, val displayName: String) {
     SYSTEM("system", "System Default"),
+    GEIST("geist", "Geist Sans"),
+    GEIST_SERIF("geist_serif", "Geist Serif"),
+    GEIST_MONO("geist_mono", "Geist Mono"),
+    GEIST_PIXEL("geist_pixel", "Geist Pixel"),
     INTER("inter", "Inter"),
-    GEIST("geist", "Geist"),
+    FIGTREE("figtree", "Figtree"),
+    GOOGLE_SANS_FLEX("google_sans_flex", "Google Sans Flex"),
     OUTFIT("outfit", "Outfit"),
     NUNITO("nunito", "Nunito"),
     FRAUNCES("fraunces", "Fraunces"),
@@ -73,7 +94,12 @@ enum class FtwFont(val id: String, val displayName: String) {
         get() = when (this) {
             SYSTEM -> FontFamily.SansSerif
             INTER -> InterFamily
+            FIGTREE -> FigtreeFamily
+            GOOGLE_SANS_FLEX -> GoogleSansFlexFamily
             GEIST -> GeistFamily
+            GEIST_SERIF -> GeistSerifFamily
+            GEIST_MONO -> GeistMonoFamily
+            GEIST_PIXEL -> GeistPixelFamily
             OUTFIT -> OutfitFamily
             NUNITO -> NunitoFamily
             FRAUNCES -> FrauncesFamily
@@ -93,11 +119,41 @@ enum class FtwFont(val id: String, val displayName: String) {
                 displayWeight = FontWeight.Light, bodyWeight = FontWeight.Normal, boldWeight = FontWeight.SemiBold,
                 displayTracking = (-0.02).em, bodyTracking = 0.em, sizeScale = 0.99f,
             )
+            // Friendly geometric sans, a little wide with open counters. Its
+            // Light is already sturdy, so only a slight tighten and scale-down.
+            FIGTREE -> FontTuning(
+                displayWeight = FontWeight.Light, bodyWeight = FontWeight.Normal, boldWeight = FontWeight.SemiBold,
+                displayTracking = (-0.015).em, bodyTracking = 0.em, sizeScale = 0.99f,
+            )
+            // Subset to Latin with only the weight axis kept (opsz 18, width 100,
+            // no rounding or slant). Rounded, open shapes; Medium-ish bold.
+            GOOGLE_SANS_FLEX -> FontTuning(
+                displayWeight = FontWeight.Normal, bodyWeight = FontWeight.Normal, boldWeight = FontWeight.SemiBold,
+                displayTracking = (-0.01).em, bodyTracking = 0.em, sizeScale = 1.00f,
+            )
             // Geometric, large x-height. Light can look thin at body, so display
             // stays Light but tightened; body nudged to Medium-ish via SemiBold bold.
             GEIST -> FontTuning(
                 displayWeight = FontWeight.Light, bodyWeight = FontWeight.Normal, boldWeight = FontWeight.SemiBold,
                 displayTracking = (-0.02).em, bodyTracking = (-0.005).em, sizeScale = 1.00f,
+            )
+            // Shares Geist Sans' metrics, so it keeps the same scale. Only one
+            // weight exists, so every role uses it and contrast comes from size.
+            GEIST_SERIF -> FontTuning(
+                displayWeight = FontWeight.Normal, bodyWeight = FontWeight.Normal, boldWeight = FontWeight.Normal,
+                displayTracking = (-0.015).em, bodyTracking = 0.em, sizeScale = 1.00f,
+            )
+            // Every glyph is 600 units wide, wider than Sans on average, so it
+            // shrinks a little. Regular body is crisp enough; no Medium needed.
+            GEIST_MONO -> FontTuning(
+                displayWeight = FontWeight.Light, bodyWeight = FontWeight.Normal, boldWeight = FontWeight.SemiBold,
+                displayTracking = (-0.03).em, bodyTracking = (-0.01).em, sizeScale = 0.92f,
+            )
+            // Single weight with a taller cap height. Tight tracking makes the
+            // pixel cells touch, so letter-spacing stays at zero.
+            GEIST_PIXEL -> FontTuning(
+                displayWeight = FontWeight.Normal, bodyWeight = FontWeight.Normal, boldWeight = FontWeight.Normal,
+                displayTracking = 0.em, bodyTracking = 0.em, sizeScale = 0.96f,
             )
             // Even, slightly wide geometric. Runs optically large → scale down.
             OUTFIT -> FontTuning(

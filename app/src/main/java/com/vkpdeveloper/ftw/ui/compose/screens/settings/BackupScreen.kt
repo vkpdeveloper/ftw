@@ -4,14 +4,6 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -21,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -33,6 +24,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.backup.BackupController
+import com.vkpdeveloper.ftw.config.AppConfig
 import com.vkpdeveloper.ftw.backup.BackupRepository
 import com.vkpdeveloper.ftw.backup.BackupWorker
 import com.vkpdeveloper.ftw.backup.DriveBackupAvailability
@@ -41,8 +33,9 @@ import com.vkpdeveloper.ftw.backup.drive.DriveException
 import com.vkpdeveloper.ftw.backup.drive.DriveFile
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.showToast
-import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
-import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -56,7 +49,12 @@ import java.util.Locale
  * user to browse — this screen is the only view of them.
  */
 @Composable
-fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
+fun BackupPage(
+    prefs: Prefs,
+    applyLoadedLock: (loaded: AppConfig?, then: () -> Unit) -> Unit,
+    onBack: () -> Unit,
+    onRestoreFinished: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repository = remember { BackupRepository(context) }
@@ -127,263 +125,186 @@ fun BackupScreen(prefs: Prefs, onRestoreFinished: () -> Unit) {
         BackupController.sync(prefs)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp),
-    ) {
-        HiddenSubScreenTitleSpace("Backup")
-
-        if (!DriveBackupAvailability.isAvailable(context)) {
-            AccordionSection(title = "Backup", expanded = true, onToggle = {}) {
-                Explainer(
-                    "Drive backup needs Google Play services, which this device doesn't have. " +
-                        "Everything else works as usual. Your data is plain JSON in your " +
-                        "FTW folder, so you can back that folder up however you like.",
-                )
-            }
-            Spacer(Modifier.height(64.dp))
-            return
+    val available = DriveBackupAvailability.isAvailable(context)
+    SettingsPage(title = "Backup", onBack = onBack) {
+        if (!available) {
+            SettingsNote(
+                "Drive backup needs Google Play services, which this device doesn't have. " +
+                    "Your data is plain JSON in your FTW folder, so you can back that folder up however you like.",
+            )
+            return@SettingsPage
         }
 
-        AccordionSection(title = "Google Drive", expanded = true, onToggle = {}) {
-            if (!BackupController.isSignedIn) {
-                Explainer(
-                    "Your habits, tasks, finance files and settings go into a hidden folder " +
-                        "in your Google Drive. No other app can see it, and it won't clutter " +
-                        "your files.",
-                )
-                Spacer(Modifier.height(4.dp))
-                Explainer("Backups aren't encrypted with a password, so anyone with your Google account can read them.")
-                Spacer(Modifier.height(12.dp))
-                Cta(
-                    label = if (busy) "CONNECTING…" else "CONNECT GOOGLE DRIVE",
-                    enabled = !busy,
-                    onClick = {
-                        busy = true
-                        statusLine = "Asking Google…"
-                        scope.launch {
-                            runCatching { repository.beginSignIn() }
-                                .onSuccess { outcome ->
-                                    when (outcome) {
-                                        is DriveAuthorizer.Outcome.NeedsConsent -> {
-                                            statusLine = ""
-                                            // busy stays true until the launcher
-                                            // returns — unless launch() itself
-                                            // fails, which would otherwise leave
-                                            // every CTA disabled for good.
-                                            runCatching {
-                                                consentLauncher.launch(
-                                                    IntentSenderRequest.Builder(
-                                                        outcome.pendingIntent.intentSender,
-                                                    ).build(),
-                                                )
-                                            }.onFailure {
-                                                statusLine = errorText(it)
-                                                busy = false
-                                            }
-                                        }
-                                        // Already granted — Play Services handed
-                                        // a token back with no UI at all.
-                                        is DriveAuthorizer.Outcome.Authorized -> {
-                                            runCatching { repository.refreshAccountEmail() }
-                                                .onSuccess { email ->
-                                                    BackupController.sync(prefs)
-                                                    BackupWorker.schedule(context)
-                                                    statusLine = ""
-                                                    context.showToast("Connected to $email")
-                                                }
-                                                .onFailure { statusLine = errorText(it) }
-                                            busy = false
-                                        }
+        if (!BackupController.isSignedIn) {
+            SettingsNote(
+                "Habits, tasks, money files and settings go into a hidden Drive folder only ftw can see. " +
+                    "Backups aren't password protected, so anyone with your Google account can read them.",
+            )
+            SolidButton(if (busy) "Connecting" else "Connect Google Drive") {
+                if (busy) return@SolidButton
+                busy = true
+                statusLine = "Asking Google…"
+                scope.launch {
+                    runCatching { repository.beginSignIn() }
+                        .onSuccess { outcome ->
+                            when (outcome) {
+                                is DriveAuthorizer.Outcome.NeedsConsent -> {
+                                    statusLine = ""
+                                    // busy stays true until the launcher
+                                    // returns — unless launch() itself
+                                    // fails, which would otherwise leave
+                                    // every CTA disabled for good.
+                                    runCatching {
+                                        consentLauncher.launch(
+                                            IntentSenderRequest.Builder(
+                                                outcome.pendingIntent.intentSender,
+                                            ).build(),
+                                        )
+                                    }.onFailure {
+                                        statusLine = errorText(it)
+                                        busy = false
                                     }
                                 }
-                                .onFailure {
-                                    statusLine = errorText(it)
+                                // Already granted — Play Services handed
+                                // a token back with no UI at all.
+                                is DriveAuthorizer.Outcome.Authorized -> {
+                                    runCatching { repository.refreshAccountEmail() }
+                                        .onSuccess { email ->
+                                            BackupController.sync(prefs)
+                                            BackupWorker.schedule(context)
+                                            statusLine = ""
+                                            context.showToast("Connected to $email")
+                                        }
+                                        .onFailure { statusLine = errorText(it) }
                                     busy = false
                                 }
+                            }
                         }
-                    },
-                )
-            } else {
-                SettingsRow(label = "Account", value = BackupController.accountEmail)
-                SettingsRow(
-                    label = "Last backup",
-                    value = BackupController.relativeTime(BackupController.lastBackupAt),
-                )
-                if (BackupController.lastBackupAt > 0L) {
-                    SettingsRow(
-                        label = "Size",
-                        value = BackupController.formatSize(BackupController.lastSizeBytes),
-                    )
-                }
-                SettingsRow(
-                    label = "Daily backup",
-                    value = if (BackupController.dailyEnabled) "On" else "Off",
-                    onClick = {
-                        BackupController.setDailyEnabled(prefs, !BackupController.dailyEnabled)
-                        // schedule() enqueues or cancels to match the new state.
-                        BackupWorker.schedule(context)
-                    },
-                )
-
-                SectionDivider()
-
-                Cta(
-                    label = if (isBackingUp) "BACKING UP…" else "BACK UP NOW",
-                    enabled = !busy && !isBackingUp,
-                    onClick = {
-                        // Handed to the worker rather than run in this scope:
-                        // rememberCoroutineScope dies when the user navigates
-                        // away, which would kill an upload mid-flight. The
-                        // worker also carries the progress notification.
-                        BackupWorker.runNow(context)
-                        statusLine = ""
-                        // "Started" would be a lie if one is already queued —
-                        // ExistingWorkPolicy.KEEP drops the duplicate.
-                        context.showToast("Backing up in the background")
-                        BackupController.sync(prefs)
-                    },
-                )
-
-                Spacer(Modifier.height(4.dp))
-
-                Cta(
-                    label = "RESTORE FROM BACKUP",
-                    // Not while a backup runs: restore rewrites the same Prefs
-                    // and root files the archiver is reading, which would upload
-                    // a half-old, half-restored archive and cache its hash.
-                    enabled = !busy && !isBackingUp,
-                    onClick = {
-                        busy = true
-                        statusLine = "Looking for backups…"
-                        scope.launch {
-                            runCatching { repository.listBackups() }
-                                .onSuccess {
-                                    backups = it
-                                    statusLine = if (it.isEmpty()) "No backups in Drive yet." else ""
-                                }
-                                .onFailure { statusLine = errorText(it) }
+                        .onFailure {
+                            statusLine = errorText(it)
                             busy = false
                         }
-                    },
-                )
-
-                Spacer(Modifier.height(4.dp))
-
-                // "Disconnect", not "Sign out": this stops FTW backing up and
-                // forgets the account locally, but deliberately leaves the
-                // Google-account grant alone. Claiming to sign the user out of
-                // Google would be a lie — reconnecting takes one tap.
-                Cta(
-                    label = if (confirmSignOut) "TAP AGAIN TO DISCONNECT" else "DISCONNECT",
-                    enabled = !busy,
-                    onClick = {
-                        if (!confirmSignOut) {
-                            confirmSignOut = true
-                            return@Cta
-                        }
-                        confirmSignOut = false
-                        scope.launch {
-                            repository.signOut()
-                            BackupController.sync(prefs)
-
-                            // Cancels the daily job — no account, nothing to do.
-                            BackupWorker.schedule(context)
-                            backups = null
-                            statusLine = ""
-                            context.showToast("Disconnected. Backups in Drive were kept.")
-                        }
-                    },
-                )
+                }
             }
-
-            if (statusLine.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                FtwText(
-                    text = statusLine,
-                    style = FtwTheme.typography.textSmall,
-                    color = FtwTheme.colors.primaryTrans80,
-                )
+        } else {
+            SettingsCard {
+                ValueRow("Account", BackupController.accountEmail)
+                ValueRow("Last backup", BackupController.relativeTime(BackupController.lastBackupAt))
+                if (BackupController.lastBackupAt > 0L) {
+                    ValueRow("Size", BackupController.formatSize(BackupController.lastSizeBytes))
+                }
+                SwitchRow("Daily backup", BackupController.dailyEnabled) {
+                    BackupController.setDailyEnabled(prefs, it)
+                    // schedule() enqueues or cancels to match the new state.
+                    BackupWorker.schedule(context)
+                }
+            }
+            SettingsCard {
+                ActionRow("Back up now", if (isBackingUp) "Backing up" else "Back up") {
+                    if (busy || isBackingUp) return@ActionRow
+                    // Handed to the worker: this scope dies when the user
+                    // leaves, which would kill an upload mid-flight.
+                    BackupWorker.runNow(context)
+                    statusLine = ""
+                    context.showToast("Backing up in the background")
+                    BackupController.sync(prefs)
+                }
+                // Not while a backup runs: restore rewrites the files the
+                // archiver is reading.
+                ActionRow("Restore", "Find backups") {
+                    if (busy || isBackingUp) return@ActionRow
+                    busy = true
+                    statusLine = "Looking for backups"
+                    scope.launch {
+                        runCatching { repository.listBackups() }
+                            .onSuccess {
+                                backups = it
+                                statusLine = if (it.isEmpty()) "No backups in Drive yet." else ""
+                            }
+                            .onFailure { statusLine = errorText(it) }
+                        busy = false
+                    }
+                }
+                // "Disconnect", not "Sign out": the Google grant stays, ftw
+                // only forgets the account.
+                SettingsItem("Disconnect", titleColor = DangerColor, onClick = { if (!busy) confirmSignOut = true })
             }
         }
 
-        backups?.takeIf { it.isNotEmpty() }?.let { available ->
-            Spacer(Modifier.height(12.dp))
-            AccordionSection(title = "Restore", expanded = true, onToggle = {}) {
-                Explainer(
-                    "Restoring replaces this device's habits, tasks, finance files and " +
-                        "settings, then restarts FTW. It can't be undone.",
-                )
-                Spacer(Modifier.height(8.dp))
-                available.forEach { file ->
-                    val selected = pendingRestore?.id == file.id
-                    SettingsRow(
-                        label = formatTimestamp(file.createdTimeMs),
-                        value = when {
-                            busy && selected -> "Restoring…"
-                            selected -> "Tap to confirm"
-                            else -> BackupController.formatSize(file.sizeBytes)
-                        },
-                        onClick = {
-                            if (busy) return@SettingsRow
-                            if (!selected) {
-                                pendingRestore = file
-                                return@SettingsRow
-                            }
-                            busy = true
-                            statusLine = "Restoring…"
-                            scope.launch {
-                                runCatching { repository.restore(file) }
-                                    .onSuccess { summary ->
-                                        statusLine = ""
-                                        context.showToast(
-                                            if (summary.isPartial) {
-                                                "Restored, but ${summary.safFilesFailed} file(s) " +
-                                                    "couldn't be written. Restarting."
-                                            } else {
-                                                "Restored ${summary.manifest.summary()}. Restarting."
-                                            },
-                                        )
-                                        // MainActivity seeds the font, ink,
-                                        // currency and alias controllers from
-                                        // Prefs in onCreate, and bakes text
-                                        // scale into the Configuration in
-                                        // attachBaseContext. Recreating re-runs
-                                        // both; a recomposition alone would show
-                                        // the old theme over restored data.
-                                        onRestoreFinished()
-                                    }
-                                    .onFailure { statusLine = errorText(it) }
-                                BackupController.sync(prefs)
-                                pendingRestore = null
-                                busy = false
-                            }
-                        },
-                    )
+        if (statusLine.isNotBlank()) SettingsNote(statusLine)
+
+        backups?.takeIf { it.isNotEmpty() }?.let { list ->
+            SettingsCard(label = "Backups") {
+                list.forEach { file ->
+                    ValueRow(formatTimestamp(file.createdTimeMs), BackupController.formatSize(file.sizeBytes)) {
+                        if (!busy) pendingRestore = file
+                    }
                 }
             }
         }
-
-        Spacer(Modifier.height(64.dp))
     }
-}
 
-/**
- * Text CTA. FTW has no filled buttons — every action in the app is a tappable
- * label, so a disabled one dims rather than greying a button chrome.
- */
-@Composable
-private fun Cta(label: String, enabled: Boolean, onClick: () -> Unit) {
-    FtwText(
-        text = label,
-        style = FtwTheme.typography.textSmallBold,
-        alpha = if (enabled) 1f else 0.4f,
-        modifier = Modifier
-            .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
-            .padding(vertical = 10.dp, horizontal = 8.dp),
-    )
+    pendingRestore?.let { file ->
+        FtwSheet(onDismiss = { if (!busy) pendingRestore = null }, title = "Restore ${formatTimestamp(file.createdTimeMs)}?") {
+            SheetText("This replaces habits, tasks, money files and settings on this phone, then restarts ftw. It can't be undone.")
+            PopupButtons(
+                ghost = "Cancel",
+                solid = if (busy) "Restoring" else "Restore",
+                onGhost = { if (!busy) pendingRestore = null },
+            ) {
+                if (busy) return@PopupButtons
+                busy = true
+                statusLine = "Restoring…"
+                scope.launch {
+                    runCatching { repository.restore(file) }
+                        .onSuccess { summary ->
+                            statusLine = ""
+                            context.showToast(
+                                if (summary.isPartial) {
+                                    "Restored, but ${summary.safFilesFailed} file(s) " +
+                                        "couldn't be written. Restarting."
+                                } else {
+                                    "Restored ${summary.manifest.summary()}. Restarting."
+                                },
+                            )
+                            // The backup's App lock settings are the one part
+                            // a restore doesn't apply on its own: they wait for
+                            // a successful prompt. Then restart either way.
+                            //
+                            // MainActivity seeds the font, ink, currency and
+                            // alias controllers from Prefs in onCreate, and
+                            // bakes text scale into the Configuration in
+                            // attachBaseContext. Recreating re-runs both; a
+                            // recomposition alone would show the old theme
+                            // over restored data.
+                            applyLoadedLock(summary.config, onRestoreFinished)
+                        }
+                        .onFailure { statusLine = errorText(it) }
+                    BackupController.sync(prefs)
+                    pendingRestore = null
+                    busy = false
+                }
+            }
+        }
+    }
+
+    if (confirmSignOut) {
+        FtwSheet(onDismiss = { confirmSignOut = false }, title = "Disconnect Drive?") {
+            SheetText("Backups already in Drive are kept. Reconnecting takes one tap.")
+            PopupButtons(ghost = "Cancel", solid = "Disconnect", danger = true, onGhost = { confirmSignOut = false }) {
+                confirmSignOut = false
+                scope.launch {
+                    repository.signOut()
+                    BackupController.sync(prefs)
+                    // Cancels the daily job: no account, nothing to do.
+                    BackupWorker.schedule(context)
+                    backups = null
+                    statusLine = ""
+                    context.showToast("Disconnected. Backups in Drive were kept.")
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -400,16 +321,6 @@ private fun <T> LiveData<T>.observeAsNullableState(): State<T?> {
         onDispose { removeObserver(observer) }
     }
     return state
-}
-
-@Composable
-private fun Explainer(text: String) {
-    FtwText(
-        text = text,
-        style = FtwTheme.typography.textSmall,
-        color = FtwTheme.colors.primaryTrans50,
-        modifier = Modifier.padding(horizontal = 8.dp),
-    )
 }
 
 private fun errorText(error: Throwable): String = when (error) {

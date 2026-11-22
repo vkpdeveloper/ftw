@@ -5,7 +5,9 @@
   "scripts": {
     "dev": "bun run --watch ./src/dev.ts",
     "dev:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --watch=always",
-    "build:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --minify"
+    "build:css": "tailwindcss -i ./src/styles.css -o ./public/styles.css --minify",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4",

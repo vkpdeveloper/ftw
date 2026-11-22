@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 
 object ContactsHelper {
     private var cachedContacts: List<SearchResult.Contact>? = null
+    private val nonDialableRegex = Regex("[^0-9+]")
 
     suspend fun searchContacts(context: Context, query: String): List<SearchResult.Contact> {
         return withContext(Dispatchers.IO) {
@@ -46,7 +47,9 @@ object ContactsHelper {
                 ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                 ContactsContract.CommonDataKinds.Phone.NUMBER,
-                ContactsContract.CommonDataKinds.Phone.PHOTO_URI
+                ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
+                ContactsContract.CommonDataKinds.Phone.TYPE,
+                ContactsContract.CommonDataKinds.Phone.LABEL,
             )
 
             val selection = "${ContactsContract.CommonDataKinds.Phone.NUMBER} IS NOT NULL AND ${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} IS NOT NULL"
@@ -62,6 +65,8 @@ object ContactsHelper {
                 val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
                 val photoUriIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_URI)
+                val typeIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
+                val labelIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL)
 
                 val seenNumbers = mutableSetOf<String>()
 
@@ -70,7 +75,7 @@ object ContactsHelper {
                     val number = cursor.getString(numberIndex) ?: continue
                     val photoUri = cursor.getString(photoUriIndex)
 
-                    val normalizedNumber = number.replace(Regex("[^0-9+]"), "")
+                    val normalizedNumber = number.replace(nonDialableRegex, "")
                     if (normalizedNumber in seenNumbers) continue
                     seenNumbers.add(normalizedNumber)
 
@@ -78,7 +83,12 @@ object ContactsHelper {
                         SearchResult.Contact(
                             name = name,
                             phoneNumber = number,
-                            photoUri = photoUri
+                            photoUri = photoUri,
+                            phoneType = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
+                                context.resources,
+                                cursor.getInt(typeIndex),
+                                cursor.getString(labelIndex),
+                            ).toString().lowercase(),
                         )
                     )
                 }

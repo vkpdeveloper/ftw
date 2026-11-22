@@ -1,5 +1,11 @@
 package com.vkpdeveloper.ftw.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -13,6 +19,10 @@ import androidx.fragment.app.activityViewModels
 import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.assistant.DockHandoff
+import com.vkpdeveloper.ftw.chatgpt.ChatGptFragment
+import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsScreen
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
@@ -28,6 +38,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 class HomeFragment : Fragment() {
 
     private val viewModel: MainViewModel by activityViewModels()
+    private val chatGptViewModel: ChatGptViewModel by activityViewModels()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -36,28 +47,61 @@ class HomeFragment : Fragment() {
     ): View = ComposeView(requireContext()).apply {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         setContent {
-            FtwTheme {
+            // Movable, so switching Paper and Glass keeps home where it was (Settings stays open).
+            val home = remember {
+                movableContentOf {
                 HomeScreen(
                     viewModel = viewModel,
                     onNavigateToAppDrawer = { flag, rename ->
                         showAppList(flag, rename)
                     },
-                    onNavigateToSettings = {
-                        runCatching { SettingsActivity.launch(requireContext()) }
-                    },
                     onDoubleTapToLock = ::lockOnDoubleTapIfEnabled,
+                    settings = { insets, showTour ->
+                        SettingsScreen(
+                            viewModel = viewModel,
+                            chatGptViewModel = chatGptViewModel,
+                            insets = insets,
+                            onShowTour = showTour,
+                            onOpenChat = { ChatGptFragment.open(findNavController()) },
+                            onMeetYourBot = { ChatGptFragment.open(findNavController(), meetYourBot = true) },
+                        )
+                    },
                 )
+                }
+            }
+            FtwTheme(darkTheme = true) {
+                // Glass: every home view sits on one scrim over the wallpaper, which stays sharp
+                // on home; HomeScreen blurs it while a page or sheet is open. Paper: as before.
+                if (isGlass) GlassScaffold(Modifier.fillMaxSize(), blur = false) { home() } else home()
             }
         }
     }
 
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        DockHandoff.homePage = true
+    }
+
+    override fun onDestroyView() {
+        DockHandoff.homePage = false
+        super.onDestroyView()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        DockHandoff.homeStarted = true
+    }
+
+    override fun onStop() {
+        DockHandoff.homeStarted = false
+        DockHandoff.homeStoppedAt = android.os.SystemClock.elapsedRealtime()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
-        // Settings now runs in its own activity, so it holds a different
-        // MainViewModel instance and its refreshHome / alignment signals can't
-        // reach this one. Everything it changes lands in Prefs, so re-read on
-        // the way back rather than trying to bridge two view models.
-        viewModel.refreshHome(true)
+        // No refreshHome here: leaving Settings, a config pull and every home
+        // edit already bump it, and a bump re-reads every pref on home.
         viewModel.isFtwDefault()
     }
 
@@ -71,7 +115,10 @@ class HomeFragment : Fragment() {
         } else {
             Prefs(context).lockModeOn
         }
-        if (enabled) SystemCommandHelper.lockScreen(context)
+        if (enabled) {
+            com.vkpdeveloper.ftw.analytics.Analytics.use(context, com.vkpdeveloper.ftw.analytics.Analytics.Feature.DOUBLE_TAP_LOCK, com.vkpdeveloper.ftw.analytics.Analytics.Source.HOME)
+            SystemCommandHelper.lockScreen(context)
+        }
     }
 
     private fun showAppList(flag: Int, rename: Boolean) {

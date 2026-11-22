@@ -18,9 +18,14 @@ object HabitDay {
 
     const val ROLLOVER_HOUR = 4
 
-    private val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-        timeZone = TimeZone.getDefault()
+    // SimpleDateFormat is not thread-safe, and habit days are worked out on
+    // the main thread and IO at once, so each thread gets its own.
+    private val isoFmtLocal = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue() = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
     }
+    private val isoFmt: SimpleDateFormat get() = isoFmtLocal.get()!!
 
     /** ISO date for the "habit day" containing [now]. */
     fun today(now: Long = System.currentTimeMillis()): String {
@@ -197,5 +202,25 @@ object HabitProgress {
             isDoneToday = isDoneToday,
             canTapToday = canTapToday,
         )
+    }
+}
+
+/** How one calendar day reads for a habit in the dot strips and calendars. */
+enum class HabitDayStatus { DONE, MISSED, OFF, PENDING, NONE }
+
+/**
+ * Status of [day] for this habit, given the set of [tapped] dates and the
+ * first of them ([firstDone]). Days before tracking began and future days are
+ * [HabitDayStatus.NONE]: they were never owed, so they're neither missed nor off.
+ */
+fun HabitDefinition.statusOn(day: String, tapped: Set<String>, firstDone: String?, today: String): HabitDayStatus {
+    val scheduled = HabitDay.isScheduled(day, daysOfWeek)
+    return when {
+        day in tapped -> HabitDayStatus.DONE
+        day > today -> HabitDayStatus.NONE
+        day == today && scheduled && today >= startDate -> HabitDayStatus.PENDING
+        firstDone == null || day < firstDone -> HabitDayStatus.NONE
+        !scheduled -> HabitDayStatus.OFF
+        else -> HabitDayStatus.MISSED
     }
 }

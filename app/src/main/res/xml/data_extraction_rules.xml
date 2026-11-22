@@ -7,6 +7,20 @@
     <cloud-backup>
         <exclude domain="file" path="chatgpt_credentials.enc" />
         <exclude domain="file" path="drive_credentials.enc" />
+        <!-- Chat photos and files would eat the 25 MB cloud backup quota. -->
+        <exclude domain="file" path="chat_attachments/" />
+        <!-- Copied images, for the same reason; their history rows show a blank thumbnail. -->
+        <exclude domain="file" path="clipboard/" />
+        <!-- Placed widgets: appWidgetIds only mean something on this device. -->
+        <exclude domain="sharedpref" path="widgets_lab.xml" />
+        <!-- Computers: the key only opens on this phone's Keystore, and pairings belong to it. -->
+        <exclude domain="file" path="link/" />
+        <exclude domain="sharedpref" path="link_peers.xml" />
+        <!-- Search usage: Drive backup carries the opens; typed letters never leave the phone. -->
+        <exclude domain="database" path="ranker.db" />
+        <exclude domain="database" path="ranker.db-shm" />
+        <exclude domain="database" path="ranker.db-wal" />
+        <exclude domain="sharedpref" path="search_usage.xml" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
@@ -15,6 +29,15 @@
     <device-transfer>
         <exclude domain="file" path="chatgpt_credentials.enc" />
         <exclude domain="file" path="drive_credentials.enc" />
+        <exclude domain="sharedpref" path="widgets_lab.xml" />
+        <!-- Computers: the key only opens on this phone's Keystore, and pairings belong to it. -->
+        <exclude domain="file" path="link/" />
+        <exclude domain="sharedpref" path="link_peers.xml" />
+        <!-- Search usage: Drive backup carries the opens; typed letters never leave the phone. -->
+        <exclude domain="database" path="ranker.db" />
+        <exclude domain="database" path="ranker.db-shm" />
+        <exclude domain="database" path="ranker.db-wal" />
+        <exclude domain="sharedpref" path="search_usage.xml" />
     </device-transfer>
     <!--
     <device-transfer>

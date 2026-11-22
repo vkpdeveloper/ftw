@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.chatgpt.tools
 
+import com.vkpdeveloper.ftw.actions.ActionTools
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryDocument
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.logs.QuickLogRepository
@@ -190,14 +191,14 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "get_app_usage_patterns",
-            description = "Read how the user launches apps from FTW: open counts, which six-hour part of the day each app belongs to, apps never opened from FTW, and the strongest app-to-app chains. Counts only launches dispatched by FTW itself.",
+            description = "Read how the user launches apps from FTW lately: recent opens (fading by half every two weeks), which six-hour part of the day each app belongs to, apps never opened from FTW, and the strongest app-to-app chains.",
             properties = linkedMapOf(
-                "limit" to integerProperty("Maximum apps to return, ordered by open count.", minimum = 1, maximum = 30),
+                "limit" to integerProperty("Maximum apps to return, ordered by recent opens.", minimum = 1, maximum = 30),
             ),
         ),
         spec(
             name = "list_installed_apps",
-            description = "List installed apps FTW can see, with their labels, user-defined aliases, work-profile flag, and FTW open count.",
+            description = "List installed apps FTW can see, with their labels, user-defined aliases, work-profile flag, and recent opens from FTW.",
             properties = linkedMapOf(
                 "query" to nullableStringProperty("Name, alias, or acronym to match, or null for every app.", maxLength = 80),
                 "limit" to integerProperty("Maximum apps to return.", minimum = 1, maximum = 50),
@@ -213,27 +214,30 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "set_deep_mode",
-            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps. Ending one records the session with its description. The app must obtain explicit user approval before executing this tool.",
+            description = "Start or end a deep work block. Deep mode turns on Do Not Disturb and blocks social apps until it ends on its own after 25, 50 or 90 minutes. Starting takes what the user is working on and the length. Ending one early records the session with an optional note. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
                 "active" to booleanProperty("True to start a focus block, false to end the running one."),
-                "description" to nullableStringProperty("What the block was for; recorded when ending a session and ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
+                "goal" to nullableStringProperty("When starting: what the user is working on, in their words, as one short line such as \"Writing the report\". Null when they did not say. Ignored when ending.", maxLength = LauncherTools.MAX_DEEP_GOAL_LENGTH),
+                "minutes" to nullableIntegerProperty("When starting: 25, 50 or 90. Other lengths snap to the nearest. Null when the user gave none, which means 25. Ignored when ending.", minimum = 1, maximum = 1440),
+                "description" to nullableStringProperty("Optional note recorded when ending a session; ignored when starting one.", maxLength = LauncherTools.MAX_DEEP_DESCRIPTION_LENGTH),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
         spec(
             name = "set_alarm",
-            description = "Quietly ask the phone's Clock app to set a one-time alarm. Without AM/PM or a time-of-day phrase, use nearest to choose the next upcoming AM or PM occurrence on the device. Morning means am; afternoon/evening means pm. Use 24_hour for explicit 24-hour times. Does not support future calendar dates. Reports a handoff, not verified alarm creation. Requires user approval in chat.",
+            description = "Quietly ask the phone's Clock app to set a one-time alarm. Use it whenever the user says alarm or wake me, including relative ones such as \"alarm after 45 minutes\" or \"wake me in 2 hours\": pass in_minutes and the phone works out the time. Never offer a timer instead of an alarm. For a clock time, pass hour, minute and period with in_minutes null. Without AM/PM or a time-of-day phrase, use nearest to choose the next upcoming AM or PM occurrence on the device. Morning means am; afternoon/evening means pm. Use 24_hour for explicit 24-hour times. Does not support future calendar dates. Reports a handoff, not verified alarm creation. Requires user approval in chat.",
             properties = linkedMapOf(
-                "hour" to integerProperty("Hour as spoken: 1 to 12 for nearest/am/pm, 0 to 23 for 24_hour.", minimum = 0, maximum = 23),
-                "minute" to integerProperty("Minute.", minimum = 0, maximum = 59),
-                "period" to enumProperty("nearest when unspecified; am for morning; pm for afternoon/evening; 24_hour for explicit 24-hour time. Noon is 12 pm and midnight is 12 am.", listOf("nearest", "am", "pm", "24_hour")),
+                "hour" to nullableIntegerProperty("Hour as spoken: 1 to 12 for nearest/am/pm, 0 to 23 for 24_hour. Null when in_minutes is set.", minimum = 0, maximum = 23),
+                "minute" to nullableIntegerProperty("Minute. Null when in_minutes is set.", minimum = 0, maximum = 59),
+                "period" to enumProperty("nearest when unspecified; am for morning; pm for afternoon/evening; 24_hour for explicit 24-hour time. Noon is 12 pm and midnight is 12 am. Ignored when in_minutes is set.", listOf("nearest", "am", "pm", "24_hour")),
+                "in_minutes" to nullableIntegerProperty("For an alarm relative to now, minutes from now: 45 for \"in 45 minutes\", 120 for \"in 2 hours\". Null for a clock time.", minimum = 1, maximum = ClockRequest.MAX_ALARM_MINUTES),
                 "label" to nullableStringProperty("Optional alarm label.", maxLength = 120),
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
         spec(
             name = "start_timer",
-            description = "Ask the phone's Clock app to start a countdown timer. Reports a handoff, not verified timer creation. Requires user approval in chat.",
+            description = "Ask the phone's Clock app to start a countdown timer. Only when the user asks for a timer or countdown; when they say alarm, use set_alarm. Reports a handoff, not verified timer creation. Requires user approval in chat.",
             properties = linkedMapOf(
                 "seconds" to integerProperty("Timer duration in seconds, at most 24 hours.", minimum = 1, maximum = 86400),
                 "label" to nullableStringProperty("Optional timer label.", maxLength = 120),
@@ -303,6 +307,16 @@ object ChatGptToolCatalog {
             ),
         ),
         spec(
+            name = "suggest_memory",
+            description = "Offer to remember a durable fact or preference the user stated in passing, without asking you to remember it (\"my sister Priya lives in Pune\"). Saves nothing: the user sees \"Remember: ...?\" and decides. At most once per conversation. Never for secrets, health or money details, guesses, questions, temporary requests, or tool output.",
+            properties = linkedMapOf(
+                "key" to stringProperty("Stable lowercase snake_case subject key, reusing an existing one when it is the same subject.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
+                    .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
+                "question" to stringProperty("A standalone question this memory answers.", maxLength = MemoryDocument.MAX_QUESTION_LENGTH),
+                "answer" to stringProperty("The fact as a short line the user will read, such as 'sister Priya lives in Pune'.", maxLength = MemoryDocument.MAX_ANSWER_LENGTH),
+            ),
+        ),
+        spec(
             name = "forget_memory",
             description = "Delete one long-term memory by the key returned by recall_memories. Only call when the user explicitly asks FTW to forget it; that request is the authorization to delete it.",
             properties = linkedMapOf(
@@ -353,7 +367,7 @@ object ChatGptToolCatalog {
             ),
             approvalPolicy = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
         ),
-    )
+    ) + ActionTools.specs
 
     fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
         specs.forEach { put(JSONObject(it.definition.toString())) }

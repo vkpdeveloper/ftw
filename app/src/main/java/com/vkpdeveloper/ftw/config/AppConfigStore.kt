@@ -4,9 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import com.vkpdeveloper.ftw.applock.AppLockGate
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.shortcuts.ShortcutKeys
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,9 +59,17 @@ object AppConfigStore {
         "TEXT_SIZE_SCALE",
         "APP_FONT",
         "APP_INK",
+        "APP_STYLE",
+        "GLASS_BLUR",
         "APP_CURRENCY",
         "APP_ALIASES",
+        "SAVED_LINKS",
+        "PROFILES",
         "AUTO_SHOW_KEYBOARD",
+        "NOW_PLAYING",
+        "EVENT_LINE",
+        "ORDERS_LINE",
+        "LIVE_LINE",
         // gestures
         "SWIPE_LEFT_ENABLED",
         "SWIPE_RIGHT_ENABLED",
@@ -70,11 +81,15 @@ object AppConfigStore {
         "DRAWER_SHORTCUT_SCOPE",
         "DRAWER_SHORTCUT_DISABLED_PACKAGES",
         "DRAWER_SHORTCUT_ENABLED_PACKAGES",
+        Prefs.SEARCH_TYPES_OFF,
+        "SEARCH_LEARNS",
+        "SEARCH_SUGGESTS",
+        "SEARCH_COUNTS_ALL_OPENS",
+        "SEARCH_PINNED",
+        "SEARCH_NEVER_SUGGEST",
         // AI
         "CHAT_GPT_ENABLED",
-        "ASSISTANT_ENABLED",
-        "ASSISTANT_ON_LEFT",
-        "ASSISTANT_HEIGHT_PERCENT",
+        "ASSISTANT_MODEL",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
         "CHAT_GPT_BOT_NAME",
@@ -86,10 +101,31 @@ object AppConfigStore {
         "GLANCE_SHOW_SPEND",
         "GLANCE_SHOW_ALARM",
         "GLANCE_SHOW_STEPS",
+        "GLANCE_SHOW_CODES",
         "GLANCE_BAR_OFFSET_X",
         "GLANCE_BAR_OFFSET_Y",
         // tips
         "TIPS_ENABLED",
+        // notifications
+        Prefs.HIDE_NOTIFICATIONS_DURING_DND,
+        // offers
+        "OFFERS_FILTER_ENABLED",
+        "OFFER_CORRECTIONS",
+        // app lock
+        Prefs.APP_LOCK_ENABLED,
+        Prefs.APP_LOCK_PACKAGES,
+        Prefs.AI_MODE,
+        Prefs.AI_SCOPES_OFF,
+        Prefs.SHARE_USAGE,
+        // labs
+        "WIDGETS_LAB",
+        // computers
+        Prefs.COMPANION_ENABLED,
+        Prefs.COMPANION_NOTIFICATIONS,
+        Prefs.COMPANION_CALLS,
+        Prefs.COMPANION_PHOTOS,
+        Prefs.COMPANION_SCREEN_TIME,
+        Prefs.COMPANION_CLIPBOARD,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -134,7 +170,7 @@ object AppConfigStore {
         val rootDir = FtwRoot.dir(context) ?: return@withContext false
         val existing = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
         if (existing != null && hasExternalChanges(prefs, rootUri, existing)) {
-            return@withContext refreshFromFile(context, prefs, rootUri, existing, cancelScheduledMirror = false) != null
+            return@withContext refreshFromFile(context, prefs, rootUri, rootDir, existing, cancelScheduledMirror = false) != null
         }
         writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
         true
@@ -149,7 +185,7 @@ object AppConfigStore {
         if (!hasExternalChanges(prefs, rootUri, file)) {
             return@withContext null
         }
-        refreshFromFile(context, prefs, rootUri, file)
+        refreshFromFile(context, prefs, rootUri, rootDir, file)
     }
 
     /**
@@ -166,7 +202,7 @@ object AppConfigStore {
         val rootDir = FtwRoot.dir(context) ?: return@withContext null
         migrateLegacyLocation(context, rootDir)
         val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
-        refreshFromFile(context, prefs, rootUri, file)
+        refreshFromFile(context, prefs, rootUri, rootDir, file)
     }
 
     /**
@@ -312,9 +348,10 @@ object AppConfigStore {
     }
 
     /**
-     * Start mirroring tracked Pref changes to `config.json`. Idempotent.
-     * Call from `MainActivity.onCreate`; pair with [stopMirroring] in
-     * `onDestroy`.
+     * Start mirroring tracked Pref changes to `config.json`. Idempotent and
+     * process-wide (the listener holds the application context). Call from
+     * `MainActivity.onCreate`; never stop it from `onDestroy`, which runs
+     * after a recreated activity has already started.
      */
     fun startMirroring(context: Context) {
         if (listener != null) return
@@ -325,8 +362,9 @@ object AppConfigStore {
             if (key == null) return@OnSharedPreferenceChangeListener
             // Tracked schema key, or a rename event (rename stores label under
             // the package name as key — package names always contain a dot,
-            // none of our schema keys do).
-            if (key !in TRACKED_KEYS && !key.contains('.')) return@OnSharedPreferenceChangeListener
+            // none of our schema keys do). Launch counters carry the package
+            // name too but never reach config.json.
+            if (key !in TRACKED_KEYS && (!key.contains('.') || Prefs.isUsageCounterKey(key))) return@OnSharedPreferenceChangeListener
             scheduleMirror(appContext)
         }
         listener = handler
@@ -388,7 +426,11 @@ object AppConfigStore {
         pendingWrite.set(job)
     }
 
-    private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig = AppConfig(
+    private fun snapshotFromPrefs(context: Context, prefs: Prefs): AppConfig =
+        com.vkpdeveloper.ftw.profiles.ProfileStore.foldIntoConfig(context, snapshotLiveFromPrefs(context, prefs))
+
+    @androidx.annotation.VisibleForTesting
+    internal fun snapshotLiveFromPrefs(context: Context, prefs: Prefs): AppConfig = AppConfig(
         version = AppConfig.CURRENT_VERSION,
         // Categories are not yet round-tripped through Prefs — keep whatever is
         // already in the file (callers like ensureExists() will pass through
@@ -397,6 +439,7 @@ object AppConfigStore {
         categories = AppConfig.DEFAULT_CATEGORIES,
         renamedApps = collectRenamedApps(context, installedPackages(context)),
         appAliases = com.vkpdeveloper.ftw.helper.AppAliasController.parse(prefs.appAliasesJson),
+        links = LinkController.parse(prefs.savedLinksJson),
         home = HomeConfig(
             appsNum = prefs.homeAppsNum,
             alignment = HomeConfig.gravityToString(prefs.homeAlignment),
@@ -414,6 +457,12 @@ object AppConfigStore {
             autoShowKeyboard = prefs.autoShowKeyboard,
             font = prefs.appFont,
             ink = prefs.appInk,
+            style = prefs.appStyle,
+            blur = prefs.glassBlur,
+            nowPlaying = prefs.nowPlayingEnabled,
+            nextEvent = prefs.eventLineEnabled,
+            ordersAndRides = prefs.ordersLineEnabled,
+            liveUpdates = prefs.liveLineEnabled,
             currency = com.vkpdeveloper.ftw.finance.CurrencyController.resolve(prefs).let {
                 CurrencyConfig(code = it.code, symbol = it.symbol, name = it.displayName)
             },
@@ -426,12 +475,19 @@ object AppConfigStore {
             shortcutScope = prefs.drawerShortcutScope,
             disabledShortcutPackages = prefs.drawerShortcutDisabledPackages.toList().sorted(),
             enabledShortcutPackages = prefs.drawerShortcutEnabledPackages.toList().sorted(),
+            typesOff = prefs.searchTypesOff,
+            learn = prefs.searchLearns,
+            suggest = prefs.searchSuggests,
+            countAllOpens = prefs.searchCountsAllOpens,
+            pinned = prefs.searchPinned.toList().sorted(),
+            neverSuggest = prefs.searchNeverSuggest.toList().sorted(),
         ),
         glanceBar = GlanceBarConfig(
             showBattery = prefs.glanceShowBattery,
             showSpend = prefs.glanceShowSpend,
             showAlarm = prefs.glanceShowAlarm,
             showSteps = prefs.glanceShowSteps,
+            showCodes = prefs.glanceShowCodes,
             offsetX = prefs.glanceBarOffsetX,
             offsetY = prefs.glanceBarOffsetY,
             itemOrder = prefs.glanceItemOrder.split(",").map { it.trim() },
@@ -439,17 +495,38 @@ object AppConfigStore {
         tips = TipsConfig(
             enabled = prefs.tipsEnabled,
         ),
+        notifications = NotificationsConfig(
+            hideDuringDnd = prefs.hideNotificationsDuringDnd,
+        ),
+        offers = OffersConfig(
+            enabled = prefs.offersFilterEnabled,
+            corrections = com.vkpdeveloper.ftw.offers.OfferCorrections.parse(prefs.offerCorrectionsJson),
+        ),
+        appLock = AppLockConfig(
+            enabled = prefs.appLockEnabled,
+            packages = prefs.appLockPackages.sorted(),
+        ),
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
-            assistantEnabled = prefs.assistantEnabled,
-            assistantOnLeft = prefs.assistantOnLeft,
-            assistantHeightPercent = prefs.assistantHeightPercent,
+            assistantModel = prefs.assistantModel,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
             botName = prefs.chatGptBotName,
             personaPreset = prefs.chatGptPersonaPreset,
             customPersona = prefs.chatGptCustomPersona,
             userName = prefs.chatGptUserName,
+        ),
+        ai = com.vkpdeveloper.ftw.ai.AiConfig(prefs.aiMode, prefs.aiScopesOff),
+        privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
+        labs = LabsConfig(widgets = prefs.widgetsEnabled),
+        companion = CompanionConfig(
+            enabled = prefs.companionEnabled,
+            notifications = prefs.companionNotifications,
+            calls = prefs.companionCalls,
+            photos = prefs.companionPhotos,
+            screenTime = prefs.companionScreenTime,
+            files = prefs.companionFiles,
+            clipboard = prefs.companionClipboard,
         ),
     )
 
@@ -462,7 +539,10 @@ object AppConfigStore {
         if (apps.isEmpty()) return
         for (app in apps) {
             if (app.slot !in 1..8) continue
-            if (installed.isNotEmpty() && app.pkg !in installed) continue
+            val isLink = LinkController.idFromEssentialKey(app.pkg) != null
+            // A pinned shortcut slot holds its key; it stays while its app is installed.
+            val owner = ShortcutKeys.decode(app.pkg)?.first ?: app.pkg
+            if (!isLink && installed.isNotEmpty() && owner !in installed) continue
             setHomeSlot(prefs, app.slot, app.label, app.pkg, app.className, app.user)
         }
     }
@@ -535,6 +615,12 @@ object AppConfigStore {
         prefs.autoShowKeyboard = config.appearance.autoShowKeyboard
         prefs.appFont = config.appearance.font
         prefs.appInk = config.appearance.ink
+        prefs.appStyle = config.appearance.style
+        prefs.glassBlur = config.appearance.blur
+        prefs.nowPlayingEnabled = config.appearance.nowPlaying
+        prefs.eventLineEnabled = config.appearance.nextEvent
+        prefs.ordersLineEnabled = config.appearance.ordersAndRides
+        prefs.liveLineEnabled = config.appearance.liveUpdates
         if (config.appearance.currency.code.isNotBlank()) prefs.appCurrency = config.appearance.currency.code
         // Gestures
         prefs.swipeDownAction = GesturesConfig.stringToSwipeDownAction(config.gestures.swipeDownAction)
@@ -543,27 +629,59 @@ object AppConfigStore {
         prefs.drawerShortcutScope = config.search.shortcutScope
         prefs.drawerShortcutDisabledPackages = config.search.disabledShortcutPackages.toSet()
         prefs.drawerShortcutEnabledPackages = config.search.enabledShortcutPackages.toSet()
+        prefs.searchTypesOff = config.search.typesOff
+        prefs.searchLearns = config.search.learn
+        prefs.searchSuggests = config.search.suggest
+        prefs.searchCountsAllOpens = config.search.countAllOpens
+        prefs.searchPinned = config.search.pinned.toSet()
+        prefs.searchNeverSuggest = config.search.neverSuggest.toSet()
         // Glance bar
         prefs.glanceShowBattery = config.glanceBar.showBattery
         prefs.glanceShowSpend = config.glanceBar.showSpend
         prefs.glanceShowAlarm = config.glanceBar.showAlarm
         prefs.glanceShowSteps = config.glanceBar.showSteps
+        prefs.glanceShowCodes = config.glanceBar.showCodes
         prefs.glanceBarOffsetX = config.glanceBar.offsetX
         prefs.glanceBarOffsetY = config.glanceBar.offsetY
         prefs.glanceItemOrder = config.glanceBar.itemOrder.joinToString(",")
         // Tips
         prefs.tipsEnabled = config.tips.enabled
+        // Notifications
+        prefs.hideNotificationsDuringDnd = config.notifications.hideDuringDnd
+        // Offers
+        prefs.offersFilterEnabled = config.offers.enabled
+        prefs.offerCorrectionsJson = com.vkpdeveloper.ftw.offers.OfferCorrections.serialize(config.offers.corrections)
+        // App lock is never applied from a file: every change to it needs the
+        // owner's fingerprint. A user-started load gets it from heldBackLock
+        // and asks; a background one leaves it.
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
-        prefs.assistantEnabled = config.chatGpt.assistantEnabled
-        prefs.assistantOnLeft = config.chatGpt.assistantOnLeft
-        prefs.assistantHeightPercent = config.chatGpt.assistantHeightPercent
+        prefs.assistantModel = config.chatGpt.assistantModel
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
         prefs.chatGptBotName = config.chatGpt.botName
         prefs.chatGptPersonaPreset = config.chatGpt.personaPreset
         prefs.chatGptCustomPersona = config.chatGpt.customPersona
         prefs.chatGptUserName = config.chatGpt.userName
+        config.ai?.let {
+            prefs.aiMode = it.mode
+            prefs.aiScopesOff = it.scopesOff
+            // Chat needs AI on.
+            if (it.mode != com.vkpdeveloper.ftw.ai.AiMode.ON) prefs.chatGptEnabled = false
+        }
+        config.privacy?.let { prefs.shareUsage = it.shareUsage }
+        // Turning Widgets off here removes every placed widget, as the switch does.
+        config.labs?.let { com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets) }
+        config.companion?.let {
+            prefs.companionNotifications = it.notifications
+            prefs.companionCalls = it.calls
+            prefs.companionPhotos = it.photos
+            prefs.companionScreenTime = it.screenTime
+            prefs.companionFiles = it.files
+            prefs.companionClipboard = it.clipboard
+            prefs.companionEnabled = it.enabled
+            com.vkpdeveloper.ftw.link.Link.sync(context)
+        }
         // Renames: apply only entries whose packages are still installed.
         for ((pkg, label) in config.renamedApps) {
             if (pkg.isBlank() || label.isBlank()) continue
@@ -573,6 +691,9 @@ object AppConfigStore {
         // Aliases: write through to Prefs + Room + memory, then re-index.
         com.vkpdeveloper.ftw.helper.AppAliasController.applyFromConfig(context, prefs, config.appAliases)
         com.vkpdeveloper.ftw.helper.AppIndex.onAliasesChanged(context)
+        config.links?.let { LinkController.applyFromConfig(prefs, it) }
+        // After the top-level home is applied: puts the active profile's layer back on top of it.
+        com.vkpdeveloper.ftw.profiles.ProfileStore.applyFromConfig(context, prefs, config.profiles)
     }
 
     private fun writeConfigFile(
@@ -604,10 +725,21 @@ object AppConfigStore {
         return prefs.configFileRootUri != rootUri || prefs.configFileLastModified != lastModified
     }
 
+    private fun currentLock(prefs: Prefs) = AppLockConfig(prefs.appLockEnabled, prefs.appLockPackages.sorted())
+
+    /**
+     * The App lock part of [loaded] that differs from what is live, or null
+     * when there is none. Loads never apply it. A user-started load asks the
+     * owner and applies it on success; a background one leaves it.
+     */
+    fun heldBackLock(prefs: Prefs, loaded: AppConfig): AppLockConfig? =
+        AppLockGate.changedBy(currentLock(prefs), loaded.appLock)
+
     private suspend fun refreshFromFile(
         context: Context,
         prefs: Prefs,
         rootUri: String,
+        rootDir: DocumentFile,
         file: DocumentFile,
         cancelScheduledMirror: Boolean = true,
     ): AppConfig? {
@@ -627,6 +759,12 @@ object AppConfigStore {
         try {
             applyToPrefs(context, prefs, config)
             updateRefreshMarker(prefs, rootUri, file)
+            // Put the live App lock settings back in the file, so it shows
+            // what is in force until the owner confirms the change.
+            if (heldBackLock(prefs, config) != null) {
+                runCatching { writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri) }
+                    .onFailure { Log.w(TAG, "Could not write the kept App lock settings back", it) }
+            }
         } finally {
             mirroringPaused = false
         }
@@ -679,9 +817,15 @@ object AppConfigStore {
             merchantCategories = existingConfig.merchantCategories,
             renamedApps = mergedRenames,
             appAliases = mergedAliases,
+            // Live links win once they've been touched; until then keep the file's.
+            links = if (Prefs(context).savedLinksJson.isBlank()) existingConfig.links else next.links,
             home = home,
             // Habits are not derived from Prefs; preserve disk state.
             habits = existingConfig.habits,
+            profiles = next.profiles ?: existingConfig.profiles,
+            ai = next.ai ?: existingConfig.ai,
+            privacy = next.privacy ?: existingConfig.privacy,
+            companion = next.companion ?: existingConfig.companion,
         )
     }
 

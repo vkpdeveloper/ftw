@@ -3,13 +3,11 @@ package com.vkpdeveloper.ftw.pausedapps
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.LauncherApps
 import android.content.res.Configuration
 import android.os.Bundle
-import android.os.Process
 import android.os.UserHandle
-import android.os.UserManager
 import androidx.activity.compose.setContent
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.background
@@ -33,6 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.helper.goHome
+import com.vkpdeveloper.ftw.helper.openAppMain
+import com.vkpdeveloper.ftw.helper.userSerial
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
@@ -72,42 +73,22 @@ class PausedAppActivity : AppCompatActivity() {
 
         setContent {
             FtwTheme {
+                ToastHost()
                 PausedAppScreen(
                     label = label,
                     store = store,
                     packageName = packageName,
-                    onNeverMind = { goHome() },
+                    onNeverMind = {
+                        goHome()
+                        finish()
+                    },
                     onOpen = {
-                        openApp(packageName, userSerial)
+                        openAppMain(packageName, userSerial)
                         finish()
                     },
                 )
             }
         }
-    }
-
-    /** Leave the paused app behind too, not just this screen. */
-    private fun goHome() {
-        startActivity(
-            Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_HOME)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        finish()
-    }
-
-    private fun openApp(packageName: String, userSerial: Long) {
-        val launcher = getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-        val user = resolveUser(userSerial)
-        val activities = launcher.getActivityList(packageName, user)
-        val component = activities.lastOrNull()?.componentName ?: return
-        runCatching { launcher.startMainActivity(component, user, null, null) }
-    }
-
-    private fun resolveUser(serial: Long): UserHandle {
-        if (serial < 0L) return Process.myUserHandle()
-        val userManager = getSystemService(Context.USER_SERVICE) as UserManager
-        return userManager.getUserForSerialNumber(serial) ?: Process.myUserHandle()
     }
 
     companion object {
@@ -122,17 +103,13 @@ class PausedAppActivity : AppCompatActivity() {
             label: String?,
             user: UserHandle?,
             fromService: Boolean = false,
-        ): Intent {
-            val serial = user?.let {
-                (context.getSystemService(Context.USER_SERVICE) as UserManager).getSerialNumberForUser(it)
-            } ?: -1L
-            return Intent(context, PausedAppActivity::class.java)
+        ): Intent =
+            Intent(context, PausedAppActivity::class.java)
                 .putExtra(EXTRA_PACKAGE, packageName)
                 .putExtra(EXTRA_LABEL, label)
-                .putExtra(EXTRA_USER_SERIAL, serial)
+                .putExtra(EXTRA_USER_SERIAL, context.userSerial(user))
                 .putExtra(EXTRA_FROM_SERVICE, fromService)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
 
         fun componentName(context: Context): ComponentName =
             ComponentName(context, PausedAppActivity::class.java)

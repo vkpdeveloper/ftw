@@ -1,10 +1,15 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.ai.WebSearch
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
+import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -41,6 +46,25 @@ class AssistantSessionTest {
     }
 
     @Test
+    fun `the bar is the chat's bot, with the bar's own rules`() = runBlocking {
+        val session =
+            AssistantSession(
+                { request ->
+                    assertTrue(request.instructions.contains("Bubbles"))
+                    assertFalse(request.instructions.contains("You are FTW"))
+                    assertTrue(request.instructions.contains("Assistant mode"))
+                    // A stray bubble marker still reads as one answer.
+                    flowOf(CodexStreamEvent.TextDelta("i'm Bubbles<|ftw_bubble|>nice to meet you"), completed)
+                },
+                memoryContext = { "" },
+                persona = { ChatGptPersona(botName = "Bubbles") },
+            ) { _, _ ->
+                error("No tools")
+            }
+        assertEquals("i'm Bubbles\n\nnice to meet you", session.respond("what's your name?", "model", "low", "now").text)
+    }
+
+    @Test
     fun `clear commands still skip memory reads and AI`() = runBlocking {
         val session =
             AssistantSession(
@@ -56,7 +80,7 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `recall and quiet memory save continue to the actual answer`() = runBlocking {
+    fun `recall and memory save continue to the actual answer, and the save is said`() = runBlocking {
         var rounds = 0
         val executed = mutableListOf<String>()
         val session =
@@ -93,7 +117,7 @@ class AssistantSessionTest {
         val reply =
             session.respond("My cat's name is Nori. What do you think?", "model", "low", "now")
         assertEquals(listOf("recall_memories", "remember_memory"), executed)
-        assertEquals("Nori is a lovely name.", reply.text)
+        assertEquals("Nori is a lovely name. Saved to memory.", reply.text)
         assertFalse(reply.completedAction)
         assertEquals(3, rounds)
     }
@@ -156,6 +180,50 @@ class AssistantSessionTest {
             "Hello, Nori.",
             session.respond("My cat is Nori. Say hello.", "model", "low", "now").text,
         )
+    }
+
+    @Test
+    fun `a fact said in passing comes back as an offer, not a save`() = runBlocking {
+        var rounds = 0
+        val session =
+            AssistantSession({
+                if (++rounds == 1)
+                    flowOf(
+                        alarm.copy(
+                            name = "suggest_memory",
+                            arguments = "{\"key\":\"dog_name\",\"question\":\"Dog?\",\"answer\":\"dog is Bruno\"}",
+                        ),
+                        completed,
+                    )
+                else flowOf(CodexStreamEvent.TextDelta("Hi Bruno."), completed)
+            }) { name, args ->
+                assertEquals("suggest_memory", name)
+                JSONObject().put("ok", true).put("data", JSONObject(args.toString()).put("suggested", true))
+            }
+        val reply = session.respond("My dog Bruno says hi.", "model", "low", "now")
+        assertEquals("Hi Bruno.", reply.text)
+        assertEquals("dog is Bruno", reply.memorySuggestion?.answer)
+    }
+
+    @Test
+    fun `an asked-for save says so`() = runBlocking {
+        var rounds = 0
+        val session =
+            AssistantSession({
+                if (++rounds == 1)
+                    flowOf(
+                        alarm.copy(
+                            name = "remember_memory",
+                            arguments = "{\"key\":\"cat_name\",\"question\":\"Cat?\",\"answer\":\"Nori\"}",
+                        ),
+                        completed,
+                    )
+                else flowOf(CodexStreamEvent.TextDelta("Got it, Nori."), completed)
+            }) { _, _ ->
+                JSONObject().put("ok", true).put("data", JSONObject().put("written", true))
+            }
+        val reply = session.respond("Remember my cat is Nori.", "model", "low", "now")
+        assertEquals("Got it, Nori. Saved to memory.", reply.text)
     }
 
     private fun success(message: String) =
@@ -483,7 +551,7 @@ class AssistantSessionTest {
             session
                 .respond("What did I spend last week", "model", "low", "now", { false })
                 .text
-                .startsWith("Connect ChatGPT")
+                .startsWith("Connect your AI account")
         )
         assertTrue(session.respond("pause song", "model", "low", "now", { false }).completedAction)
     }
@@ -553,12 +621,13 @@ class AssistantSessionTest {
         val reopened =
             AssistantSession(
                 { request ->
+                    val messages = request.input.map { it as CodexInputItem.Message }
                     assertEquals(
-                        listOf("turn on the flashlight", "Flashlight on.", "turn off"),
-                        request.input.map {
-                            (it as com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem.Message).text
-                        },
+                        listOf("turn on the flashlight", "Flashlight on.", "turn off\n\nNow: later"),
+                        messages.filter { it.role != "developer" }.map { it.text },
                     )
+                    // Reopening closes old questions, so a bare "yes" can't confirm them.
+                    assertEquals("developer", messages[2].role)
                     flowOf(
                         alarm.copy(name = "set_flashlight", arguments = "{\"enabled\":false}"),
                         completed,
@@ -588,6 +657,7 @@ class AssistantSessionTest {
                             assertTrue(
                                 messages.any { it.contains("output_text") && it.contains("4") }
                             )
+                            // Today's turns, then the new question: the bar never closed.
                             assertEquals(count * 2 + 1, messages.size)
                         }
                         count++
@@ -608,33 +678,32 @@ class AssistantSessionTest {
         }
 
     @Test
-    fun `same open session drops history at six`() = runBlocking {
-        var now = 0L
+    fun `an open bar keeps its context across six, and a quiet one starts fresh`() = runBlocking {
+        var now = 6 * 60 * 60 * 1000L - 60_000
         val conversation =
             AssistantConversation(now = { now }, zone = { java.util.TimeZone.getTimeZone("UTC") })
-        var requests = 0
+        val sizes = mutableListOf<Int>()
         val session =
             AssistantSession(
                 { request ->
-                    requests++
-                    if (requests == 2) assertEquals(1, request.input.size)
+                    sizes += request.input.size
                     flowOf(CodexStreamEvent.TextDelta("4"), completed)
                 },
                 conversation = conversation,
             ) { _, _ ->
                 error("No action")
             }
-        session.respond("2+2", "model", "low", "before")
-        now = 6 * 60 * 60 * 1000L
-        session.respond("now add another 15", "model", "low", "after")
-        assertEquals(
-            listOf("now add another 15", "4"),
-            conversation.snapshot().messages.map { it.text },
-        )
+        session.respond("2+2", "model", "low", "05:59")
+        now += 2 * 60_000
+        session.respond("now add another 15", "model", "low", "06:01")
+        now += AssistantConversation.IDLE_MS + 60_000
+        session.respond("hello", "model", "low", "06:12")
+        assertEquals(listOf(1, 3, 1), sizes)
+        assertEquals(listOf("hello", "4"), conversation.snapshot().messages.map { it.text })
     }
 
     @Test
-    fun `pending confirmations expire at six without executing`() = runBlocking {
+    fun `pending confirmations expire after six once the bar went quiet`() = runBlocking {
         var now = 0L
         var cleared = 0
         val conversation =
@@ -657,27 +726,31 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `stream crossing six cannot execute an action from expired context`() = runBlocking {
-        var now = 0L
+    fun `a request still running at six finishes and keeps its context`() = runBlocking {
+        var now = 6 * 60 * 60 * 1000L - 1_000
         val conversation =
             AssistantConversation(now = { now }, zone = { java.util.TimeZone.getTimeZone("UTC") })
+        val day = conversation.snapshot().day
+        conversation.append(day, "my alarm", "Which time?")
+        var executed = 0
         val session =
             AssistantSession(
                 {
                     flow {
                         emit(alarm)
-                        now = 6 * 60 * 60 * 1000L
+                        now += 2_000
                         emit(completed)
                     }
                 },
                 conversation = conversation,
             ) { _, _ ->
-                error("Expired action must not execute")
+                executed++
+                success("Alarm set for 5:00 AM.")
             }
-        assertTrue(
-            session.respond("wake me at seven", "model", "low", "before").text.contains("ask again")
-        )
-        assertTrue(conversation.snapshot().messages.isEmpty())
+        assertEquals("Alarm set for 5:00 AM.", session.respond("wake me at five", "model", "low", "05:59").text)
+        assertEquals(1, executed)
+        assertEquals(day, conversation.snapshot().day)
+        assertEquals(4, conversation.snapshot().messages.size)
     }
 
     @Test
@@ -693,8 +766,105 @@ class AssistantSessionTest {
     }
 
     @Test
-    fun `display response is bounded`() {
-        assertEquals(240, AssistantSession.compact("word ".repeat(100)).length)
+    fun `the whole answer is shown, only whitespace is folded`() {
+        assertEquals(500, AssistantSession.compact("word ".repeat(100)).length + 1)
         assertEquals("hello world", AssistantSession.compact("hello\n\nworld"))
+    }
+
+    @Test
+    fun `an answer keeps its markdown lines and loses inline citations`() {
+        assertEquals(
+            "Titanoboa was about 13 meters long.\n\n- **1 m** wide\n- 1,100 kg",
+            AssistantSession.answerText(
+                "Titanoboa was about 13 meters long. " +
+                    "([nature.com](https://www.nature.com/articles/nature07671?utm_source=openai))\r\n\n\n\n" +
+                    "- **1 m** wide\n- 1,100 kg\n",
+            ),
+        )
+        // A link the answer means to show stays.
+        assertEquals(
+            "See [the paper](https://nature.com/x).",
+            AssistantSession.answerText("See [the paper](https://nature.com/x)."),
+        )
+    }
+
+    @Test
+    fun `a bare yes with nothing to confirm asks again without AI`() = runBlocking {
+        val session = AssistantSession({ error("No AI") }) { _, _ -> error("Nothing to run") }
+        assertEquals("Yes to what? Ask me again.", session.respond("yes", "model", "low", "now").text)
+    }
+
+    @Test
+    fun `offline questions say so without a request`() = runBlocking {
+        val session = AssistantSession({ error("No request offline") }) { _, _ -> error("Nothing to run") }
+        assertEquals(
+            AssistantSession.OFFLINE_TEXT,
+            session.respond("What is the capital of France", "model", "low", "now", online = { false }).text,
+        )
+    }
+
+    @Test
+    fun `time rides on the user message so the cached prefix stays the same`() = runBlocking {
+        val requests = mutableListOf<CodexResponseRequest>()
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                flowOf(CodexStreamEvent.TextDelta("Paris."), completed)
+            }) { _, _ -> error("Nothing to run") }
+        session.respond("Capital of France", "model", "low", "Sat 7 Nov 2026 10:42 Asia/Kolkata")
+        session.respond("And of Spain", "model", "low", "Sat 7 Nov 2026 10:43 Asia/Kolkata")
+        assertEquals(requests[0].instructions, requests[1].instructions)
+        assertFalse(requests[0].instructions.contains("10:42"))
+        assertTrue(requests.all { it.promptCacheKey == requests[0].promptCacheKey })
+        assertTrue(requests[0].promptCacheKey!!.startsWith("assistant-"))
+        val asked = requests[1].input.filterIsInstance<CodexInputItem.Message>().last { it.role == "user" }
+        assertEquals("And of Spain\n\nNow: Sat 7 Nov 2026 10:43 Asia/Kolkata", asked.text)
+    }
+
+    @Test
+    fun `progress shows the tool, then the answer as it streams`() = runBlocking {
+        val shown = mutableListOf<String>()
+        var rounds = 0
+        val session =
+            AssistantSession(
+                {
+                    rounds++
+                    if (rounds == 1)
+                        flowOf(CodexStreamEvent.ToolCall("s", "get_spend_summary", "{}"), completed)
+                    else flowOf(CodexStreamEvent.TextDelta("You spent "), CodexStreamEvent.TextDelta("₹200."), completed)
+                },
+                progress = { shown += it },
+            ) { _, _ -> JSONObject().put("ok", true).put("data", JSONObject()) }
+        assertEquals("You spent ₹200.", session.respond("What did I spend", "model", "low", "now").text)
+        assertEquals(listOf("Checking your spending...", "You spent", "You spent ₹200."), shown)
+    }
+
+    @Test
+    fun `a web answer brings its sources, and a backend without web search is asked again without it`() = runBlocking {
+        WebSearch.resetForTest()
+        val requests = mutableListOf<CodexResponseRequest>()
+        val cited = JSONObject().put("type", "message").put(
+            "content",
+            JSONArray().put(
+                JSONObject().put(
+                    "annotations",
+                    JSONArray().put(JSONObject().put("type", "url_citation").put("url", "https://english.bmrc.co.in/timings")),
+                ),
+            ),
+        )
+        val session =
+            AssistantSession({ request ->
+                requests += request
+                if (requests.size == 1) flow { throw CodexResponseException("Unsupported tool type: web_search", retryable = false) }
+                else flowOf(CodexStreamEvent.TextDelta("Till 11 PM."), CodexStreamEvent.OutputItem(cited.toString()), completed)
+            }) { _, _ -> error("Nothing to run") }
+        val reply = session.respond("Is the metro running late tonight", "model", "low", "now")
+        assertEquals("Till 11 PM.", reply.text)
+        assertEquals(listOf("https://english.bmrc.co.in/timings"), reply.sources)
+        fun searches(request: CodexResponseRequest) =
+            (0 until request.toolDefinitions.length()).any { request.toolDefinitions.getJSONObject(it).optString("type") == "web_search" }
+        assertTrue(searches(requests[0]))
+        assertFalse(searches(requests[1]))
+        WebSearch.resetForTest()
     }
 }

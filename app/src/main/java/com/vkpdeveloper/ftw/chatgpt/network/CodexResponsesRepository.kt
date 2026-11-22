@@ -1,5 +1,8 @@
 package com.vkpdeveloper.ftw.chatgpt.network
 
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachmentStore
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -15,17 +18,30 @@ import java.util.UUID
 sealed interface CodexInputItem {
     fun toJson(): JSONObject
 
-    data class Message(val role: String, val text: String) : CodexInputItem {
+    /**
+     * [attachments] go out as references; [ChatAttachmentStore.inline] swaps
+     * in the bytes right before a request. A message without them serializes
+     * exactly as before, which keeps cached prefixes of existing chats valid.
+     */
+    data class Message(
+        val role: String,
+        val text: String,
+        val attachments: List<ChatAttachment> = emptyList(),
+    ) : CodexInputItem {
         override fun toJson(): JSONObject = JSONObject()
             .put("type", "message")
             .put("role", role)
             .put(
                 "content",
-                JSONArray().put(
-                    JSONObject()
-                        .put("type", if (role == "assistant") "output_text" else "input_text")
-                        .put("text", text),
-                ),
+                if (attachments.isNotEmpty()) {
+                    ChatAttachments.contentParts(text, attachments)
+                } else {
+                    JSONArray().put(
+                        JSONObject()
+                            .put("type", if (role == "assistant") "output_text" else "input_text")
+                            .put("text", text),
+                    )
+                },
             )
     }
 
@@ -71,14 +87,47 @@ sealed interface CodexStreamEvent {
         val outputTokens: Long?,
         /** Portion of [inputTokens] served from the prompt cache (0 on a cold shard). */
         val cachedInputTokens: Long = 0,
+        /**
+         * Set when the response stopped early ("max_output_tokens"): what
+         * arrived is kept, and the chat offers to continue (C30).
+         */
+        val incompleteReason: String? = null,
     ) : CodexStreamEvent
     data class Failed(val code: String?, val message: String) : CodexStreamEvent
 }
 
-class CodexResponseException(
+open class CodexResponseException(
     message: String,
     val retryable: Boolean,
 ) : IOException(message)
+
+/**
+ * The plan's usage is used up. Retrying only burns time, so it is never
+ * retryable; [resetsAtEpochMs] says when asking again will work, when known.
+ */
+class CodexUsageLimitException(
+    message: String,
+    val resetsAtEpochMs: Long?,
+) : CodexResponseException(message, retryable = false)
+
+/**
+ * Turns a failed HTTP response into the exception the chat acts on. A 429
+ * is either a short rate limit (retry) or a used-up plan (`usage_limit_reached`,
+ * with `resets_at` epoch seconds or `resets_in_seconds`), which must not be
+ * retried. The body format is not documented, so anything unreadable falls
+ * back to the old retry rule.
+ */
+internal fun responseFailure(code: Int, body: String?, nowEpochMs: Long = System.currentTimeMillis()): CodexResponseException {
+    val error = runCatching { JSONObject(body.orEmpty()).optJSONObject("error") }.getOrNull()
+    val message = error?.optString("message").orEmpty().ifBlank { "AI request failed ($code)" }
+    val type = listOfNotNull(error?.optString("type"), error?.optString("code")).joinToString(" ").lowercase()
+    if (code == 429 && ("usage_limit" in type || "usage_not_included" in type)) {
+        val resetsAt = error?.optLong("resets_at", 0L)?.takeIf { it > 0 }?.times(1_000)
+            ?: error?.optLong("resets_in_seconds", 0L)?.takeIf { it > 0 }?.let { nowEpochMs + it * 1_000 }
+        return CodexUsageLimitException(message, resetsAt)
+    }
+    return CodexResponseException(message, retryable = code == 408 || code == 429 || code >= 500)
+}
 
 internal fun isRetryableResponseFailure(code: String?, message: String): Boolean {
     val normalizedCode = code.orEmpty().lowercase()
@@ -106,14 +155,7 @@ class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticat
             .post(request.toJson().toString().toRequestBody(JSON))
         authenticatedClient.execute(httpRequest).use { response ->
             if (!response.isSuccessful) {
-                val message = runCatching {
-                    JSONObject(response.requireBodyText()).optJSONObject("error")?.optString("message")
-                }.getOrNull().orEmpty()
-                val errorMessage = message.ifBlank { "AI request failed (${response.code})" }
-                throw CodexResponseException(
-                    message = errorMessage,
-                    retryable = response.code == 408 || response.code == 429 || response.code >= 500,
-                )
+                throw responseFailure(response.code, runCatching { response.requireBodyText() }.getOrNull())
             }
             val source = response.body?.source() ?: throw IOException("AI returned an empty response")
             var completed = false
@@ -172,9 +214,18 @@ internal object CodexSseParser {
                 ?.let(CodexStreamEvent::TextDelta)
             "response.reasoning_summary_text.delta", "response.reasoning_text.delta" ->
                 json.optString("delta").takeIf(String::isNotEmpty)?.let(CodexStreamEvent::ReasoningDelta)
+            // Summary parts arrive back to back with nothing between them; keep
+            // each "**Title** body" part on its own so the chat can show it as a step.
+            "response.reasoning_summary_part.added" -> CodexStreamEvent.ReasoningDelta("\n\n")
             "response.output_item.done" -> parseOutputItem(json.optJSONObject("item"))
             "response.completed" -> parseCompleted(json.optJSONObject("response"))
-            "response.failed", "response.incomplete" -> parseFailure(json.optJSONObject("response"))
+            "response.incomplete" -> json.optJSONObject("response").let { response ->
+                parseCompleted(response).copy(
+                    incompleteReason = response?.optJSONObject("incomplete_details")?.optString("reason")
+                        ?.takeIf(String::isNotBlank) ?: "incomplete",
+                )
+            }
+            "response.failed" -> parseFailure(json.optJSONObject("response"))
             else -> null
         }
     }

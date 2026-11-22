@@ -16,15 +16,16 @@
             app:exitAnim="@animator/home_open_exit"
             app:popEnterAnim="@animator/home_close_enter"
             app:popExitAnim="@animator/drawer_close_exit" />
-        <!-- Settings is SettingsActivity now, not a destination here. -->
     </fragment>
 
     <fragment
         android:id="@+id/appListFragment"
         android:name="com.vkpdeveloper.ftw.ui.AppDrawerFragment"
         android:label="app_list_fragment" />
-    <!-- setupFragment stays here as well as in settings_nav_graph: MainActivity
-         navigates straight to it for the onboarding spend-setup handoff. -->
+
+    <!-- Settings is a view inside home. The pages it still opens live in
+         MainActivity as fragments, so the launcher stays one activity and
+         app usage trackers never count them as separate screens. -->
     <fragment
         android:id="@+id/setupFragment"
         android:name="com.vkpdeveloper.ftw.ui.SetupFragment"
@@ -35,5 +36,10 @@
             app:argType="string"
             app:nullable="true" />
     </fragment>
+
+    <fragment
+        android:id="@+id/chatGptFragment"
+        android:name="com.vkpdeveloper.ftw.chatgpt.ChatGptFragment"
+        android:label="ChatGptFragment" />
 
 </navigation>

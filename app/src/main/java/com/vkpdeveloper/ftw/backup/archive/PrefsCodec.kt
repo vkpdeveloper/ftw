@@ -10,9 +10,10 @@ import org.json.JSONObject
  *
  * Driven off `SharedPreferences.all` rather than a hand-written key list, which
  * matters because several key families are dynamic and could never be
- * enumerated: app rename labels stored under the raw package name, `open_count_*`
- * launch tallies, `tb_*` time-bucket affinities, and `PERMISSION_ASKED_AT_*`
- * timestamps. It also means keys that exist on disk but have no `Prefs` property
+ * enumerated: app rename labels stored under the raw package name and
+ * `PERMISSION_ASKED_AT_*` timestamps. (Search's open counts lived here as
+ * `open_count_*` and `tb_*` until they moved to ranker.db; see UsageCodec.
+ * Archives that still carry them are folded in by UsageStore after restore.) It also means keys that exist on disk but have no `Prefs` property
  * (the dead `SWIPE_LEFT_ENABLED` family, still listed in
  * `AppConfigStore.TRACKED_KEYS`) round-trip correctly by construction.
  *
@@ -52,7 +53,7 @@ object PrefsCodec {
     /**
      * Never exported and never imported.
      *
-     * Three groups. **Device identity** — restoring another device's
+     * Four groups. **Device identity** — restoring another device's
      * `FIRST_OPEN_TIME` would trip the `backupRestored` heuristic in
      * `MainActivity.onCreate` and bounce the user back into onboarding; the SAF
      * grant behind `MONEY_LOG_DIRECTORY_URI` dies on uninstall, so this device's
@@ -60,7 +61,8 @@ object PrefsCodec {
      * / `*_FILE_ROOT_URI` markers must look stale after a restore so the stores
      * re-read from disk instead of clobbering restored files. **Caches and
      * counters** that would be actively wrong on another device or at another
-     * time.
+     * time. **App lock**, which only changes after a fingerprint: it comes
+     * back through config.json, whose App lock part waits for one.
      *
      * Literal strings on purpose: `Prefs` has at least one constant whose name
      * and value differ (`LAUNCHER_RESTART_TIMESTAMP` holds
@@ -68,11 +70,14 @@ object PrefsCodec {
      * would silently miss keys.
      */
     private val DENY_KEYS = setOf(
+        "CHAT_TOOL_OUTPUTS_STRIPPED",
+        "CHAT_CAMERA_ROW_ASKED",
         // device identity / onboarding
         "FIRST_OPEN",
         "FIRST_OPEN_TIME",
         "ONBOARDING_DONE",
         "ONBOARDING_STEP",
+        "HOME_TOUR_STEP",
         "CHAT_GPT_PERSONA_ONBOARDING_DONE",
         "MONEY_LOG_DIRECTORY_URI",
         // mirror change-detection markers
@@ -92,6 +97,10 @@ object PrefsCodec {
         "LAUNCHER_RECREATE_TIMESTAMP",
         "DEEP_MODE_ACTIVE",
         "DEEP_MODE_STARTED_AT",
+        "DEEP_MODE_KEEPS_DND",
+        "DEEP_MODE_ENDS_AT",
+        "DEEP_MODE_GOAL",
+        "DEEP_MODE_TIME_UP_AT",
         "URL_TITLE_CACHE",
         "SHOWN_ON_DAY_OF_YEAR",
         "TIP_INDEX",
@@ -115,6 +124,9 @@ object PrefsCodec {
         "BACKUP_LAST_DRIVE_FILE_ID",
         "BACKUP_LAST_SUCCESS_DAY",
         "PENDING_MESSAGE_CHECK",
+        // App lock
+        "APP_LOCK_ENABLED",
+        "APP_LOCK_PACKAGES",
     )
 
     private val DENY_PREFIXES = listOf("PERMISSION_ASKED_AT_", "TIP_LAST_SHOWN_")

@@ -4,30 +4,36 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
+import androidx.core.util.AtomicFile
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.markdownPlainText
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** Lightweight list-row metadata for a persisted chat. */
+/**
+ * Lightweight list-row metadata for a persisted chat. [preview] is the first
+ * line of the last answer; in search results it is the line that matched, with
+ * the match at [highlight].
+ */
 data class ChatHistoryMeta(
     val id: String,
     val title: String,
     val updatedAt: Long,
-)
-
-/** One page of the recency list plus the total number of chats on disk. */
-data class ChatHistoryPage(
-    val items: List<ChatHistoryMeta>,
-    val total: Int,
+    val preview: String = "",
+    val highlight: IntRange? = null,
 )
 
 /**
@@ -62,19 +68,24 @@ data class ChatHistoryRecord(
  * root is unreachable, history is silently disabled: chat still works, nothing
  * persists.
  *
- * SAF DocumentFile IO is slow, so listing a custom root uses a single bulk
- * children query (name + lastModified) to order by recency without touching
- * file contents; the internal root lists straight off the filesystem. Only the
- * visible page's files are read+parsed for their titles. Parsed metadata and
- * per-chat search text are cached for the session so re-opening history and
- * re-running searches are cheap.
+ * SAF DocumentFile IO is slow, so the history list never waits on it: every
+ * chat's title and time are kept in a small index in app storage
+ * ([INDEX_FILE]), shown as is, then [refresh]ed against the folder. A refresh
+ * lists the folder with one bulk children query (name + lastModified) and
+ * opens only the files the index doesn't know or that changed since.
+ * Per-chat search text is cached for the session.
  */
 class ChatHistoryRepository(private val context: Context) {
 
     private val cacheLock = Any()
     @Volatile private var fileIndex: List<FileEntry>? = null
-    private val metaCache = ConcurrentHashMap<String, ChatHistoryMeta>()
+    /** Every chat's list row, by id, with the file time it was read at. */
+    private val rows = ConcurrentHashMap<String, IndexRow>()
+    @Volatile private var rowsLoaded = false
+    private val indexPath = File(context.filesDir, INDEX_FILE)
+    private val indexFile = AtomicFile(indexPath)
     private val searchCache = ConcurrentHashMap<String, SearchDoc>()
+    private val toolOutputs = ToolOutputStash(context)
 
     fun hasRoot(): Boolean = FtwRoot.dir(context) != null
 
@@ -86,15 +97,20 @@ class ChatHistoryRepository(private val context: Context) {
             val file = dir.findFile(name)?.takeIf { it.isFile }
                 ?: FtwRoot.createFile(dir, "application/json", name)
                 ?: return@withContext false
-            val payload = record.toJson().toString()
+            val json = record.toJson()
+            // Raw tool outputs stay off the (possibly synced) root (C20).
+            val outputs = toolOutputs.strip(json.getJSONArray("transcript"))
             context.contentResolver.openOutputStream(file.uri, "wt")?.use {
-                it.write(payload.toByteArray())
+                it.write(json.toString().toByteArray())
             } ?: return@withContext false
-            // Refresh caches: the row metadata and search text are known from the
-            // record itself; drop the file index so the next open re-orders by the
-            // new modification time.
+            toolOutputs.put(record.id, outputs)
+            // The row and search text are known from the record itself; drop the
+            // file listing so the next one re-orders by the new modification time.
             synchronized(cacheLock) { fileIndex = null }
-            metaCache[record.id] = ChatHistoryMeta(record.id, record.title, record.updatedAt)
+            loadRows()
+            val preview = chatPreview(record.messages.map { it.role.name to it.text })
+            rows[record.id] = IndexRow(ChatHistoryMeta(record.id, record.title, record.updatedAt, preview), file.lastModified())
+            writeRows()
             searchCache[record.id] = record.toSearchDoc()
             true
         } catch (t: Throwable) {
@@ -103,44 +119,103 @@ class ChatHistoryRepository(private val context: Context) {
         }
     }
 
-    /** Recency-ordered metadata slice `[offset, offset + limit)`, newest first. */
-    suspend fun loadPage(offset: Int, limit: Int): ChatHistoryPage = withContext(Dispatchers.IO) {
-        val index = index()
-        val slice = index.drop(offset).take(limit)
-        val items = slice.mapNotNull { entry ->
-            metaCache[entry.id]
-                ?: searchCache[entry.id]?.let { ChatHistoryMeta(it.id, it.title, it.updatedAt) }
-                ?: readMeta(entry)?.also { metaCache[it.id] = it }
-        }
-        ChatHistoryPage(items = items, total = index.size)
+    /** Every chat as the index last saw it, newest first. Opens no chat file. */
+    suspend fun cached(): List<ChatHistoryMeta> = withContext(Dispatchers.IO) {
+        loadRows()
+        sortedRows()
     }
+
+    /**
+     * The index checked against the folder: new and changed chats are read,
+     * deleted ones dropped. [onRows] gets the list every [REFRESH_BATCH] chats
+     * read, so a first run with no index still shows rows early.
+     */
+    suspend fun refresh(onRows: (List<ChatHistoryMeta>) -> Unit = {}): List<ChatHistoryMeta> =
+        withContext(Dispatchers.IO) {
+            loadRows()
+            // An unreadable folder keeps the index: it may just be a slow provider.
+            val entries = listFilesSorted() ?: return@withContext sortedRows()
+            synchronized(cacheLock) { fileIndex = entries }
+            var changed = rows.keys.retainAll(entries.mapTo(HashSet()) { it.id })
+            var read = 0
+            for (entry in entries) {
+                if (rows[entry.id]?.modified == entry.lastModified) continue
+                val meta = readMeta(entry) ?: continue
+                rows[entry.id] = IndexRow(meta, entry.lastModified)
+                changed = true
+                if (++read % REFRESH_BATCH == 0) onRows(sortedRows())
+            }
+            if (changed) writeRows()
+            sortedRows()
+        }
 
     /**
      * Case-insensitive substring search over `title` + user/assistant message
      * text across ALL chats on disk. Tool calls/results/raw items are never
-     * searched. Results ordered by `updatedAt` desc.
+     * searched. Each result's preview is the matching line, so the list shows
+     * why it matched; a title-only match keeps the usual preview. Results
+     * ordered by `updatedAt` desc.
      */
     suspend fun search(query: String): List<ChatHistoryMeta> = withContext(Dispatchers.IO) {
-        val needle = query.trim().lowercase()
+        val needle = query.trim()
         if (needle.isBlank()) return@withContext emptyList()
         index().mapNotNull { entry ->
             val doc = searchCache[entry.id] ?: buildSearchDoc(entry)?.also { searchCache[entry.id] = it }
-            doc?.takeIf { it.haystack.contains(needle) }
-                ?.let { ChatHistoryMeta(it.id, it.title, it.updatedAt) }
+            doc?.match(needle)
         }.sortedByDescending { it.updatedAt }
     }
 
     /** Read and fully parse a single chat for resume. */
     suspend fun load(id: String): ChatHistoryRecord? = withContext(Dispatchers.IO) {
         try {
-            val dir = aiDirForRead() ?: return@withContext null
-            val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext null
-            val text = readText(file.uri) ?: return@withContext null
-            parseRecord(text)
+            // The listing already knows the file; finding it again lists the whole folder.
+            val uri = fileIndex?.firstOrNull { it.id == id }?.uri
+                ?: aiDirForRead()?.findFile("$id.json")?.takeIf { it.isFile }?.uri
+                ?: return@withContext null
+            val json = readText(uri)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withContext null
+            json.optJSONArray("transcript")?.let { toolOutputs.restore(id, it) }
+            parseRecord(json.toString())
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to load chat $id", t)
             null
         }
+    }
+
+    /** Removes a chat's file. False when it was not found or could not be deleted. */
+    suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val dir = aiDirForRead() ?: return@withContext false
+            val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext false
+            if (!file.delete()) return@withContext false
+            toolOutputs.delete(id)
+            synchronized(cacheLock) { fileIndex = null }
+            loadRows()
+            rows.remove(id)
+            writeRows()
+            searchCache.remove(id)
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to delete chat $id", t)
+            false
+        }
+    }
+
+    /**
+     * Chats saved before C20 still hold raw tool outputs: rewrite them with
+     * stubs, oldest first so the recency order holds. The internal root also
+     * gets each file's old time back.
+     */
+    suspend fun stripSavedToolOutputs() = withContext(Dispatchers.IO) {
+        index().reversed().forEach { entry ->
+            runCatching {
+                val json = readText(entry.uri)?.let { JSONObject(it) } ?: return@runCatching
+                val transcript = json.optJSONArray("transcript") ?: return@runCatching
+                if (toolOutputs.strip(transcript).isEmpty()) return@runCatching
+                context.contentResolver.openOutputStream(entry.uri, "wt")?.use { it.write(json.toString().toByteArray()) }
+                if (entry.uri.scheme == "file") entry.uri.path?.let { File(it).setLastModified(entry.lastModified) }
+            }.onFailure { Log.w(TAG, "Failed to strip tool outputs from ${entry.id}", it) }
+        }
+        synchronized(cacheLock) { fileIndex = null }
     }
 
     // ── internals ────────────────────────────────────────────────────────────
@@ -148,12 +223,56 @@ class ChatHistoryRepository(private val context: Context) {
     private fun index(): List<FileEntry> {
         fileIndex?.let { return it }
         return synchronized(cacheLock) {
-            fileIndex ?: listFilesSorted().also { fileIndex = it }
+            fileIndex ?: (listFilesSorted() ?: emptyList()).also { fileIndex = it }
         }
     }
 
-    /** Single bulk children query → (id, uri, lastModified), newest first. */
-    private fun listFilesSorted(): List<FileEntry> {
+    private fun loadRows() {
+        if (rowsLoaded) return
+        synchronized(cacheLock) {
+            if (rowsLoaded) return
+            runCatching {
+                val array = JSONArray(String(indexFile.readFully()))
+                for (i in 0 until array.length()) {
+                    val row = array.getJSONObject(i)
+                    val id = row.getString("id")
+                    // Rows written before previews existed are read again once.
+                    val modified = if (row.has("preview")) row.optLong("modified") else -1L
+                    val meta = ChatHistoryMeta(id, row.optString("title"), row.optLong("updatedAt"), row.optString("preview"))
+                    rows.putIfAbsent(id, IndexRow(meta, modified))
+                }
+            }
+            rowsLoaded = true
+        }
+    }
+
+    private fun writeRows() = synchronized(cacheLock) {
+        val array = JSONArray()
+        rows.values.forEach {
+            array.put(
+                JSONObject()
+                    .put("id", it.meta.id)
+                    .put("title", it.meta.title)
+                    .put("updatedAt", it.meta.updatedAt)
+                    .put("preview", it.meta.preview)
+                    .put("modified", it.modified),
+            )
+        }
+        val out = indexFile.startWrite()
+        try {
+            out.write(array.toString().toByteArray())
+            indexFile.finishWrite(out)
+            sortedRows()
+        } catch (t: Throwable) {
+            indexFile.failWrite(out)
+            Log.w(TAG, "Failed to write the history index", t)
+        }
+    }
+
+    private fun sortedRows() = rows.values.map { it.meta }.sortedByDescending { it.updatedAt }.also { memory = indexPath to it }
+
+    /** Single bulk children query → (id, uri, lastModified), newest first. Null when the folder can't be listed. */
+    private fun listFilesSorted(): List<FileEntry>? {
         val dir = aiDirForRead() ?: return emptyList()
         // The bulk query below is a SAF-tree API. The internal root is plain
         // files, where listFiles() is already cheap.
@@ -174,9 +293,9 @@ class ChatHistoryRepository(private val context: Context) {
                 treeUri,
                 DocumentsContract.getDocumentId(dir.uri),
             )
-        }.getOrNull() ?: return emptyList()
+        }.getOrNull() ?: return null
         val out = mutableListOf<FileEntry>()
-        runCatching {
+        val listed = runCatching {
             context.contentResolver.query(
                 childrenUri,
                 arrayOf(
@@ -201,6 +320,7 @@ class ChatHistoryRepository(private val context: Context) {
                 }
             }
         }.onFailure { Log.w(TAG, "Failed to list ai/ directory", it) }
+        if (listed.isFailure) return null
         return out.sortedByDescending { it.lastModified }
     }
 
@@ -211,28 +331,25 @@ class ChatHistoryRepository(private val context: Context) {
             id = json.optString("id").ifBlank { entry.id },
             title = json.optString("title").ifBlank { "Untitled chat" },
             updatedAt = json.optLong("updatedAt", entry.lastModified),
+            preview = chatPreview(json.messagePairs()),
         )
+    }
+
+    private fun JSONObject.messagePairs(): List<Pair<String, String>> {
+        val arr = optJSONArray("messages") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { it.optString("role") to it.optString("text") }
+        }
     }
 
     private fun buildSearchDoc(entry: FileEntry): SearchDoc? {
         val text = readText(entry.uri) ?: return null
         val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
-        val title = json.optString("title")
-        val builder = StringBuilder(title)
-        json.optJSONArray("messages")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val message = arr.optJSONObject(i) ?: continue
-                val role = message.optString("role")
-                if (role == ROLE_USER || role == ROLE_ASSISTANT) {
-                    builder.append('\n').append(message.optString("text"))
-                }
-            }
-        }
-        return SearchDoc(
+        return searchDoc(
             id = json.optString("id").ifBlank { entry.id },
-            title = title.ifBlank { "Untitled chat" },
+            title = json.optString("title"),
             updatedAt = json.optLong("updatedAt", entry.lastModified),
-            haystack = builder.toString().lowercase(),
+            messages = json.messagePairs(),
         )
     }
 
@@ -255,9 +372,14 @@ class ChatHistoryRepository(private val context: Context) {
                 id = UUID.randomUUID().toString(),
                 role = role,
                 text = obj.optString("text"),
+                createdAt = obj.optLong("createdAt", 0L),
                 toolName = obj.optString("toolName").takeIf { it.isNotBlank() },
                 toolStatus = obj.optString("toolStatus").takeIf { it.isNotBlank() }
                     ?.let { runCatching { ChatGptMessageUi.ToolStatus.valueOf(it) }.getOrNull() },
+                approvalWaitMs = obj.optLong("approvalWaitMs", 0L),
+                toolLabel = obj.optString("toolLabel").takeIf(String::isNotBlank),
+                // Chats saved before attachments simply have none.
+                attachments = ChatAttachment.listFromJson(obj.optJSONArray("attachments")),
             )
         }
 
@@ -295,9 +417,15 @@ class ChatHistoryRepository(private val context: Context) {
                 JSONObject()
                     .put("role", message.role.name)
                     .put("text", message.text)
+                    .put("createdAt", message.createdAt)
                     .apply {
                         message.toolName?.let { put("toolName", it) }
                         message.toolStatus?.let { put("toolStatus", it.name) }
+                        if (message.approvalWaitMs > 0) put("approvalWaitMs", message.approvalWaitMs)
+                        message.toolLabel?.let { put("toolLabel", it) }
+                        if (message.attachments.isNotEmpty()) {
+                            put("attachments", JSONArray().apply { message.attachments.forEach { put(it.toJson()) } })
+                        }
                     },
             )
         }
@@ -315,29 +443,101 @@ class ChatHistoryRepository(private val context: Context) {
             .put("messages", messagesArr)
     }
 
-    private fun ChatHistoryRecord.toSearchDoc(): SearchDoc {
-        val builder = StringBuilder(title)
-        messages.forEach { message ->
-            if (message.role == ChatGptMessageUi.Role.USER || message.role == ChatGptMessageUi.Role.ASSISTANT) {
-                builder.append('\n').append(message.text)
-            }
-        }
-        return SearchDoc(id, title, updatedAt, builder.toString().lowercase())
+    private fun ChatHistoryRecord.toSearchDoc(): SearchDoc =
+        searchDoc(id, title, updatedAt, messages.map { it.role.name to it.text })
+
+    private fun searchDoc(id: String, title: String, updatedAt: Long, messages: List<Pair<String, String>>): SearchDoc {
+        // Plain text, so a snippet never shows markdown marks.
+        val body = messages
+            .filter { (role, _) -> role == ROLE_USER || role == ROLE_ASSISTANT }
+            .joinToString("\n") { (_, text) -> markdownPlainText(text) }
+        return SearchDoc(id, title.ifBlank { "Untitled chat" }, updatedAt, body, chatPreview(messages))
     }
 
     private data class FileEntry(val id: String, val uri: Uri, val lastModified: Long)
+
+    private data class IndexRow(val meta: ChatHistoryMeta, val modified: Long)
 
     private data class SearchDoc(
         val id: String,
         val title: String,
         val updatedAt: Long,
-        val haystack: String,
-    )
+        val body: String,
+        val preview: String,
+    ) {
+        fun match(needle: String): ChatHistoryMeta? {
+            val at = body.indexOf(needle, ignoreCase = true)
+            if (at >= 0) {
+                val (line, highlight) = snippet(body, at, needle.length)
+                return ChatHistoryMeta(id, title, updatedAt, line, highlight)
+            }
+            if (!title.contains(needle, ignoreCase = true)) return null
+            return ChatHistoryMeta(id, title, updatedAt, preview)
+        }
+    }
 
-    private companion object {
-        const val TAG = "ChatHistoryRepo"
-        const val DIR_NAME = "ai"
-        const val ROLE_USER = "USER"
-        const val ROLE_ASSISTANT = "ASSISTANT"
+    companion object {
+        private const val TAG = "ChatHistoryRepo"
+        private const val DIR_NAME = "ai"
+        private const val ROLE_USER = "USER"
+        private const val ROLE_ASSISTANT = "ASSISTANT"
+        private const val INDEX_FILE = "chat_history_index.json"
+        private const val REFRESH_BATCH = 20
+
+        @Volatile private var memory: Pair<File, List<ChatHistoryMeta>>? = null
+
+        private const val PREVIEW_MAX = 140
+        private const val SNIPPET_BEFORE = 30
+        private const val SNIPPET_AFTER = 60
+
+        /**
+         * The row's second line: the first line of the last answer, or of the
+         * last message when no answer came. [messages] are (role, markdown).
+         */
+        internal fun chatPreview(messages: List<Pair<String, String>>): String {
+            val last = messages.lastOrNull { (role, text) -> role == ROLE_ASSISTANT && text.isNotBlank() }
+                ?: messages.lastOrNull { (role, text) -> role == ROLE_USER && text.isNotBlank() }
+                ?: return ""
+            return markdownPlainText(last.second).lineSequence()
+                .map(String::trim)
+                .firstOrNull(String::isNotEmpty)
+                .orEmpty()
+                .take(PREVIEW_MAX)
+        }
+
+        /**
+         * The line around a match, cut to [SNIPPET_BEFORE] characters before it
+         * and [SNIPPET_AFTER] after, with "..." where it was cut, and where the
+         * match sits in the result.
+         */
+        internal fun snippet(text: String, at: Int, length: Int): Pair<String, IntRange> {
+            val lineStart = text.lastIndexOf('\n', at - 1) + 1
+            val lineEnd = text.indexOf('\n', at + length).let { if (it < 0) text.length else it }
+            // Cut at spaces where there is one, so the snippet never starts or ends mid-word.
+            var from = maxOf(lineStart, at - SNIPPET_BEFORE)
+            if (from > lineStart) text.indexOf(' ', from).takeIf { it in from until at }?.let { from = it + 1 }
+            var to = minOf(lineEnd, at + length + SNIPPET_AFTER)
+            if (to < lineEnd) text.lastIndexOf(' ', to).takeIf { it >= at + length }?.let { to = it }
+            val raw = text.substring(from, to)
+            val leading = raw.length - raw.trimStart().length
+            val head = if (from > lineStart) "..." else ""
+            val tail = if (to < lineEnd) "..." else ""
+            val start = head.length + at - from - leading
+            return head + raw.trim() + tail to (start until start + length)
+        }
+
+        /**
+         * The list as this process last read or wrote it, with no IO. The chat
+         * page often creates the view model, so without this a fresh process
+         * would paint one empty frame while the index is read.
+         */
+        fun lastRows(context: Context): List<ChatHistoryMeta> =
+            memory?.takeIf { it.first == File(context.filesDir, INDEX_FILE) }?.second.orEmpty()
+
+        /** Reads the index into [lastRows] off the main thread. */
+        fun warm(context: Context) {
+            val app = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch { ChatHistoryRepository(app).cached() }
+        }
     }
 }

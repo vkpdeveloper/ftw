@@ -1,8 +1,13 @@
 package com.vkpdeveloper.ftw.config
 
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.offers.OfferCorrection
+
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,14 +29,30 @@ data class AppConfig(
     val merchantCategories: Map<String, String> = emptyMap(),
     val renamedApps: Map<String, String> = emptyMap(),
     val appAliases: Map<String, List<String>> = emptyMap(),
+    /** Null when the file predates links, so loading it leaves saved links alone. */
+    val links: List<SavedLink>? = null,
     val home: HomeConfig = HomeConfig(),
     val appearance: AppearanceConfig = AppearanceConfig(),
     val gestures: GesturesConfig = GesturesConfig(),
     val search: SearchConfig = SearchConfig(),
     val glanceBar: GlanceBarConfig = GlanceBarConfig(),
     val tips: TipsConfig = TipsConfig(),
+    val notifications: NotificationsConfig = NotificationsConfig(),
+    val offers: OffersConfig = OffersConfig(),
+    /** Null when the file predates app lock, so loading it never turns app lock off. */
+    val appLock: AppLockConfig? = null,
     val chatGpt: ChatGptConfig = ChatGptConfig(),
     val habits: HabitsConfig = HabitsConfig(),
+    /** Null when no profile was ever made, so the file reads as it did before profiles. */
+    val profiles: List<com.vkpdeveloper.ftw.profiles.Profile>? = null,
+    /** Null when the file predates the AI switch, so loading it never changes the AI level. */
+    val ai: com.vkpdeveloper.ftw.ai.AiConfig? = null,
+    /** Null when the file predates the usage switch, so loading it never turns sharing back on. */
+    val privacy: PrivacyConfig? = null,
+    /** Null when the file predates Labs, so loading it never removes placed widgets. */
+    val labs: LabsConfig? = null,
+    /** Null when the file predates Computers, so loading it never turns the link on or off. */
+    val companion: CompanionConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -39,14 +60,23 @@ data class AppConfig(
         .put("merchantCategories", JSONObject().apply { merchantCategories.forEach { (k, v) -> put(k, v) } })
         .put("renamedApps", JSONObject().apply { renamedApps.forEach { (k, v) -> put(k, v) } })
         .put("appAliases", JSONObject().apply { appAliases.forEach { (k, v) -> put(k, JSONArray(v)) } })
+        .apply { links?.let { put("links", LinkController.toJson(it)) } }
         .put("home", home.toJson())
         .put("appearance", appearance.toJson())
         .put("gestures", gestures.toJson())
         .put("search", search.toJson())
         .put("glanceBar", glanceBar.toJson())
         .put("tips", tips.toJson())
+        .put("notifications", notifications.toJson())
+        .put("offers", offers.toJson())
+        .apply { appLock?.let { put("appLock", it.toJson()) } }
         .put("chatGpt", chatGpt.toJson())
         .put("habits", habits.toJson())
+        .apply { profiles?.let { put("profiles", com.vkpdeveloper.ftw.profiles.Profile.listToJson(it)) } }
+        .apply { ai?.let { put("ai", it.toJson()) } }
+        .apply { privacy?.let { put("privacy", it.toJson()) } }
+        .apply { labs?.let { put("labs", it.toJson()) } }
+        .apply { companion?.let { put("companion", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -91,14 +121,23 @@ data class AppConfig(
                 merchantCategories = merchantCats,
                 renamedApps = renames,
                 appAliases = aliases,
+                links = json.optJSONArray("links")?.let(LinkController::fromJson),
                 home = HomeConfig.fromJson(json.optJSONObject("home")),
                 appearance = AppearanceConfig.fromJson(json.optJSONObject("appearance")),
                 gestures = GesturesConfig.fromJson(json.optJSONObject("gestures")),
                 search = SearchConfig.fromJson(json.optJSONObject("search")),
                 glanceBar = GlanceBarConfig.fromJson(json.optJSONObject("glanceBar")),
                 tips = TipsConfig.fromJson(json.optJSONObject("tips")),
+                notifications = NotificationsConfig.fromJson(json.optJSONObject("notifications")),
+                offers = OffersConfig.fromJson(json.optJSONObject("offers")),
+                appLock = json.optJSONObject("appLock")?.let(AppLockConfig::fromJson),
                 chatGpt = ChatGptConfig.fromJson(json.optJSONObject("chatGpt")),
                 habits = HabitsConfig.fromJson(json.optJSONArray("habits")),
+                profiles = json.optJSONArray("profiles")?.let(com.vkpdeveloper.ftw.profiles.Profile::listFromJson),
+                ai = json.optJSONObject("ai")?.let(com.vkpdeveloper.ftw.ai.AiConfig::fromJson),
+                privacy = json.optJSONObject("privacy")?.let(PrivacyConfig::fromJson),
+                labs = json.optJSONObject("labs")?.let(LabsConfig::fromJson),
+                companion = json.optJSONObject("companion")?.let(CompanionConfig::fromJson),
             )
         }
     }
@@ -106,9 +145,8 @@ data class AppConfig(
 
 data class ChatGptConfig(
     val enabled: Boolean = false,
-    val assistantEnabled: Boolean = false,
-    val assistantOnLeft: Boolean = false,
-    val assistantHeightPercent: Int = 30,
+    /** "fast" (default) or "chat": which model answers the assistant. */
+    val assistantModel: String = "fast",
     val model: String = "gpt-5.6-terra",
     val reasoningEffort: String = "medium",
     val botName: String = "Ponshi",
@@ -118,9 +156,7 @@ data class ChatGptConfig(
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
-        .put("assistantEnabled", assistantEnabled)
-        .put("assistantOnLeft", assistantOnLeft)
-        .put("assistantHeightPercent", assistantHeightPercent)
+        .put("assistantModel", assistantModel)
         .put("model", model)
         .put("reasoningEffort", reasoningEffort)
         .put("botName", botName)
@@ -133,9 +169,7 @@ data class ChatGptConfig(
             if (json == null) return ChatGptConfig()
             return ChatGptConfig(
                 enabled = json.optBoolean("enabled", false),
-                assistantEnabled = json.optBoolean("assistantEnabled", false),
-                assistantOnLeft = json.optBoolean("assistantOnLeft", false),
-                assistantHeightPercent = json.optInt("assistantHeightPercent", 30).coerceIn(0, 100),
+                assistantModel = json.optString("assistantModel", "fast").takeIf { it in setOf("fast", "chat") } ?: "fast",
                 model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },
                 reasoningEffort = when (json.optString("reasoningEffort", "medium").lowercase()) {
                     "none" -> "none"
@@ -294,6 +328,16 @@ data class AppearanceConfig(
     val font: String = "system",
     /** Launcher-wide text color ("ink") id, e.g. "paper", "rose", "matrix". */
     val ink: String = "paper",
+    /** Launcher look id: "paper" (flat) or "glass". */
+    val style: String = "paper",
+    /** Glass blur: "off", "low", "medium" or "high". Only Glass uses it. */
+    val blur: String = "medium",
+    /** The music line above home's dock. Off until turned on in Appearance. */
+    val nowPlaying: Boolean = false,
+    /** Home lines above the dock. On by default; each still needs its access granted. */
+    val nextEvent: Boolean = true,
+    val ordersAndRides: Boolean = true,
+    val liveUpdates: Boolean = true,
     /** Display currency (code + symbol + name). Blank code = detect from locale. */
     val currency: CurrencyConfig = CurrencyConfig(),
 ) {
@@ -303,6 +347,12 @@ data class AppearanceConfig(
         .put("autoShowKeyboard", autoShowKeyboard)
         .put("font", font)
         .put("ink", ink)
+        .put("style", style)
+        .put("blur", blur)
+        .put("nowPlaying", nowPlaying)
+        .put("nextEvent", nextEvent)
+        .put("ordersAndRides", ordersAndRides)
+        .put("liveUpdates", liveUpdates)
         .put("currency", currency.toJson())
 
     companion object {
@@ -314,6 +364,12 @@ data class AppearanceConfig(
                 autoShowKeyboard = json.optBoolean("autoShowKeyboard", true),
                 font = json.optString("font", "system").ifBlank { "system" },
                 ink = json.optString("ink", "paper").ifBlank { "paper" },
+                style = json.optString("style", "paper").ifBlank { "paper" },
+                blur = json.optString("blur", "medium").ifBlank { "medium" },
+                nowPlaying = json.optBoolean("nowPlaying", false),
+                nextEvent = json.optBoolean("nextEvent", true),
+                ordersAndRides = json.optBoolean("ordersAndRides", true),
+                liveUpdates = json.optBoolean("liveUpdates", true),
                 currency = CurrencyConfig.fromJson(json.opt("currency")),
             )
         }
@@ -367,6 +423,8 @@ data class GlanceBarConfig(
     val showSpend: Boolean = true,
     val showAlarm: Boolean = true,
     val showSteps: Boolean = false,
+    /** One-time codes from SMS, shown for 10 minutes. On by default; does nothing without SMS access. */
+    val showCodes: Boolean = true,
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
     val itemOrder: List<String> = listOf("battery", "spend", "alarm", "steps"),
@@ -376,6 +434,7 @@ data class GlanceBarConfig(
         .put("showSpend", showSpend)
         .put("showAlarm", showAlarm)
         .put("showSteps", showSteps)
+        .put("showCodes", showCodes)
         .put("offsetX", offsetX.toDouble())
         .put("offsetY", offsetY.toDouble())
         .put("itemOrder", JSONArray(itemOrder))
@@ -396,6 +455,7 @@ data class GlanceBarConfig(
                 showSpend = json.optBoolean("showSpend", true),
                 showAlarm = json.optBoolean("showAlarm", true),
                 showSteps = json.optBoolean("showSteps", false),
+                showCodes = json.optBoolean("showCodes", true),
                 offsetX = json.optDouble("offsetX", 0.0).toFloat(),
                 offsetY = json.optDouble("offsetY", 0.0).toFloat(),
                 itemOrder = itemOrder,
@@ -436,31 +496,47 @@ data class SearchConfig(
     val shortcutScope: String = SHORTCUT_SCOPE_ALL,
     val disabledShortcutPackages: List<String> = emptyList(),
     val enabledShortcutPackages: List<String> = emptyList(),
+    /** Search types turned off. A file from before this field has none: everything on. */
+    val typesOff: Set<SearchType> = emptySet(),
+    /** Order results by what you open. The counts themselves are app state, never in this file. */
+    val learn: Boolean = true,
+    /** The empty drawer shows a few likely next picks instead of everything. */
+    val suggest: Boolean = false,
+    /** Count apps opened outside FTW, when usage access is granted. */
+    val countAllOpens: Boolean = false,
+    /** Result ids listed first whenever they match. */
+    val pinned: List<String> = emptyList(),
+    /** Result ids that never rise by usage or show as suggestions. */
+    val neverSuggest: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("shortcutsEnabled", shortcutsEnabled)
         .put("shortcutScope", shortcutScope)
         .put("disabledShortcutPackages", JSONArray().apply { disabledShortcutPackages.forEach { put(it) } })
         .put("enabledShortcutPackages", JSONArray().apply { enabledShortcutPackages.forEach { put(it) } })
+        .put("typesOff", JSONArray(typesOff.map { it.id }.sorted()))
+        .put("learn", learn)
+        .put("suggest", suggest)
+        .put("countAllOpens", countAllOpens)
+        .put("pinned", JSONArray().apply { pinned.forEach { put(it) } })
+        .put("neverSuggest", JSONArray().apply { neverSuggest.forEach { put(it) } })
 
     companion object {
         const val SHORTCUT_SCOPE_ALL = "all"
         const val SHORTCUT_SCOPE_SELECTED = "selected"
 
+        private fun strings(json: JSONObject, key: String): List<String> =
+            json.optJSONArray(key)?.let { array ->
+                List(array.length()) { index -> array.optString(index) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .sorted()
+            } ?: emptyList()
+
         fun fromJson(json: JSONObject?): SearchConfig {
             if (json == null) return SearchConfig()
-            val disabled = json.optJSONArray("disabledShortcutPackages")?.let { array ->
-                List(array.length()) { index -> array.optString(index) }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .sorted()
-            } ?: emptyList()
-            val enabled = json.optJSONArray("enabledShortcutPackages")?.let { array ->
-                List(array.length()) { index -> array.optString(index) }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .sorted()
-            } ?: emptyList()
+            val disabled = strings(json, "disabledShortcutPackages")
+            val enabled = strings(json, "enabledShortcutPackages")
             val scope = when (json.optString("shortcutScope", SHORTCUT_SCOPE_ALL)) {
                 SHORTCUT_SCOPE_SELECTED -> SHORTCUT_SCOPE_SELECTED
                 else -> SHORTCUT_SCOPE_ALL
@@ -470,6 +546,14 @@ data class SearchConfig(
                 shortcutScope = scope,
                 disabledShortcutPackages = disabled,
                 enabledShortcutPackages = enabled,
+                typesOff = json.optJSONArray("typesOff")?.let { array ->
+                    List(array.length()) { index -> SearchType.from(array.optString(index)) }.filterNotNull().toSet()
+                } ?: emptySet(),
+                learn = json.optBoolean("learn", true),
+                suggest = json.optBoolean("suggest", false),
+                countAllOpens = json.optBoolean("countAllOpens", false),
+                pinned = strings(json, "pinned"),
+                neverSuggest = strings(json, "neverSuggest"),
             )
         }
     }
@@ -492,5 +576,129 @@ data class TipsConfig(
                 enabled = json.optBoolean("enabled", true),
             )
         }
+    }
+}
+
+/**
+ * Settings > Computers: the master switch and what paired computers may see.
+ * Paired computers and keys are app state and never land here.
+ */
+data class CompanionConfig(
+    val enabled: Boolean = false,
+    val notifications: Boolean = false,
+    val calls: Boolean = false,
+    val photos: Boolean = false,
+    val screenTime: Boolean = false,
+    val files: Boolean = false,
+    val clipboard: Boolean = true,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("notifications", notifications)
+        .put("calls", calls)
+        .put("photos", photos)
+        .put("screenTime", screenTime)
+        .put("files", files)
+        .put("clipboard", clipboard)
+
+    companion object {
+        fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
+            enabled = json.optBoolean("enabled", false),
+            notifications = json.optBoolean("notifications", false),
+            calls = json.optBoolean("calls", false),
+            photos = json.optBoolean("photos", false),
+            screenTime = json.optBoolean("screenTime", false),
+            files = json.optBoolean("files", false),
+            // Missing in configs from before the switch: copies were always shared then.
+            clipboard = json.optBoolean("clipboard", true),
+        )
+    }
+}
+
+/** Settings > Labs: experiments that are off until turned on. */
+data class LabsConfig(
+    val widgets: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("widgets", widgets)
+
+    companion object {
+        fun fromJson(json: JSONObject): LabsConfig = LabsConfig(
+            widgets = json.optBoolean("widgets", false),
+        )
+    }
+}
+
+/** Settings > System > Share anonymous usage. */
+data class PrivacyConfig(
+    val shareUsage: Boolean = true,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("shareUsage", shareUsage)
+
+    companion object {
+        fun fromJson(json: JSONObject): PrivacyConfig = PrivacyConfig(
+            shareUsage = json.optBoolean("shareUsage", true),
+        )
+    }
+}
+
+data class NotificationsConfig(
+    /** Hide notifications Do Not Disturb silences until it ends. Off by default. */
+    val hideDuringDnd: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("hideDuringDnd", hideDuringDnd)
+
+    companion object {
+        fun fromJson(json: JSONObject?): NotificationsConfig {
+            if (json == null) return NotificationsConfig()
+            return NotificationsConfig(
+                hideDuringDnd = json.optBoolean("hideDuringDnd", false),
+            )
+        }
+    }
+}
+
+/**
+ * Settings > Offers: whether ads from shopping and food apps are held, and
+ * what the user taught from the Today list. Corrections carry a package and a
+ * channel id or a title with its numbers removed, never a whole notification.
+ */
+data class OffersConfig(
+    val enabled: Boolean = false,
+    val corrections: List<OfferCorrection> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("corrections", OfferCorrection.listToJson(corrections))
+
+    companion object {
+        fun fromJson(json: JSONObject?): OffersConfig {
+            if (json == null) return OffersConfig()
+            return OffersConfig(
+                enabled = json.optBoolean("enabled", false),
+                corrections = OfferCorrection.listFromJson(json.optJSONArray("corrections")),
+            )
+        }
+    }
+}
+
+/** Settings > System > App lock: the master switch and the apps that ask for a fingerprint. */
+data class AppLockConfig(
+    val enabled: Boolean = false,
+    val packages: List<String> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("packages", JSONArray(packages))
+
+    companion object {
+        fun fromJson(json: JSONObject): AppLockConfig = AppLockConfig(
+            enabled = json.optBoolean("enabled", false),
+            packages = json.optJSONArray("packages")?.let { array ->
+                List(array.length()) { array.optString(it) }
+            }.orEmpty().filter { it.isNotBlank() }.distinct().sorted(),
+        )
     }
 }

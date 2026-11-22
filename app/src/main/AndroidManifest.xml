@@ -24,6 +24,18 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Chat + sheet: the live camera tile and FTW's own camera -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Chat + sheet: the latest photos row. Computers: Photos, which also
+         lists videos. Android 13+ splits images and videos, 14+ can grant a
+         chosen few, older versions read storage. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_SMS" />
@@ -31,8 +43,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Home's next event line reads upcoming events. Asked only when it is turned on. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Keeps the Drive backup alive long enough to finish its upload, and is
          what puts the progress notification on screen. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -42,9 +55,42 @@
     <uses-permission android:name="android.permission.FLASHLIGHT" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Profiles: "Switch when" rules for Wi-Fi, places and Bluetooth. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Health Connect: today's step count for Glance Bar -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <!-- Computers: the "Connected to" service while a computer is connected
+         (CHANGE_NETWORK_STATE is the type's prerequisite), the screen share
+         service, and answering or declining calls from the computer. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- Computers: text messages go through the CalmOS Link app, which holds
+         the SMS permissions. Only apps with ftw's signature may use its bridge;
+         both apps define the permission so either can be installed first. -->
+    <permission
+        android:name="${linkPackage}.permission.SMS_BRIDGE"
+        android:label="Read and send text messages through CalmOS Link"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${linkPackage}.permission.SMS_BRIDGE" />
+    <!-- Computers: phone files go through CalmOS Link, which holds All files
+         access, behind the same kind of signature permission. -->
+    <permission
+        android:name="${linkPackage}.permission.FILES_BRIDGE"
+        android:label="Browse and change files through CalmOS Link"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${linkPackage}.permission.FILES_BRIDGE" />
     <queries>
+        <package android:name="${linkPackage}" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -97,15 +143,95 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.assistant"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/AssistantTheme" />
+        <!-- FTW as the phone's assistant: Android lists any app that handles
+             ASSIST. PhoneAssistant.sync keeps it off while AI is off. -->
+        <activity-alias
+            android:name=".assistant.PhoneAssistantEntry"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".assistant.AssistantActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <!-- The assistant as Android picks it: only a voice interaction service
+             is shown the screen. PhoneAssistant.sync keeps both off while AI is off. -->
         <service
-            android:name=".assistant.AssistantOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled floating voice assistant marker over other apps. The marker itself never records; microphone use runs only in the visible assistant activity." />
+            android:name=".assistant.FtwVoiceInteractionService"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/ftw_voice_interaction" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
         </service>
+        <service
+            android:name=".assistant.FtwVoiceSessionService"
+            android:enabled="false"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <!-- Forwards to the phone's own recognizer; see FtwRecognitionService. -->
+        <service
+            android:name=".assistant.FtwRecognitionService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/ftw_recognition" />
+        </service>
+        <!-- "Ask" and "Rewrite" in other apps' text selection menus. Both
+             aliases start disabled; AiSurfaces turns them on only while AI is On. -->
+        <activity
+            android:name=".ai.text.SelectedTextActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/PinShortcutTheme"
+            android:windowSoftInputMode="adjustResize" />
+        <activity-alias
+            android:name=".ai.text.AskFtwText"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/ask_selected_text"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".ai.text.SelectedTextActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".ai.text.RewriteWithFtw"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/rewrite_selected_text"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".ai.text.SelectedTextActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+        <activity
+            android:name=".ai.capture.CaptureActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.capture"
+            android:theme="@style/PinShortcutTheme"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".MainActivity"
@@ -123,16 +249,22 @@
             </intent-filter>
         </activity>
 
-        <!-- Its own task affinity, like ChatGptActivity: MainActivity returns to
-             the home screen whenever the user leaves it, which is right for a
-             launcher and wrong for a settings screen that opens system dialogs. -->
+        <!-- Confirms another app's "Add to home screen" (Chrome sites, chats,
+             places). Android only reports shortcut pinning as supported when
+             the default launcher has this. Own task, so it opens over the
+             asking app instead of bringing home forward: Android starts it
+             with NEW_TASK | CLEAR_TASK. -->
         <activity
-            android:name=".ui.SettingsActivity"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:taskAffinity=".settings"
-            android:theme="@style/WallpaperScreenTheme"
-            android:windowSoftInputMode="adjustResize" />
+            android:name=".shortcuts.PinShortcutActivity"
+            android:autoRemoveFromRecents="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity="${applicationId}.pinshortcut"
+            android:theme="@style/PinShortcutTheme">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
 
         <!-- Wait screen for paused apps. Own task so it can be raised over any
              app by the accessibility service and dismissed without disturbing
@@ -145,13 +277,28 @@
             android:taskAffinity=".pausedapp"
             android:theme="@style/AppTheme" />
 
+        <!-- Shown when a blocked app is opened during deep mode. Own task, like
+             the paused-app screen, so the accessibility service can raise it
+             over any app. -->
         <activity
-            android:name=".chatgpt.ChatGptActivity"
+            android:name=".helper.DeepModeBlockedActivity"
+            android:excludeFromRecents="true"
             android:exported="false"
-            android:theme="@style/WallpaperScreenTheme"
-            android:windowSoftInputMode="adjustResize"
-            android:taskAffinity=".chatgpt"
-            android:launchMode="singleTask" />
+            android:launchMode="singleTask"
+            android:taskAffinity=".deepmode"
+            android:theme="@style/AppTheme" />
+
+        <!-- Lock screen for locked apps. Own task, like the paused-app screen,
+             so the accessibility service can raise it over any app. Handles
+             rotation itself so the fingerprint prompt isn't restarted. -->
+        <activity
+            android:name=".applock.AppLockActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=".applock"
+            android:theme="@style/AppLockTheme" />
 
 <receiver
             android:name=".listener.DeviceAdmin"
@@ -173,22 +320,6 @@
         <!-- Hands files from the internal FTW Root to other apps (ACTION_SEND
              to an AI app). A custom SAF root already yields content:// Uris and
              does not go through here. -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-
-        <activity
-            android:name=".onboarding.OnboardingActivity"
-            android:exported="false"
-            android:theme="@style/AppTheme"
-            android:windowSoftInputMode="stateAlwaysHidden" />
-
         <activity
             android:name=".helper.HealthPermissionActivity"
             android:exported="false"
@@ -223,6 +354,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".helper.DeepModeEndReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".finance.MonthlySpendReportReceiver"
             android:exported="false" />
 
@@ -239,6 +374,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".homeline.EventReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".helper.BootReceiver"
             android:exported="true">
             <intent-filter>
@@ -246,6 +385,45 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".profiles.ProfileAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".profiles.ProfileGeofenceReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".profiles.ProfileBluetoothReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".profiles.ProfileTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_profile_tile"
+            android:label="@string/profile_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:name=".profiles.ProfileTrampolineActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity>
 
         <!-- WorkManager runs the backup's foreground service on our behalf.
              Android 14+ requires the type here to match the one passed in
@@ -286,6 +464,65 @@
 
         <profileable android:shell="true" />
 
+        <!-- Camera shots for the chat land in cache/camera; sent chat files
+             open in other apps from files/chat_attachments. -->
+        <!-- Computers -->
+        <service
+            android:name=".link.LinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <service
+            android:name=".link.ScreenMirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <activity
+            android:name=".link.ScreenConsentActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <receiver
+            android:name=".link.LinkDevice$StopRingReceiver"
+            android:exported="false" />
+        <activity
+            android:name=".link.SendToComputerActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/send_to_computer"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".link.ComputerTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_computer_tile"
+            android:label="@string/send_to_computer"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

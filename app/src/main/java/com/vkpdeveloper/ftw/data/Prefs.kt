@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
+import com.vkpdeveloper.ftw.ai.AiMode
+import com.vkpdeveloper.ftw.ai.AiScope
 import com.vkpdeveloper.ftw.config.SearchConfig
 
 class Prefs(context: Context) {
@@ -14,14 +16,19 @@ class Prefs(context: Context) {
     private val FIRST_OPEN = "FIRST_OPEN"
     private val FIRST_OPEN_TIME = "FIRST_OPEN_TIME"
     private val FIRST_SETTINGS_OPEN = "FIRST_SETTINGS_OPEN"
-    private val ONBOARDING_DONE = "ONBOARDING_DONE"
-    private val ONBOARDING_STEP = "ONBOARDING_STEP"
+    private val HOME_TOUR_STEP = "HOME_TOUR_STEP"
     private val PERMISSION_ASKED_AT_PREFIX = "PERMISSION_ASKED_AT_"
     private val USER_STATE = "USER_STATE"
     private val LOCK_MODE = "LOCK_MODE"
     private val HOME_APPS_NUM = "HOME_APPS_NUM"
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
     private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
+    private val NOW_PLAYING = "NOW_PLAYING"
+    private val WIDGETS_LAB = "WIDGETS_LAB"
+    private val EVENT_LINE = "EVENT_LINE"
+    private val ORDERS_LINE = "ORDERS_LINE"
+    private val LIVE_LINE = "LIVE_LINE"
+    private val HOME_LINE_NOT_NOW = "HOME_LINE_NOT_NOW"
     private val DAILY_WALLPAPER = "DAILY_WALLPAPER"
     private val DAILY_WALLPAPER_URL = "DAILY_WALLPAPER_URL"
     private val HOME_ALIGNMENT = "HOME_ALIGNMENT"
@@ -41,8 +48,12 @@ class Prefs(context: Context) {
     private val TEXT_SIZE_SCALE = "TEXT_SIZE_SCALE"
     private val APP_FONT = "APP_FONT"
     private val APP_INK = "APP_INK"
+    private val APP_STYLE = "APP_STYLE"
+    private val GLASS_BLUR = "GLASS_BLUR"
     private val APP_CURRENCY = "APP_CURRENCY"
+    private val APP_CURRENCY_SETTLED = "APP_CURRENCY_SETTLED"
     private val APP_ALIASES = "APP_ALIASES"
+    private val SAVED_LINKS = "SAVED_LINKS"
     private val PRO_MESSAGE_SHOWN = "PRO_MESSAGE_SHOWN"
     private val HIDE_SET_DEFAULT_LAUNCHER = "HIDE_SET_DEFAULT_LAUNCHER"
     private val SCREEN_TIME_ENABLED = "SCREEN_TIME_ENABLED"
@@ -117,19 +128,31 @@ class Prefs(context: Context) {
     private val GLANCE_SHOW_SPEND = "GLANCE_SHOW_SPEND"
     private val GLANCE_SHOW_ALARM = "GLANCE_SHOW_ALARM"
     private val GLANCE_SHOW_STEPS = "GLANCE_SHOW_STEPS"
+    private val GLANCE_SHOW_CODES = "GLANCE_SHOW_CODES"
     private val GLANCE_BAR_OFFSET_X = "GLANCE_BAR_OFFSET_X"
     private val GLANCE_BAR_OFFSET_Y = "GLANCE_BAR_OFFSET_Y"
     private val GLANCE_ITEM_ORDER = "GLANCE_ITEM_ORDER"
     private val TIPS_ENABLED = "TIPS_ENABLED"
+    private val OFFERS_FILTER_ENABLED = "OFFERS_FILTER_ENABLED"
+    private val OFFER_CORRECTIONS = "OFFER_CORRECTIONS"
     private val TIP_INDEX = "TIP_INDEX"
     private val TIP_LAST_SHOWN_YEAR = "TIP_LAST_SHOWN_YEAR"
     private val TIP_LAST_SHOWN_DAY_OF_YEAR = "TIP_LAST_SHOWN_DAY_OF_YEAR"
     private val DEEP_MODE_ACTIVE = "DEEP_MODE_ACTIVE"
     private val DEEP_MODE_STARTED_AT = "DEEP_MODE_STARTED_AT"
+    private val DEEP_MODE_KEEPS_DND = "DEEP_MODE_KEEPS_DND"
+    private val DEEP_MODE_ENDS_AT = "DEEP_MODE_ENDS_AT"
+    private val DEEP_MODE_GOAL = "DEEP_MODE_GOAL"
+    private val DEEP_MODE_TIME_UP_AT = "DEEP_MODE_TIME_UP_AT"
     private val DRAWER_SHORTCUTS_ENABLED = "DRAWER_SHORTCUTS_ENABLED"
     private val DRAWER_SHORTCUT_SCOPE = "DRAWER_SHORTCUT_SCOPE"
     private val DRAWER_SHORTCUT_DISABLED_PACKAGES = "DRAWER_SHORTCUT_DISABLED_PACKAGES"
     private val DRAWER_SHORTCUT_ENABLED_PACKAGES = "DRAWER_SHORTCUT_ENABLED_PACKAGES"
+    private val SEARCH_LEARNS = "SEARCH_LEARNS"
+    private val SEARCH_SUGGESTS = "SEARCH_SUGGESTS"
+    private val SEARCH_COUNTS_ALL_OPENS = "SEARCH_COUNTS_ALL_OPENS"
+    private val SEARCH_PINNED = "SEARCH_PINNED"
+    private val SEARCH_NEVER_SUGGEST = "SEARCH_NEVER_SUGGEST"
     private val CHAT_GPT_ENABLED = "CHAT_GPT_ENABLED"
     private val CHAT_GPT_MODEL = "CHAT_GPT_MODEL"
     private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
@@ -139,6 +162,8 @@ class Prefs(context: Context) {
     private val CHAT_GPT_USER_NAME = "CHAT_GPT_USER_NAME"
     private val CHAT_GPT_USER_BIRTH_YEAR = "CHAT_GPT_USER_BIRTH_YEAR"
     private val CHAT_GPT_PERSONA_ONBOARDING_DONE = "CHAT_GPT_PERSONA_ONBOARDING_DONE"
+    private val CHAT_TOOL_OUTPUTS_STRIPPED = "CHAT_TOOL_OUTPUTS_STRIPPED"
+    private val CHAT_CAMERA_ROW_ASKED = "CHAT_CAMERA_ROW_ASKED"
 
     private val DRIVE_ACCOUNT_EMAIL = "DRIVE_ACCOUNT_EMAIL"
     private val BACKUP_DAILY_ENABLED = "BACKUP_DAILY_ENABLED"
@@ -150,7 +175,6 @@ class Prefs(context: Context) {
     private val BACKUP_LAST_CONTENT_HASH = "BACKUP_LAST_CONTENT_HASH"
     private val BACKUP_LAST_DRIVE_FILE_ID = "BACKUP_LAST_DRIVE_FILE_ID"
     private val BACKUP_LAST_SUCCESS_DAY = "BACKUP_LAST_SUCCESS_DAY"
-    private val PENDING_MESSAGE_CHECK = "PENDING_MESSAGE_CHECK"
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
@@ -180,6 +204,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(GLANCE_SHOW_STEPS, false)
         set(value) = prefs.edit { putBoolean(GLANCE_SHOW_STEPS, value).apply() }
 
+    /** One-time codes from SMS on the glance line. Needs SMS access to do anything. */
+    var glanceShowCodes: Boolean
+        get() = prefs.getBoolean(GLANCE_SHOW_CODES, true)
+        set(value) = prefs.edit { putBoolean(GLANCE_SHOW_CODES, value).apply() }
+
     var glanceBarOffsetX: Float
         get() = prefs.getFloat(GLANCE_BAR_OFFSET_X, 0f)
         set(value) = prefs.edit { putFloat(GLANCE_BAR_OFFSET_X, value).apply() }
@@ -201,21 +230,13 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putLong(FIRST_OPEN_TIME, value).apply() }
 
     /**
-     * True once the user has finished (or explicitly skipped through) the
-     * welcome flow. Existing users that updated from a build without
-     * onboarding are migrated to true on first launch in MainActivity.
+     * The home tour step still to show (a `TourStep` name), or null once it's
+     * done. Stored rather than held in memory: granting the home role
+     * relaunches home, and the tour has to pick up where it was.
      */
-    var onboardingDone: Boolean
-        get() = prefs.getBoolean(ONBOARDING_DONE, false)
-        set(value) = prefs.edit { putBoolean(ONBOARDING_DONE, value).apply() }
-
-    /**
-     * Index of the welcome card the user is currently on. Lets us resume
-     * if the user backs out mid-flow.
-     */
-    var onboardingStep: Int
-        get() = prefs.getInt(ONBOARDING_STEP, 0)
-        set(value) = prefs.edit { putInt(ONBOARDING_STEP, value).apply() }
+    var homeTourStep: String?
+        get() = prefs.getString(HOME_TOUR_STEP, null)
+        set(value) = prefs.edit { putString(HOME_TOUR_STEP, value).apply() }
 
     /**
      * Last time (epoch millis) we surfaced the just-in-time rationale for a
@@ -248,6 +269,67 @@ class Prefs(context: Context) {
     var keyboardMessageShown: Boolean
         get() = prefs.getBoolean(KEYBOARD_MESSAGE, false)
         set(value) = prefs.edit { putBoolean(KEYBOARD_MESSAGE, value).apply() }
+
+    /** Home's music line above the dock. Mirrored to config.json as appearance.nowPlaying. */
+    var nowPlayingEnabled: Boolean
+        get() = prefs.getBoolean(NOW_PLAYING, false)
+        set(value) = prefs.edit { putBoolean(NOW_PLAYING, value).apply() }
+
+    /** Settings > Labs > Widgets. Mirrored to config.json as labs.widgets; change it through WidgetsLab.setEnabled. */
+    var widgetsEnabled: Boolean
+        get() = prefs.getBoolean(WIDGETS_LAB, false)
+        set(value) = prefs.edit { putBoolean(WIDGETS_LAB, value).apply() }
+
+    /** Settings > Computers. Mirrored to config.json as companion.*; call Link.sync after changing them. */
+    var companionEnabled: Boolean
+        get() = prefs.getBoolean(COMPANION_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_ENABLED, value).apply() }
+
+    var companionNotifications: Boolean
+        get() = prefs.getBoolean(COMPANION_NOTIFICATIONS, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_NOTIFICATIONS, value).apply() }
+
+    var companionCalls: Boolean
+        get() = prefs.getBoolean(COMPANION_CALLS, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CALLS, value).apply() }
+
+    var companionPhotos: Boolean
+        get() = prefs.getBoolean(COMPANION_PHOTOS, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_PHOTOS, value).apply() }
+
+    var companionScreenTime: Boolean
+        get() = prefs.getBoolean(COMPANION_SCREEN_TIME, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_SCREEN_TIME, value).apply() }
+
+    /** Copies made on the phone go to computers on their own. On by default, as before the switch existed. */
+    var companionClipboard: Boolean
+        get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
+        set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
+
+    /** Phone files: a computer's file manager, through CalmOS Link's All files access. */
+    var companionFiles: Boolean
+        get() = prefs.getBoolean(COMPANION_FILES, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_FILES, value).apply() }
+
+    /** Home's next calendar event line. Mirrored to config.json as appearance.nextEvent. */
+    var eventLineEnabled: Boolean
+        get() = prefs.getBoolean(EVENT_LINE, true)
+        set(value) = prefs.edit { putBoolean(EVENT_LINE, value).apply() }
+
+    /** Home's line for rides and deliveries. Mirrored to config.json as appearance.ordersAndRides. */
+    var ordersLineEnabled: Boolean
+        get() = prefs.getBoolean(ORDERS_LINE, true)
+        set(value) = prefs.edit { putBoolean(ORDERS_LINE, value).apply() }
+
+    /** Home's line for other live notifications. Mirrored to config.json as appearance.liveUpdates. */
+    var liveLineEnabled: Boolean
+        get() = prefs.getBoolean(LIVE_LINE, true)
+        set(value) = prefs.edit { putBoolean(LIVE_LINE, value).apply() }
+
+    /** Home line items hidden with "Not now", as JSON {key: untilMillis}. State only, never in config.json. */
+    var homeLineNotNow: String
+        get() = prefs.getString(HOME_LINE_NOT_NOW, "").orEmpty()
+        set(value) = prefs.edit { putString(HOME_LINE_NOT_NOW, value).apply() }
 
     var dailyWallpaper: Boolean
         get() = prefs.getBoolean(DAILY_WALLPAPER, false)
@@ -315,10 +397,25 @@ class Prefs(context: Context) {
         get() = prefs.getString(APP_INK, "paper").orEmpty().ifBlank { "paper" }
         set(value) = prefs.edit { putString(APP_INK, value).apply() }
 
+    /** Launcher look: "paper" (flat) or "glass". */
+    var appStyle: String
+        get() = prefs.getString(APP_STYLE, "paper").orEmpty().ifBlank { "paper" }
+        set(value) = prefs.edit { putString(APP_STYLE, value).apply() }
+
+    /** Glass blur id: "off", "low", "medium" or "high". */
+    var glassBlur: String
+        get() = prefs.getString(GLASS_BLUR, "medium").orEmpty().ifBlank { "medium" }
+        set(value) = prefs.edit { putString(GLASS_BLUR, value).apply() }
+
     /** Display currency ISO code (e.g. "INR", "USD"). Blank until first detected. */
     var appCurrency: String
         get() = prefs.getString(APP_CURRENCY, "").orEmpty()
         set(value) = prefs.edit { putString(APP_CURRENCY, value).apply() }
+
+    /** The currency was picked in Settings or taken from a bank text; a later bank text won't change it. */
+    var appCurrencySettled: Boolean
+        get() = prefs.getBoolean(APP_CURRENCY_SETTLED, false)
+        set(value) = prefs.edit { putBoolean(APP_CURRENCY_SETTLED, value).apply() }
 
     /**
      * Per-app search aliases as a JSON object: `{ "<package>": ["alias1", ...] }`.
@@ -329,6 +426,15 @@ class Prefs(context: Context) {
     var appAliasesJson: String
         get() = prefs.getString(APP_ALIASES, "").orEmpty()
         set(value) = prefs.edit { putString(APP_ALIASES, value).apply() }
+
+    /**
+     * Saved links as a JSON array of `{ id, name, url }`, owned by
+     * [com.vkpdeveloper.ftw.links.LinkController] and mirrored to `config.json`.
+     * Blank means links were never touched.
+     */
+    var savedLinksJson: String
+        get() = prefs.getString(SAVED_LINKS, "").orEmpty()
+        set(value) = prefs.edit { putString(SAVED_LINKS, value).apply() }
 
     var proMessageShown: Boolean
         get() = prefs.getBoolean(PRO_MESSAGE_SHOWN, false)
@@ -582,6 +688,27 @@ class Prefs(context: Context) {
         }
     }
 
+    /** Writes one home (Essentials) slot. Empty strings clear it. */
+    fun setHomeApp(location: Int, label: String, pkg: String, className: String, user: String) {
+        val keys = when (location) {
+            1 -> arrayOf(APP_NAME_1, APP_PACKAGE_1, APP_ACTIVITY_CLASS_NAME_1, APP_USER_1)
+            2 -> arrayOf(APP_NAME_2, APP_PACKAGE_2, APP_ACTIVITY_CLASS_NAME_2, APP_USER_2)
+            3 -> arrayOf(APP_NAME_3, APP_PACKAGE_3, APP_ACTIVITY_CLASS_NAME_3, APP_USER_3)
+            4 -> arrayOf(APP_NAME_4, APP_PACKAGE_4, APP_ACTIVITY_CLASS_NAME_4, APP_USER_4)
+            5 -> arrayOf(APP_NAME_5, APP_PACKAGE_5, APP_ACTIVITY_CLASS_NAME_5, APP_USER_5)
+            6 -> arrayOf(APP_NAME_6, APP_PACKAGE_6, APP_ACTIVITY_CLASS_NAME_6, APP_USER_6)
+            7 -> arrayOf(APP_NAME_7, APP_PACKAGE_7, APP_ACTIVITY_CLASS_NAME_7, APP_USER_7)
+            8 -> arrayOf(APP_NAME_8, APP_PACKAGE_8, APP_ACTIVITY_CLASS_NAME_8, APP_USER_8)
+            else -> return
+        }
+        prefs.edit()
+            .putString(keys[0], label)
+            .putString(keys[1], pkg)
+            .putString(keys[2], className)
+            .putString(keys[3], user)
+            .apply()
+    }
+
     fun getAppRenameLabel(appPackage: String): String = prefs.getString(appPackage, "").toString()
 
     fun setAppRenameLabel(appPackage: String, renameLabel: String) = prefs.edit().putString(appPackage, renameLabel).apply()
@@ -642,25 +769,19 @@ class Prefs(context: Context) {
         get() = prefs.getString(LAST_MONTHLY_SPEND_REPORT_MONTH, "").toString()
         set(value) = prefs.edit { putString(LAST_MONTHLY_SPEND_REPORT_MONTH, value).apply() }
 
-    fun getAppOpenCount(packageName: String): Int =
-        prefs.getInt("open_count_$packageName", 0)
-
-    fun incrementAppOpenCount(packageName: String) =
-        prefs.edit { putInt("open_count_$packageName", getAppOpenCount(packageName) + 1) }
-
-    fun getTimeBucketAffinity(packageName: String, bucket: Int): Float {
-        val count = getTimeBucketOpenCount(packageName, bucket)
-        if (count == 0) return 0f
-        val maxBucket = (0..3).maxOf { getTimeBucketOpenCount(packageName, it) }
-        return if (maxBucket == 0) 0f else count.toFloat() / maxBucket
+    /**
+     * The per-launch counters search kept here before its usage tables
+     * (`open_count_<key>`, `tb_<part of day>_<package>`), removed as they are
+     * read. Old Drive backups still carry them, so this runs after a restore too.
+     */
+    fun takeLegacyUsageCounters(): Map<String, Int> {
+        val counters = HashMap<String, Int>()
+        for ((key, value) in prefs.all) {
+            if (isUsageCounterKey(key) && value is Int) counters[key] = value
+        }
+        if (counters.isNotEmpty()) prefs.edit { counters.keys.forEach { remove(it) } }
+        return counters
     }
-
-    /** Raw opens of [packageName] recorded in the six-hour [bucket] (0 = 00:00–05:59). */
-    fun getTimeBucketOpenCount(packageName: String, bucket: Int): Int =
-        prefs.getInt("tb_${bucket}_$packageName", 0)
-
-    fun recordTimeBucketOpen(packageName: String, bucket: Int) =
-        prefs.edit { putInt("tb_${bucket}_$packageName", prefs.getInt("tb_${bucket}_$packageName", 0) + 1) }
 
     var budgetIncome: Double
         get() = java.lang.Double.longBitsToDouble(prefs.getLong(BUDGET_INCOME, 0L))
@@ -712,6 +833,56 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(TIPS_ENABLED, true)
         set(value) = prefs.edit { putBoolean(TIPS_ENABLED, value).apply() }
 
+    var offersFilterEnabled: Boolean
+        get() = prefs.getBoolean(OFFERS_FILTER_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(OFFERS_FILTER_ENABLED, value).apply() }
+
+    /** JSON array of [com.vkpdeveloper.ftw.offers.OfferCorrection]. */
+    var offerCorrectionsJson: String
+        get() = prefs.getString(OFFER_CORRECTIONS, "").orEmpty()
+        set(value) = prefs.edit { putString(OFFER_CORRECTIONS, value).apply() }
+
+    /**
+     * Snooze notifications Do Not Disturb would silence until it ends, for
+     * phones that still show them in the shade. Mirrored to `config.json`;
+     * [com.vkpdeveloper.ftw.notifications.DndHider] acts on changes.
+     */
+    var hideNotificationsDuringDnd: Boolean
+        get() = prefs.getBoolean(HIDE_NOTIFICATIONS_DURING_DND, false)
+        set(value) = prefs.edit { putBoolean(HIDE_NOTIFICATIONS_DURING_DND, value).apply() }
+
+    /** App lock: off by default. Mirrored to `config.json` with [appLockPackages]. */
+    var appLockEnabled: Boolean
+        get() = prefs.getBoolean(APP_LOCK_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(APP_LOCK_ENABLED, value) }
+
+    /**
+     * Settings > System > Share anonymous usage. On by default. Mirrored to
+     * `config.json`; [com.vkpdeveloper.ftw.analytics.Analytics] watches it.
+     */
+    var shareUsage: Boolean
+        get() = prefs.getBoolean(SHARE_USAGE, true)
+        set(value) = prefs.edit { putBoolean(SHARE_USAGE, value) }
+
+    /** App state for analytics: features used at least once, so the first use is marked. */
+    var analyticsFeaturesSeen: Set<String>
+        get() = prefs.getStringSet("ANALYTICS_FEATURES_SEEN", emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet("ANALYTICS_FEATURES_SEEN", value) }
+
+    /** App state for analytics: when app_opened was last sent. */
+    var analyticsLastOpenAt: Long
+        get() = prefs.getLong("ANALYTICS_LAST_OPEN_AT", 0L)
+        set(value) = prefs.edit { putLong("ANALYTICS_LAST_OPEN_AT", value) }
+
+    /** App state for analytics: the local day (yyyy-MM-dd) the last features_snapshot went out. */
+    var analyticsSnapshotDay: String
+        get() = prefs.getString("ANALYTICS_SNAPSHOT_DAY", "").orEmpty()
+        set(value) = prefs.edit { putString("ANALYTICS_SNAPSHOT_DAY", value) }
+
+    var appLockPackages: Set<String>
+        get() = prefs.getStringSet(APP_LOCK_PACKAGES, emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet(APP_LOCK_PACKAGES, value.toSortedSet()) }
+
     /**
      * Aesthetic "dock mode": when enabled, the home screen hides its content
      * and shows a large centered clock while the phone is charging AND held
@@ -751,6 +922,29 @@ class Prefs(context: Context) {
         get() = prefs.getLong(DEEP_MODE_STARTED_AT, 0L)
         set(value) = prefs.edit { putLong(DEEP_MODE_STARTED_AT, value).apply() }
 
+    /** The user's own Do Not Disturb was already on when the session started, so ending it leaves DND on. */
+    var deepModeKeepsDnd: Boolean
+        get() = prefs.getBoolean(DEEP_MODE_KEEPS_DND, false)
+        set(value) = prefs.edit { putBoolean(DEEP_MODE_KEEPS_DND, value).apply() }
+
+    /** When the running session ends on its own. 0 for a session started before sessions had a length. */
+    var deepModeEndsAt: Long
+        get() = prefs.getLong(DEEP_MODE_ENDS_AT, 0L)
+        set(value) = prefs.edit { putLong(DEEP_MODE_ENDS_AT, value).apply() }
+
+    /** The one line typed when the session started. */
+    var deepModeGoal: String
+        get() = prefs.getString(DEEP_MODE_GOAL, "").orEmpty()
+        set(value) = prefs.edit { putString(DEEP_MODE_GOAL, value).apply() }
+
+    /**
+     * When the last session ran out of time, while home still offers to finish
+     * it or add 10 minutes. 0 otherwise. Start, goal and end stay set meanwhile.
+     */
+    var deepModeTimeUpAt: Long
+        get() = prefs.getLong(DEEP_MODE_TIME_UP_AT, 0L)
+        set(value) = prefs.edit { putLong(DEEP_MODE_TIME_UP_AT, value).apply() }
+
     var drawerShortcutsEnabled: Boolean
         get() = prefs.getBoolean(DRAWER_SHORTCUTS_ENABLED, true)
         set(value) = prefs.edit { putBoolean(DRAWER_SHORTCUTS_ENABLED, value).apply() }
@@ -771,6 +965,11 @@ class Prefs(context: Context) {
             ).apply()
         }
 
+    /** Search types turned off in Settings > Search. Stored as the off set so new types start on. */
+    var searchTypesOff: Set<SearchType>
+        get() = prefs.getString(SEARCH_TYPES_OFF, "").orEmpty().split(',').mapNotNull { SearchType.from(it.trim()) }.toSet()
+        set(value) = prefs.edit { putString(SEARCH_TYPES_OFF, value.map { it.id }.sorted().joinToString(",")) }
+
     var drawerShortcutDisabledPackages: Set<String>
         get() = prefs.getStringSet(DRAWER_SHORTCUT_DISABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_DISABLED_PACKAGES, value.toSortedSet()).apply() }
@@ -778,6 +977,31 @@ class Prefs(context: Context) {
     var drawerShortcutEnabledPackages: Set<String>
         get() = prefs.getStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit { putStringSet(DRAWER_SHORTCUT_ENABLED_PACKAGES, value.toSortedSet()).apply() }
+
+    /** Search orders results by what you open. Off: nothing is recorded and nothing learned is used. */
+    var searchLearns: Boolean
+        get() = prefs.getBoolean(SEARCH_LEARNS, true)
+        set(value) = prefs.edit { putBoolean(SEARCH_LEARNS, value).apply() }
+
+    /** The empty drawer shows only the few things you are likely to open next. */
+    var searchSuggests: Boolean
+        get() = prefs.getBoolean(SEARCH_SUGGESTS, false)
+        set(value) = prefs.edit { putBoolean(SEARCH_SUGGESTS, value).apply() }
+
+    /** Apps opened outside FTW count too, read from usage access. Needs that grant to do anything. */
+    var searchCountsAllOpens: Boolean
+        get() = prefs.getBoolean(SEARCH_COUNTS_ALL_OPENS, false)
+        set(value) = prefs.edit { putBoolean(SEARCH_COUNTS_ALL_OPENS, value).apply() }
+
+    /** Usage ids (see UsageIds) listed first whenever they match. */
+    var searchPinned: Set<String>
+        get() = prefs.getStringSet(SEARCH_PINNED, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(SEARCH_PINNED, value.toSortedSet()).apply() }
+
+    /** Usage ids that never rise by usage and never show as suggestions. They still match. */
+    var searchNeverSuggest: Set<String>
+        get() = prefs.getStringSet(SEARCH_NEVER_SUGGEST, emptySet())?.toSet() ?: emptySet()
+        set(value) = prefs.edit { putStringSet(SEARCH_NEVER_SUGGEST, value.toSortedSet()).apply() }
 
     var chatGptEnabled: Boolean
         get() = prefs.getBoolean(CHAT_GPT_ENABLED, false)
@@ -787,17 +1011,33 @@ class Prefs(context: Context) {
         get() = prefs.getString("ASSISTANT_CONVERSATION", "").orEmpty()
         set(value) = prefs.edit { putString("ASSISTANT_CONVERSATION", value) }
 
-    var assistantEnabled: Boolean
-        get() = prefs.getBoolean("ASSISTANT_ENABLED", false)
-        set(value) = prefs.edit { putBoolean("ASSISTANT_ENABLED", value) }
+    /** "fast" or "chat"; see ChatGptConfig.assistantModel. */
+    var assistantModel: String
+        get() = prefs.getString("ASSISTANT_MODEL", "fast").takeIf { it == "chat" } ?: "fast"
+        set(value) = prefs.edit { putString("ASSISTANT_MODEL", value) }
 
-    var assistantOnLeft: Boolean
-        get() = prefs.getBoolean("ASSISTANT_ON_LEFT", false)
-        set(value) = prefs.edit { putBoolean("ASSISTANT_ON_LEFT", value) }
+    /**
+     * Off, this phone only or on; see [AiMode]. Before the switch existed, chat
+     * meant on and the old floating assistant switch meant this phone only.
+     */
+    var aiMode: AiMode
+        get() = AiMode.from(prefs.getString(AI_MODE, null))
+            ?: when {
+                chatGptEnabled -> AiMode.ON
+                prefs.getBoolean(LEGACY_ASSISTANT_ENABLED, false) -> AiMode.LOCAL
+                else -> AiMode.OFF
+            }
+        set(value) = prefs.edit { putString(AI_MODE, value.id) }
 
-    var assistantHeightPercent: Int
-        get() = prefs.getInt("ASSISTANT_HEIGHT_PERCENT", 30).coerceIn(0, 100)
-        set(value) = prefs.edit { putInt("ASSISTANT_HEIGHT_PERCENT", value.coerceIn(0, 100)) }
+    /** Data AI may not read (What AI can use). Stored as the off set so new scopes start on. */
+    var aiScopesOff: Set<AiScope>
+        get() = prefs.getString(AI_SCOPES_OFF, "").orEmpty().split(',').mapNotNull { AiScope.from(it.trim()) }.toSet()
+        set(value) = prefs.edit { putString(AI_SCOPES_OFF, value.map { it.id }.sorted().joinToString(",")) }
+
+    /** App state: the last request asked while signed out, offered again after Connect. */
+    internal var assistantAskAgain: String
+        get() = prefs.getString("ASSISTANT_ASK_AGAIN", "").orEmpty()
+        set(value) = prefs.edit { putString("ASSISTANT_ASK_AGAIN", value) }
 
     var chatGptModel: String
         get() = prefs.getString(CHAT_GPT_MODEL, "gpt-5.6-terra").orEmpty()
@@ -862,6 +1102,16 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, false)
         set(value) = prefs.edit { putBoolean(CHAT_GPT_PERSONA_ONBOARDING_DONE, value).apply() }
 
+    /** Saved chats on this device no longer hold raw tool outputs (C20). Device state, not backed up. */
+    var chatToolOutputsStripped: Boolean
+        get() = prefs.getBoolean(CHAT_TOOL_OUTPUTS_STRIPPED, false)
+        set(value) = prefs.edit { putBoolean(CHAT_TOOL_OUTPUTS_STRIPPED, value).apply() }
+
+    /** The chat's + explainer for Camera and Photos was answered (Turn on or Not now). Device state, not backed up. */
+    var chatCameraRowAsked: Boolean
+        get() = prefs.getBoolean(CHAT_CAMERA_ROW_ASKED, false)
+        set(value) = prefs.edit { putBoolean(CHAT_CAMERA_ROW_ASKED, value).apply() }
+
     // ── Google Drive backup ──────────────────────────────────────────────────
     // All of these are device-local state and are deny-listed by PrefsCodec:
     // restoring another device's backup bookkeeping would make this device
@@ -915,15 +1165,6 @@ class Prefs(context: Context) {
         get() = prefs.getInt(BACKUP_LAST_SUCCESS_DAY, 0)
         set(value) = prefs.edit { putInt(BACKUP_LAST_SUCCESS_DAY, value).apply() }
 
-    /**
-     * Set when the user leaves Settings, so MainActivity runs its seasonal
-     * message check on resume. Settings lives in its own activity and can no
-     * longer reach MainActivity's MainViewModel to signal it directly.
-     */
-    var pendingMessageCheck: Boolean
-        get() = prefs.getBoolean(PENDING_MESSAGE_CHECK, false)
-        set(value) = prefs.edit { putBoolean(PENDING_MESSAGE_CHECK, value).apply() }
-
     fun isDrawerShortcutAllowed(packageName: String): Boolean {
         if (packageName.isBlank()) return false
         return when (drawerShortcutScope) {
@@ -955,5 +1196,32 @@ class Prefs(context: Context) {
         const val BACKUP_STATUS_RUNNING = "running"
         const val BACKUP_STATUS_OK = "ok"
         const val BACKUP_STATUS_ERROR = "error"
+        const val HIDE_NOTIFICATIONS_DURING_DND = "HIDE_NOTIFICATIONS_DURING_DND"
+        const val APP_LOCK_ENABLED = "APP_LOCK_ENABLED"
+        const val APP_LOCK_PACKAGES = "APP_LOCK_PACKAGES"
+        const val AI_MODE = "AI_MODE"
+        const val LEGACY_ASSISTANT_ENABLED = "ASSISTANT_ENABLED"
+        const val AI_SCOPES_OFF = "AI_SCOPES_OFF"
+        const val SEARCH_TYPES_OFF = "SEARCH_TYPES_OFF"
+        const val SHARE_USAGE = "SHARE_USAGE"
+        const val COMPANION_ENABLED = "COMPANION_ENABLED"
+        const val COMPANION_NOTIFICATIONS = "COMPANION_NOTIFICATIONS"
+        const val COMPANION_CALLS = "COMPANION_CALLS"
+        const val COMPANION_PHOTOS = "COMPANION_PHOTOS"
+        const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
+        const val COMPANION_FILES = "COMPANION_FILES"
+        const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
+
+        const val OPEN_COUNT_PREFIX = "open_count_"
+        const val TIME_BUCKET_PREFIX = "tb_"
+
+        /**
+         * The old per-app usage counters (see takeLegacyUsageCounters). Their
+         * keys hold the package name, so they contain a dot like rename keys
+         * do; listeners that react to dotted keys must skip them while they
+         * are removed.
+         */
+        fun isUsageCounterKey(key: String): Boolean =
+            key.startsWith(OPEN_COUNT_PREFIX) || key.startsWith(TIME_BUCKET_PREFIX)
     }
 }

@@ -30,15 +30,20 @@ import java.util.concurrent.TimeUnit
 class TaskPlanner(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = Prefs(appContext)
-    private val httpClient = OkHttpClient.Builder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
-        .build()
-    private val auth = CodexAuthRepository(CodexCredentialStore(appContext), httpClient)
-    private val responses = CodexResponsesRepository(CodexAuthenticatedClient(httpClient, auth))
+
+    // Built on first use, off the main thread: home creates a planner up front,
+    // and most people never plan a day.
+    private val httpClient by lazy {
+        OkHttpClient.Builder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+    }
+    private val auth by lazy { CodexAuthRepository(CodexCredentialStore(appContext), httpClient) }
+    private val responses by lazy { CodexResponsesRepository(CodexAuthenticatedClient(httpClient, auth)) }
 
     /** True only when the integration is switched on and an account is actually signed in. */
     suspend fun isAvailable(): Boolean = try {
-        prefs.chatGptEnabled && auth.currentAccount() != null
+        prefs.chatGptEnabled && withContext(Dispatchers.IO) { auth.currentAccount() } != null
     } catch (error: CancellationException) {
         throw error
     } catch (_: Throwable) {

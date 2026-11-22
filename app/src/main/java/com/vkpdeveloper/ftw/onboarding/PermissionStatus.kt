@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.onboarding
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -22,7 +23,7 @@ import com.vkpdeveloper.ftw.storage.FtwRoot
  * the corresponding intent that walks the user to the right system page.
  *
  * Used by:
- *  - [OnboardingActivity] to render card states.
+ *  - [SetupPage] to render row states.
  *  - The Settings → System → Setup hub to render row states.
  *  - Just-in-time rationale dialogs at feature entry points.
  *
@@ -43,6 +44,15 @@ object PermissionStatus {
         USAGE_STATS("usage_stats"),
         ACCESSIBILITY("accessibility"),
         POST_NOTIFICATIONS("post_notifications"),
+        DND_ACCESS("dnd_access"),
+        CALENDAR("calendar"),
+        MICROPHONE("microphone"),
+        /** Computers: see, answer and decline calls. */
+        PHONE_CALLS("phone_calls"),
+        /** Computers: recent photos. Android 14+ can limit it to chosen photos. */
+        PHOTOS("photos"),
+        /** Computers: phone files, through CalmOS Link's All files access. */
+        PHONE_FILES("phone_files"),
     }
 
     fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
@@ -60,7 +70,44 @@ object PermissionStatus {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 isPermissionGranted(context, Manifest.permission.POST_NOTIFICATIONS)
             else true
+        Capability.DND_ACCESS -> isDndAccessGranted(context)
+        Capability.CALENDAR -> isPermissionGranted(context, Manifest.permission.READ_CALENDAR)
+        Capability.MICROPHONE -> isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
+        // Dialing (CALL_PHONE) is asked for with the rest, but only the ringing side gates
+        // Calls, so people who turned Calls on before dialing existed keep it.
+        Capability.PHONE_CALLS -> runtimePermissions(capability)
+            .filter { it != Manifest.permission.CALL_PHONE }
+            .all { isPermissionGranted(context, it) }
+        Capability.PHOTOS -> isPhotosGranted(context)
+        Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.granted(context)
     }
+
+    fun isPhotosGranted(context: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+            isPermissionGranted(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+                isPermissionGranted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+            isPermissionGranted(context, Manifest.permission.READ_MEDIA_IMAGES)
+        else -> isPermissionGranted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    /**
+     * Videos ride on the Photos switch. Partial access on 14+ covers the
+     * videos the person picked, but Android keeps that grant next to full
+     * photo access too, so it only counts while photos are partial as well.
+     */
+    fun isVideosGranted(context: Context): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+            isPermissionGranted(context, Manifest.permission.READ_MEDIA_VIDEO) ||
+                (isPermissionGranted(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) &&
+                    !isPermissionGranted(context, Manifest.permission.READ_MEDIA_IMAGES))
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+            isPermissionGranted(context, Manifest.permission.READ_MEDIA_VIDEO)
+        else -> isPermissionGranted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun isDndAccessGranted(context: Context): Boolean =
+        context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
 
     fun isSmsGranted(context: Context): Boolean =
         isPermissionGranted(context, Manifest.permission.RECEIVE_SMS) &&
@@ -110,9 +157,13 @@ object PermissionStatus {
             Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
         Capability.ACCESSIBILITY ->
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        Capability.DND_ACCESS ->
+            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+        Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.grantIntent()
         Capability.DEFAULT_LAUNCHER, Capability.FINANCE_FOLDER,
         Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE,
-        Capability.POST_NOTIFICATIONS -> null
+        Capability.POST_NOTIFICATIONS, Capability.CALENDAR, Capability.MICROPHONE,
+        Capability.PHONE_CALLS, Capability.PHOTOS -> null
     }
 
     /**
@@ -124,6 +175,22 @@ object PermissionStatus {
         Capability.SMS -> arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
         Capability.CONTACTS -> arrayOf(Manifest.permission.READ_CONTACTS)
         Capability.CALL_PHONE -> arrayOf(Manifest.permission.CALL_PHONE)
+        Capability.CALENDAR -> arrayOf(Manifest.permission.READ_CALENDAR)
+        Capability.MICROPHONE -> arrayOf(Manifest.permission.RECORD_AUDIO)
+        Capability.PHONE_CALLS ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.CALL_PHONE)
+            else arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE)
+        Capability.PHOTOS -> when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            )
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
         Capability.POST_NOTIFICATIONS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS)

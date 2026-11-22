@@ -10,11 +10,14 @@ import com.vkpdeveloper.ftw.finance.spents.SpentsRepository
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.helper.DeepModeTime
 import com.vkpdeveloper.ftw.helper.HealthSteps
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
-import com.vkpdeveloper.ftw.ranker.RankerDatabase
+import com.vkpdeveloper.ftw.ranker.Usage
+import com.vkpdeveloper.ftw.ranker.UsageIds
+import com.vkpdeveloper.ftw.ranker.UsageStore
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -84,35 +87,34 @@ internal class LauncherTools(private val context: Context) {
     suspend fun getAppUsagePatterns(args: JSONObject): JSONObject {
         ToolInput.requireOnlyKeys(args, "limit")
         val limit = args.requiredInt("limit", 1, MAX_USAGE_APP_ROWS)
-        val prefs = Prefs(context)
         val labels = appLabels()
         val installed = labels.keys
+        val (usage, after) = UsageStore.recent(context)
 
-        val opened = installed
-            .map { it to prefs.getAppOpenCount(it) }
-            .filter { it.second > 0 }
-            .sortedByDescending { it.second }
-
-        val neverOpened = installed.filter { prefs.getAppOpenCount(it) == 0 }.sorted()
-
-        val transitions = runCatching {
-            RankerDatabase.getInstance(context)
-                .transitionDao()
-                .topTransitions(minCount = MIN_TRANSITION_COUNT, limit = MAX_TRANSITION_ROWS)
-        }.getOrDefault(emptyList())
+        // Work and personal copies of an app add up under its package.
+        val byPackage = HashMap<String, Usage>()
+        for (row in usage) {
+            val packageName = UsageIds.packageOf(row.itemId)?.takeIf { it in installed } ?: continue
+            byPackage.merge(packageName, row) { a, b ->
+                a.copy(opens = a.opens + b.opens, h0 = a.h0 + b.h0, h1 = a.h1 + b.h1, h2 = a.h2 + b.h2, h3 = a.h3 + b.h3)
+            }
+        }
+        val opened = byPackage.values.filter { it.opens >= MIN_RECENT_OPENS }.sortedByDescending { it.opens }
+        val openedPackages = opened.mapNotNullTo(HashSet()) { UsageIds.packageOf(it.itemId) }
+        val neverOpened = installed.filter { it !in openedPackages }.sorted()
+        val chains = after.filter { it.count >= MIN_CHAIN_OPENS }.sortedByDescending { it.count }.take(MAX_TRANSITION_ROWS)
 
         return JSONObject()
             .put("top_apps", JSONArray().apply {
-                opened.take(limit).forEach { (packageName, count) ->
+                opened.take(limit).forEach { row ->
+                    val packageName = UsageIds.packageOf(row.itemId).orEmpty()
                     val buckets = JSONObject()
-                    TIME_BUCKETS.forEachIndexed { index, name ->
-                        buckets.put(name, prefs.getTimeBucketOpenCount(packageName, index))
-                    }
+                    TIME_BUCKETS.forEachIndexed { index, name -> buckets.put(name, row.hour(index).rounded()) }
                     put(JSONObject()
                         .put("package", packageName.safeText(200))
                         .put("label", (labels[packageName] ?: packageName).safeText(120))
-                        .put("open_count", count)
-                        .put("opens_by_time_of_day", buckets))
+                        .put("recent_opens", row.opens.rounded())
+                        .put("recent_opens_by_time_of_day", buckets))
                 }
             })
             .put("tracked_app_count", opened.size)
@@ -127,15 +129,15 @@ internal class LauncherTools(private val context: Context) {
             })
             .put("never_opened_count", neverOpened.size)
             .put("app_chains", JSONArray().apply {
-                transitions.forEach { record ->
+                chains.forEach { record ->
                     put(JSONObject()
-                        .put("from", itemLabel(record.previousItem, labels))
-                        .put("to", itemLabel(record.nextItem, labels))
-                        .put("count", record.count))
+                        .put("from", itemLabel(record.prev, labels))
+                        .put("to", itemLabel(record.next, labels))
+                        .put("recent_count", record.count.rounded()))
                 }
             })
             .put("time_buckets", JSONArray().apply { TIME_BUCKETS.forEach { put(it) } })
-            .put("note", "Open counts and chains come from FTW's own launches, so apps opened from a notification or another launcher are undercounted.")
+            .put("note", "Counts fade by half every two weeks, so they show recent habits. They come from FTW's own launches (plus apps opened anywhere, at half weight, when the user turned that on), so apps opened from a notification or another launcher can be undercounted.")
     }
 
     // ── Installed apps ────────────────────────────────────────────────────
@@ -145,7 +147,7 @@ internal class LauncherTools(private val context: Context) {
         val query = args.optionalString("query", maxLength = 80)
         val limit = args.requiredInt("limit", 1, MAX_APP_ROWS)
 
-        val prefs = Prefs(context)
+        val opens = UsageStore.recent(context).first.associate { it.itemId to it.opens }
         AppAliasController.ensureLoaded(context)
         AppIndex.apps(context)
 
@@ -164,7 +166,7 @@ internal class LauncherTools(private val context: Context) {
                         .put("package", model.appPackage.safeText(200))
                         .put("label", model.appLabel.safeText(120))
                         .put("work_profile", model.user != android.os.Process.myUserHandle())
-                        .put("open_count", prefs.getAppOpenCount(model.appPackage))
+                        .put("recent_opens", (opens[UsageIds.app(model.appPackage, model.user)] ?: 0.0).rounded())
                         .put("aliases", JSONArray().apply {
                             AppAliasController.aliasesFor(model.appPackage).take(MAX_ALIAS_ROWS)
                                 .forEach { put(it.safeText(60)) }
@@ -206,9 +208,8 @@ internal class LauncherTools(private val context: Context) {
     // ── Deep mode ─────────────────────────────────────────────────────────
 
     fun setDeepMode(args: JSONObject): JSONObject {
-        ToolInput.requireOnlyKeys(args, "active", "description")
+        ToolInput.requireOnlyKeys(args, "active", "goal", "minutes", "description")
         val active = args.requiredBoolean("active")
-        val description = args.optionalString("description", maxLength = MAX_DEEP_DESCRIPTION_LENGTH)
         val wasActive = DeepModeManager.isActive(context)
 
         if (active) {
@@ -218,13 +219,20 @@ internal class LauncherTools(private val context: Context) {
                     .put("active", true)
                     .put("note", "A focus block was already running, so nothing changed.")
             }
-            if (!DeepModeManager.enable(context)) {
+            val request = deepModeRequest(args)
+            if (!DeepModeManager.enable(context, request.goal, request.minutes)) {
                 throw ToolInputException(
                     "deep_mode_unavailable",
                     "Deep mode needs notification policy access. FTW has opened that settings screen.",
                 )
             }
-            return JSONObject().put("written", true).put("active", true)
+            val endsAt = Prefs(context).deepModeEndsAt
+            return JSONObject()
+                .put("written", true)
+                .put("active", true)
+                .put("minutes", request.minutes)
+                .put("goal", request.goal)
+                .put("ends_at", DeepModeManager.clock(context, endsAt))
         }
 
         if (!wasActive) {
@@ -233,9 +241,8 @@ internal class LauncherTools(private val context: Context) {
                 .put("active", false)
                 .put("note", "No focus block was running, so nothing changed.")
         }
-        val startedAt = Prefs(context).deepModeStartedAt
-        DeepModeManager.disable(context, description.orEmpty())
-        val minutes = if (startedAt > 0L) ((System.currentTimeMillis() - startedAt) / 60_000L).toInt() else 0
+        val description = args.optionalString("description", maxLength = MAX_DEEP_DESCRIPTION_LENGTH)
+        val minutes = DeepModeManager.endNow(context, description.orEmpty()) ?: 0
         return JSONObject()
             .put("written", true)
             .put("active", false)
@@ -261,6 +268,7 @@ internal class LauncherTools(private val context: Context) {
                         .put("started_at", session.startedAt.safeText(40))
                         .putNullable("ended_at", session.endedAt?.safeText(40))
                         .put("total_minutes", session.totalMinutes)
+                        .putNullable("goal", session.goal?.safeText(MAX_DEEP_GOAL_LENGTH))
                         .putNullable("description", session.description?.safeText(MAX_DEEP_DESCRIPTION_LENGTH)))
                 }
             })
@@ -334,9 +342,11 @@ internal class LauncherTools(private val context: Context) {
         return AppIndex.snapshot().associate { it.model.appPackage to it.model.appLabel }
     }
 
-    /** Ranker item ids are package names for apps and `type:value` otherwise. */
+    /** An app's label for app ids; the kind ("contact", "link", ...) for the rest, never its value. */
     private fun itemLabel(itemId: String, labels: Map<String, String>): String =
-        (labels[itemId] ?: itemId.substringBefore(':')).safeText(120)
+        (UsageIds.packageOf(itemId)?.let { labels[it] ?: it } ?: itemId.substringBefore(':')).safeText(120)
+
+    private fun Double.rounded(): Double = kotlin.math.round(this * 10) / 10
 
     private fun usageAccessGranted(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
@@ -382,8 +392,18 @@ internal class LauncherTools(private val context: Context) {
         private const val MAX_ALIAS_ROWS = 5
         private const val MAX_NEGLECTED_ROWS = 20
         private const val MAX_TRANSITION_ROWS = 15
-        private const val MIN_TRANSITION_COUNT = 2
+        private const val MIN_CHAIN_OPENS = 1.5
+        private const val MIN_RECENT_OPENS = 0.1
         private const val MAX_DEEP_SESSION_ROWS = 50
         const val MAX_DEEP_DESCRIPTION_LENGTH = 200
+        const val MAX_DEEP_GOAL_LENGTH = 120
     }
 }
+
+/** What a deep mode start asks for: the goal line and a length snapped to 25, 50 or 90 minutes. */
+internal data class DeepModeRequest(val goal: String, val minutes: Int)
+
+internal fun deepModeRequest(args: JSONObject): DeepModeRequest = DeepModeRequest(
+    goal = args.optionalString("goal", maxLength = LauncherTools.MAX_DEEP_GOAL_LENGTH).orEmpty(),
+    minutes = DeepModeTime.length(args.optionalInt("minutes", 1, 24 * 60)),
+)

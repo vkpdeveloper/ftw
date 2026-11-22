@@ -77,13 +77,8 @@ class AssistantAndroidTest {
             "cmd package set-home-activity ${context.packageName}/com.vkpdeveloper.ftw.MainActivity"
         )
         await { context.isDefaultLauncher() }
-        shell("appops set ${context.packageName} SYSTEM_ALERT_WINDOW allow")
-        assertTrue("Overlay permission required", Settings.canDrawOverlays(context))
         shell("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
         prefs.chatGptEnabled = true
-        prefs.assistantEnabled = true
-        prefs.assistantOnLeft = false
-        prefs.assistantHeightPercent = 30
         instrumentation.uiAutomation.serviceInfo =
             instrumentation.uiAutomation.serviceInfo.apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -91,87 +86,16 @@ class AssistantAndroidTest {
         shell("am start -W -a android.intent.action.SHOW_ALARMS")
         await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
         activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
-        instrumentation.runOnMainSync {
-            assertTrue("Marker service must start", AssistantOverlayService.sync(activity!!))
-        }
     }
 
     @After
     fun cleanUp() {
         if (originalHome.isBlank()) return
         instrumentation.runOnMainSync {
-            if (prefs.deepModeActive) DeepModeManager.disable(context)
-            prefs.assistantEnabled = false
-            AssistantOverlayService.sync(context)
+            if (prefs.deepModeActive) DeepModeManager.endNow(context)
             activity?.finish()
         }
         if (originalHome.isNotBlank()) shell("cmd package set-home-activity $originalHome")
-    }
-
-    @Test
-    fun markerSurvivesAnotherAppAndOpensCompactAssistant() {
-        context.startActivity(
-            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
-        await { marker() != null }
-        val bounds = Rect().also { marker()!!.getBoundsInScreen(it) }
-        tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-        await { assistantControl() != null }
-        assertNull("Hide the separate marker while the capsule is open", marker())
-        val control = Rect().also { assistantControl()!!.getBoundsInScreen(it) }
-        assertTrue(
-            "Capsule should stay near the tapped marker",
-            kotlin.math.abs(control.centerY() - bounds.centerY()) < bounds.height(),
-        )
-        shell("input keyevent KEYCODE_BACK")
-        await { nodes().any { it.packageName?.toString() == "com.google.android.deskclock" } }
-        assertNotNull(marker())
-    }
-
-    @Test
-    fun disablingIntegrationRemovesMarker() {
-        instrumentation.runOnMainSync { activity!!.finish() }
-        await { marker() != null }
-        instrumentation.runOnMainSync { prefs.chatGptEnabled = false }
-        await { marker() == null }
-    }
-
-    @Test
-    fun disablingMarkerImmediatelyAfterRequestingStartDoesNotCrash() {
-        instrumentation.runOnMainSync {
-            repeat(5) {
-                prefs.assistantEnabled = true
-                AssistantOverlayService.sync(activity!!)
-                prefs.assistantEnabled = false
-                AssistantOverlayService.sync(activity!!)
-            }
-        }
-        await { marker() == null }
-        instrumentation.waitForIdleSync()
-        assertFalse(AssistantOverlayService.enabled(context))
-    }
-
-    @Test
-    fun changingDefaultLauncherRemovesMarkerAndBlocksRestart() {
-        instrumentation.runOnMainSync { activity!!.finish() }
-        await { marker() != null }
-        activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
-        shell(
-            "cmd package set-home-activity com.google.android.apps.nexuslauncher/.NexusLauncherActivity"
-        )
-        await { !context.isDefaultLauncher() }
-        await { marker() == null }
-        assertTrue("Keep the opt-in preference for returning to FTW", prefs.assistantEnabled)
-        instrumentation.runOnMainSync {
-            assertFalse(AssistantOverlayService.sync(activity!!))
-        }
-        await {
-            nodes().any {
-                it.text?.toString() == "Set FTW as your default launcher to use the assistant."
-            }
-        }
-        assertNull(marker())
     }
 
     @Test
@@ -188,7 +112,6 @@ class AssistantAndroidTest {
         )
         await { !withoutResolver.isDefaultLauncher() }
         assertFalse(isFtwDefault(withoutResolver))
-        await { marker() == null }
     }
 
     @Test
@@ -258,7 +181,6 @@ class AssistantAndroidTest {
                         it.text?.toString() == context.getString(R.string.set_as_default_launcher_u)
                     }
                 )
-                await { marker() != null }
             }
         } finally {
             instrumentation.runOnMainSync { home?.finish() }
@@ -267,21 +189,6 @@ class AssistantAndroidTest {
             prefs.onboardingDone = onboardingDone
             prefs.hideSetDefaultLauncher = hideSetDefault
         }
-    }
-
-    @Test
-    fun markerReturnsAfterLeavingProtectedSettings() {
-        instrumentation.runOnMainSync { activity!!.finish() }
-        await { marker() != null }
-        context.startActivity(
-            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        await { nodes().any { it.packageName?.toString() == "com.android.settings" } }
-        await { marker() == null }
-        context.startActivity(
-            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        await { marker() != null }
     }
 
     @Test
@@ -375,7 +282,7 @@ class AssistantAndroidTest {
     fun deepModeDoesNotClaimSuccessWithoutDndAccess() {
         shell("cmd notification disallow_dnd ${context.packageName}")
         prefs.deepModeActive = false
-        instrumentation.runOnMainSync { assertFalse(DeepModeManager.enable(activity!!)) }
+        instrumentation.runOnMainSync { assertFalse(DeepModeManager.enable(activity!!, "Test", 25)) }
         assertFalse(prefs.deepModeActive)
     }
 
@@ -810,172 +717,6 @@ class AssistantAndroidTest {
     }
 
     @Test
-    fun idleMarkerRetractsAndCapsuleFollowsBothEdges() {
-        instrumentation.runOnMainSync { activity!!.finish() }
-        await { marker() != null }
-        for (onLeft in listOf(false, true)) {
-            if (onLeft) {
-                val start = Rect().also { marker()!!.getBoundsInScreen(it) }
-                shell(
-                    "input swipe ${start.centerX()} ${start.centerY()} ${start.width() / 2} ${start.centerY()} 350"
-                )
-                await { prefs.assistantOnLeft }
-            }
-            await { marker()?.contentDescription?.contains("Edge tab") == true }
-            val bounds = Rect().also { marker()!!.getBoundsInScreen(it) }
-            val density = context.resources.displayMetrics.density
-            assertTrue(
-                "Collapsed marker retains its tap target",
-                bounds.width() >= 47 * density && bounds.height() >= 47 * density,
-            )
-            val screenWidth = context.resources.displayMetrics.widthPixels
-            assertTrue(if (onLeft) bounds.left < 10 else screenWidth - bounds.right < 10)
-            capture(if (onLeft) "edge-tab-left.png" else "edge-tab-right.png")
-            if (onLeft) {
-                shell(
-                    "input swipe ${bounds.centerX()} ${bounds.centerY()} ${bounds.centerX()} ${bounds.centerY()} ${ViewConfiguration.getLongPressTimeout() + 200}"
-                )
-            } else {
-                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-                SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 100)
-                assertNull("A single tap must not open the assistant", assistantControl())
-                await { marker()?.contentDescription?.contains("Edge tab") == true }
-                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-                SystemClock.sleep(160)
-                tap(bounds.centerX().toFloat(), bounds.centerY().toFloat())
-            }
-            await { assistantControl() != null }
-            await { marker() == null }
-            val control = Rect().also { assistantControl()!!.getBoundsInScreen(it) }
-            assertTrue(
-                "Microphone stays on the selected edge",
-                if (onLeft) control.centerX() < screenWidth / 2
-                else control.centerX() > screenWidth / 2,
-            )
-            assertTrue(
-                "Microphone stays at the saved height",
-                kotlin.math.abs(control.centerY() - bounds.centerY()) < bounds.height(),
-            )
-            shell("input keyevent KEYCODE_BACK")
-            await { marker() != null }
-        }
-    }
-
-    @Test
-    fun capsuleKeepsTranscriptAndReceiptInOneSmallWindow() {
-        val content = mutableStateOf("Call mummy")
-        val choices = mutableStateOf(emptyList<AssistantChoice>())
-        val typing = mutableStateOf(false)
-        val typed = mutableStateOf("")
-        val fontScale = mutableStateOf(1f)
-        var selected = ""
-        val assistant = activity as AssistantActivity
-        instrumentation.runOnMainSync {
-            assistant.onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
-            assistant.setContent {
-                FtwTheme {
-                    CompositionLocalProvider(
-                        LocalDensity provides
-                            Density(context.resources.displayMetrics.density, fontScale.value)
-                    ) {
-                        AssistantCapsule(
-                            text = content.value,
-                            action = if (typing.value) "Send" else "Speak",
-                            onLeft = prefs.assistantOnLeft,
-                            listening = false,
-                            working = false,
-                            typing = typing.value,
-                            typed = typed.value,
-                            choices = choices.value,
-                            needsHelp = false,
-                            onAction = {},
-                            onClose = { assistant.finish() },
-                            onTyping = { typing.value = !typing.value },
-                            onTyped = { typed.value = it },
-                            onConfirm = { selected = it },
-                            onReject = { selected = "none" },
-                            onHeight = assistant::updateCapsuleHeight,
-                        )
-                    }
-                }
-            }
-        }
-        await { nodes().any { it.text?.toString() == "Call mummy" } }
-            val transcriptBounds =
-                Rect().also {
-                    nodes().first { it.text?.toString() == "Call mummy" }.getBoundsInScreen(it)
-                }
-            assertTrue(
-                "Short transcript stays on one line",
-                transcriptBounds.height() < 55 * context.resources.displayMetrics.density,
-            )
-            capture("capsule-transcript.png")
-            instrumentation.runOnMainSync { content.value = "Calling Mummy" }
-            await { nodes().any { it.text?.toString() == "Calling Mummy" } }
-            assertFalse(nodes().any { it.text?.toString() == "Call mummy" })
-            capture("capsule-receipt.png")
-            val twoLines = "Your cat's name is Mishti.\nShe likes the sunny window."
-            instrumentation.runOnMainSync { content.value = twoLines }
-            await { nodes().any { it.text?.toString() == twoLines } }
-            capture("capsule-two-lines.png")
-            val twoLineBounds =
-                Rect().also {
-                    nodes().first { it.text?.toString() == twoLines }.getBoundsInScreen(it)
-                }
-            assertTrue(
-                "Both text lines have room: $twoLineBounds",
-                twoLineBounds.height() >= 30 * context.resources.displayMetrics.density,
-            )
-            val longReply =
-                "$twoLines You can ask about her food, favourite places and daily routine."
-            instrumentation.runOnMainSync { content.value = longReply }
-            await {
-                nodes().any {
-                    it.isScrollable &&
-                        it.actionList.any { action ->
-                            action.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        }
-                }
-            }
-            instrumentation.runOnMainSync { fontScale.value = 1.5f }
-            capture("capsule-large-text.png")
-            instrumentation.runOnMainSync {
-                fontScale.value = 1f
-                content.value = "Call Mummy?"
-                choices.value = listOf(AssistantChoice("mummy", "Mummy"))
-            }
-            await { nodes().any { it.text?.toString() == "Mummy" } }
-            assertTrue(
-                nodes()
-                    .first { it.text?.toString() == "Mummy" }
-                    .performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            )
-            await { selected == "mummy" }
-            capture("capsule-confirmation.png")
-            nodes()
-                .first { it.text?.toString() == "Type instead" }
-                .performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            await { nodes().any { it.isEditable } }
-            await {
-                instrumentation.uiAutomation.windows.any {
-                    it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
-                }
-            }
-            val input = nodes().first { it.isEditable }
-            val inputBounds = Rect().also(input::getBoundsInScreen)
-            val keyboard =
-                Rect().also {
-                    instrumentation.uiAutomation.windows
-                        .first {
-                            it.type ==
-                                android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
-                        }
-                        .getBoundsInScreen(it)
-                }
-            assertTrue("Keyboard must not cover the input", inputBounds.bottom <= keyboard.top)
-    }
-
-    @Test
     fun automaticDismissalReturnsToHomeAndLeavesNoAssistantTask() = runBlocking {
         val repo = com.vkpdeveloper.ftw.tasks.TasksRepository(context)
         val day = com.vkpdeveloper.ftw.tasks.TaskDay.today()
@@ -1137,11 +878,6 @@ class AssistantAndroidTest {
             it.packageName?.toString() == context.packageName &&
                 it.contentDescription?.toString() in
                     listOf("Speak", "Done", "Cancel", "Send", "Close")
-        }
-
-    private fun marker() =
-        nodes().firstOrNull {
-            it.contentDescription?.toString()?.startsWith("FTW assistant.") == true
         }
 
     private fun nodes(): List<AccessibilityNodeInfo> {

@@ -16,6 +16,8 @@ internal sealed interface ClockRequest {
     data class Timer(val seconds: Int, override val label: String?) : ClockRequest
 
     companion object {
+        const val MAX_ALARM_MINUTES = 24 * 60
+
         fun parse(
             name: String,
             args: JSONObject,
@@ -23,22 +25,27 @@ internal sealed interface ClockRequest {
         ): ClockRequest =
             when (name) {
                 "set_alarm" -> {
-                    if (args.has("period")) {
-                        ToolInput.requireOnlyKeys(args, "hour", "minute", "period", "label")
-                    } else {
-                        ToolInput.requireOnlyKeys(args, "hour", "minute", "label")
+                    when {
+                        args.has("in_minutes") ->
+                            ToolInput.requireOnlyKeys(args, "hour", "minute", "period", "in_minutes", "label")
+                        args.has("period") -> ToolInput.requireOnlyKeys(args, "hour", "minute", "period", "label")
+                        else -> ToolInput.requireOnlyKeys(args, "hour", "minute", "label")
                     }
-                    val hour = args.requiredInt("hour", 0, 23)
-                    val minute = args.requiredInt("minute", 0, 59)
-                    // Saved chat approvals from before period was added already contain 24-hour
-                    // times.
-                    val period =
-                        if (args.has("period")) args.requiredString("period") else "24_hour"
-                    Alarm(
-                        resolveHour(hour, minute, period, now),
-                        minute,
-                        args.optionalString("label", 120),
-                    )
+                    val label = args.optionalString("label", 120)
+                    val inMinutes = args.optionalInt("in_minutes", 1, MAX_ALARM_MINUTES)
+                    if (inMinutes != null) {
+                        // "Alarm in 45 minutes": the phone adds the minutes, the model does no clock math.
+                        val at = (now.clone() as Calendar).apply { add(Calendar.MINUTE, inMinutes) }
+                        Alarm(at.get(Calendar.HOUR_OF_DAY), at.get(Calendar.MINUTE), label)
+                    } else {
+                        val hour = args.requiredInt("hour", 0, 23)
+                        val minute = args.requiredInt("minute", 0, 59)
+                        // Saved chat approvals from before period was added already contain 24-hour
+                        // times.
+                        val period =
+                            if (args.has("period")) args.requiredString("period") else "24_hour"
+                        Alarm(resolveHour(hour, minute, period, now), minute, label)
+                    }
                 }
                 "start_timer" -> {
                     ToolInput.requireOnlyKeys(args, "seconds", "label")

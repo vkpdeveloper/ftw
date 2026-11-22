@@ -1,14 +1,23 @@
 package com.vkpdeveloper.ftw.assistant
 
+import org.json.JSONObject
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.analytics.Analytics
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
+import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
+import com.vkpdeveloper.ftw.chatgpt.network.DemoChatStream
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -28,107 +37,204 @@ internal data class AssistantState(
     val checkingAccount: Boolean = true,
     val connected: Boolean = false,
     val working: Boolean = false,
+    /** What the pill shows while working: a tool's label, then the answer as it streams. */
+    val progress: String = "",
     val heard: String = "",
     val reply: AssistantReply? = null,
+    /** The failed request can be sent again: nothing was done on the phone. */
+    val canRetry: Boolean = false,
 )
 
 internal class AssistantViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = Prefs(application)
+    // Voice answers should be quick: give up on a dead network fast, not after a minute.
     private val client =
         OkHttpClient.Builder()
-            .readTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .build()
     private val auth = CodexAuthRepository(CodexCredentialStore(application), client)
-    private val responses = CodexResponsesRepository(CodexAuthenticatedClient(client, auth))
+    private val authenticated = CodexAuthenticatedClient(client, auth)
+    private val responses = CodexResponsesRepository(authenticated)
+    private val models =
+        CodexModelsRepository(application, authenticated, CodexModelsRepository.CLIENT_VERSION)
+    private val demo = DemoChatStream.isOn(application)
     private val tools = AssistantTools(application) { available() }
     private val memories = MemoryRepository(application)
     private val mutableState = MutableStateFlow(AssistantState())
     val state = mutableState.asStateFlow()
     private var job: Job? = null
-    private val conversation =
-        AssistantConversation(
-            read = { prefs.assistantConversation },
-            write = { prefs.assistantConversation = it },
-        )
+    private var lastRequest = ""
+    private val conversation = AssistantConversation.stored(application)
     private var session = newSession()
     @Volatile var visible = false
+    /** For the request's ai_request event: tool names it ran, and whether it reached the model. */
+    private val requestTools = java.util.concurrent.CopyOnWriteArraySet<String>()
+    @Volatile private var requestUsedCloud = false
 
-    private fun available() = visible && AssistantOverlayService.enabled(getApplication())
+    private fun available() = visible && AiGate.isOn(getApplication())
 
     init {
         viewModelScope.launch {
-            val connected = auth.currentAccount() != null
+            val connected = demo || auth.currentAccount() != null
             mutableState.update { it.copy(checkingAccount = false, connected = connected) }
         }
     }
 
     private fun newSession() =
         AssistantSession(
-            responses::stream,
+            { request ->
+                requestUsedCloud = true
+                if (demo) DemoChatStream.stream(request) else responses.stream(request)
+            },
             tools::confirm,
             tools::clearPending,
             memoryContext = memories::promptContext,
+            persona = { ChatGptPersona.fromPrefs(Prefs(getApplication())) },
             conversation = conversation,
-            execute = tools::execute,
+            execute = { name, args ->
+                requestTools += name
+                tools.execute(name, args)
+            },
+            progress = { text -> mutableState.update { it.copy(progress = text) } },
+            toolAllowed = { AiGate.toolAllowed(getApplication(), it) },
         )
 
-    suspend fun speechBias(): List<String> = tools.speechBias()
+    suspend fun speechHints(): AssistantTools.SpeechHints = tools.speechHints()
 
     fun confirm(id: String) {
         if (!available() || state.value.working) return
-        runRequest { session.confirm(id) }
+        runRequest(Analytics.AiInput.TYPED) { session.confirm(id) }
     }
 
-    fun submit(text: String, alternatives: List<String> = emptyList()) {
+    fun retry() {
+        if (state.value.canRetry) submit(lastRequest)
+    }
+
+    /** After "Turn on": once the access is really on, the blocked request runs again (C04). */
+    fun resumeBlocked() {
+        val reply = state.value.reply ?: return
+        val blocked = reply.blocked ?: return
+        val call = reply.retry ?: return
+        if (!available() || state.value.working) return
+        if (!PermissionStatus.isGranted(getApplication(), prefs, blocked.capability)) return
+        session = newSession()
+        tools.prepare(emptyList())
+        val text = lastRequest
+        runRequest(Analytics.AiInput.TYPED) { session.resume(text, call) { ask(text) } }
+    }
+
+    fun submit(text: String, alternatives: List<String> = emptyList(), voice: Boolean = false) {
         if (!available() || state.value.working || text.isBlank()) return
         if (state.value.reply?.completedAction == true) session = newSession()
         if (!session.hasPendingChoice) tools.prepare(alternatives)
+        lastRequest = text
         mutableState.update { it.copy(heard = text) }
-        runRequest {
-            session.respond(
-                text,
-                prefs.chatGptModel,
-                prefs.chatGptReasoningEffort,
-                SimpleDateFormat("yyyy-MM-dd EEEE HH:mm:ss Z", Locale.US).format(Date()) +
-                    " (${TimeZone.getDefault().id})",
-                aiAvailable = {
+        runRequest(if (voice) Analytics.AiInput.VOICE else Analytics.AiInput.TYPED) { ask(text) }
+    }
+
+    private suspend fun ask(text: String): AssistantReply {
+        val (model, effort) = modelFor()
+        return session.respond(
+            text,
+            model,
+            effort,
+            // Minute precision: the model needs no seconds, and they'd change every ask.
+            SimpleDateFormat("EEE d MMM yyyy HH:mm", Locale.US).format(Date()) +
+                " ${TimeZone.getDefault().id}",
+            aiAvailable = {
+                demo ||
                     prefs.chatGptEnabled && (state.value.connected || auth.currentAccount() != null)
-                },
-            )
+            },
+            online = ::online,
+            phoneOnly = { !AiGate.cloudAllowed(getApplication()) },
+            screen = ScreenContext.latest.value?.let(ScreenContext::prompt),
+        )
+    }
+
+    /** The fast model unless the user chose the chat's; see [AssistantModels.fast]. */
+    private suspend fun modelFor(): Pair<String, String> =
+        if (prefs.assistantModel == "chat") prefs.chatGptModel to prefs.chatGptReasoningEffort
+        else AssistantModels.fast(models.cachedModels())
+
+    private fun online(): Boolean {
+        if (demo) return true
+        val manager = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun runRequest(input: Analytics.AiInput, request: suspend () -> AssistantReply) {
+        mutableState.update { it.copy(working = true, reply = null, progress = "", canRetry = false) }
+        requestTools.clear()
+        requestUsedCloud = false
+        val startedAt = System.currentTimeMillis()
+        fun report(outcome: Analytics.AiOutcome) = Analytics.aiRequest(
+            Analytics.AiSurface.ASSISTANT,
+            input,
+            if (requestUsedCloud) Analytics.AiRuntime.CLOUD else Analytics.AiRuntime.ON_DEVICE,
+            outcome,
+            requestTools.toList(),
+            System.currentTimeMillis() - startedAt,
+        )
+        job = viewModelScope.launch {
+            try {
+                val reply = withTimeout(20_000) { request() }
+                mutableState.update { it.copy(working = false, reply = reply) }
+                report(
+                    when {
+                        reply.link == AssistantLink.CONNECT -> Analytics.AiOutcome.SIGNED_OUT
+                        reply.failed -> Analytics.AiOutcome.FAILED
+                        else -> Analytics.AiOutcome.SUCCESS
+                    }
+                )
+            } catch (_: TimeoutCancellationException) {
+                report(Analytics.AiOutcome.TIMEOUT)
+                failed(timedOut = true)
+            } catch (cancelled: CancellationException) {
+                report(Analytics.AiOutcome.CANCELLED)
+                throw cancelled
+            } catch (_: Exception) {
+                report(Analytics.AiOutcome.FAILED)
+                failed(timedOut = false)
+            } finally {
+                mutableState.update { it.copy(working = false, progress = "") }
+            }
         }
     }
 
-    private fun runRequest(request: suspend () -> AssistantReply) {
-        mutableState.update { it.copy(working = true, reply = null) }
-        job = viewModelScope.launch {
-            try {
-                val reply = withTimeout(65_000) { request() }
-                mutableState.update { it.copy(working = false, reply = reply) }
-            } catch (_: TimeoutCancellationException) {
-                session = newSession()
-                mutableState.update {
-                    it.copy(
-                        working = false,
-                        reply =
-                            AssistantReply(
-                                "Request timed out. Check Clock before trying an alarm or timer again."
-                            ),
-                    )
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // A failed connection is never automatically replayed, especially after a write.
-                session = newSession()
-                mutableState.update {
-                    it.copy(
-                        working = false,
-                        reply = AssistantReply("Couldn't finish. Please try again."),
-                    )
-                }
-            } finally {
-                mutableState.update { it.copy(working = false) }
+    /** A failed connection is never automatically replayed, especially after a write. */
+    private fun failed(timedOut: Boolean) {
+        val tool = session.lastTool
+        session = newSession()
+        val text =
+            when {
+                tool == "set_alarm" ->
+                    "Request timed out. Check Clock before setting the alarm again."
+                tool == "start_timer" ->
+                    "Request timed out. Check Clock before starting the timer again."
+                timedOut -> "That took too long. Try again."
+                else -> "Couldn't finish. Try again."
+            }
+        // Only a request that did nothing on the phone is offered again.
+        val retry = tool == null || tool !in AssistantSession.actionTools
+        mutableState.update {
+            it.copy(working = false, reply = AssistantReply(text, failed = true), canRetry = retry)
+        }
+    }
+
+    /** "Remember" on a suggested fact: saved like an explicit request. */
+    fun remember(suggestion: com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion) {
+        viewModelScope.launch {
+            val output = tools.execute("remember_memory", JSONObject(suggestion.rememberArguments()))
+            mutableState.update {
+                it.copy(
+                    reply = AssistantReply(
+                        if (output.optBoolean("ok")) "Saved to memory." else "Couldn't save that.",
+                        completedAction = true,
+                        failed = !output.optBoolean("ok"),
+                    ),
+                )
             }
         }
     }
@@ -138,12 +244,13 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         job?.cancel()
         client.dispatcher.cancelAll()
         session = newSession()
-        mutableState.update { it.copy(working = false) }
+        mutableState.update { it.copy(working = false, progress = "") }
     }
 
     override fun onCleared() {
         cancel()
-        client.connectionPool.evictAll()
+        // Closing a TLS connection writes to the network, which kills the app on the main thread.
+        client.dispatcher.executorService.execute { client.connectionPool.evictAll() }
         super.onCleared()
     }
 }

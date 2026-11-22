@@ -86,9 +86,22 @@ class ChatTitleTest {
     }
 
     @Test
-    fun `title generation uses luna at low reasoning`() {
-        assertEquals("gpt-5.6-luna", CHAT_TITLE_MODEL)
-        assertEquals("low", CHAT_TITLE_REASONING_EFFORT)
+    fun `titles use a small model the account has, else the chat model at its lowest thinking`() {
+        val terra = ChatGptModelOption("gpt-5.6-terra", "Terra", listOf("low", "medium"))
+        val sol = ChatGptModelOption("gpt-6.1-sol", "Sol", listOf("minimal", "low", "high"))
+        val luna = ChatGptModelOption("gpt-6-luna", "Luna", listOf("low", "medium"))
+
+        assertEquals("gpt-6-luna" to "low", titleModel(listOf(terra, sol, luna), "gpt-6.1-sol"))
+        assertEquals("gpt-6.1-sol" to "minimal", titleModel(listOf(terra, sol), "gpt-6.1-sol"))
+        // Nothing known yet: the chat's model, never a name the account may not have.
+        assertEquals("gpt-6.1-sol" to "low", titleModel(emptyList(), "gpt-6.1-sol"))
+    }
+
+    @Test
+    fun `the first line is the title until a better one arrives`() {
+        assertEquals("Plan my week", firstLineTitle("\n  Plan   my week\nwith gym days"))
+        assertEquals("Help me write a polite note to my…", firstLineTitle("Help me write a polite note to my landlord about the leak"))
+        assertEquals(null, firstLineTitle("   "))
     }
 
     @Test

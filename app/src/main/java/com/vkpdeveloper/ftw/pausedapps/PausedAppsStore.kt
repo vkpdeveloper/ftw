@@ -10,6 +10,7 @@ import androidx.core.content.edit
  * change without touching the main [com.vkpdeveloper.ftw.data.Prefs].
  */
 class PausedAppsStore(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("paused_apps", Context.MODE_PRIVATE)
 
@@ -35,7 +36,9 @@ class PausedAppsStore(context: Context) {
     val waitMillis: Long get() = PausedAppGate.waitMillis(waitMinutes)
     val openMillis: Long get() = PausedAppGate.openMillis(openMinutes)
 
-    fun isPaused(packageName: String): Boolean = packageName in packages
+    /** Profiles other than Personal pause their own list instead. */
+    fun isPaused(packageName: String): Boolean =
+        com.vkpdeveloper.ftw.profiles.ProfileStore.pausedApps(appContext)?.contains(packageName) ?: (packageName in packages)
 
     fun pause(packageName: String) {
         applyDueChanges()
@@ -46,7 +49,7 @@ class PausedAppsStore(context: Context) {
     /** Asks for the app to leave the list once the wait has passed. */
     fun requestUnpause(packageName: String, now: Long = System.currentTimeMillis()) {
         applyDueChanges(now)
-        if (!isPaused(packageName)) return
+        if (packageName !in packages) return
         prefs.edit { putLong(unpauseKey(packageName), now) }
     }
 
@@ -94,6 +97,8 @@ class PausedAppsStore(context: Context) {
     /** Applies every loosening change whose wait has passed. Cheap; call before reads. */
     fun applyDueChanges(now: Long = System.currentTimeMillis()) {
         val wait = waitMillis
+        // Runs on every app launch: skip opening an editor when nothing is due.
+        if (!hasDueChange(now, wait)) return
         prefs.edit {
             val pendingWaitAt = prefs.getLong(KEY_PENDING_WAIT_AT, 0L)
             if (pendingWaitAt > 0L && now >= pendingWaitAt + wait) {
@@ -115,6 +120,13 @@ class PausedAppsStore(context: Context) {
             }
             if (remaining.size != packages.size) putStringSet(KEY_PACKAGES, remaining)
         }
+    }
+
+    private fun hasDueChange(now: Long, wait: Long): Boolean {
+        fun due(at: Long) = at > 0L && now >= at + wait
+        return due(prefs.getLong(KEY_PENDING_WAIT_AT, 0L)) ||
+            due(prefs.getLong(KEY_PENDING_OPEN_AT, 0L)) ||
+            packages.any { due(prefs.getLong(unpauseKey(it), 0L)) }
     }
 
     fun requestedAt(packageName: String): Long? =

@@ -1,0 +1,45 @@
+import { createHash } from 'node:crypto'
+
+/** Longest side sent to the phone; bigger images are scaled down. */
+export const MAX_EDGE = 4096
+/** Bigger images are neither sent nor taken. Matches the phone. */
+export const MAX_BYTES = 40 * 1024 * 1024
+
+const RAW_PREFIX = 'electron application/osclipboard;format='
+
+/**
+ * The platform's own image format among a clipboard item's types, read as
+ * stored bytes. `image/png` itself is re-encoded on every read, which costs
+ * milliseconds per megabyte, so the 1 s watch fingerprints this instead.
+ */
+export function rawImageType(types: readonly string[]): string | null {
+  const raw = types.filter((t) => t.startsWith(RAW_PREFIX))
+  return raw.find((t) => /png/i.test(t)) ?? raw.find((t) => /tiff|bmp|dib|jpe?g|gif|image/i.test(t)) ?? null
+}
+
+/**
+ * Tells one image from the next without hashing all of it: the length plus
+ * up to 64 KB sampled evenly across the bytes. Raw formats are compressed
+ * (PNG first), so a different image almost always differs in length or in
+ * every sampled window after the first changed pixel.
+ */
+export function sampledHash(bytes: Uint8Array): string {
+  const hash = createHash('sha1').update(String(bytes.length))
+  const sample = 64
+  const count = 1024
+  if (bytes.length <= sample * count) {
+    hash.update(bytes)
+  } else {
+    const step = Math.floor((bytes.length - sample) / (count - 1))
+    for (let i = 0; i < count; i++) hash.update(bytes.subarray(i * step, i * step + sample))
+  }
+  return hash.digest('hex')
+}
+
+/** The size to scale to so the long side is at most [max], or null when it already fits. */
+export function fitWithin(width: number, height: number, max = MAX_EDGE): { width: number; height: number } | null {
+  const long = Math.max(width, height)
+  if (long <= max) return null
+  const scale = max / long
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }
+}

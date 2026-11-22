@@ -39,7 +39,7 @@
     <string name="follow">Follow</string>
     <string name="email">Email</string>
     <string name="donate">Donate</string>
-    <string name="swipe_up_for_apps">1. Swipe up for all apps\n2. Long press anywhere for settings</string>
+    <string name="swipe_up_for_apps">1. Swipe up for all apps\n2. Long press anywhere to edit home</string>
     <string name="apps_on_home_screen">Apps on home screen</string>
     <string name="hide_home_apps">Hide home apps</string>
     <string name="show_on_home">Show on home</string>
@@ -99,7 +99,7 @@
         \n\nNothing is collected. Everything stays on your device.</string>
     <string name="pro_message">Pro Launcher is ftw\'s paid version: weather, widgets, fonts, folders, AMOLED wallpapers.
         \n\nBuying it is also the best way to support ftw.</string>
-    <string name="accessibility_service_description">ftw uses this service only for optional features you turn on: double-tap to lock, lock and screenshot commands from search, and paused apps (it checks which app is in front so a paused app cannot open before its wait is over). It never reads your screen content, and nothing leaves your device.</string>
+    <string name="accessibility_service_description">ftw uses this service only for optional features you turn on: double-tap to lock, lock and screenshot commands from search, paused apps, app lock and deep mode (it checks which app is in front so a paused app cannot open before its wait is over, a locked app asks for your fingerprint first, and an app blocked in deep mode goes back to home). It never reads your screen content, and nothing leaves your device.</string>
     <string name="support_olauncher_for_free">Support ftw for free by using our Amazon affiliate link.</string>
     <string name="support_olauncher_message">Every purchase through our link sends us a small commission at no cost to you. Save it and use it when you shop online.</string>
     <string name="open">Open link</string>
@@ -200,8 +200,6 @@
     <string name="budget_reminder_message">It\'s investment day. Lock in your future first.</string>
     <string name="budget_reminder_channel_name">Investment reminder</string>
     <string name="budget_reminder_channel_description">Reminders to invest on your chosen day</string>
-    <string name="budget_reminder_enabled">Investment reminder on</string>
-    <string name="budget_reminder_disabled">Investment reminder off</string>
 
     <string name="backup_progress_title">Backing up to Drive</string>
     <string name="backup_progress_preparing">Gathering your data…</string>
@@ -213,4 +211,8 @@
     <string name="backup_failed_generic">Something went wrong. We\'ll try again later today.</string>
     <string name="backup_alert_channel_name">Backup problems</string>
     <string name="backup_alert_channel_description">Told only when a backup needs you to fix something</string>
+    <string name="profile_tile">Profile</string>
+    <string name="send_to_computer">Send to computer</string>
+    <string name="ask_selected_text">Ask</string>
+    <string name="rewrite_selected_text">Rewrite</string>
 </resources>

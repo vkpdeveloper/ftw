@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple Icons: Asana (CC0 1.0, simpleicons.org) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 18.78 12.653 c -2.882 0 -5.22 2.336 -5.22 5.22 s 2.338 5.22 5.22 5.22 5.22 -2.34 5.22 -5.22 -2.336 -5.22 -5.22 -5.22 z m -13.56 0 c -2.88 0 -5.22 2.337 -5.22 5.22 s 2.338 5.22 5.22 5.22 5.22 -2.338 5.22 -5.22 -2.336 -5.22 -5.22 -5.22 z m 12 -6.525 c 0 2.883 -2.337 5.22 -5.22 5.22 -2.882 0 -5.22 -2.337 -5.22 -5.22 0 -2.88 2.338 -5.22 5.22 -5.22 2.883 0 5.22 2.34 5.22 5.22 z" />
+</vector>

@@ -1,9 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import android.view.Gravity
+import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.activity.result.ActivityResultLauncher
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,13 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -25,295 +17,374 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.MainViewModel
-import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
-import com.vkpdeveloper.ftw.data.AppModel
+import com.vkpdeveloper.ftw.applock.AppLock
+import com.vkpdeveloper.ftw.config.AppConfig
+import com.vkpdeveloper.ftw.config.AppConfigStore
+import com.vkpdeveloper.ftw.backup.BackupController
+import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.storage.FtwRoot
+import com.vkpdeveloper.ftw.helper.SystemCommandHelper
+import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
+import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.ai.AiMode
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.ScreenLockNeededSheet
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
-import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
-import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
+import com.vkpdeveloper.ftw.widgets.WidgetsLab
 
-private sealed class SettingsSubScreen {
-    object Main : SettingsSubScreen()
-    object Personalization : SettingsSubScreen()
-    object Gestures : SettingsSubScreen()
-    object Search : SettingsSubScreen()
-    object AI : SettingsSubScreen()
-    object LifeOS : SettingsSubScreen()
-    object System : SettingsSubScreen()
-    object PausedApps : SettingsSubScreen()
-    object Backup : SettingsSubScreen()
+/** Every page inside Settings, with the page back goes to. */
+enum class SettingsPane(val parent: SettingsPane?) {
+    MAIN(null),
+    APPEARANCE(MAIN),
+    HABITS(MAIN),
+    NEW_HABIT(HABITS),
+    HABIT(HABITS),
+    HABIT_HISTORY(HABIT),
+    SEARCH(MAIN),
+    FINANCE(MAIN),
+    SPENDING(FINANCE),
+    BUDGET(FINANCE),
+    SUBSCRIPTIONS(FINANCE),
+    CURRENCY(FINANCE),
+    AI(MAIN),
+    AI_SCOPES(AI),
+    SETUP(MAIN),
+    // Opened from Setup and from Finance; back returns to Setup.
+    SPEND_WIZARD(SETUP),
+    BACKUP(MAIN),
+    SYSTEM(MAIN),
+    PAUSED_APPS(SYSTEM),
+    APP_LOCK(SYSTEM),
+    OFFERS(MAIN),
+    PROFILES(MAIN),
+    PROFILE(PROFILES),
+    COMPUTERS(MAIN),
+    PAIR_COMPUTER(COMPUTERS),
 }
 
+/**
+ * App lock's page shows only right after a successful prompt, and Pair a
+ * computer opens a pairing window only while it shows, so a Settings
+ * restored after a recreate or process death opens one level up instead.
+ */
+private val PaneSaver = Saver<SettingsPane, SettingsPane>(
+    save = {
+        when (it) {
+            SettingsPane.APP_LOCK -> SettingsPane.SYSTEM
+            SettingsPane.PAIR_COMPUTER -> SettingsPane.COMPUTERS
+            else -> it
+        }
+    },
+    restore = { it },
+)
+
+/**
+ * Settings as a view inside home. [insets] keeps every page clear of the
+ * status bar and the dock. Back walks up one page at a time; from the top
+ * page it is home's back that returns to Essentials.
+ */
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
-    prefs: Prefs,
-    notificationPermissionLauncher: ActivityResultLauncher<String>,
-    onNavigateToHabits: () -> Unit,
-    onNavigateToSetup: () -> Unit,
-    onNavigateToSpendSetup: () -> Unit,
-    onNavigateToChatGpt: () -> Unit,
+    chatGptViewModel: ChatGptViewModel,
+    insets: PaddingValues,
+    onOpenChat: () -> Unit,
     onMeetYourBot: () -> Unit,
-    chatGptState: ChatGptUiState,
-    onRefreshChatGpt: () -> Unit,
-    onSelectChatGptModel: (String) -> Unit,
-    onSelectChatGptReasoning: (String) -> Unit,
-    onSignOutChatGpt: () -> Unit,
+    onShowTour: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
     val privacyMode = remember { mutableStateOf(prefs.privacyMode) }
-    var currentScreen by remember { mutableStateOf<SettingsSubScreen>(SettingsSubScreen.Main) }
-    val context = androidx.compose.ui.platform.LocalContext.current
+    // Saveable so a theme or text size change (which recreates the activity)
+    // lands back on the same page. Never back inside App lock, though: see PaneSaver.
+    var pane by rememberSaveable(stateSaver = PaneSaver) { mutableStateOf(SettingsPane.MAIN) }
+    // The habit HABIT and HABIT_HISTORY show.
+    var habitId by rememberSaveable { mutableStateOf("") }
+    var profileId by rememberSaveable { mutableStateOf("") }
+    val chatGptState by chatGptViewModel.uiState.collectAsStateWithLifecycle()
+    // Opening App lock and every change to it asks for the fingerprint or
+    // screen lock, every time. Its page closes whenever FTW goes to the
+    // background or the screen turns off, so coming back asks again.
+    var needsScreenLock by remember { mutableStateOf(false) }
+    if (needsScreenLock) ScreenLockNeededSheet(onDismiss = { needsScreenLock = false })
+    val appLock = remember(context) { AppLock.changes(context, onNoScreenLock = { needsScreenLock = true }) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (pane == SettingsPane.APP_LOCK) pane = SettingsPane.SYSTEM
+    }
+    fun openAppLock() {
+        viewModel.getAppList()
+        appLock.ask("Open App lock") { pane = SettingsPane.APP_LOCK }
+    }
+    // From drawer search. Lands on System first, so a cancelled prompt still
+    // leaves the App lock row in view.
+    val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
+    LaunchedEffect(appLockRequested) {
+        if (!appLockRequested) return@LaunchedEffect
+        viewModel.openAppLock.value = false
+        pane = SettingsPane.SYSTEM
+        openAppLock()
+    }
+    val paneRequested by viewModel.openSettingsPane.collectAsStateWithLifecycle()
+    LaunchedEffect(paneRequested) {
+        val requested = paneRequested ?: return@LaunchedEffect
+        viewModel.openSettingsPane.value = null
+        pane = requested
+    }
+    // A config.json load or a restore applies everything except App lock.
+    // If it changes App lock, a successful prompt applies that part too;
+    // [then] runs either way.
+    fun applyLoadedLock(loaded: AppConfig?, then: () -> Unit) {
+        val held = loaded?.let { AppConfigStore.heldBackLock(prefs, it) } ?: return then()
+        appLock.ask(AppLock.APPLY_LOADED, onDenied = then) {
+            AppLock.apply(context, held)
+            then()
+        }
+    }
 
-    // First settings open: show about dialog
-    remember {
+    LaunchedEffect(Unit) {
+        viewModel.isFtwDefault()
+        chatGptViewModel.refreshLocalSettings()
         if (prefs.firstSettingsOpen) {
             viewModel.showDialog.postValue(Constants.Dialog.ABOUT)
             prefs.firstSettingsOpen = false
         }
-        true
-    }
-
-    // Pro message
-    remember {
-        if (prefs.proMessageShown.not() && prefs.userState == Constants.UserState.SHARE) {
+        if (!prefs.proMessageShown && prefs.userState == Constants.UserState.SHARE) {
             prefs.proMessageShown = true
             viewModel.showDialog.postValue(Constants.Dialog.PRO_MESSAGE)
         }
-        true
     }
-
-    // Observe isFtwDefault to increment hint counter
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(viewModel, lifecycleOwner) {
         val observer = androidx.lifecycle.Observer<Boolean> { isDefault ->
             if (isDefault) prefs.toShowHintCounter += 1
         }
         viewModel.isFtwDefault.observe(lifecycleOwner, observer)
-        onDispose {
-            viewModel.isFtwDefault.removeObserver(observer)
-        }
+        onDispose { viewModel.isFtwDefault.removeObserver(observer) }
     }
 
-    // Back navigation: return to main menu from sub-screens
-    if (currentScreen != SettingsSubScreen.Main) {
-        BackHandler {
-            currentScreen = if (currentScreen == SettingsSubScreen.PausedApps) {
-                SettingsSubScreen.System
-            } else {
-                SettingsSubScreen.Main
-            }
+    val assistantHandoff by com.vkpdeveloper.ftw.assistant.AssistantHandoff.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(assistantHandoff) {
+        val handoff = assistantHandoff ?: return@LaunchedEffect
+        pane = when (handoff) {
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS -> SettingsPane.AI
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.COMPUTERS_SETTINGS -> SettingsPane.COMPUTERS
+            else -> return@LaunchedEffect
         }
+        com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(handoff)
+    }
+    LaunchedEffect(pane) { com.vkpdeveloper.ftw.analytics.Analytics.settingsOpened(pane.name) }
+    val parent = pane.parent
+    BackHandler(enabled = parent != null) { if (parent != null) pane = parent }
+    val up: () -> Unit = { parent?.let { pane = it } }
+    // Pages on the way back (Settings under Setup, say) keep their scroll, so
+    // back lands where you left. Any other page opens fresh from the top.
+    val pageStates = rememberSaveableStateHolder()
+    LaunchedEffect(pane) {
+        val path = generateSequence(pane) { it.parent }.toSet()
+        SettingsPane.entries.filterNot { it in path }.forEach { pageStates.removeState(it.name) }
     }
 
-    CompositionLocalProvider(LocalPrivacyMode provides privacyMode) {
-        AnimatedContent(
-            targetState = currentScreen,
-            label = "settings_nav",
-            transitionSpec = {
-                val forward = when {
-                    initialState == SettingsSubScreen.Main -> true
-                    initialState == SettingsSubScreen.System && targetState == SettingsSubScreen.PausedApps -> true
-                    else -> false
+    CompositionLocalProvider(LocalPrivacyMode provides privacyMode, LocalSettingsInsets provides insets) {
+        CapabilityEnabler(prefs) { enable ->
+            // Glass: one scrim behind every page, so it stays put while pages slide.
+            SettingsBackdrop {
+            AnimatedContent(
+                targetState = pane,
+                label = "settingsPane",
+                transitionSpec = {
+                    // Going up slides back; anything else (deeper, or across
+                    // to a sibling like a new habit's page) comes in from the right.
+                    val goingUp = generateSequence(initialState.parent) { it.parent }.contains(targetState)
+                    val dir = if (goingUp) -1 else 1
+                    val slide = tween<IntOffset>(220)
+                    val fade = tween<Float>(220)
+                    (slideInHorizontally(slide) { dir * it / 6 } + fadeIn(fade)) togetherWith
+                        (slideOutHorizontally(slide) { -dir * it / 6 } + fadeOut(fade))
+                },
+            ) { current ->
+                pageStates.SaveableStateProvider(current.name) {
+                    when (current) {
+                        SettingsPane.MAIN -> SettingsRoot(
+                            prefs = prefs,
+                            enable = enable,
+                            aiName = prefs.aiMode.let { if (it == AiMode.ON) chatGptState.persona.botName else it.label },
+                            onOpen = { pane = it },
+                            onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
+                        )
+                        SettingsPane.HABITS -> HabitsPage(
+                            onBack = up,
+                            onNew = { pane = SettingsPane.NEW_HABIT },
+                            onOpen = {
+                                habitId = it
+                                pane = SettingsPane.HABIT
+                            },
+                        )
+                        SettingsPane.NEW_HABIT -> NewHabitPage(onEnable = enable, onBack = up, onAdded = up)
+                        SettingsPane.HABIT -> HabitPage(
+                            habitId = habitId,
+                            onEnable = enable,
+                            onBack = up,
+                            onOpenHistory = { pane = SettingsPane.HABIT_HISTORY },
+                        )
+                        SettingsPane.HABIT_HISTORY -> HabitHistoryPage(habitId = habitId, onBack = up)
+                        SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
+                        SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onEnable = enable, onBack = up)
+                        SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it })
+                        SettingsPane.SPENDING -> SpendingPage(onBack = up)
+                        SettingsPane.BUDGET -> BudgetPage(
+                            prefs = prefs,
+                            onEnable = enable,
+                            onBack = up,
+                            onOpenSubscriptions = { pane = SettingsPane.SUBSCRIPTIONS },
+                        )
+                        SettingsPane.SUBSCRIPTIONS -> SubscriptionsPage(onEnable = enable, onBack = up)
+                        SettingsPane.CURRENCY -> CurrencyPage(prefs, onBack = up)
+                        SettingsPane.AI -> AiPage(
+                            prefs = prefs,
+                            state = chatGptState,
+                            onBack = up,
+                            onOpenChat = onOpenChat,
+                            onMeetYourBot = onMeetYourBot,
+                            onRefresh = chatGptViewModel::refreshLocalSettings,
+                            onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
+                            onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
+                            onSignOut = chatGptViewModel::disconnect,
+                            onOpenScopes = { pane = SettingsPane.AI_SCOPES },
+                        )
+                        SettingsPane.AI_SCOPES -> AiScopesPage(prefs, onBack = up)
+                        SettingsPane.SETUP -> SetupPage(
+                            prefs = prefs,
+                            onEnable = enable,
+                            onBack = up,
+                            onShowTour = {
+                                pane = SettingsPane.MAIN
+                                onShowTour()
+                            },
+                        )
+                        SettingsPane.SPEND_WIZARD -> SpendTrackerSetupPage(prefs, onEnable = enable, onDone = up)
+                        SettingsPane.BACKUP -> BackupPage(
+                            prefs = prefs,
+                            applyLoadedLock = ::applyLoadedLock,
+                            onBack = up,
+                            // Recreate so the restored Prefs (text size, font, ink,
+                            // currency, aliases) are read again from the start.
+                            onRestoreFinished = { (context as? android.app.Activity)?.recreate() },
+                        )
+                        SettingsPane.SYSTEM -> SystemPage(
+                            prefs = prefs,
+                            applyLoadedLock = ::applyLoadedLock,
+                            onEnable = enable,
+                            onBack = up,
+                            onOpenPausedApps = {
+                                viewModel.getAppList()
+                                pane = SettingsPane.PAUSED_APPS
+                            },
+                            onOpenAppLock = ::openAppLock,
+                            onRebuildMoney = viewModel::rebuildSpentsDatabase,
+                        )
+                        SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
+                        SettingsPane.APP_LOCK -> AppLockPage(
+                            viewModel = viewModel,
+                            prefs = prefs,
+                            changes = appLock,
+                            onEnable = enable,
+                            onBack = up,
+                        )
+                        SettingsPane.OFFERS -> OffersPage(prefs, onEnable = enable, onBack = up)
+                        SettingsPane.PROFILES -> ProfilesPage(onBack = up, onOpen = {
+                            profileId = it
+                            pane = SettingsPane.PROFILE
+                        })
+                        SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
+                        SettingsPane.COMPUTERS -> ComputersPage(prefs, onEnable = enable, onBack = up, onPair = { pane = SettingsPane.PAIR_COMPUTER })
+                        SettingsPane.PAIR_COMPUTER -> PairComputerPage(onBack = up)
+                    }
                 }
-                val dir = if (forward) 1 else -1
-                val spec = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 200)
-                val fade = tween<Float>(durationMillis = 200)
-                (slideInHorizontally(spec) { w -> dir * w / 6 } + fadeIn(fade)) togetherWith
-                    (slideOutHorizontally(spec) { w -> -dir * w / 6 } + fadeOut(fade))
-            },
-        ) { screen ->
-            when (screen) {
-                SettingsSubScreen.Main -> SettingsMainMenu(
-                    prefs = prefs,
-                    onNavigate = { currentScreen = it },
-                    onNavigateToHabits = onNavigateToHabits,
-                    onNavigateToSetup = onNavigateToSetup,
-                )
-                SettingsSubScreen.Personalization -> PersonalizationScreen(
-                    prefs = prefs,
-                    viewModel = viewModel,
-                )
-                SettingsSubScreen.Gestures -> GesturesScreen(
-                    prefs = prefs,
-                    viewModel = viewModel,
-                )
-                SettingsSubScreen.Search -> SearchScreen(
-                    prefs = prefs,
-                    viewModel = viewModel,
-                )
-                SettingsSubScreen.AI -> ChatGptSettingsScreen(
-                    prefs = prefs,
-                    state = chatGptState,
-                    onOpenChat = onNavigateToChatGpt,
-                    onMeetYourBot = onMeetYourBot,
-                    onRefresh = onRefreshChatGpt,
-                    onSelectModel = onSelectChatGptModel,
-                    onSelectReasoning = onSelectChatGptReasoning,
-                    onSignOut = onSignOutChatGpt,
-                )
-                SettingsSubScreen.LifeOS -> LifeOsScreen(
-                    prefs = prefs,
-                    viewModel = viewModel,
-                    notificationPermissionLauncher = notificationPermissionLauncher,
-                    onNavigateToSpendSetup = onNavigateToSpendSetup,
-                )
-                SettingsSubScreen.System -> SystemScreen(
-                    prefs = prefs,
-                    viewModel = viewModel,
-                    onOpenPausedApps = {
-                        viewModel.getAppList()
-                        currentScreen = SettingsSubScreen.PausedApps
-                    },
-                )
-                SettingsSubScreen.PausedApps -> PausedAppsScreen(viewModel = viewModel)
-                SettingsSubScreen.Backup -> BackupScreen(
-                    prefs = prefs,
-                    // Recreate so attachBaseContext and onCreate re-read the
-                    // restored Prefs (text scale, font, ink, currency, aliases).
-                    onRestoreFinished = { (context as? android.app.Activity)?.recreate() },
-                )
+            }
             }
         }
     }
 }
 
 @Composable
-private fun SettingsMainMenu(
+private fun SettingsRoot(
     prefs: Prefs,
-    onNavigate: (SettingsSubScreen) -> Unit,
-    onNavigateToHabits: () -> Unit,
-    onNavigateToSetup: () -> Unit,
+    enable: EnableCapability,
+    aiName: String,
+    onOpen: (SettingsPane) -> Unit,
+    onStartDeepMode: () -> Unit,
 ) {
-    // Dynamic subtitles
-    val themeLabel = when (prefs.appTheme) {
-        AppCompatDelegate.MODE_NIGHT_YES -> "Dark"
-        AppCompatDelegate.MODE_NIGHT_NO -> "Light"
-        else -> "System"
+    val context = LocalContext.current
+    val setupOn = remember {
+        SETUP_CAPABILITIES.count { PermissionStatus.isGranted(context, prefs, it) }
     }
-    val alignLabel = when (prefs.homeAlignment) {
-        Gravity.START -> "Left"
-        Gravity.END -> "Right"
-        else -> "Center"
+    // Android P+ locks through the accessibility service; older versions use
+    // device admin, which HomeFragment checks through lockModeOn.
+    val usesService = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+    var lockOn by remember { mutableStateOf(if (usesService) isAccessServiceEnabled(context) else prefs.lockModeOn) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (usesService) lockOn = isAccessServiceEnabled(context)
     }
-    val personalizationSub = "$themeLabel · ${prefs.homeAppsNum} apps · $alignLabel"
-
-    val swipeDown = if (prefs.swipeDownAction == Constants.SwipeDownAction.NOTIFICATIONS) "Notifications" else "Search"
-    val gesturesSub = "Swipe down: $swipeDown"
-
-    val shortcutsSub = when {
-        !prefs.drawerShortcutsEnabled -> "Shortcuts off"
-        prefs.drawerShortcutScope == com.vkpdeveloper.ftw.config.SearchConfig.SHORTCUT_SCOPE_SELECTED -> {
-            val count = prefs.drawerShortcutEnabledPackages.size
-            if (count == 0) "Shortcuts on · no apps selected" else "Shortcuts on · $count apps selected"
-        }
-        prefs.drawerShortcutDisabledPackages.isEmpty() -> "Shortcuts on · all apps"
-        else -> "Shortcuts on · ${prefs.drawerShortcutDisabledPackages.size} apps hidden"
+    var turnOffLock by remember { mutableStateOf(false) }
+    if (turnOffLock) AccessibilityOffSheet(onDismiss = { turnOffLock = false })
+    val offersOn = remember {
+        prefs.offersFilterEnabled && PermissionStatus.isGranted(context, prefs, PermissionStatus.Capability.NOTIFICATION_LISTENER)
     }
-
-    val financeSub = if (prefs.budgetIncome > 0) "Budget set · Spents active" else "Spents & Budget"
-
-    // Live capability count for the Setup hub row.
-    val context = androidx.compose.ui.platform.LocalContext.current
-
-    val systemSub = if (FtwRoot.isCustom(context)) "Root synced to your folder" else "Root in app storage"
-
-    val setupCaps = com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability.entries
-    val setupOn = setupCaps.count {
-        com.vkpdeveloper.ftw.onboarding.PermissionStatus.isGranted(context, prefs, it)
-    }
-    val setupSub = "$setupOn of ${setupCaps.size} capabilities on"
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
-    ) {
-        // Nine identical full-width cards gave no sense of where anything was
-        // and pushed Setup off the first screen. Grouped like the Setup hub:
-        // how the launcher looks and moves, what it tracks, and the plumbing.
-        FtwText(text = "Settings", style = FtwTheme.typography.textLarge)
-        Spacer(Modifier.height(4.dp))
-        FtwText(
-            text = "ftw ${com.vkpdeveloper.ftw.BuildConfig.VERSION_NAME}",
-            style = FtwTheme.typography.textSmall,
-            color = FtwTheme.colors.primaryTrans50,
-        )
-        Spacer(Modifier.height(20.dp))
-
-        MenuGroup(title = "Launcher") {
-            MenuRow(
-                title = "Personalization",
-                subtitle = personalizationSub,
-                onClick = { onNavigate(SettingsSubScreen.Personalization) },
-            )
-            MenuDivider()
-            MenuRow(
-                title = "Gestures",
-                subtitle = gesturesSub,
-                onClick = { onNavigate(SettingsSubScreen.Gestures) },
-            )
-            MenuDivider()
-            MenuRow(
-                title = "Search",
-                subtitle = shortcutsSub,
-                onClick = { onNavigate(SettingsSubScreen.Search) },
-            )
+    WidgetsLab.ensureLoaded(context)
+    val widgetsOn by WidgetsLab.enabled.collectAsStateWithLifecycle()
+    SettingsPage(title = "Settings", onBack = null) {
+        SettingsCard(label = "Launcher") {
+            NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
+            NavRow("Appearance", value = FtwFontController.selected.displayName) { onOpen(SettingsPane.APPEARANCE) }
+            NavRow("Search") { onOpen(SettingsPane.SEARCH) }
+            SwitchRow("Double-tap to lock", lockOn) { on ->
+                when {
+                    !usesService -> {
+                        prefs.lockModeOn = on
+                        lockOn = on
+                    }
+                    on -> enable(PermissionStatus.Capability.ACCESSIBILITY, "Double-tap empty space on home to lock the phone.")
+                    else -> turnOffLock = true
+                }
+            }
         }
-
-        Spacer(Modifier.height(12.dp))
-
-        MenuGroup(title = "Life") {
-            MenuRow(
-                title = "Habits",
-                subtitle = "Daily tracking",
-                onClick = { onNavigateToHabits() },
-            )
-            MenuDivider()
-            MenuRow(
-                title = "Finance",
-                subtitle = financeSub,
-                onClick = { onNavigate(SettingsSubScreen.LifeOS) },
-            )
-            MenuDivider()
-            MenuRow(
-                title = "AI",
-                subtitle = if (prefs.chatGptEnabled) "Enabled" else "Not connected",
-                onClick = { onNavigate(SettingsSubScreen.AI) },
-            )
+        SettingsCard(label = "Life") {
+            NavRow("Habits") { onOpen(SettingsPane.HABITS) }
+            NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
+            NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
+            ActionRow("Deep mode", "Start") {
+                val missing = SystemCommandHelper.missingCapability(context, SystemCommandHelper.ID_DEEP_MODE_ON)
+                if (missing != null) enable(missing, "Deep mode needs it to turn on Do Not Disturb.") else onStartDeepMode()
+            }
         }
-
-        Spacer(Modifier.height(12.dp))
-
-        MenuGroup(title = "Device") {
-            MenuRow(
-                title = "Setup",
-                subtitle = setupSub,
-                onClick = { onNavigateToSetup() },
-            )
-            MenuDivider()
-            MenuRow(
-                title = "Backup",
-                // Read from the controller, not prefs: SharedPreferences reads don't
-                // recompose, so a just-finished backup would show a stale subtitle.
-                subtitle = com.vkpdeveloper.ftw.backup.BackupController.menuSubtitle(context),
-                onClick = { onNavigate(SettingsSubScreen.Backup) },
-            )
-            MenuDivider()
-            MenuRow(
-                title = "System",
-                subtitle = systemSub,
-                onClick = { onNavigate(SettingsSubScreen.System) },
-            )
+        SettingsCard(label = "Device") {
+            NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }
+            // Read from the controller: a just-finished backup isn't in Prefs yet.
+            NavRow("Backup", value = BackupController.menuSubtitle(context)) { onOpen(SettingsPane.BACKUP) }
+            NavRow("Offers", value = if (offersOn) "On" else "Off") { onOpen(SettingsPane.OFFERS) }
+            NavRow("Computers", value = computersValue(prefs)) { onOpen(SettingsPane.COMPUTERS) }
+            NavRow("System") { onOpen(SettingsPane.SYSTEM) }
         }
-
-        Spacer(Modifier.height(64.dp))
+        SettingsCard(label = "Labs") {
+            // Off removes every placed widget at once; the dock entry goes with it.
+            SwitchRow("Widgets", widgetsOn) { WidgetsLab.setEnabled(context, it) }
+        }
+        SettingsNote("ftw ${BuildConfig.VERSION_NAME}")
     }
 }

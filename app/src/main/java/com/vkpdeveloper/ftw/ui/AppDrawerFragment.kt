@@ -5,11 +5,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
-import android.os.UserHandle
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,43 +23,70 @@ import androidx.navigation.fragment.findNavController
 import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.analytics.Analytics
+import com.vkpdeveloper.ftw.clipboard.ClipImages
 import com.vkpdeveloper.ftw.clipboard.ClipboardDatabase
+import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
-import com.vkpdeveloper.ftw.chatgpt.ChatGptActivity
+import com.vkpdeveloper.ftw.chatgpt.ChatGptFragment
+import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatGptScreen
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.storage.FtwRoot
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
-import com.vkpdeveloper.ftw.finance.SmsTransactionParser
+import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.ContactsHelper
+import com.vkpdeveloper.ftw.helper.SettingsHelper
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
+import com.vkpdeveloper.ftw.link.LinkClipboard
+import com.vkpdeveloper.ftw.links.LinkController
+import com.vkpdeveloper.ftw.links.LinkOpener
+import com.vkpdeveloper.ftw.links.LinkUrls
+import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcuts
 import com.vkpdeveloper.ftw.helper.openAppInfo
 import com.vkpdeveloper.ftw.helper.openSearch
 import com.vkpdeveloper.ftw.helper.isSystemApp
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.helper.uninstall
-import com.vkpdeveloper.ftw.ranker.DrawerItem
-import com.vkpdeveloper.ftw.ranker.FeatureExtractor
-import com.vkpdeveloper.ftw.ranker.NeuralRanker
-import com.vkpdeveloper.ftw.ranker.RankerDatabase
-import com.vkpdeveloper.ftw.ranker.SelectionEvent
-import com.vkpdeveloper.ftw.ranker.SmartType
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.ranker.SearchPick
+import com.vkpdeveloper.ftw.ranker.UsageIds
+import com.vkpdeveloper.ftw.ranker.UsageStore
+import com.vkpdeveloper.ftw.ranker.usageId
+import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerBackdrop
 import com.vkpdeveloper.ftw.ui.compose.screens.AppDrawerScreen
+import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
+import com.vkpdeveloper.ftw.ui.compose.screens.home.SearchMarks
+import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.EnterAction
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.enterAction
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.mayAutoOpen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.json.JSONArray
+import kotlinx.coroutines.withContext
 
 class AppDrawerFragment : Fragment() {
 
@@ -68,57 +95,38 @@ class AppDrawerFragment : Fragment() {
 
     private var flag = Constants.FLAG_LAUNCH_APP
     private var canRename = false
-    private var pendingPhoneNumber: String? = null
 
-    // ── Neural ranker ──
-    private var rankerDb: RankerDatabase? = null
-    private var neuralRanker: NeuralRanker? = null
-    private var selectionCount: Int = 0
-    private var mruList: MutableList<String> = mutableListOf()
-    private var transitionScores: Map<String, Float> = emptyMap()
-    private var lastOpenedItemId: String? = null
-
-    companion object {
-        private const val PREF_SELECTION_COUNT = "neural_selection_count"
-        private const val PREF_LAST_ITEM = "neural_last_item_id"
-        private const val PREF_MRU_LIST = "neural_mru_list"
-        private const val MRU_MAX_SIZE = 100
-    }
+    /** Set once something was opened from this search; a search closed without one is a give-up. */
+    private var picked = false
 
     private val viewModel: MainViewModel by activityViewModels()
+    private val chatGptViewModel: ChatGptViewModel by activityViewModels()
     private var clipboardCollectJob: Job? = null
     private var queryFilterJob: Job? = null
+
+    /**
+     * Bumped when data the results depend on changes (apps, links, contacts,
+     * ranker). Conflated and collected with collectLatest, so the burst on
+     * drawer open costs one or two filter runs instead of five.
+     */
+    private val refreshRequests = MutableStateFlow(0)
     private var contactsLoaded = false
-    private var contactsPermissionRequested = false
     private var clipboardLoaded = false
     private var subscriptionsLoaded = false
-    private var aiAppsLoaded = false
 
     // Compose state
     private var query by mutableStateOf("")
     private var showTip by mutableStateOf(false)
-    private var showAiPicker by mutableStateOf(false)
-    private var pendingAiUri by mutableStateOf<Uri?>(null)
+
+    /** True once a message was sent to the AI from here: the chat replaces the results. */
+    private var chatOpen by mutableStateOf(false)
     private var suppressAutoLaunch = false
 
-    private val contactsPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            ContactsHelper.clearCache()
-            loadContacts()
-        }
-    }
+    /** Search types turned off in Settings > Search, read once per drawer open. */
+    private var off: Set<SearchType> = emptySet()
 
-    private val callPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        pendingPhoneNumber?.let { phoneNumber ->
-            if (isGranted) makeCallInternal(phoneNumber)
-            else requireContext().showToast("Call permission denied")
-            pendingPhoneNumber = null
-        }
-    }
+    /** Set while the drawer is on screen: explains a missing grant before a command sends the user to Android. */
+    private var enableCapability: EnableCapability? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -126,13 +134,14 @@ class AppDrawerFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         prefs = Prefs(requireContext())
+        off = prefs.searchTypesOff
         arguments?.let {
             flag = it.getInt(Constants.Key.FLAG, Constants.FLAG_LAUNCH_APP)
             canRename = it.getBoolean(Constants.Key.RENAME, false)
         }
         drawerState = AppDrawerState(requireContext(), flag)
 
-        initRankerIfNeeded()
+        loadUsage()
         initObservers()
 
         // Undo auto-launch: if the user came back within 500ms, restore the query
@@ -143,8 +152,12 @@ class AppDrawerFragment : Fragment() {
         }
         viewModel.autoLaunchUndoQuery = null
 
+        viewLifecycleOwner.lifecycleScope.launch {
+            refreshRequests.collectLatest { drawerState.filter(query) }
+        }
+
         // Pre-load contacts on drawer open if permission already granted
-        if (flag == Constants.FLAG_LAUNCH_APP &&
+        if (flag == Constants.FLAG_LAUNCH_APP && SearchType.PEOPLE !in off &&
             ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         ) {
             loadContacts()
@@ -157,63 +170,80 @@ class AppDrawerFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                FtwTheme {
-                    AppDrawerScreen(
-                        state = drawerState,
-                        flag = flag,
-                        appLabelGravity = prefs.appLabelAlignment,
-                        canRename = canRename,
-                        showTip = showTip,
-                        autoShowKeyboard = prefs.autoShowKeyboard,
-                        query = query,
-                        onQueryChange = ::onQueryChange,
-                        onQuerySubmit = ::onQuerySubmit,
-                        onRenameClick = ::onRenameClick,
-                        onAppClick = ::onAppClick,
-                        onAppLongClickInfo = ::onAppInfo,
-                        onAppLongClickDelete = ::onAppDelete,
-                        onAppLongClickRename = ::onAppRename,
-                        onAppLongClickSetAlias = ::onAppSetAlias,
-                        onContactClick = ::onContactClick,
-                        onCalculatorClick = { copyToClipboard(it.result) },
-                        onCurrencyClick = { copyToClipboard(it.result) },
-                        onTimezoneClick = { copyToClipboard("${it.inputTime} ${it.fromTz} → ${it.result} ${it.toTz}") },
-                        onSettingsClick = ::onSettingsClick,
-                        onDateMathClick = { copyToClipboard(it.result) },
-                        onSystemCommandClick = ::onSystemCommandClick,
-                        onAppActionClick = ::onAppActionClick,
-                        onClipboardHistoryClick = { enterClipboardMode() },
-                        onClipboardBackClick = { exitClipboardMode() },
-                        onClipboardItemClick = ::onClipboardItemClick,
-                        onClipboardItemDelete = ::onClipboardItemDelete,
-                        onAskAiClick = { enterAiMode() },
-                        onChatGptNewChatClick = ::openNewChatGpt,
-                        onChatGptPromptClick = { openChatGptPrompt(it.query) },
-                        onChatGptHistoryClick = ::openChatGptHistory,
-                        onAiBackClick = { exitAiMode() },
-                        onAiFileClick = ::onAiFileClick,
-                        onSubscriptionsClick = { enterSubscriptionsMode() },
-                        onSubscriptionsBackClick = { exitSubscriptionsMode() },
-                        onPhoneCallClick = { closeDrawerThenLaunch { makeCall(it.e164) } },
-                        onWhatsAppClick = { openWhatsApp(it.e164) },
-                        onQuickLogClick = ::onQuickLogClick,
-                        onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
-                        onOverScrollExit = ::checkMessageAndExit,
-                        onKeyboardHidden = {},
-                    )
-                    if (showAiPicker && pendingAiUri != null) {
-                        com.vkpdeveloper.ftw.ui.compose.screens.settings.AiPickerDialog(
-                            onPick = { app ->
-                                showAiPicker = false
-                                launchAiApp(app, pendingAiUri!!)
-                                pendingAiUri = null
+                FtwTheme(darkTheme = true) {
+                    AppDrawerBackdrop {
+                    CapabilityEnabler(prefs) { enable ->
+                        enableCapability = enable
+                        AppDrawerScreen(
+                            state = drawerState,
+                            flag = flag,
+                            // Always centred, matching home. The old alignment
+                            // pref is ignored so search never jumps to a side.
+                            appLabelGravity = Gravity.CENTER,
+                            canRename = canRename,
+                            showTip = showTip,
+                            autoShowKeyboard = prefs.autoShowKeyboard,
+                            query = query,
+                            onQueryChange = ::onQueryChange,
+                            onQuerySubmit = ::onQuerySubmit,
+                            onRenameClick = ::onRenameClick,
+                            onAppClick = ::onAppClick,
+                            essentialSlotOf = { app ->
+                                Essentials.list(prefs).firstOrNull { it.pkg == app.appPackage && it.user == app.user.toString() }?.slot
                             },
-                            onDismiss = { showAiPicker = false; pendingAiUri = null },
+                            onAppToggleEssential = ::onToggleEssential,
+                            searchMarksOf = ::searchMarksOf,
+                            onAppLongClickInfo = ::onAppInfo,
+                            onAppLongClickDelete = ::onAppDelete,
+                            onAppLongClickRename = ::onAppRename,
+                            onAppLongClickSetAlias = ::onAppSetAlias,
+                            onContactClick = ::onContactClick,
+                            onCalculatorClick = { used(Analytics.Feature.CALCULATOR); copyToClipboard(it.result) },
+                            onCurrencyClick = { used(Analytics.Feature.CURRENCY); copyToClipboard(it.result) },
+                            onTimezoneClick = {
+                                used(Analytics.Feature.TIMEZONE)
+                                copyToClipboard("${it.inputTime} ${it.fromTz} → ${it.result} ${it.toTz}")
+                            },
+                            onSettingsClick = ::onSettingsClick,
+                            onDateMathClick = { used(Analytics.Feature.DATE_MATH); copyToClipboard(it.result) },
+                            onSystemCommandClick = ::onSystemCommandClick,
+                            onAppActionClick = ::onAppActionClick,
+                            onClipboardHistoryClick = { used(Analytics.Feature.CLIPBOARD); enterClipboardMode() },
+                            onClipboardBackClick = { exitClipboardMode() },
+                            onClipboardItemClick = ::onClipboardItemClick,
+                            onClipboardItemDelete = ::onClipboardItemDelete,
+                            onChatGptNewChatClick = ::openNewChatGpt,
+                            onChatGptHistoryClick = ::openChatGptHistory,
+                            onSubscriptionsClick = { used(Analytics.Feature.SUBSCRIPTIONS); enterSubscriptionsMode() },
+                            onSubscriptionsBackClick = { exitSubscriptionsMode() },
+                            onPhoneCallClick = { used(Analytics.Feature.CALL_NUMBER); closeDrawerThenLaunch { makeCall(it.e164) } },
+                            onWhatsAppClick = { used(Analytics.Feature.WHATSAPP); openWhatsApp(it.e164) },
+                            onQuickLogClick = ::onQuickLogClick,
+                            onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
+                            onLinkClick = ::onLinkClick,
+                            onShortcutClick = ::onShortcutClick,
+                            onHomeChanged = { viewModel.refreshHome(false) },
+                            onOverScrollExit = ::checkMessageAndExit,
+                            onKeyboardHidden = {},
+                            onAiSend = ::sendToAi,
+                            onWebSearch = { q ->
+                                used(Analytics.Feature.WEB_SEARCH)
+                                requireContext().openSearch(q)
+                            },
+                            chat = if (chatOpen) {
+                                { SearchChat() }
+                            } else null,
                         )
+                    }
                     }
                 }
             }
         }
+    }
+
+    /** Every use reached from search goes through here. */
+    private fun used(feature: Analytics.Feature) {
+        if (flag == Constants.FLAG_LAUNCH_APP) Analytics.use(requireContext(), feature, Analytics.Source.SEARCH)
     }
 
     // ── Query handling ──
@@ -229,14 +259,10 @@ class AppDrawerFragment : Fragment() {
             if (
                 !suppressAutoLaunch &&
                 flag == Constants.FLAG_LAUNCH_APP &&
-                newText.isNotBlank() &&
-                !newText.startsWith(" ") &&
-                SmsTransactionParser.parseManualSpend(newText, System.currentTimeMillis()) == null &&
-                com.vkpdeveloper.ftw.logs.QuickLogParser.parse(newText) == null &&
-                com.vkpdeveloper.ftw.logs.QuickLogParser.workoutSuggestions(newText) == null &&
+                mayAutoOpen(newText, off, System.currentTimeMillis()) &&
                 query == newText
             ) {
-                if (drawerState.launchSingleAppIfAvailable(::onAppClick)) {
+                if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)) {
                     performHapticTick()
                     viewModel.autoLaunchUndoQuery = newText
                     viewModel.autoLaunchUndoTimestamp = System.currentTimeMillis()
@@ -247,24 +273,23 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onQuerySubmit(q: String) {
-        if (flag == Constants.FLAG_LAUNCH_APP && !q.startsWith(" ")) {
-            if (enqueueManualMoneyLog(q)) {
+        if (flag != Constants.FLAG_LAUNCH_APP) return
+        when (val action = enterAction(q, drawerState.currentResults, off, System.currentTimeMillis())) {
+            is EnterAction.LogSpend -> {
+                enqueueManualMoneyLog(action.transaction)
+                used(Analytics.Feature.SPEND_LOG)
                 findNavController().popBackStack(R.id.mainFragment, false)
-                return
             }
-            com.vkpdeveloper.ftw.logs.QuickLogParser.parse(q)?.let { entry ->
+            is EnterAction.LogQuick -> action.entry.let { entry ->
                 onQuickLogClick(SearchResult.QuickLog(entry.kind, entry.value, entry.note, entry.preview, entry.exercise))
-                return
             }
-            if (drawerState.currentResults.any { it is SearchResult.ChatGptNewChat }) {
-                openNewChatGpt()
-                return
-            }
-            if (drawerState.launchSingleAppIfAvailable(::onAppClick)) return
-            if (q.isNotBlank()) {
+            EnterAction.NewChat -> openNewChatGpt()
+            EnterAction.OpenSingle -> drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)
+            EnterAction.WebSearch -> {
+                used(Analytics.Feature.WEB_SEARCH)
                 requireContext().openSearch(q)
-                return
             }
+            EnterAction.None -> Unit
         }
     }
 
@@ -292,23 +317,35 @@ class AppDrawerFragment : Fragment() {
     private fun onAppClick(appModel: AppModel) {
         if (appModel.appPackage.isEmpty()) return
         if (flag == Constants.FLAG_LAUNCH_APP) {
-            val itemId = appItemId(appModel.appPackage, appModel.user)
-            val rank = drawerState.currentResults.indexOfFirst {
-                it is SearchResult.App && it.appPackage == appModel.appPackage && it.user == appModel.user
-            }
-            val visibleIds = drawerState.currentResults.map { it.toDrawerItemId() }
-            recordSelection(itemId, "app", query, rank, visibleIds)
-        }
-        if (flag == Constants.FLAG_LAUNCH_APP) {
+            used(Analytics.Feature.APP_OPEN)
+            val pick = pickOf(SearchResult.App(appModel.appLabel, appModel.appPackage, appModel.activityClassName, null, appModel.user))
             // Close and commit the drawer before launching the external app.
             // Otherwise the launcher can be stopped while the pop is still
             // pending, leaving a stale drawer destination when the user returns.
-            closeDrawerThenLaunch { viewModel.selectedApp(appModel, flag) }
+            closeDrawerThenLaunch { viewModel.selectedApp(appModel, flag, pick) }
         } else {
             // Set-home-app flows don't launch anything; commit and pop inline.
             viewModel.selectedApp(appModel, flag)
             findNavController().popBackStack()
         }
+    }
+
+    /**
+     * Ends this search on [result]: what was typed and the row it sat in, for
+     * the open call to record. Null outside launch search.
+     */
+    private fun pickOf(result: SearchResult): SearchPick? {
+        picked = true
+        if (flag != Constants.FLAG_LAUNCH_APP) return null
+        val id = result.usageId()
+        return SearchPick(query, drawerState.currentResults.indexOfFirst { it.usageId() == id })
+    }
+
+    /** For results search opens itself, with no shared open path to record them. */
+    private fun recordPick(result: SearchResult) {
+        val pick = pickOf(result) ?: return
+        val id = result.usageId() ?: return
+        UsageStore.recordOpen(requireContext(), id, pick)
     }
 
     /**
@@ -323,19 +360,40 @@ class AppDrawerFragment : Fragment() {
         launch()
     }
 
+    private fun onLinkClick(link: SavedLink) {
+        used(Analytics.Feature.LINK)
+        val pick = pickOf(SearchResult.Link(link))
+        closeDrawerThenLaunch { LinkOpener.open(requireContext(), link, pick) }
+    }
+
+    private fun onShortcutClick(shortcut: PinnedShortcut) {
+        used(Analytics.Feature.PINNED_SHORTCUT)
+        val pick = pickOf(SearchResult.Shortcut(shortcut))
+        closeDrawerThenLaunch { PinnedShortcuts.open(requireContext(), shortcut, pick) }
+    }
+
     private fun onContactClick(contact: SearchResult.Contact) {
         if (flag == Constants.FLAG_LAUNCH_APP) {
-            val itemId = "contact:${contact.phoneNumber}"
-            val rank = drawerState.currentResults.indexOfFirst {
-                it is SearchResult.Contact && it.phoneNumber == contact.phoneNumber
-            }
-            val visibleIds = drawerState.currentResults.map { it.toDrawerItemId() }
-            recordSelection(itemId, "contact", query, rank, visibleIds)
+            recordPick(contact)
+            used(Analytics.Feature.CONTACT_CALL)
         }
         makeCall(contact.phoneNumber)
     }
 
     private fun onSettingsClick(settings: SearchResult.Settings) {
+        recordPick(settings)
+        used(if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) Analytics.Feature.APP_LOCK else Analytics.Feature.DEVICE_SETTING)
+        if (settings.intent.action == SettingsHelper.ACTION_OPEN_APP_LOCK) {
+            viewModel.openAppLock.value = true
+            findNavController().popBackStack(R.id.mainFragment, false)
+            return
+        }
+        if (settings.intent.action == SettingsHelper.ACTION_OPEN_FTW_SETTINGS) {
+            val pane = settings.intent.getStringExtra(SettingsHelper.EXTRA_PANE)
+            viewModel.openSettingsPane.value = SettingsPane.entries.firstOrNull { it.name == pane } ?: SettingsPane.MAIN
+            findNavController().popBackStack(R.id.mainFragment, false)
+            return
+        }
         try {
             requireContext().startActivity(settings.intent)
             findNavController().popBackStack(R.id.mainFragment, false)
@@ -345,12 +403,31 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onSystemCommandClick(command: SearchResult.SystemCommand) {
+        val missing = SystemCommandHelper.missingCapability(requireContext(), command.id)
+        val enable = enableCapability
+        if (missing != null && enable != null) {
+            val why = if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
+                "Deep mode needs it to turn on Do Not Disturb."
+            } else if (missing == Capability.DND_ACCESS) {
+                "Search needs it to turn Do Not Disturb on and off."
+            } else {
+                "Search needs it to lock the phone, take screenshots and open recents or the notification shade."
+            }
+            enable(missing, why)
+            return
+        }
         val launched = SystemCommandHelper.perform(requireContext(), command.id)
         if (launched) {
-            if (command.id == "deep_mode_off") {
+            recordPick(command)
+            used(if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) Analytics.Feature.DEEP_MODE else Analytics.Feature.SYSTEM_COMMAND)
+            if (command.id == SystemCommandHelper.ID_DEEP_MODE_OFF) {
                 viewModel.showDeepModeEndDialog.call()
+            } else if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
+                viewModel.showDeepModeStartSheet.call()
             }
             findNavController().popBackStack(R.id.mainFragment, false)
+        } else if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
+            requireContext().showToast("Allow Do Not Disturb for FTW, then try again", Toast.LENGTH_LONG)
         } else {
             requireContext().showToast("Couldn't run ${command.title}")
         }
@@ -358,6 +435,8 @@ class AppDrawerFragment : Fragment() {
 
     private fun onAppActionClick(action: SearchResult.AppAction) {
         if (AppActionHelper.launch(requireContext(), action)) {
+            recordPick(action)
+            used(Analytics.Feature.APP_SHORTCUT)
             findNavController().popBackStack(R.id.mainFragment, false)
         } else {
             requireContext().showToast("Unable to open ${action.subtitle}")
@@ -365,13 +444,29 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onClipboardItemClick(item: SearchResult.ClipboardItem) {
-        copyClipboardItem(item.text)
+        val image = item.image
+        if (image == null) {
+            copyClipboardItem(item.text)
+        } else if (ClipImages.file(requireContext(), image).exists()) {
+            val context = requireContext().applicationContext
+            LinkClipboard.markHistoryImage(image)
+            ClipImages.setClip(context, image, "clip")
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                LinkClipboard.sendHistoryImage(context, image)
+            }
+            requireContext().showToast("Copied image")
+        } else {
+            // Lost with a restore, which leaves images out of the backup.
+            requireContext().showToast("That image is gone")
+            onClipboardItemDelete(item)
+        }
         exitClipboardMode()
     }
 
     private fun onClipboardItemDelete(item: SearchResult.ClipboardItem) {
+        val context = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            ClipboardDatabase.getInstance(requireContext()).clipboardDao().deleteById(item.id)
+            ClipboardHistory.delete(context, item.id)
         }
     }
 
@@ -379,6 +474,42 @@ class AppDrawerFragment : Fragment() {
         openAppInfo(requireContext(), appModel.user, appModel.appPackage)
         findNavController().popBackStack(R.id.mainFragment, false)
     }
+
+    private fun onToggleEssential(target: AppSheetTarget) {
+        val context = requireContext()
+        val label = target.app.appLabel
+        val slot = target.essentialSlot
+        used(Analytics.Feature.ESSENTIALS)
+        if (slot != null) {
+            Essentials.remove(prefs, slot)
+            context.showToast("$label removed from Essentials")
+        } else if (Essentials.add(prefs, target.app)) {
+            context.showToast("$label added to Essentials")
+        } else {
+            context.showToast("Essentials holds ${Essentials.MAX} apps")
+        }
+        viewModel.refreshHome(false)
+    }
+
+    /** Pin and never-suggest, only where search learns: the launch drawer. */
+    private fun searchMarksOf(app: AppModel): SearchMarks? {
+        if (flag != Constants.FLAG_LAUNCH_APP) return null
+        val id = UsageIds.app(app.appPackage, app.user)
+        return SearchMarks(
+            pinned = id in prefs.searchPinned,
+            neverSuggest = id in prefs.searchNeverSuggest,
+            onTogglePin = {
+                prefs.searchPinned = prefs.searchPinned.toggle(id)
+                loadUsage()
+            },
+            onToggleNeverSuggest = {
+                prefs.searchNeverSuggest = prefs.searchNeverSuggest.toggle(id)
+                loadUsage()
+            },
+        )
+    }
+
+    private fun Set<String>.toggle(id: String) = if (id in this) this - id else this + id
 
     private fun onAppDelete(appModel: AppModel) {
         requireContext().apply {
@@ -390,6 +521,7 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun onAppRename(appModel: AppModel, renameLabel: String) {
+        used(Analytics.Feature.APP_RENAME)
         prefs.setAppRenameLabel(appModel.appPackage, renameLabel)
         AppIndex.invalidateDerived()
         viewModel.getAppList()
@@ -398,11 +530,12 @@ class AppDrawerFragment : Fragment() {
     private fun onAppSetAlias(appModel: AppModel, aliases: List<String>) {
         // Controller writes Prefs + Room + memory and re-indexes; refresh the
         // current query so an alias takes effect without leaving the drawer.
+        used(Analytics.Feature.APP_ALIAS)
         com.vkpdeveloper.ftw.helper.AppAliasController.setAliases(
             requireContext(), prefs, appModel.appPackage, aliases,
         )
         viewModel.getAppList()
-        lifecycleScope.launch { drawerState.filter(query) }
+        refreshResults()
     }
 
     // ── Clipboard mode ──
@@ -411,100 +544,83 @@ class AppDrawerFragment : Fragment() {
         query = ""
         drawerState.clipboardMode = true
         ensureClipboardLoaded()
-        lifecycleScope.launch { drawerState.filter("") }
+        refreshResults()
     }
 
     private fun exitClipboardMode() {
         drawerState.clipboardMode = false
         query = ""
-        lifecycleScope.launch { drawerState.filter("") }
-    }
-
-    // ── AI mode ──
-
-    private fun enterAiMode() {
-        query = ""
-        drawerState.aiMode = true
-        drawerState.selectedLogKind = null
-        ensureAiAppsLoaded()
-        lifecycleScope.launch { drawerState.filter("") }
+        refreshResults()
     }
 
     private fun openNewChatGpt() {
-        ChatGptActivity.launch(requireContext(), newChat = true)
+        used(Analytics.Feature.CHAT)
+        ChatGptFragment.open(findNavController(), newChat = true, backToHome = true)
     }
 
-    private fun openChatGptPrompt(prompt: String) {
-        ChatGptActivity.launch(requireContext(), initialPrompt = prompt)
+    /**
+     * Starts a new chat with [prompt] right here: the conversation takes over
+     * the page and is saved to history like any other, so closing search
+     * leaves it waiting on the chat page.
+     */
+    private fun sendToAi(prompt: String) {
+        if (prompt.isBlank()) return
+        used(Analytics.Feature.CHAT)
+        chatGptViewModel.refreshLocalSettings()
+        chatGptViewModel.startNewChat(prompt)
+        chatOpen = true
+    }
+
+    @Composable
+    private fun SearchChat() {
+        val state = chatGptViewModel.uiState.collectAsStateWithLifecycle().value
+        ChatGptScreen(
+            state = state,
+            onBack = ::checkMessageAndExit,
+            onConnect = chatGptViewModel::connect,
+            onInputChange = chatGptViewModel::updateInput,
+            onSend = chatGptViewModel::sendMessage,
+            onCancel = chatGptViewModel::cancelResponse,
+            onApproveTool = chatGptViewModel::approvePendingTool,
+            onDenyTool = chatGptViewModel::denyPendingTool,
+            onNewChat = chatGptViewModel::newChat,
+            onKeepBotName = chatGptViewModel::keepCurrentBotName,
+            onSelectPersona = chatGptViewModel::selectMeetYourBotPersona,
+            onSkipMeetYourBotStep = chatGptViewModel::skipMeetYourBotStep,
+            onRetry = chatGptViewModel::retryLastMessage,
+            onRecheckBlocked = chatGptViewModel::recheckBlockedCapability,
+            onContinue = chatGptViewModel::continueAnswer,
+            onAnswerMemory = chatGptViewModel::answerMemorySuggestion,
+            onRenameChat = chatGptViewModel::renameChat,
+            onStarterSelected = chatGptViewModel::sendStarter,
+            onRegenerate = chatGptViewModel::regenerateLastAnswer,
+            onDeleteChat = chatGptViewModel::deleteCurrentChat,
+            onOpenHistory = ::openChatGptHistory,
+            // Lines the composer up with the search bar it replaces.
+            horizontalPadding = 20.dp,
+            fromSearch = true,
+            onClose = ::checkMessageAndExit,
+            onAddAttachments = chatGptViewModel::addAttachments,
+            onRemoveAttachment = chatGptViewModel::removeAttachment,
+        )
     }
 
     private fun openChatGptHistory() {
-        ChatGptActivity.launch(requireContext(), openHistory = true)
-    }
-
-    private fun exitAiMode() {
-        if (drawerState.selectedLogKind != null) {
-            drawerState.selectedLogKind = null
-            query = ""
-            lifecycleScope.launch { drawerState.filter("") }
-            return
-        }
-        drawerState.aiMode = false
-        query = ""
-        lifecycleScope.launch { drawerState.filter("") }
+        used(Analytics.Feature.CHAT_HISTORY)
+        ChatGptFragment.open(findNavController(), openHistory = true, backToHome = true)
     }
 
     private fun enterSubscriptionsMode() {
         query = ""
         drawerState.subscriptionsMode = true
         ensureSubscriptionItemsLoaded()
-        lifecycleScope.launch { drawerState.filter("") }
+        refreshResults()
     }
 
     private fun exitSubscriptionsMode() {
         drawerState.subscriptionsMode = false
         query = ""
-        lifecycleScope.launch { drawerState.filter("") }
-    }
-
-    private fun onAiFileClick(item: SearchResult.AiFileItem) {
-        if (item.path.firstOrNull() == "log-kind") {
-            drawerState.selectedLogKind = item.path.getOrNull(1)
-            query = ""
-            lifecycleScope.launch { drawerState.filter("") }
-            return
-        }
-        val context = requireContext()
-        var doc = FtwRoot.readableDir(context)
-        for (segment in item.path) { doc = doc?.findFile(segment) }
-        if (doc == null) { context.showToast("${item.path.last()} not found"); return }
-        val shareUri = FtwRoot.shareUri(context, doc)
-        if (shareUri == null) { context.showToast("Could not open ${item.path.last()}"); return }
-
-        val apps = com.vkpdeveloper.ftw.ai.AiAppDetector.installedAiApps
-        if (apps.size == 1) {
-            launchAiApp(apps.first(), shareUri)
-        } else {
-            pendingAiUri = shareUri
-            showAiPicker = true
-        }
-    }
-
-    private fun launchAiApp(app: com.vkpdeveloper.ftw.ai.AiApp, uri: Uri) {
-        val context = requireContext()
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            setPackage(app.packageName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (app.packageName == "com.openai.chatgpt") {
-                putExtra(Intent.EXTRA_STREAM, uri)
-            } else {
-                val text = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()?.use { it.readText() } ?: ""
-                putExtra(Intent.EXTRA_TEXT, text)
-            }
-        }
-        context.startActivity(intent)
+        refreshResults()
     }
 
     private fun copyClipboardItem(text: String) {
@@ -516,15 +632,18 @@ class AppDrawerFragment : Fragment() {
 
     // ── Helpers ──
 
+    /**
+     * Calls straight away when Calls is on in Setup, otherwise opens the
+     * dialer with the number filled in. Never asks from here.
+     */
     private fun makeCall(phoneNumber: String) {
-        when {
-            ContextCompat.checkSelfPermission(
-                requireContext(), Manifest.permission.CALL_PHONE
-            ) == PackageManager.PERMISSION_GRANTED -> makeCallInternal(phoneNumber)
-            else -> {
-                pendingPhoneNumber = phoneNumber
-                callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
-            }
+        val direct = ContextCompat.checkSelfPermission(
+            requireContext(), Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+        try {
+            startActivity(Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:$phoneNumber")))
+        } catch (e: Exception) {
+            requireContext().showToast("Cannot make call")
         }
     }
 
@@ -549,17 +668,6 @@ class AppDrawerFragment : Fragment() {
         }
     }
 
-    private fun makeCallInternal(phoneNumber: String) {
-        try {
-            val intent = Intent(Intent.ACTION_CALL)
-            intent.data = Uri.parse("tel:$phoneNumber")
-            startActivity(intent)
-        } catch (e: SecurityException) {
-            requireContext().showToast("Call permission denied")
-        } catch (e: Exception) {
-            requireContext().showToast("Cannot make call")
-        }
-    }
 
     private fun copyToClipboard(text: String) {
         val clipboard = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -569,14 +677,12 @@ class AppDrawerFragment : Fragment() {
         // its own clipboard confirmation on top, so a toast said it a third time.
     }
 
-    private fun enqueueManualMoneyLog(query: String): Boolean {
-        val transaction = SmsTransactionParser.parseManualSpend(query, System.currentTimeMillis()) ?: return false
+    private fun enqueueManualMoneyLog(transaction: PendingMoneyTransaction) {
         MoneyLogRepository(requireContext()).addPending(transaction)
         // Without overlay permission the service can't draw, so ask the activity
         // to show its in-app prompt now rather than on the next resume.
         (activity as? MainActivity)?.showPendingMoneyLogIfNeeded()
             ?: requireContext().startService(Intent(requireContext(), MoneyLogOverlayService::class.java))
-        return true
     }
 
     private fun onQuickLogClick(item: SearchResult.QuickLog) {
@@ -584,6 +690,7 @@ class AppDrawerFragment : Fragment() {
         val repo = com.vkpdeveloper.ftw.logs.QuickLogRepository(requireContext())
         repo.append(entry)
             .onSuccess { setNumber ->
+                used(Analytics.Feature.QUICK_LOG)
                 val msg = if (setNumber != null) "Logged ${item.exercise} · set $setNumber" else "Logged ${item.kind}"
                 requireContext().showToast(msg)
             }
@@ -592,7 +699,11 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun checkMessageAndExit() {
-        findNavController().popBackStack()
+        // Search may close itself a moment after asking (it lets the keyboard
+        // go down first); by then something else may already have left it.
+        val nav = findNavController()
+        if (nav.currentDestination?.id != R.id.appListFragment) return
+        nav.popBackStack()
         if (flag == Constants.FLAG_LAUNCH_APP)
             viewModel.checkForMessages.call()
     }
@@ -612,36 +723,63 @@ class AppDrawerFragment : Fragment() {
         viewModel.appList.observe(viewLifecycleOwner) {
             it?.let { appModels ->
                 drawerState.setAppList(appModels.toMutableList())
-                lifecycleScope.launch { drawerState.filter(query) }
+                refreshResults()
             }
         }
+        // Save link reads the saved ones too, so it doesn't offer a link twice.
+        if (SearchType.LINKS !in off || SearchType.SAVE_LINK !in off) {
+            LinkController.ensureLoaded(requireContext())
+            viewLifecycleOwner.lifecycleScope.launch {
+                LinkController.links.collect { links ->
+                    drawerState.links = links
+                    refreshResults()
+                }
+            }
+        }
+        if (SearchType.PINNED !in off) {
+            // Re-read on every open: becoming the default launcher doesn't notify FTW.
+            PinnedShortcuts.ensureLoaded(requireContext(), refresh = true)
+            viewLifecycleOwner.lifecycleScope.launch {
+                PinnedShortcuts.shortcuts.collect { shortcuts ->
+                    drawerState.shortcuts = shortcuts.orEmpty()
+                    refreshResults()
+                }
+            }
+        }
+        if (flag == Constants.FLAG_LAUNCH_APP) {
+            // The first search keystroke would otherwise resolve every settings intent on the spot.
+            val appContext = requireContext().applicationContext
+            val settingsOn = SearchType.SETTINGS !in off
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                if (settingsOn) SettingsHelper.prewarm(appContext)
+                AppActionHelper.prewarm(appContext)
+            }
+        }
+    }
+
+    private fun refreshResults() {
+        refreshRequests.update { it + 1 }
     }
 
     private fun maybePrimeOptionalData(query: String) {
         if (flag != Constants.FLAG_LAUNCH_APP) return
         val trimmed = query.trim()
         if (trimmed.isBlank()) return
-        if (matchesClipboardTrigger(trimmed)) ensureClipboardLoaded()
-        if (matchesSubscriptionsTrigger(trimmed)) ensureSubscriptionItemsLoaded()
-        if (matchesAiTrigger(trimmed)) {
-            ensureAiAppsLoaded()
-        }
-        if (looksLikeContactQuery(trimmed)) {
+        if (SearchType.CLIPBOARD !in off && matchesClipboardTrigger(trimmed)) ensureClipboardLoaded()
+        if (SearchType.SUBSCRIPTIONS !in off && matchesSubscriptionsTrigger(trimmed)) ensureSubscriptionItemsLoaded()
+        if (SearchType.PEOPLE !in off && looksLikeContactQuery(trimmed) && !LinkUrls.isUrl(trimmed)) {
             ensureContactsLoaded()
         }
     }
 
+    // Contacts are turned on from Setup or Settings > Search, never asked
+    // for while typing.
     private fun ensureContactsLoaded() {
         if (contactsLoaded) return
-        when {
-            ContextCompat.checkSelfPermission(
+        if (ContextCompat.checkSelfPermission(
                 requireContext(), Manifest.permission.READ_CONTACTS
-            ) == PackageManager.PERMISSION_GRANTED -> loadContacts()
-            !contactsPermissionRequested -> {
-                contactsPermissionRequested = true
-                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-            }
-        }
+            ) == PackageManager.PERMISSION_GRANTED
+        ) loadContacts()
     }
 
     private fun loadContacts() {
@@ -651,7 +789,7 @@ class AppDrawerFragment : Fragment() {
                 val contacts = ContactsHelper.getAllContacts(requireContext())
                 drawerState.setContacts(contacts)
                 contactsLoaded = true
-                drawerState.filter(query)
+                refreshResults()
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -671,7 +809,7 @@ class AppDrawerFragment : Fragment() {
             ClipboardDatabase.getInstance(requireContext()).clipboardDao().observeAll()
                 .collectLatest { rows ->
                     drawerState.clipboardEntries = rows.map {
-                        SearchResult.ClipboardItem(id = it.id, text = it.text, timestamp = it.timestamp)
+                        SearchResult.ClipboardItem(id = it.id, text = it.text, timestamp = it.timestamp, image = it.image)
                     }
                 }
         }
@@ -694,123 +832,27 @@ class AppDrawerFragment : Fragment() {
         loadSubscriptionItems()
     }
 
-    private fun ensureAiAppsLoaded() {
-        if (aiAppsLoaded) return
-        aiAppsLoaded = true
-        com.vkpdeveloper.ftw.ai.AiAppDetector.scan(requireContext())
-    }
+    // ── Usage ──
 
-    // ── Neural ranker ──
-
-    private fun initRankerIfNeeded() {
-        if (flag != Constants.FLAG_LAUNCH_APP) return
-        val ctx = requireContext()
-        rankerDb = RankerDatabase.getInstance(ctx)
-        val weightsFile = ctx.filesDir.resolve("neural_ranker_weights.bin")
-        neuralRanker = NeuralRanker(weightsFile)
-
-        val sp = ctx.getSharedPreferences("neural_ranker", android.content.Context.MODE_PRIVATE)
-        selectionCount = sp.getInt(PREF_SELECTION_COUNT, 0)
-        lastOpenedItemId = sp.getString(PREF_LAST_ITEM, null)
-        val mruJson = sp.getString(PREF_MRU_LIST, "[]") ?: "[]"
-        mruList = parseMruJson(mruJson).toMutableList()
-
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            lastOpenedItemId?.let { prev ->
-                transitionScores = loadTransitionScores(prev)
-            }
-            val cutoff = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
-            rankerDb?.selectionEventDao()?.pruneOlderThan(cutoff)
-            launch(Dispatchers.Main) { pushRankerToState() }
-        }
-    }
-
-    private fun pushRankerToState() {
-        drawerState.neuralRanker = neuralRanker
-        drawerState.selectionCount = selectionCount
-        drawerState.featureExtractorFactory = {
-            val maxCount = drawerState.appsList
-                .maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
-            FeatureExtractor(
-                context = requireContext(),
-                prefs = prefs,
-                mruList = mruList.toList(),
-                transitionScores = transitionScores,
-                maxOpenCount = maxCount
-            )
-        }
-        lifecycleScope.launch { drawerState.filter(query) }
-    }
-
-    private fun recordSelection(
-        itemId: String,
-        itemType: String,
-        query: String,
-        rank: Int,
-        visibleItemIds: List<String>
-    ) {
-        val sp = requireContext().getSharedPreferences("neural_ranker", android.content.Context.MODE_PRIVATE)
-        val prev = lastOpenedItemId
-
-        mruList.remove(itemId)
-        mruList.add(0, itemId)
-        if (mruList.size > MRU_MAX_SIZE) mruList = mruList.take(MRU_MAX_SIZE).toMutableList()
-
-        selectionCount++
-        lastOpenedItemId = itemId
-
-        sp.edit()
-            .putInt(PREF_SELECTION_COUNT, selectionCount)
-            .putString(PREF_LAST_ITEM, itemId)
-            .putString(PREF_MRU_LIST, buildMruJson(mruList))
-            .apply()
-
-        drawerState.selectionCount = selectionCount
-
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val db = rankerDb ?: return@launch
-            val ranker = neuralRanker ?: return@launch
-
-            db.selectionEventDao().insert(
-                SelectionEvent(
-                    itemId = itemId,
-                    itemType = itemType,
-                    query = query,
-                    rankAtSelection = rank,
-                    visibleItems = JSONArray(visibleItemIds).toString(),
-                    timestamp = System.currentTimeMillis()
-                )
-            )
-
-            if (prev != null) {
-                db.transitionDao().upsert(prev, itemId)
-                transitionScores = loadTransitionScores(prev)
-            }
-
-            val maxCount = drawerState.appsList
-                .maxOfOrNull { prefs.getAppOpenCount(it.appPackage) } ?: 1
-            val extractor = FeatureExtractor(
-                context = requireContext(),
-                prefs = prefs,
-                mruList = mruList.toList(),
-                transitionScores = transitionScores,
-                maxOpenCount = maxCount
-            )
-
-            val chosenItem = visibleItemIdToDrawerItem(itemId, query)
-            val chosenFeatures = chosenItem?.let { extractor.extract(it, query) }
-
-            if (chosenFeatures != null) {
-                val unchosenFeatures = visibleItemIds
-                    .filter { it != itemId }
-                    .mapNotNull { id -> visibleItemIdToDrawerItem(id, query)?.let { extractor.extract(it, query) } }
-
-                ranker.train(chosenFeatures, unchosenFeatures, steps = 4)
-            }
+    /** What you open, read once per drawer: it orders the results and, when on, the suggestions. */
+    private fun loadUsage() {
+        val ctx = requireContext().applicationContext
+        drawerState.pinned = prefs.searchPinned
+        drawerState.suggests = flag == Constants.FLAG_LAUNCH_APP && prefs.searchLearns && prefs.searchSuggests
+        if (drawerState.suggests) ensureContactsLoaded()
+        viewLifecycleOwner.lifecycleScope.launch {
+            drawerState.usage = UsageStore.snapshot(ctx)
+            refreshResults()
         }
     }
 
     override fun onDestroyView() {
+        // Typed, saw results to open, and left without one.
+        if (flag == Constants.FLAG_LAUNCH_APP && !picked && !chatOpen && query.isNotBlank() &&
+            !drawerState.clipboardMode && !drawerState.subscriptionsMode &&
+            drawerState.currentResults.any { it.usageId() != null }
+        ) UsageStore.recordGiveUp(requireContext(), query)
+        enableCapability = null
         queryFilterJob?.cancel()
         clipboardCollectJob?.cancel()
         super.onDestroyView()
@@ -828,147 +870,10 @@ class AppDrawerFragment : Fragment() {
         return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
 
-    private fun matchesAiTrigger(query: String): Boolean {
-        val q = query.trim().lowercase()
-        if (q.isBlank()) return false
-        return q == "ai" || q == "ask" || q == "ask ai" || "ask ai".startsWith(q) && q.length >= 4
-    }
-
     private fun matchesSubscriptionsTrigger(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.isBlank()) return false
         val triggers = listOf("subscriptions", "subscription", "subs")
         return triggers.any { it == q || it.startsWith(q) && q.length >= 4 }
     }
-
-    private suspend fun loadTransitionScores(prev: String): Map<String, Float> {
-        val db = rankerDb ?: return emptyMap()
-        val transitions = db.transitionDao().getTransitionsFrom(prev)
-        if (transitions.isEmpty()) return emptyMap()
-        val total = transitions.sumOf { it.count }.toFloat().coerceAtLeast(1f)
-        return transitions.associate { it.nextItem to it.count / total }
-    }
-
-    private fun visibleItemIdToDrawerItem(itemId: String, query: String): DrawerItem? {
-        drawerState.currentResults.firstOrNull { it.toDrawerItemId() == itemId }?.let { searchResult ->
-            return when (searchResult) {
-                is SearchResult.App -> DrawerItem.App(
-                    packageName = searchResult.appPackage,
-                    appLabel = searchResult.appLabel,
-                    isWorkProfile = searchResult.user != android.os.Process.myUserHandle()
-                )
-                is SearchResult.Contact -> DrawerItem.Contact(
-                    phoneNumber = searchResult.phoneNumber,
-                    name = searchResult.name
-                )
-                is SearchResult.Calculator -> DrawerItem.SmartResult(
-                    type = SmartType.CALCULATOR, query = query, displayText = searchResult.label
-                )
-                is SearchResult.Currency -> DrawerItem.SmartResult(
-                    type = SmartType.CURRENCY, query = query, displayText = searchResult.label
-                )
-                is SearchResult.TimeZone -> DrawerItem.SmartResult(
-                    type = SmartType.TIMEZONE, query = query, displayText = searchResult.label
-                )
-                is SearchResult.Settings -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS, query = query, displayText = searchResult.settingsLabel
-                )
-                is SearchResult.DateMath -> DrawerItem.SmartResult(
-                    type = SmartType.CALCULATOR, query = query, displayText = searchResult.label
-                )
-                is SearchResult.SystemCommand -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS, query = query, displayText = searchResult.title
-                )
-                is SearchResult.AppAction -> DrawerItem.SmartResult(
-                    type = SmartType.SETTINGS, query = query, displayText = searchResult.title
-                )
-                is SearchResult.ClipboardHistory,
-                is SearchResult.ClipboardBack,
-                is SearchResult.ClipboardItem,
-                is SearchResult.AskAi,
-                is SearchResult.ChatGptNewChat,
-                is SearchResult.ChatGptPrompt,
-                is SearchResult.ChatGptHistory,
-                is SearchResult.AiBack,
-                is SearchResult.AiFileItem,
-                is SearchResult.SubscriptionsList,
-                is SearchResult.SubscriptionsBack,
-                is SearchResult.SubscriptionItem,
-                is SearchResult.QuickLog,
-                is SearchResult.WorkoutSuggestion,
-                is SearchResult.PhoneCall,
-                is SearchResult.WhatsApp -> null
-            }
-        }
-
-        return when {
-            itemId.startsWith("app:") -> {
-                val appKey = itemId.removePrefix("app:")
-                val packageName = appKey.substringBefore("|")
-                val userString = appKey.substringAfter("|", "")
-                val app = drawerState.appsList.find {
-                    it.appPackage == packageName && (userString.isBlank() || it.user.toString() == userString)
-                }
-                app?.let {
-                    DrawerItem.App(
-                        packageName = it.appPackage,
-                        appLabel = it.appLabel,
-                        isWorkProfile = it.user != android.os.Process.myUserHandle()
-                    )
-                }
-            }
-            itemId.startsWith("contact:") -> {
-                val phone = itemId.removePrefix("contact:")
-                val contact = drawerState.currentResults.firstOrNull {
-                    it is SearchResult.Contact && it.phoneNumber == phone
-                } as? SearchResult.Contact
-                DrawerItem.Contact(phoneNumber = phone, name = contact?.name ?: phone)
-            }
-            itemId.startsWith("smart:") -> {
-                val typeName = itemId.removePrefix("smart:")
-                val type = runCatching { SmartType.valueOf(typeName) }.getOrNull() ?: return null
-                DrawerItem.SmartResult(type = type, query = query, displayText = typeName)
-            }
-            else -> null
-        }
-    }
-
-    private fun appItemId(packageName: String, userHandle: UserHandle): String =
-        "app:$packageName|$userHandle"
-
-    private fun SearchResult.toDrawerItemId(): String = when (this) {
-        is SearchResult.App -> appItemId(appPackage, user)
-        is SearchResult.Contact -> "contact:$phoneNumber"
-        is SearchResult.Calculator -> "smart:${SmartType.CALCULATOR.name}"
-        is SearchResult.Currency -> "smart:${SmartType.CURRENCY.name}"
-        is SearchResult.TimeZone -> "smart:${SmartType.TIMEZONE.name}"
-        is SearchResult.Settings -> "smart:${SmartType.SETTINGS.name}:$settingsLabel"
-        is SearchResult.DateMath -> "datemath:$expression"
-        is SearchResult.SystemCommand -> "syscmd:$id"
-        is SearchResult.AppAction -> "appaction:$packageName:$title"
-        is SearchResult.ClipboardHistory -> "clipboard:history"
-        is SearchResult.ClipboardBack -> "clipboard:back"
-        is SearchResult.ClipboardItem -> "clipboard:item:$id"
-        is SearchResult.AskAi -> "ai:ask"
-        is SearchResult.ChatGptNewChat -> "chatgpt:new"
-        is SearchResult.ChatGptPrompt -> "chatgpt:prompt:$query"
-        is SearchResult.ChatGptHistory -> "chatgpt:history"
-        is SearchResult.AiBack -> "ai:back"
-        is SearchResult.AiFileItem -> "ai:file:$fileLabel"
-        is SearchResult.SubscriptionsList -> "subs:list"
-        is SearchResult.SubscriptionsBack -> "subs:back"
-        is SearchResult.SubscriptionItem -> "subs:item:$name"
-        is SearchResult.PhoneCall -> "phonecall:$e164"
-        is SearchResult.WhatsApp -> "whatsapp:$e164"
-        is SearchResult.QuickLog -> "quicklog:$kind"
-        is SearchResult.WorkoutSuggestion -> "workoutsug:$exercise"
-    }
-
-    private fun buildMruJson(list: List<String>): String = JSONArray(list).toString()
-
-    private fun parseMruJson(json: String): List<String> = try {
-        val arr = JSONArray(json)
-        (0 until arr.length()).map { arr.getString(it) }
-    } catch (_: Exception) { emptyList() }
-
 }

@@ -1,0 +1,6 @@
+# Compile all of the app's own code ahead of time. Libraries (Compose, AndroidX)
+# already ship their own profiles; without this, FTW's code runs interpreted
+# until the system's background dexopt catches up, which shows as a slower
+# first launch and janky first opens of home, search and chat.
+HSPLcom/vkpdeveloper/ftw/**->**(**)**
+Lcom/vkpdeveloper/ftw/**;

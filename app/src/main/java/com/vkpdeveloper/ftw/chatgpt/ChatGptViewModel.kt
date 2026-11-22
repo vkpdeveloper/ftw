@@ -1,11 +1,21 @@
 package com.vkpdeveloper.ftw.chatgpt
 
+import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.analytics.Analytics
+import com.vkpdeveloper.ftw.ai.WebSearch
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
+import android.os.SystemClock
+import androidx.compose.runtime.Immutable
+import com.vkpdeveloper.ftw.helper.showToast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachmentStore
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthRepository
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAccount
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
@@ -13,7 +23,9 @@ import com.vkpdeveloper.ftw.chatgpt.auth.CodexCredentialStore
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRecord
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository
+import com.vkpdeveloper.ftw.chatgpt.history.ChatTiming
 import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
+import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
 import com.vkpdeveloper.ftw.chatgpt.network.CodexAuthenticatedClient
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModel
@@ -25,19 +37,25 @@ import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponsesRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
 import com.vkpdeveloper.ftw.chatgpt.network.CodexTranscriptWindow
+import com.vkpdeveloper.ftw.chatgpt.network.CodexUsageLimitException
 import com.vkpdeveloper.ftw.chatgpt.network.CodexUsageRepository
+import com.vkpdeveloper.ftw.chatgpt.network.UsageWindow
+import com.vkpdeveloper.ftw.chatgpt.network.DemoChatStream
 import com.vkpdeveloper.ftw.chatgpt.network.isRetryableResponseFailure
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolCatalog
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.finance.CurrencyController
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +65,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -57,6 +77,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
+/** Never mutated after creation, so Compose can skip a message row whose value is unchanged. */
+@Immutable
 data class ChatGptMessageUi(
     val id: String,
     val role: Role,
@@ -64,17 +86,39 @@ data class ChatGptMessageUi(
     val isStreaming: Boolean = false,
     val toolName: String? = null,
     val toolStatus: ToolStatus? = null,
-    val isCollapsing: Boolean = false,
+    /** Web pages the answer cited, shown as domains under it. */
+    val sources: List<String> = emptyList(),
+    /** When it first appeared; the chat works out "Thought for 6s" from these. 0 if unknown. */
+    val createdAt: Long = System.currentTimeMillis(),
+    /** How long an approval card waited on the user; left out of "Thought for 6s". */
+    val approvalWaitMs: Long = 0,
+    /** A confirmed step reads as its card did ("Start a 25 min timer"); null uses the tool's own words. */
+    val toolLabel: String? = null,
+    /** Photos and files sent with a user message. */
+    val attachments: List<ChatAttachment> = emptyList(),
 ) {
-    enum class Role { USER, ASSISTANT, TOOL }
-    enum class ToolStatus { RUNNING, COMPLETE, FAILED, APPROVED, DENIED }
+    /** THOUGHT holds the reasoning summary of one round; TOOL is one tool call. */
+    enum class Role { USER, ASSISTANT, THOUGHT, TOOL }
+    enum class ToolStatus { RUNNING, COMPLETE, FAILED, APPROVED, DENIED, STOPPED }
 }
 
 enum class ChatGptResponsePhase { WAITING, THINKING }
 
+/**
+ * A photo or file in the composer. [attachment] is null while it is being
+ * copied in; [progress] is the copy's 0..1 for files, null for photos.
+ */
+data class PendingAttachmentUi(
+    val key: String,
+    val name: String,
+    val kind: ChatAttachment.Kind,
+    val progress: Float? = null,
+    val attachment: ChatAttachment? = null,
+)
+
 data class PendingToolApprovalUi(
     val toolName: String,
-    val summary: String,
+    val text: ApprovalText,
 )
 
 enum class ChatGptAccountState { DISABLED, SIGNED_OUT, CONNECTING, READY, ERROR }
@@ -82,6 +126,8 @@ enum class ChatGptAccountState { DISABLED, SIGNED_OUT, CONNECTING, READY, ERROR 
 data class ChatGptModelOption(
     val id: String,
     val label: String,
+    /** Thinking levels this model takes; empty when unknown. */
+    val reasoningEfforts: List<String> = emptyList(),
 )
 
 /** Local humanizer for model ids, e.g. "gpt-5.6-terra" -> "GPT 5.6 Terra". No API metadata needed. */
@@ -97,6 +143,7 @@ fun humanizeModelId(modelId: String): String = modelId
     }
     .ifBlank { modelId }
 
+/** Quick answers' model. Chat titles pick theirs from the account's list (see [titleModel]). */
 internal const val CHAT_TITLE_MODEL = "gpt-5.6-luna"
 internal const val CHAT_TITLE_REASONING_EFFORT = "low"
 internal const val CHAT_TITLE_MAX_WORDS = 15
@@ -178,6 +225,42 @@ private val MONEY_TOOL_WORDS =
     setOf("spend", "budget", "transactions", "subscription", "subscriptions", "monthly")
 private val FOCUS_TOOL_WORDS = setOf("screen", "usage", "deep")
 
+/**
+ * The chat's title until the generated one arrives, and for good if that
+ * fails (C25): the first line, cut at a word near 40 characters.
+ */
+internal fun firstLineTitle(text: String): String? {
+    val line = text.lineSequence().map { it.trim().replace(Regex("\\s+"), " ") }.firstOrNull { it.isNotEmpty() } ?: return null
+    if (line.length <= FIRST_LINE_TITLE_LENGTH) return line
+    val cut = line.take(FIRST_LINE_TITLE_LENGTH).substringBeforeLast(' ').ifBlank { line.take(FIRST_LINE_TITLE_LENGTH) }
+    return cut.trimEnd(',', '.', ':', ';', ' ') + "…"
+}
+
+private const val FIRST_LINE_TITLE_LENGTH = 40
+
+/** A wordless message's title: "Photo", "3 photos", or the first file's name. */
+internal fun attachmentTitle(attachments: List<ChatAttachment>): String? {
+    if (attachments.isEmpty()) return null
+    val file = attachments.firstOrNull { it.kind == ChatAttachment.Kind.FILE }
+    if (file != null) return firstLineTitle(file.name)
+    return if (attachments.size == 1) "Photo" else "${attachments.size} photos"
+}
+
+/**
+ * Titles go to a small model when the account has one, else to the chat's own
+ * model at its lowest thinking (C25). Ids carry no size, so small ones are
+ * known by name.
+ */
+internal fun titleModel(available: List<ChatGptModelOption>, chatModel: String): Pair<String, String> {
+    val small = SMALL_MODEL_HINTS.firstNotNullOfOrNull { hint -> available.firstOrNull { hint in it.id } }
+    val model = small ?: available.firstOrNull { it.id == chatModel }
+    val effort = LOW_EFFORTS.firstOrNull { it in model?.reasoningEfforts.orEmpty() } ?: CHAT_TITLE_REASONING_EFFORT
+    return (model?.id ?: chatModel) to effort
+}
+
+private val SMALL_MODEL_HINTS = listOf("nano", "mini", "luna")
+private val LOW_EFFORTS = listOf("none", "minimal", "low")
+
 internal fun normalizeGeneratedChatTitle(raw: String): String? {
     val firstLine = raw.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty) ?: return null
     val withoutPrefix = firstLine.replace(Regex("(?i)^title\\s*:\\s*"), "").trim()
@@ -197,9 +280,13 @@ data class ChatHistoryUiState(
     val visible: Boolean = false,
     val query: String = "",
     val items: List<ChatHistoryMeta> = emptyList(),
+    /** True until the list has been read once, so "No chats yet" never flashes. */
     val isLoading: Boolean = false,
     val isSearching: Boolean = false,
-    val canLoadMore: Boolean = false,
+    /** The chat on screen was opened from history, so back returns there. */
+    val chatFromHistory: Boolean = false,
+    /** History was opened from a chat's title menu, so back from it returns to the chat. */
+    val fromChat: Boolean = false,
 )
 
 data class ChatGptUiState(
@@ -217,6 +304,9 @@ data class ChatGptUiState(
     val usageWindowLabel: String? = null,
     val secondaryUsageRemainingPercent: Int? = null,
     val secondaryUsageWindowLabel: String? = null,
+    /** When each usage window resets, epoch ms; null when unknown. */
+    val usageResetsAtMs: Long? = null,
+    val secondaryUsageResetsAtMs: Long? = null,
     val persona: ChatGptPersona = ChatGptPersona(),
     val meetYourBotStage: MeetYourBotStage? = null,
     val input: String = "",
@@ -225,21 +315,57 @@ data class ChatGptUiState(
     val responsePhase: ChatGptResponsePhase? = null,
     val pendingApproval: PendingToolApprovalUi? = null,
     val statusMessage: String? = null,
+    /** The last answer stopped early; the chat offers Continue (C30). */
+    val cutShort: Boolean = false,
+    /** "Remember: ...?" under the last answer; gone on the next message (N67, C22). */
+    val memorySuggestion: MemorySuggestion? = null,
+    /** A step failed for want of an access the user can turn on from the chat (C04). */
+    val blockedCapability: BlockedCapabilityUi? = null,
     /** Set when the last round failed in a way the user can simply try again. */
     val canRetry: Boolean = false,
     /** Conversation starters for the empty state, drawn from real launcher data. */
     val starters: List<String> = emptyList(),
-)
+    /** A chat from history is being read; the page is already open. */
+    val loadingChat: Boolean = false,
+    /** The latest saved chats, offered on an empty chat as the way back in. */
+    val recentChats: List<ChatHistoryMeta> = emptyList(),
+    /** Photos and files waiting in the composer for the next message. */
+    val pendingAttachments: List<PendingAttachmentUi> = emptyList(),
+    /** Why the last picked photo or file was not added; gone on the next pick or send. */
+    val attachmentNotice: String? = null,
+) {
+    /** Send works with text, attachments or both, once every attachment is ready. */
+    val canSendDraft: Boolean
+        get() = pendingAttachments.all { it.attachment != null } &&
+            (input.isNotBlank() || pendingAttachments.isNotEmpty())
+
+    /** The newest answer can be asked for again: it finished cleanly and ran no tools. */
+    val canRegenerate: Boolean
+        get() {
+            if (isResponding || pendingApproval != null || statusMessage != null || meetYourBotStage != null) return false
+            val lastUser = messages.indexOfLast { it.role == ChatGptMessageUi.Role.USER }
+            if (lastUser < 0) return false
+            val turn = messages.subList(lastUser + 1, messages.size)
+            return turn.none { it.role == ChatGptMessageUi.Role.TOOL } &&
+                turn.lastOrNull()?.let { it.role == ChatGptMessageUi.Role.ASSISTANT && it.text.isNotBlank() } == true
+        }
+}
 
 class ChatGptViewModel internal constructor(
     application: Application,
     metadataClient: OkHttpClient,
+    /** Tests stand in for the model with a script; the chat then runs like the debug demo, signed in. */
+    scriptedStream: ((CodexResponseRequest) -> Flow<CodexStreamEvent>)? = null,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, codexMetadataHttpClient())
 
     private val prefs = Prefs(application)
     private val httpClient = OkHttpClient.Builder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
+        // SSE has no overall deadline, but a connection silent this long has
+        // stalled (often a wifi to mobile switch); failing it lets the normal
+        // retry take over (C13). The backend sends summary events during long
+        // thinking, so a healthy stream is never this quiet.
+        .readTimeout(STREAM_IDLE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
     private val auth = CodexAuthRepository(CodexCredentialStore(application), metadataClient)
     private val authenticatedClient = CodexAuthenticatedClient(httpClient, auth)
@@ -247,14 +373,28 @@ class ChatGptViewModel internal constructor(
     private val models = CodexModelsRepository(application, metadataAuthenticatedClient, CodexModelsRepository.CLIENT_VERSION)
     private val usage = CodexUsageRepository(metadataAuthenticatedClient)
     private val responses = CodexResponsesRepository(authenticatedClient)
+    private val demoChat = scriptedStream != null || DemoChatStream.isOn(application)
+    private val streamResponse: (CodexResponseRequest) -> Flow<CodexStreamEvent> =
+        scriptedStream ?: if (demoChat) DemoChatStream::stream else responses::stream
     private val tools = ChatGptToolExecutor(application)
+    private val approvalText = ToolApprovalText(application)
     private val history = ChatHistoryRepository(application)
     private val memories = MemoryRepository(application)
+    private val attachmentStore = ChatAttachmentStore(application)
+    /** A deleted chat's attachments, removed once its Undo has passed. */
+    private val attachmentCleanups = mutableMapOf<String, Pair<Job, List<String>>>()
     private val transcript = mutableListOf<CodexInputItem>()
+    private val saveLock = Mutex()
+    /**
+     * Whether the money log's folder is reachable, for the starters. Checking
+     * a picked folder asks its provider, so it runs behind [checkMoneyLog];
+     * until then the folder is assumed to be there, as it almost always is.
+     */
+    @Volatile private var hasMoneyLog = true
     private val mutableUiState = MutableStateFlow(stateFromPrefs())
     val uiState: StateFlow<ChatGptUiState> = mutableUiState.asStateFlow()
 
-    private val mutableHistoryState = MutableStateFlow(ChatHistoryUiState())
+    private val mutableHistoryState = MutableStateFlow(ChatHistoryUiState(items = ChatHistoryRepository.lastRows(application)))
     val historyState: StateFlow<ChatHistoryUiState> = mutableHistoryState.asStateFlow()
 
     private var responseJob: Job? = null
@@ -263,8 +403,20 @@ class ChatGptViewModel internal constructor(
     private var launchPromptJob: Job? = null
     private var titleJob: Job? = null
     private var pendingRound: PendingRound? = null
+
+    /** Where the last failed round started, so Retry continues from there (C28). */
+    private var retryPoint: RetryPoint? = null
+    /** Where the current round began; a blocked step reruns from here once access is on (C04). */
+    private var roundStart: RetryPoint? = null
+    private var blockedPoint: RetryPoint? = null
     private var modelMetadata: List<CodexModel> = CodexModelsRepository.FALLBACK_MODELS
     private val assistantBuffers = mutableMapOf<String, StringBuilder>()
+    // Stream deltas reach the UI at most once per STREAM_FRAME_MS: a token-per-emission
+    // stream re-renders the whole reply dozens of times a second for no visible gain.
+    private var unflushedAnswerId: String? = null
+    private val unflushedThoughts = mutableMapOf<String, StringBuilder>()
+    private var streamFlushJob: Job? = null
+    private var lastStreamEmitAt = 0L
     private var meetYourBotRequested = false
     private var pendingPromptAfterOnboarding: String? = null
     private var personaBeforeMeet: ChatGptPersona? = null
@@ -278,6 +430,11 @@ class ChatGptViewModel internal constructor(
 
     /** Tool names used this chat: a stronger title signal than the opening line. */
     private val toolsUsedThisChat = linkedSetOf<String>()
+    /** For the turn's ai_request event: when the user's message went out, and the tools it ran. */
+    private var turnStartedAt = 0L
+    private val turnTools = linkedSetOf<String>()
+    /** One memory offer per chat, so the line never nags. */
+    private var memoryOffered = false
 
     /**
      * Identity of the active chat. Minted before the first request (not at the
@@ -311,14 +468,21 @@ class ChatGptViewModel internal constructor(
     private var pinnedPersona: ChatGptPersona = ChatGptPersona.fromPrefs(prefs)
     private val isPinnedSession: Boolean get() = pinnedModel != null
 
-    private var historyOffset = 0
-    private var historyTotal = 0
+    private var historyJob: Job? = null
+    private var chatLoadJob: Job? = null
     // Meet Your Bot stays visible for the current session, but its message
     // prefix is never written into the normal chat-history record.
     private var historyMessageOffset = 0
     private var searchJob: Job? = null
 
     init {
+        checkMoneyLog()
+        // In case the read started at app launch hasn't finished: the index is a few KB.
+        viewModelScope.launch {
+            val cached = history.cached()
+            mutableHistoryState.update { if (it.items.isEmpty() && it.query.isBlank()) it.copy(items = cached) else it }
+            mutableUiState.update { it.copy(recentChats = cached.take(RECENT_CHATS)) }
+        }
         viewModelScope.launch {
             CodexCredentialStore.changes.collect {
                 if (prefs.chatGptEnabled && mutableUiState.value.accountState != ChatGptAccountState.CONNECTING &&
@@ -332,9 +496,25 @@ class ChatGptViewModel internal constructor(
             }
         }
         if (prefs.chatGptEnabled) restoreSession()
+        if (!prefs.chatToolOutputsStripped) {
+            viewModelScope.launch {
+                history.stripSavedToolOutputs()
+                prefs.chatToolOutputsStripped = true
+            }
+        }
+    }
+
+    private fun checkMoneyLog() {
+        viewModelScope.launch {
+            val has = withContext(Dispatchers.IO) { FtwRoot.dir(getApplication()) != null }
+            if (has == hasMoneyLog) return@launch
+            hasMoneyLog = has
+            mutableUiState.update { it.copy(starters = currentStarters()) }
+        }
     }
 
     fun refreshLocalSettings() {
+        checkMoneyLog()
         val enabled = prefs.chatGptEnabled
         CodexModelsWorker.sync(getApplication())
         if (currentChatId == null && transcript.isEmpty() && mutableUiState.value.meetYourBotStage == null) {
@@ -373,6 +553,10 @@ class ChatGptViewModel internal constructor(
             return
         }
         if (mutableUiState.value.accountState == ChatGptAccountState.CONNECTING) return
+        if (demoChat) {
+            mutableUiState.update { it.copy(accountState = ChatGptAccountState.READY, accountLabel = "Demo", statusMessage = null) }
+            return
+        }
         restoreJob?.cancel()
         restoreJob = null
         responseJob?.cancel()
@@ -411,7 +595,7 @@ class ChatGptViewModel internal constructor(
     }
 
     private fun showToast(message: String) {
-        Toast.makeText(getApplication(), message, Toast.LENGTH_SHORT).show()
+        getApplication<android.app.Application>().showToast(message)
     }
 
     private fun openBrowser(url: String) {
@@ -461,9 +645,7 @@ class ChatGptViewModel internal constructor(
 
     fun disconnect() {
         prefs.chatGptEnabled = false
-        prefs.assistantEnabled = false
         CodexModelsWorker.sync(getApplication())
-        com.vkpdeveloper.ftw.assistant.AssistantOverlayService.sync(getApplication())
         if (logoutJob?.isActive == true) return
         restoreJob?.cancel()
         restoreJob = null
@@ -494,10 +676,13 @@ class ChatGptViewModel internal constructor(
         restoredAccountId = null
         transcript.clear()
         assistantBuffers.clear()
+        dropUnflushedStream()
         pendingPromptAfterOnboarding = null
         meetYourBotRequested = false
         personaBeforeMeet = null
         pendingRound = null
+        retryPoint = null
+        clearAnswerOffers()
         currentChatId = null
         currentChatCreatedAt = null
         promptSnapshot = null
@@ -527,22 +712,40 @@ class ChatGptViewModel internal constructor(
     }
 
     /**
-     * Re-send the last user message after a failure. The failed round left its
-     * own partial items in the transcript, so they are rolled back to the last
-     * user message before retrying; otherwise the model re-reads its own
-     * abandoned half-turn.
+     * Try the failed round again. A failure in a later tool round continues from
+     * that round, so tools that already ran (and writes already approved) are not
+     * asked for again. Otherwise it rolls back to the last user message.
      */
+    /** "Answer cut short. Continue" asks for the rest as a plain follow-up (C30). */
+    fun continueAnswer() {
+        if (!mutableUiState.value.cutShort) return
+        updateInput("continue")
+        sendMessage()
+    }
+
     fun retryLastMessage() {
         val state = mutableUiState.value
         if (!state.canRetry || state.isResponding || pendingRound != null) return
         if (state.accountState != ChatGptAccountState.READY) return
-        val lastUser = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
-        if (lastUser < 0) return
-        val savedSetupAnswer = if (state.meetYourBotStage != null) {
-            MeetYourBotInterpreter.savedAnswerIndex(transcript)
-        } else null
-        val retryFrom = savedSetupAnswer ?: lastUser
-        while (transcript.size > retryFrom + 1) transcript.removeAt(transcript.lastIndex)
+        val point = retryPoint?.takeIf { state.meetYourBotStage == null && it.transcriptSize <= transcript.size }
+        retryPoint = null
+        val round: Int
+        val setupUpdateApplied: Boolean
+        if (point != null) {
+            trimTranscript(point.transcriptSize)
+            trimMessages(point.messageCount)
+            round = point.round
+            setupUpdateApplied = false
+        } else {
+            val lastUser = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
+            if (lastUser < 0) return
+            val savedSetupAnswer = if (state.meetYourBotStage != null) {
+                MeetYourBotInterpreter.savedAnswerIndex(transcript)
+            } else null
+            trimTranscript((savedSetupAnswer ?: lastUser) + 1)
+            round = 0
+            setupUpdateApplied = savedSetupAnswer != null
+        }
         mutableUiState.update {
             it.copy(
                 isResponding = true,
@@ -551,7 +754,46 @@ class ChatGptViewModel internal constructor(
                 canRetry = false,
             )
         }
-        responseJob = viewModelScope.launch { runConversationRound(0, setupUpdateApplied = savedSetupAnswer != null) }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(round, setupUpdateApplied = setupUpdateApplied) }
+    }
+
+    /**
+     * Asks again for the latest answer: the last user message stays, everything
+     * after it goes. Only offered on a turn that ran no tools, so a redo can
+     * never repeat an action on the phone.
+     */
+    fun regenerateLastAnswer() {
+        val state = mutableUiState.value
+        if (!state.canRegenerate || state.isResponding || pendingRound != null) return
+        if (state.accountState != ChatGptAccountState.READY) return
+        val lastUserItem = transcript.indexOfLast { it is CodexInputItem.Message && it.role == "user" }
+        val lastUserMessage = state.messages.indexOfLast { it.role == ChatGptMessageUi.Role.USER }
+        if (lastUserItem < 0 || lastUserMessage < 0) return
+        retryPoint = null
+        clearAnswerOffers()
+        trimTranscript(lastUserItem + 1)
+        trimMessages(lastUserMessage + 1)
+        mutableUiState.update {
+            it.copy(
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+                statusMessage = null,
+                canRetry = false,
+            )
+        }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
+    }
+
+    private fun trimTranscript(size: Int) {
+        while (transcript.size > size) transcript.removeAt(transcript.lastIndex)
+    }
+
+    private fun trimMessages(count: Int) {
+        mutableUiState.update { state ->
+            if (state.messages.size <= count) return@update state
+            state.messages.drop(count).forEach { assistantBuffers.remove(it.id) }
+            state.copy(messages = state.messages.take(count))
+        }
     }
 
     /** Tapping a starter sends it outright; nobody taps one to then edit it. */
@@ -612,6 +854,37 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    /**
+     * Settings' pickers set the default for new chats (C11). A chat that has
+     * pinned its own model keeps it; a fresh one follows the new default.
+     */
+    fun selectDefaultModel(model: String) {
+        if (mutableUiState.value.availableModels.none { it.id == model }) return
+        prefs.chatGptModel = model
+        prefs.chatGptReasoningEffort = validReasoning(model, prefs.chatGptReasoningEffort)
+        followDefaultsIfUnpinned()
+    }
+
+    fun selectDefaultReasoning(reasoning: String) {
+        val normalized = reasoning.lowercase()
+        if (normalized !in reasoningEfforts(prefs.chatGptModel)) return
+        prefs.chatGptReasoningEffort = validReasoning(prefs.chatGptModel, normalized)
+        followDefaultsIfUnpinned()
+    }
+
+    private fun followDefaultsIfUnpinned() {
+        if (isPinnedSession) return
+        val model = prefs.chatGptModel
+        mutableUiState.update {
+            it.copy(
+                model = model,
+                modelLabel = modelLabel(model),
+                reasoningEffort = prefs.chatGptReasoningEffort,
+                availableReasoningEfforts = reasoningEfforts(model),
+            )
+        }
+    }
+
     fun selectReasoning(reasoning: String) {
         val normalized = reasoning.lowercase()
         if (normalized !in mutableUiState.value.availableReasoningEfforts) return
@@ -622,31 +895,147 @@ class ChatGptViewModel internal constructor(
 
     fun sendMessage() {
         val text = mutableUiState.value.input.trim()
-        if (text.isEmpty() || mutableUiState.value.accountState != ChatGptAccountState.READY ||
-            mutableUiState.value.isResponding || pendingRound != null
+        val meetStage = mutableUiState.value.meetYourBotStage
+        val pending = if (meetStage == null) mutableUiState.value.pendingAttachments else emptyList()
+        // A photo still being copied in would go out missing.
+        if (pending.any { it.attachment == null }) return
+        val attachments = pending.mapNotNull { it.attachment }
+        if ((text.isEmpty() && attachments.isEmpty()) || mutableUiState.value.accountState != ChatGptAccountState.READY ||
+            mutableUiState.value.isResponding
         ) return
 
-        val meetStage = mutableUiState.value.meetYourBotStage
         if (meetStage != null) {
-            if (meetStage == MeetYourBotStage.INTRO || meetStage == MeetYourBotStage.HANDOFF) return
+            if (text.isEmpty() || meetStage == MeetYourBotStage.INTRO || meetStage == MeetYourBotStage.HANDOFF) return
             submitMeetYourBotMessage(text)
             return
         }
 
+        // A new message over an approval card means "Don't allow" (C07).
+        pendingRound?.let(::declinePendingRound)
+        retryPoint = null
+        clearAnswerOffers()
+        // Nothing may reach the API with a call left open, whatever left it.
+        transcript += ChatTranscript.closingOutputs(
+            transcript,
+            ChatTranscript.INTERRUPTED,
+            ChatTranscript.INTERRUPTED_MESSAGE,
+        )
         val firstUserMessage = text
-        val shouldGenerateTitle = mutableUiState.value.chatTitle.isNullOrBlank() && titleJob == null
-        transcript += CodexInputItem.Message("user", text)
+        val needsTitle = mutableUiState.value.chatTitle.isNullOrBlank() && titleJob == null
+        // The title model never sees attachments, so a message with no words
+        // is named after what was sent until the mid-chat retitle.
+        val shouldGenerateTitle = needsTitle && text.isNotEmpty()
+        transcript += CodexInputItem.Message("user", text, attachments)
         mutableUiState.update {
             it.copy(
+                // Shown at once; the generated title replaces it when ready (C25).
+                chatTitle = if (needsTitle) firstLineTitle(text) ?: attachmentTitle(attachments) else it.chatTitle,
                 input = "",
                 isResponding = true,
                 responsePhase = ChatGptResponsePhase.WAITING,
                 statusMessage = null,
-                messages = it.messages + ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, text),
+                pendingAttachments = emptyList(),
+                attachmentNotice = null,
+                messages = it.messages + ChatGptMessageUi(
+                    UUID.randomUUID().toString(),
+                    ChatGptMessageUi.Role.USER,
+                    text,
+                    attachments = attachments,
+                ),
             )
         }
-        if (shouldGenerateTitle) startTitleGeneration(firstUserMessage)
-        responseJob = viewModelScope.launch { runConversationRound(0) }
+        if (shouldGenerateTitle) startTitleGeneration(firstUserMessage, replaceExisting = true)
+        persistCurrentChat()
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
+    }
+
+    /**
+     * Adds picked photos and files to the composer. Each one is copied into
+     * app storage at once (photos downscaled), so the original can go away and
+     * Send never waits on a slow provider.
+     */
+    fun addAttachments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val room = ChatAttachments.MAX_PER_MESSAGE - mutableUiState.value.pendingAttachments.size
+        val accepted = uris.take(room.coerceAtLeast(0))
+        val resolver = getApplication<Application>().contentResolver
+        val added = accepted.map { uri ->
+            val image = ChatAttachments.isImage(runCatching { resolver.getType(uri) }.getOrNull())
+            uri to PendingAttachmentUi(
+                key = UUID.randomUUID().toString(),
+                name = "",
+                kind = if (image) ChatAttachment.Kind.IMAGE else ChatAttachment.Kind.FILE,
+                progress = if (image) null else 0f,
+            )
+        }
+        mutableUiState.update {
+            it.copy(
+                pendingAttachments = it.pendingAttachments + added.map { (_, pending) -> pending },
+                attachmentNotice = if (accepted.size < uris.size) {
+                    "Up to ${ChatAttachments.MAX_PER_MESSAGE} at a time"
+                } else {
+                    null
+                },
+            )
+        }
+        added.forEach { (uri, pending) ->
+            viewModelScope.launch {
+                val result = attachmentStore.import(uri) { progress ->
+                    updatePending(pending.key) { it.copy(progress = progress) }
+                }
+                when (result) {
+                    is ChatAttachmentStore.ImportResult.Imported -> {
+                        val stillWanted = mutableUiState.value.pendingAttachments.any { it.key == pending.key }
+                        if (!stillWanted) {
+                            attachmentStore.delete(listOf(result.attachment.id))
+                            return@launch
+                        }
+                        updatePending(pending.key) {
+                            it.copy(name = result.attachment.name, progress = null, attachment = result.attachment)
+                        }
+                    }
+                    is ChatAttachmentStore.ImportResult.Rejected -> mutableUiState.update { state ->
+                        state.copy(
+                            pendingAttachments = state.pendingAttachments.filterNot { it.key == pending.key },
+                            attachmentNotice = result.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun removeAttachment(key: String) {
+        val removed = mutableUiState.value.pendingAttachments.firstOrNull { it.key == key } ?: return
+        mutableUiState.update { state ->
+            state.copy(pendingAttachments = state.pendingAttachments.filterNot { it.key == key }, attachmentNotice = null)
+        }
+        // One still copying is deleted when its copy lands (see addAttachments).
+        removed.attachment?.let { attachmentStore.delete(listOf(it.id)) }
+    }
+
+    private fun updatePending(key: String, change: (PendingAttachmentUi) -> PendingAttachmentUi) {
+        mutableUiState.update { state ->
+            state.copy(pendingAttachments = state.pendingAttachments.map { if (it.key == key) change(it) else it })
+        }
+    }
+
+    /** Drops what the composer holds; nothing references those files yet. */
+    private fun discardPendingAttachments() {
+        val ids = mutableUiState.value.pendingAttachments.mapNotNull { it.attachment?.id }
+        if (ids.isNotEmpty()) attachmentStore.delete(ids)
+        mutableUiState.update { it.copy(pendingAttachments = emptyList(), attachmentNotice = null) }
+    }
+
+    override fun onCleared() {
+        discardPendingAttachments()
+        // Undo is gone with this view model, so deleted chats' files go now.
+        attachmentCleanups.values.forEach { (job, ids) ->
+            job.cancel()
+            attachmentStore.delete(ids)
+        }
+        attachmentCleanups.clear()
+        super.onCleared()
     }
 
     fun requestMeetYourBot() {
@@ -698,7 +1087,7 @@ class ChatGptViewModel internal constructor(
                 )
             }
         }
-        responseJob = viewModelScope.launch { runConversationRound(0) }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
     }
 
     fun keepCurrentBotName() {
@@ -725,7 +1114,7 @@ class ChatGptViewModel internal constructor(
                 ),
             )
         }
-        responseJob = viewModelScope.launch { runConversationRound(0) }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(0) }
     }
 
     private fun applyMeetYourBotVoice(
@@ -916,7 +1305,36 @@ class ChatGptViewModel internal constructor(
         }
     }
 
+    /**
+     * The assistant bar pulled up into the chat: its question and answer
+     * become the start of a new chat, saved like any other, and the next
+     * message carries on from them.
+     */
+    fun continueFromAssistant(question: String, answer: String) {
+        val asked = question.trim()
+        if (asked.isEmpty()) return
+        newChat()
+        closeHistory()
+        transcript += CodexInputItem.Message("user", asked)
+        if (answer.isNotBlank()) transcript += CodexInputItem.Message("assistant", answer)
+        mutableUiState.update {
+            it.copy(
+                chatTitle = firstLineTitle(asked),
+                messages = listOfNotNull(
+                    ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, asked),
+                    answer.takeIf { text -> text.isNotBlank() }?.let { text ->
+                        ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.ASSISTANT, text)
+                    },
+                ),
+            )
+        }
+        startTitleGeneration(asked, replaceExisting = true)
+        persistCurrentChat()
+    }
+
     fun newChat() {
+        chatLoadJob?.cancel()
+        chatLoadJob = null
         launchPromptJob?.cancel()
         launchPromptJob = null
         responseJob?.cancel()
@@ -924,7 +1342,10 @@ class ChatGptViewModel internal constructor(
         titleJob?.cancel()
         titleJob = null
         pendingRound = null
+        retryPoint = null
+        clearAnswerOffers()
         assistantBuffers.clear()
+        dropUnflushedStream()
         transcript.clear()
         currentChatId = null
         currentChatCreatedAt = null
@@ -938,6 +1359,8 @@ class ChatGptViewModel internal constructor(
         titleIsUserChosen = false
         titleRefreshed = false
         toolsUsedThisChat.clear()
+        memoryOffered = false
+        discardPendingAttachments()
         mutableUiState.update {
             it.copy(
                 chatTitle = null,
@@ -955,25 +1378,57 @@ class ChatGptViewModel internal constructor(
                 modelLabel = humanizeModelId(prefs.chatGptModel),
                 reasoningEffort = validReasoning(prefs.chatGptModel, prefs.chatGptReasoningEffort),
                 availableReasoningEfforts = reasoningEfforts(prefs.chatGptModel),
+                loadingChat = false,
+                recentChats = ChatHistoryRepository.lastRows(getApplication()).take(RECENT_CHATS),
             )
         }
         applyModelMetadata(modelMetadata)
     }
 
+    /**
+     * Stop. Any call the stopped turn left open gets a "cancelled" output so
+     * the next message is valid (C01); a write that already ran has its output
+     * already, so nothing repeats. The turn is then saved as far as it got (C27).
+     */
     fun cancelResponse() {
+        // Whatever already arrived is part of the stopped answer and of the saved chat.
+        flushStream()
+        val wasActive = responseJob?.isActive == true || pendingRound != null
         responseJob?.cancel()
         responseJob = null
+        val pending = pendingRound
         pendingRound = null
+        transcript += ChatTranscript.closingOutputs(
+            transcript,
+            ChatTranscript.CANCELLED,
+            ChatTranscript.CANCELLED_MESSAGE,
+        )
         mutableUiState.update {
+            val stopped = it.messages.map { message ->
+                if (message.toolStatus == ChatGptMessageUi.ToolStatus.RUNNING) {
+                    message.copy(toolStatus = ChatGptMessageUi.ToolStatus.STOPPED, isStreaming = false)
+                } else {
+                    message.copy(isStreaming = false)
+                }
+            }
             it.copy(
                 isResponding = false,
                 responsePhase = null,
                 pendingApproval = null,
-                messages = it.messages.map { message -> message.copy(isStreaming = false) },
+                messages = if (pending != null) {
+                    stopped + toolMessage(pending.call.name, ChatGptMessageUi.ToolStatus.STOPPED, label = it.pendingApproval?.text?.action)
+                } else {
+                    stopped
+                },
                 statusMessage = if (it.isResponding) "Response stopped" else it.statusMessage,
             )
         }
+        if (wasActive && isLiveChatSession()) persistCurrentChat()
     }
+
+    /** Stop is also used while tearing a session down; only a live chat is worth saving. */
+    private fun isLiveChatSession(): Boolean =
+        mutableUiState.value.accountState == ChatGptAccountState.READY && prefs.chatGptEnabled
 
     fun approvePendingTool() = resolvePendingTool(approved = true)
 
@@ -982,6 +1437,8 @@ class ChatGptViewModel internal constructor(
     private fun resolvePendingTool(approved: Boolean) {
         val pending = pendingRound ?: return
         pendingRound = null
+        val waitedMs = System.currentTimeMillis() - pending.shownAt
+        val label = mutableUiState.value.pendingApproval?.text?.action
         mutableUiState.update {
             it.copy(
                 pendingApproval = null,
@@ -993,48 +1450,67 @@ class ChatGptViewModel internal constructor(
             val output = if (approved) {
                 tools.executeOutput(pending.call.name, pending.call.arguments, userApproved = true)
             } else {
-                JSONObject()
-                    .put("ok", false)
-                    .put("tool", pending.call.name)
-                    .put("error", JSONObject().put("code", "user_denied").put("message", "The user denied this write."))
-                    .toString()
+                ChatTranscript.toolErrorOutput(pending.call.name, ChatTranscript.USER_DENIED, ChatTranscript.USER_DENIED_MESSAGE)
             }
             transcript += CodexInputItem.ToolResult(pending.call.callId, output)
+            if (approved) noteBlocked(pending.call, output)
             val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
             addToolMessage(
                 name = pending.call.name,
-                text = when {
-                    !approved -> "Write declined"
-                    succeeded -> "Write approved"
-                    else -> "Write failed"
-                },
                 status = when {
                     !approved -> ChatGptMessageUi.ToolStatus.DENIED
                     succeeded -> ChatGptMessageUi.ToolStatus.APPROVED
                     else -> ChatGptMessageUi.ToolStatus.FAILED
                 },
+                approvalWaitMs = waitedMs,
+                label = label,
             )
             processToolCalls(pending.remaining, pending.nextRound)
         }
     }
 
+    /**
+     * Answer a waiting approval with "no" and skip the calls queued behind it,
+     * without starting another round: the caller sends the user's new message.
+     */
+    private fun declinePendingRound(pending: PendingRound) {
+        pendingRound = null
+        transcript += CodexInputItem.ToolResult(
+            pending.call.callId,
+            ChatTranscript.toolErrorOutput(pending.call.name, ChatTranscript.USER_DENIED, ChatTranscript.USER_DENIED_MESSAGE),
+        )
+        pending.remaining.forEach { call ->
+            transcript += CodexInputItem.ToolResult(
+                call.callId,
+                ChatTranscript.toolErrorOutput(call.name, ChatTranscript.SKIPPED, ChatTranscript.SKIPPED_MESSAGE),
+            )
+        }
+        addToolMessage(
+            name = pending.call.name,
+            status = ChatGptMessageUi.ToolStatus.DENIED,
+            approvalWaitMs = System.currentTimeMillis() - pending.shownAt,
+            label = mutableUiState.value.pendingApproval?.text?.action,
+        )
+        mutableUiState.update { it.copy(pendingApproval = null) }
+    }
+
     // ── History ────────────────────────────────────────────────────────────
 
     /**
-     * Persist the chat once a stable state with at least one assistant message
-     * is reached. The uuid is minted on the first save and reused thereafter, so
-     * subsequent rounds overwrite the same file. Runs on a background dispatcher
-     * inside the repository; failures are swallowed there.
+     * Persist the chat. Runs as soon as the user's message is in, after each
+     * finished round, when an approval card appears and after Stop, so closing
+     * FTW mid-turn never loses the turn (C27). The uuid is minted on the first
+     * save and reused, so later saves overwrite the same file. Saves run one at
+     * a time in call order, so an older state never lands on top of a newer one.
      */
     private fun persistCurrentChat() {
-        if (!history.hasRoot()) return
         val state = mutableUiState.value
+        if (state.meetYourBotStage != null) return
         val messages = state.messages.drop(historyMessageOffset.coerceIn(0, state.messages.size))
-        val hasAssistant = messages.any {
-            it.role == ChatGptMessageUi.Role.ASSISTANT && it.text.isNotBlank()
+        val hasUser = messages.any {
+            it.role == ChatGptMessageUi.Role.USER && (it.text.isNotBlank() || it.attachments.isNotEmpty())
         }
-        val hasUser = messages.any { it.role == ChatGptMessageUi.Role.USER && it.text.isNotBlank() }
-        if (!hasAssistant || !hasUser) return
+        if (!hasUser) return
 
         val id = currentChatId ?: UUID.randomUUID().toString().also { currentChatId = it }
         val createdAt = currentChatCreatedAt ?: System.currentTimeMillis().also { currentChatCreatedAt = it }
@@ -1048,27 +1524,115 @@ class ChatGptViewModel internal constructor(
             persona = state.persona,
             // Store the FULL transcript, not the truncated send window.
             transcript = transcript.toList(),
-            messages = messages.map { it.copy(isStreaming = false, isCollapsing = false) },
+            messages = messages.map { it.copy(isStreaming = false) },
             promptStampedAtMs = promptSnapshot?.renderedAtMs ?: 0,
             transcriptWindowStart = transcriptWindowStart,
         )
-        viewModelScope.launch { history.save(record) }
+        viewModelScope.launch { saveLock.withLock { history.save(record) } }
     }
 
     fun openHistory() {
-        mutableHistoryState.update { it.copy(visible = true) }
-        if (mutableHistoryState.value.query.isBlank()) loadRecencyPage(reset = true)
+        ChatTiming.start("history")
+        mutableHistoryState.update { it.copy(visible = true, chatFromHistory = false, fromChat = false) }
+        if (mutableHistoryState.value.query.isBlank()) refreshHistory()
+    }
+
+    /** "All chats" from inside a chat: back from the list comes back here. */
+    fun openHistoryFromChat() {
+        openHistory()
+        mutableHistoryState.update { it.copy(fromChat = true) }
     }
 
     fun closeHistory() {
         searchJob?.cancel()
         searchJob = null
-        mutableHistoryState.update { it.copy(visible = false) }
+        mutableHistoryState.update { it.copy(visible = false, chatFromHistory = false, fromChat = false) }
+    }
+
+    /** Back from a chat opened from history. A chat still loading is dropped. */
+    fun backToHistory() {
+        if (mutableUiState.value.loadingChat) newChat()
+        mutableHistoryState.update { it.copy(visible = true, chatFromHistory = false) }
+        if (mutableHistoryState.value.query.isBlank()) refreshHistory()
+    }
+
+    /** The page went away (back, home): next time it opens on the chat. */
+    fun leaveChatPage() {
+        if (mutableUiState.value.loadingChat) newChat()
+        closeHistory()
+    }
+
+    /** Renames a chat from the history list, open or not. */
+    fun renameHistoryChat(id: String, title: String) {
+        val cleaned = title.trim().take(CHAT_TITLE_MAX_LENGTH)
+        if (cleaned.isEmpty()) return
+        val retitle = {
+            mutableHistoryState.update { state ->
+                state.copy(items = state.items.map { if (it.id == id) it.copy(title = cleaned) else it })
+            }
+        }
+        if (id == currentChatId) {
+            renameChat(cleaned)
+            retitle()
+            return
+        }
+        viewModelScope.launch {
+            val record = history.load(id) ?: return@launch
+            if (history.save(record.copy(title = cleaned))) retitle()
+        }
+    }
+
+    /**
+     * Deletes at once, so a closed screen never leaves a half-deleted chat;
+     * Undo on the toast writes the same record back (C33).
+     */
+    fun deleteHistoryChat(id: String) {
+        viewModelScope.launch {
+            val record = history.load(id)
+            if (!history.delete(id)) return@launch
+            val items = mutableHistoryState.value.items
+            val index = items.indexOfFirst { it.id == id }
+            val meta = items.getOrNull(index)
+            mutableHistoryState.update { state -> state.copy(items = state.items.filterNot { it.id == id }) }
+            mutableUiState.update { state -> state.copy(recentChats = state.recentChats.filterNot { it.id == id }) }
+            if (id == currentChatId) newChat()
+            val attachmentIds = record?.messages.orEmpty().flatMap { message -> message.attachments.map { it.id } }
+            if (attachmentIds.isNotEmpty()) {
+                val cleanup = viewModelScope.launch {
+                    delay(UNDO_WINDOW_MS)
+                    attachmentStore.delete(attachmentIds)
+                    attachmentCleanups.remove(id)
+                }
+                attachmentCleanups[id] = cleanup to attachmentIds
+            }
+            if (record == null || meta == null) return@launch
+            FtwToast.show(
+                getApplication(),
+                ToastMessage("Chat deleted", action = "Undo", onAction = { restoreHistoryChat(record, meta, index) }),
+            )
+        }
+    }
+
+    private fun restoreHistoryChat(record: ChatHistoryRecord, meta: ChatHistoryMeta, index: Int) {
+        attachmentCleanups.remove(record.id)?.first?.cancel()
+        viewModelScope.launch {
+            if (!history.save(record)) return@launch
+            mutableHistoryState.update { state ->
+                if (state.items.any { it.id == meta.id }) return@update state
+                state.copy(items = state.items.toMutableList().apply { add(index.coerceIn(0, size), meta) })
+            }
+        }
+    }
+
+    /** Delete from the chat's own title menu; the page turns into a new chat. */
+    fun deleteCurrentChat() {
+        val id = currentChatId
+        if (id == null) newChat() else deleteHistoryChat(id)
     }
 
     fun newChatFromHistory() {
         newChat()
-        closeHistory()
+        mutableHistoryState.update { it.copy(visible = false, chatFromHistory = true) }
     }
 
     fun searchHistory(query: String) {
@@ -1076,7 +1640,7 @@ class ChatGptViewModel internal constructor(
         searchJob?.cancel()
         if (query.isBlank()) {
             searchJob = null
-            loadRecencyPage(reset = true)
+            refreshHistory()
             return
         }
         searchJob = viewModelScope.launch {
@@ -1085,54 +1649,63 @@ class ChatGptViewModel internal constructor(
             val results = history.search(query)
             mutableHistoryState.update {
                 if (it.query != query) it // a newer query superseded this run
-                else it.copy(items = results, isSearching = false, canLoadMore = false)
+                else it.copy(items = results, isSearching = false)
             }
         }
     }
 
-    fun loadMoreHistory() {
-        val state = mutableHistoryState.value
-        if (state.query.isNotBlank() || state.isLoading || !state.canLoadMore) return
-        loadRecencyPage(reset = false)
-    }
-
-    private fun loadRecencyPage(reset: Boolean) {
-        if (mutableHistoryState.value.isLoading) return
-        mutableHistoryState.update { it.copy(isLoading = true) }
-        viewModelScope.launch {
-            val offset = if (reset) 0 else historyOffset
-            val page = history.loadPage(offset, HISTORY_PAGE_SIZE)
-            historyTotal = page.total
-            historyOffset = offset + page.items.size
-            mutableHistoryState.update { current ->
-                if (current.query.isNotBlank()) return@update current.copy(isLoading = false)
-                val combined = if (reset) page.items else current.items + page.items
-                current.copy(
-                    items = combined.distinctBy { it.id }.sortedByDescending { it.updatedAt },
-                    isLoading = false,
-                    canLoadMore = historyOffset < historyTotal,
-                )
+    /** Shows what is known at once and reads the folder behind it. */
+    private fun refreshHistory() {
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+            fun show(rows: List<ChatHistoryMeta>) = mutableHistoryState.update {
+                if (it.query.isNotBlank()) it else it.copy(items = rows, isLoading = false)
             }
+            if (mutableHistoryState.value.items.isEmpty()) {
+                mutableHistoryState.update { it.copy(isLoading = true) }
+                history.cached().takeIf { it.isNotEmpty() }?.let(::show)
+            }
+            show(history.refresh(::show))
+            ChatTiming.mark("history", "rows refreshed (${mutableHistoryState.value.items.size})")
         }
     }
 
+    /**
+     * Opens a chat from history. The page turns at once with the title and a
+     * quiet placeholder; the file is read off the main thread behind it.
+     */
     fun loadChat(id: String) {
-        responseJob?.cancel()
-        titleJob?.cancel()
-        titleJob = null
-        viewModelScope.launch {
-            val record = history.load(id) ?: return@launch
+        ChatTiming.start("chat")
+        val fromHistory = mutableHistoryState.value.visible
+        mutableHistoryState.update { it.copy(visible = false, chatFromHistory = fromHistory) }
+        if (id == currentChatId && !mutableUiState.value.loadingChat) return
+        newChat()
+        val title = mutableHistoryState.value.items.firstOrNull { it.id == id }?.title
+        mutableUiState.update { it.copy(chatTitle = title?.takeIf(String::isNotBlank), loadingChat = true) }
+        chatLoadJob = viewModelScope.launch {
             val memoryRevision = memories.revision
-            applyLoadedChat(record, memories.promptContext(), memoryRevision)
+            val memory = async { memories.promptContext() }
+            val record = history.load(id)
+            if (record == null) {
+                newChat()
+                FtwToast.show(getApplication(), ToastMessage("Couldn't open that chat"))
+                return@launch
+            }
+            applyLoadedChat(record, memory.await(), memoryRevision)
+            ChatTiming.mark("chat", "messages loaded (${record.messages.size})")
         }
     }
 
-    private fun applyLoadedChat(record: ChatHistoryRecord, memoryContext: String, memoryRevision: Long) {
+    private suspend fun applyLoadedChat(record: ChatHistoryRecord, memoryContext: String, memoryRevision: Long) {
         promptMemoryRevision = memoryRevision
         responseJob = null
         pendingRound = null
+        retryPoint = null
+        clearAnswerOffers()
         transcript.clear()
         transcript.addAll(record.transcript)
+        val restoredRound = restoredPendingRound()
+        val restoredApproval = restoredRound?.let { PendingToolApprovalUi(it.call.name, approvalText.describe(it.call.name, it.call.arguments)) }
         historyMessageOffset = 0
         currentChatId = record.id
         currentChatCreatedAt = record.createdAt
@@ -1153,6 +1726,7 @@ class ChatGptViewModel internal constructor(
         titleIsUserChosen = record.title.isNotBlank()
         titleRefreshed = record.title.isNotBlank()
         toolsUsedThisChat.clear()
+        memoryOffered = false
         mutableUiState.update {
             it.copy(
                 chatTitle = record.title.takeIf { title -> title.isNotBlank() },
@@ -1161,7 +1735,7 @@ class ChatGptViewModel internal constructor(
                 messages = record.messages,
                 isResponding = false,
                 responsePhase = null,
-                pendingApproval = null,
+                pendingApproval = restoredApproval,
                 statusMessage = null,
                 model = pinnedModel!!,
                 modelLabel = humanizeModelId(pinnedModel!!),
@@ -1169,15 +1743,39 @@ class ChatGptViewModel internal constructor(
                 availableReasoningEfforts = reasoningEfforts(pinnedModel!!),
                 persona = pinnedPersona,
                 meetYourBotStage = null,
+                loadingChat = false,
             )
         }
-        closeHistory()
         if (record.title.isBlank()) {
             record.messages.firstOrNull { it.role == ChatGptMessageUi.Role.USER }
                 ?.text
                 ?.takeIf(String::isNotBlank)
                 ?.let(::startTitleGeneration)
         }
+    }
+
+    /**
+     * A chat saved while an approval card waited comes back with that card.
+     * Calls before the one that needs approval always have outputs already, so
+     * the open calls are exactly that call and the ones queued behind it. Any
+     * other open call (FTW closed mid-step) is closed as interrupted.
+     */
+    private fun restoredPendingRound(): PendingRound? {
+        val open = ChatTranscript.unansweredCalls(transcript)
+        val first = open.firstOrNull() ?: return null
+        val spec = ChatGptToolCatalog.find(first.name)
+        val arguments = runCatching { JSONObject(first.arguments) }.getOrNull()
+        if (spec?.requiresApprovalFor(arguments) != true) {
+            transcript += ChatTranscript.closingOutputs(
+                transcript,
+                ChatTranscript.INTERRUPTED,
+                ChatTranscript.INTERRUPTED_MESSAGE,
+            )
+            return null
+        }
+        val calls = open.map { PendingCall(it.callId, it.name, it.arguments) }
+        return PendingRound(calls.first(), calls.drop(1), nextRound = 1, shownAt = System.currentTimeMillis())
+            .also { pendingRound = it }
     }
 
     /**
@@ -1192,7 +1790,9 @@ class ChatGptViewModel internal constructor(
         if (messages.size < TITLE_REFRESH_AFTER_MESSAGES) return
         titleRefreshed = true
         val conversation = messages
-            .filter { it.role != ChatGptMessageUi.Role.TOOL && it.text.isNotBlank() }
+            .filter {
+                (it.role == ChatGptMessageUi.Role.USER || it.role == ChatGptMessageUi.Role.ASSISTANT) && it.text.isNotBlank()
+            }
             .take(TITLE_REFRESH_SAMPLE_MESSAGES)
             .joinToString("\n\n") { message ->
                 val who = if (message.role == ChatGptMessageUi.Role.USER) "User" else "Assistant"
@@ -1208,16 +1808,17 @@ class ChatGptViewModel internal constructor(
         val chatId = cacheKey()
         val persona = pinnedPersona
         val tools = toolsUsedThisChat.toList()
+        val (model, effort) = mutableUiState.value.let { titleModel(it.availableModels, it.model) }
         titleJob = viewModelScope.launch {
             try {
                 val output = StringBuilder()
                 withTimeout(CHAT_TITLE_TIMEOUT_MS) {
-                    responses.stream(
+                    streamResponse(
                         CodexResponseRequest(
-                            model = CHAT_TITLE_MODEL,
+                            model = model,
                             instructions = chatTitleInstructions(persona, toolTitleHints(tools)),
                             input = listOf(CodexInputItem.Message("user", firstMessage)),
-                            reasoningEffort = CHAT_TITLE_REASONING_EFFORT,
+                            reasoningEffort = effort,
                             // Per voice: the instructions differ by persona, so one
                             // shared shard would never hit anyway.
                             promptCacheKey = "$CHAT_TITLE_PROMPT_CACHE_KEY-${persona.preset.id}",
@@ -1264,6 +1865,12 @@ class ChatGptViewModel internal constructor(
         restoreJob = viewModelScope.launch {
             logoutJob?.join()
             if (!prefs.chatGptEnabled) return@launch
+            if (demoChat) {
+                // The built-in list, so model pickers can be tried without signing in.
+                applyModelMetadata(CodexModelsRepository.FALLBACK_MODELS)
+                mutableUiState.update { it.copy(accountState = ChatGptAccountState.READY, accountLabel = "Demo") }
+                return@launch
+            }
             val account = try {
                 auth.currentAccount()
             } catch (cancelled: CancellationException) {
@@ -1273,7 +1880,9 @@ class ChatGptViewModel internal constructor(
             }
             coroutineContext.ensureActive()
             if (account == null) {
-                if (mutableUiState.value.accountState != ChatGptAccountState.SIGNED_OUT) {
+                // Only a session that was live is torn down; a chat waiting on
+                // sign-in (signed out or a failed connect) keeps its turns (C29).
+                if (mutableUiState.value.accountState == ChatGptAccountState.READY) {
                     cancelResponse()
                     launchPromptJob?.cancel()
                     launchPromptJob = null
@@ -1298,6 +1907,7 @@ class ChatGptViewModel internal constructor(
     }
 
     private suspend fun refreshRemoteMetadata(forceModelsRefresh: Boolean = false) {
+        if (demoChat) return
         applyModelMetadata(models.cachedModels())
         applyModelMetadata(models.models(forceRefresh = forceModelsRefresh))
         val account = auth.currentAccount()
@@ -1342,6 +1952,8 @@ class ChatGptViewModel internal constructor(
                     ?.let { used -> (100 - used).coerceIn(0, 100) },
                 secondaryUsageWindowLabel = currentUsage?.secondaryWindow?.windowSeconds
                     ?.let(::usageWindowLabel),
+                usageResetsAtMs = currentUsage?.primaryWindow?.resetsAtMs(),
+                secondaryUsageResetsAtMs = currentUsage?.secondaryWindow?.resetsAtMs(),
             )
         }
     }
@@ -1357,7 +1969,9 @@ class ChatGptViewModel internal constructor(
             it.copy(
                 model = selected,
                 modelLabel = modelLabel(selected),
-                availableModels = available.map { model -> ChatGptModelOption(model.id, model.displayName) },
+                availableModels = available.map { model ->
+                    ChatGptModelOption(model.id, model.displayName, model.supportedReasoningEfforts)
+                },
                 reasoningEffort = reasoning,
                 availableReasoningEfforts = reasoningEfforts(selected),
             )
@@ -1367,6 +1981,25 @@ class ChatGptViewModel internal constructor(
     private fun modelLabel(id: String): String =
         modelMetadata.firstOrNull { it.id == id }?.displayName ?: humanizeModelId(id)
 
+    private fun startTurn() {
+        turnStartedAt = System.currentTimeMillis()
+        turnTools.clear()
+    }
+
+    /** Meet your bot is setup, not a request, so it is left out. */
+    private fun reportTurn(outcome: Analytics.AiOutcome) {
+        if (mutableUiState.value.meetYourBotStage != null || turnStartedAt == 0L) return
+        Analytics.aiRequest(
+            Analytics.AiSurface.CHAT,
+            Analytics.AiInput.TYPED,
+            Analytics.AiRuntime.CLOUD,
+            outcome,
+            turnTools.toList(),
+            System.currentTimeMillis() - turnStartedAt,
+        )
+        turnStartedAt = 0L
+    }
+
     private suspend fun runConversationRound(round: Int, retryAttempt: Int = 0, setupUpdateApplied: Boolean = false) {
         if (round >= MAX_TOOL_ROUNDS) {
             finishWithError("AI used too many tool steps")
@@ -1374,8 +2007,12 @@ class ChatGptViewModel internal constructor(
         }
         val toolCalls = mutableListOf<PendingCall>()
         var assistantMessageId: String? = null
+        var thoughtMessageId: String? = null
         val transcriptSizeBeforeRound = transcript.size
+        val messageCountBeforeRound = mutableUiState.value.messages.size
         val meetStage = mutableUiState.value.meetYourBotStage
+        if (meetStage == null) roundStart = RetryPoint(transcriptSizeBeforeRound, messageCountBeforeRound, round)
+        var cutShort = false
         mutableUiState.update { state ->
             if (state.isResponding && state.responsePhase == null) {
                 state.copy(responsePhase = ChatGptResponsePhase.WAITING)
@@ -1406,13 +2043,15 @@ class ChatGptViewModel internal constructor(
                     promptMemoryRevision = memoryRevision
                 }
             transcriptWindowStart = CodexTranscriptWindow.nextStart(transcript, transcriptWindowStart)
-            responses.stream(
+            streamResponse(
                 CodexResponseRequest(
                     model = mutableUiState.value.model,
                     instructions = snapshot.text,
-                    input = CodexTranscriptWindow.apply(transcript, transcriptWindowStart),
+                    input = attachmentStore.inline(CodexTranscriptWindow.apply(transcript, transcriptWindowStart)),
                     toolDefinitions = if (meetStage == null) {
-                        ChatGptToolCatalog.responsesApiDefinitions()
+                        AiGate.filterTools(getApplication(), ChatGptToolCatalog.responsesApiDefinitions()).apply {
+                            WebSearch.tool()?.let(::put)
+                        }
                     } else if (setupUpdateApplied) {
                         JSONArray()
                     } else {
@@ -1425,13 +2064,19 @@ class ChatGptViewModel internal constructor(
                 when (event) {
                     is CodexStreamEvent.TextDelta -> {
                         mutableUiState.update { it.copy(responsePhase = null) }
-                        if (assistantMessageId == null) {
-                            collapseToolMessages()
-                            assistantMessageId = beginAssistantMessage()
-                        }
+                        if (assistantMessageId == null) assistantMessageId = beginAssistantMessage()
                         appendAssistantText(assistantMessageId!!, event.text)
                     }
-                    is CodexStreamEvent.OutputItem -> transcript += CodexInputItem.Raw(event.rawJson)
+                    is CodexStreamEvent.OutputItem -> {
+                        transcript += CodexInputItem.Raw(event.rawJson)
+                        val item = runCatching { JSONObject(event.rawJson) }.getOrNull()
+                        if (WebSearch.isSearch(item)) {
+                            addToolMessage("web_search", ChatGptMessageUi.ToolStatus.COMPLETE)
+                            turnTools += "web_search"
+                        }
+                        val sources = WebSearch.citedUrls(item)
+                        if (sources.isNotEmpty()) assistantMessageId?.let { attachSources(it, sources) }
+                    }
                     is CodexStreamEvent.ToolCall -> {
                         transcript += CodexInputItem.Raw(
                             JSONObject()
@@ -1442,18 +2087,30 @@ class ChatGptViewModel internal constructor(
                                 .toString(),
                         )
                         if (meetStage == null) toolsUsedThisChat += event.name
+                        // Only names from our catalog; the model could make one up.
+                        if (meetStage == null && ChatGptToolCatalog.find(event.name) != null) turnTools += event.name
                         toolCalls += PendingCall(event.callId, event.name, event.arguments)
                     }
-                    is CodexStreamEvent.Failed -> throw CodexResponseException(
-                        message = event.message,
-                        retryable = isRetryableResponseFailure(event.code, event.message),
-                    )
-                    is CodexStreamEvent.ReasoningDelta -> mutableUiState.update {
-                        it.copy(responsePhase = ChatGptResponsePhase.THINKING)
+                    is CodexStreamEvent.Failed -> throw if (event.code.orEmpty().contains("usage_limit")) {
+                        CodexUsageLimitException(event.message, resetsAtEpochMs = null)
+                    } else {
+                        CodexResponseException(
+                            message = event.message,
+                            retryable = isRetryableResponseFailure(event.code, event.message),
+                        )
                     }
-                    is CodexStreamEvent.Completed -> logCacheUsage(event)
+                    is CodexStreamEvent.ReasoningDelta -> {
+                        mutableUiState.update { it.copy(responsePhase = ChatGptResponsePhase.THINKING) }
+                        val id = thoughtMessageId ?: beginThoughtMessage().also { thoughtMessageId = it }
+                        appendThought(id, event.text)
+                    }
+                    is CodexStreamEvent.Completed -> {
+                        logCacheUsage(event)
+                        cutShort = event.incompleteReason != null
+                    }
                 }
             }
+            flushStream()
             assistantMessageId?.let { finishAssistantMessage(it) }
             if (toolCalls.isEmpty()) {
                 mutableUiState.update {
@@ -1462,8 +2119,10 @@ class ChatGptViewModel internal constructor(
                         responsePhase = null,
                         statusMessage = null,
                         canRetry = false,
+                        cutShort = cutShort && meetStage == null,
                     )
                 }
+                if (meetStage == null) reportTurn(Analytics.AiOutcome.SUCCESS)
                 completeMeetYourBotTurn(meetStage)
                 if (meetStage == null) maybeRefreshTitle()
                 if (meetStage == null) persistCurrentChat()
@@ -1474,11 +2133,20 @@ class ChatGptViewModel internal constructor(
                 processToolCalls(toolCalls, round + 1)
             }
         } catch (_: CancellationException) {
+            flushStream()
             assistantMessageId?.let { finishAssistantMessage(it) }
+            reportTurn(Analytics.AiOutcome.CANCELLED)
         } catch (error: Throwable) {
-            if (error.isRetryableConversationFailure() && retryAttempt < MAX_RESPONSE_RETRIES) {
-                assistantMessageId?.let(::discardAssistantMessage)
-                while (transcript.size > transcriptSizeBeforeRound) transcript.removeAt(transcript.lastIndex)
+            flushStream()
+            // Whatever happens next, the failed round's half-streamed items
+            // (calls that never ran included) must not stay in the transcript.
+            trimTranscript(transcriptSizeBeforeRound)
+            if (WebSearch.refusedBy(error)) {
+                // This account's backend has no web search: ask again without it.
+                trimMessages(messageCountBeforeRound)
+                runConversationRound(round, retryAttempt, setupUpdateApplied)
+            } else if (error.isRetryableConversationFailure() && retryAttempt < MAX_RESPONSE_RETRIES) {
+                trimMessages(messageCountBeforeRound)
                 val nextAttempt = retryAttempt + 1
                 mutableUiState.update {
                     it.copy(
@@ -1490,6 +2158,16 @@ class ChatGptViewModel internal constructor(
                 runConversationRound(round, nextAttempt, setupUpdateApplied)
             } else {
                 assistantMessageId?.let { finishAssistantMessage(it) }
+                if (meetStage == null) {
+                    retryPoint = RetryPoint(transcriptSizeBeforeRound, messageCountBeforeRound, round)
+                }
+                reportTurn(
+                    when (error) {
+                        is CodexUsageLimitException -> Analytics.AiOutcome.LIMIT
+                        is CodexAuthException -> Analytics.AiOutcome.SIGNED_OUT
+                        else -> Analytics.AiOutcome.FAILED
+                    }
+                )
                 handleConversationError(error)
             }
         }
@@ -1504,6 +2182,7 @@ class ChatGptViewModel internal constructor(
             MeetYourBotStage.HANDOFF -> {
                 transcript.clear()
                 assistantBuffers.clear()
+                dropUnflushedStream()
                 currentChatId = null
                 currentChatCreatedAt = null
                 promptSnapshot = null
@@ -1568,26 +2247,29 @@ class ChatGptViewModel internal constructor(
         val spec = ChatGptToolCatalog.find(call.name)
         val callArguments = runCatching { JSONObject(call.arguments) }.getOrNull()
         if (spec?.requiresApprovalFor(callArguments) == true) {
-            pendingRound = PendingRound(call, calls.drop(1), nextRound)
+            val text = approvalText.describe(call.name, call.arguments)
+            pendingRound = PendingRound(call, calls.drop(1), nextRound, shownAt = System.currentTimeMillis())
             mutableUiState.update {
                 it.copy(
                     isResponding = false,
                     responsePhase = null,
-                    pendingApproval = PendingToolApprovalUi(call.name, approvalSummary(call)),
-                    statusMessage = "Review this before FTW runs it",
+                    pendingApproval = PendingToolApprovalUi(call.name, text),
+                    statusMessage = null,
                 )
             }
+            persistCurrentChat()
             return
         }
         mutableUiState.update { it.copy(responsePhase = null) }
         val toolMessageId = beginToolMessage(call.name)
         val output = tools.executeOutput(call.name, call.arguments)
         transcript += CodexInputItem.ToolResult(call.callId, output)
+        if (call.name == "suggest_memory") offerMemory(output)
+        noteBlocked(call, output)
         val succeeded = runCatching { JSONObject(output).optBoolean("ok", false) }.getOrDefault(false)
         finishToolMessage(
             id = toolMessageId,
             status = if (succeeded) ChatGptMessageUi.ToolStatus.COMPLETE else ChatGptMessageUi.ToolStatus.FAILED,
-            text = if (succeeded) "Completed" else "Could not complete",
         )
         processToolCalls(calls.drop(1), nextRound)
     }
@@ -1602,20 +2284,52 @@ class ChatGptViewModel internal constructor(
     }
 
     private fun appendAssistantText(id: String, delta: String) {
-        val bubbles = assistantBuffers.getOrPut(id, ::StringBuilder)
-            .append(delta)
-            .toString()
-            .let(::streamPersonaBubbles)
-        updateAssistantBubbles(id, bubbles, isStreaming = true)
+        assistantBuffers.getOrPut(id, ::StringBuilder).append(delta)
+        if (unflushedAnswerId != null && unflushedAnswerId != id) flushStream()
+        unflushedAnswerId = id
+        scheduleStreamFlush()
     }
 
-    private fun discardAssistantMessage(id: String) {
-        assistantBuffers.remove(id)
-        mutableUiState.update { state ->
-            state.copy(messages = state.messages.filterNot { message ->
-                message.id == id || message.id.startsWith("$id:")
-            })
+    private fun scheduleStreamFlush() {
+        if (streamFlushJob != null) return
+        val wait = STREAM_FRAME_MS - (SystemClock.uptimeMillis() - lastStreamEmitAt)
+        if (wait <= 0) {
+            flushStream()
+            return
         }
+        streamFlushJob = viewModelScope.launch {
+            delay(wait)
+            streamFlushJob = null
+            flushStream()
+        }
+    }
+
+    /** Puts every buffered delta on screen now. Safe to call with nothing pending. */
+    private fun flushStream() {
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        lastStreamEmitAt = SystemClock.uptimeMillis()
+        if (unflushedThoughts.isNotEmpty()) {
+            val thoughts = unflushedThoughts.mapValues { it.value.toString() }
+            unflushedThoughts.clear()
+            mutableUiState.update {
+                it.copy(messages = it.messages.map { message ->
+                    thoughts[message.id]?.let { delta -> message.copy(text = message.text + delta) } ?: message
+                })
+            }
+        }
+        val id = unflushedAnswerId ?: return
+        unflushedAnswerId = null
+        // Finished (or dropped) meanwhile: its final text is already set.
+        val buffer = assistantBuffers[id] ?: return
+        updateAssistantBubbles(id, streamPersonaBubbles(buffer.toString()), isStreaming = true)
+    }
+
+    private fun dropUnflushedStream() {
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        unflushedAnswerId = null
+        unflushedThoughts.clear()
     }
 
     private suspend fun finishAssistantMessage(id: String) {
@@ -1656,7 +2370,7 @@ class ChatGptViewModel internal constructor(
                 messages = it.messages + ChatGptMessageUi(
                     id = id,
                     role = ChatGptMessageUi.Role.TOOL,
-                    text = toolActivityLabel(name),
+                    text = "",
                     toolName = name,
                     toolStatus = ChatGptMessageUi.ToolStatus.RUNNING,
                 ),
@@ -1665,44 +2379,153 @@ class ChatGptViewModel internal constructor(
         return id
     }
 
-    private fun finishToolMessage(id: String, status: ChatGptMessageUi.ToolStatus, text: String) {
+    private fun finishToolMessage(id: String, status: ChatGptMessageUi.ToolStatus) {
         mutableUiState.update {
             it.copy(messages = it.messages.map { message ->
-                if (message.id == id) message.copy(text = text, toolStatus = status) else message
+                if (message.id == id) message.copy(toolStatus = status) else message
             })
         }
     }
 
-    private fun addToolMessage(name: String, text: String, status: ChatGptMessageUi.ToolStatus) {
+    private fun attachSources(id: String, urls: List<String>) {
+        mutableUiState.update {
+            it.copy(messages = it.messages.map { message ->
+                if (message.id == id) message.copy(sources = (message.sources + urls).distinct().take(3)) else message
+            })
+        }
+    }
+
+    private fun beginThoughtMessage(): String {
+        val id = UUID.randomUUID().toString()
+        mutableUiState.update {
+            it.copy(messages = it.messages + ChatGptMessageUi(id, ChatGptMessageUi.Role.THOUGHT, ""))
+        }
+        return id
+    }
+
+    private fun appendThought(id: String, delta: String) {
+        unflushedThoughts.getOrPut(id, ::StringBuilder).append(delta)
+        scheduleStreamFlush()
+    }
+
+    /** Drops the offers tied to the last turn: Continue (C30) and Remember (N67). */
+    private fun clearAnswerOffers() {
+        blockedPoint = null
+        mutableUiState.update { it.copy(cutShort = false, memorySuggestion = null, blockedCapability = null) }
+    }
+
+    private fun noteBlocked(call: PendingCall, output: String) {
+        val blocked = BlockedCapabilities.from(output, call.arguments) ?: return
+        blockedPoint = roundStart ?: return
+        mutableUiState.update { it.copy(blockedCapability = blocked) }
+    }
+
+    /**
+     * Back from granting a blocked step's access (C04): the round that hit it
+     * runs again from its start, so the request gets its real answer. Still
+     * missing, or the chat busy, leaves the row where it is.
+     */
+    fun recheckBlockedCapability() {
+        val state = mutableUiState.value
+        val blocked = state.blockedCapability ?: return
+        if (state.isResponding || pendingRound != null || state.accountState != ChatGptAccountState.READY) return
+        if (!PermissionStatus.isGranted(getApplication(), prefs, blocked.capability)) return
+        val point = blockedPoint?.takeIf { it.transcriptSize <= transcript.size }
+        clearAnswerOffers()
+        point ?: return
+        retryPoint = null
+        trimTranscript(point.transcriptSize)
+        trimMessages(point.messageCount)
         mutableUiState.update {
             it.copy(
-                messages = it.messages + ChatGptMessageUi(
-                    id = UUID.randomUUID().toString(),
-                    role = ChatGptMessageUi.Role.TOOL,
-                    text = text,
-                    toolName = name,
-                    toolStatus = status,
-                ),
+                messages = it.messages + toolMessage("capability", ChatGptMessageUi.ToolStatus.COMPLETE, label = "${blocked.label} on"),
+                isResponding = true,
+                responsePhase = ChatGptResponsePhase.WAITING,
+                statusMessage = null,
+                canRetry = false,
+            )
+        }
+        responseJob = viewModelScope.launch { startTurn(); runConversationRound(point.round) }
+    }
+
+    private fun offerMemory(output: String) {
+        if (memoryOffered) return
+        val suggestion = MemorySuggestion.from(output) ?: return
+        memoryOffered = true
+        mutableUiState.update { it.copy(memorySuggestion = suggestion) }
+    }
+
+    /** Yes saves through remember_memory, the same path as an explicit request. */
+    fun answerMemorySuggestion(remember: Boolean) {
+        val suggestion = mutableUiState.value.memorySuggestion ?: return
+        mutableUiState.update { it.copy(memorySuggestion = null) }
+        if (!remember) return
+        viewModelScope.launch {
+            tools.executeOutput("remember_memory", suggestion.rememberArguments(), userApproved = true)
+        }
+    }
+
+    private fun addToolMessage(
+        name: String,
+        status: ChatGptMessageUi.ToolStatus,
+        approvalWaitMs: Long = 0,
+        label: String? = null,
+    ) {
+        mutableUiState.update { it.copy(messages = it.messages + toolMessage(name, status, approvalWaitMs, label)) }
+    }
+
+    private fun toolMessage(
+        name: String,
+        status: ChatGptMessageUi.ToolStatus,
+        approvalWaitMs: Long = 0,
+        label: String? = null,
+    ) =
+        ChatGptMessageUi(
+            id = UUID.randomUUID().toString(),
+            role = ChatGptMessageUi.Role.TOOL,
+            text = "",
+            toolName = name,
+            toolStatus = status,
+            approvalWaitMs = approvalWaitMs.coerceAtLeast(0),
+            toolLabel = label,
+        )
+
+    /** Used up: say when it comes back, and offer no Retry, since retrying can't work (C02). */
+    private fun showUsageLimit(resetsAtMs: Long?) {
+        retryPoint = null
+        val is24Hour = android.text.format.DateFormat.is24HourFormat(getApplication())
+        mutableUiState.update {
+            it.copy(
+                isResponding = false,
+                responsePhase = null,
+                pendingApproval = null,
+                statusMessage = usageLimitMessage(resetsAtMs, is24Hour = is24Hour),
+                canRetry = false,
+                usageRemainingPercent = 0,
+                usageResetsAtMs = resetsAtMs ?: it.usageResetsAtMs,
             )
         }
     }
 
-    private fun collapseToolMessages() {
-        val collapsingIds = mutableUiState.value.messages
-            .filter { it.role == ChatGptMessageUi.Role.TOOL && !it.isCollapsing }
-            .mapTo(mutableSetOf(), ChatGptMessageUi::id)
-        if (collapsingIds.isEmpty()) return
-        mutableUiState.update {
-            it.copy(messages = it.messages.map { message ->
-                if (message.id in collapsingIds) message.copy(isCollapsing = true) else message
-            })
+    /** The error body did not say when; the usage endpoint does. */
+    private suspend fun exhaustedWindowReset(): Long? {
+        if (demoChat) return null
+        val current = try {
+            usage.usage()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
         }
-        viewModelScope.launch {
-            delay(TOOL_COLLAPSE_MS)
-            mutableUiState.update {
-                it.copy(messages = it.messages.filterNot { message -> message.id in collapsingIds })
-            }
-        }
+        val windows = listOfNotNull(current.primaryWindow, current.secondaryWindow)
+        val exhausted = windows.filter { it.usedPercent >= 100 }.ifEmpty { windows }
+        return exhausted.mapNotNull { it.resetsAtMs() }.maxOrNull()
+    }
+
+    private fun UsageWindow.resetsAtMs(): Long? = when {
+        resetAtEpochSeconds > 0 -> resetAtEpochSeconds * 1_000
+        resetAfterSeconds > 0 -> System.currentTimeMillis() + resetAfterSeconds * 1_000
+        else -> null
     }
 
     private fun finishWithError(message: String) {
@@ -1719,8 +2542,16 @@ class ChatGptViewModel internal constructor(
     }
 
     private suspend fun handleConversationError(error: Throwable) {
-        if (runCatching { auth.currentAccount() }.getOrNull() == null) {
-            transcript.clear()
+        if (error is CodexUsageLimitException) {
+            showUsageLimit(error.resetsAtEpochMs ?: exhaustedWindowReset())
+            return
+        }
+        val signedOut = error is CodexAuthException ||
+            (!demoChat && runCatching { auth.currentAccount() }.getOrNull() == null)
+        if (signedOut) {
+            // The chat stays, transcript and all (C29): after sign-in the same
+            // conversation goes on. Only the prompt is rebuilt for the new session.
+            promptSnapshot = null
             mutableUiState.update {
                 it.copy(
                     accountState = ChatGptAccountState.SIGNED_OUT,
@@ -1734,11 +2565,14 @@ class ChatGptViewModel internal constructor(
                     usageWindowLabel = null,
                     secondaryUsageRemainingPercent = null,
                     secondaryUsageWindowLabel = null,
-                    statusMessage = "Your ChatGPT account connection expired. Connect again.",
+                    statusMessage = null,
                 )
             }
+            persistCurrentChat()
         } else {
-            finishWithError(safeError(error, "AI could not complete the response"))
+            finishWithError(
+                error.message?.let(ChatAttachments::readableError) ?: safeError(error, "AI could not complete the response"),
+            )
         }
     }
 
@@ -1780,124 +2614,6 @@ class ChatGptViewModel internal constructor(
             ?.takeIf { it.isNotEmpty() }
             ?: listOf("low", "medium", "high")
 
-    private fun approvalSummary(call: PendingCall): String {
-        val args = runCatching { JSONObject(call.arguments) }.getOrNull()
-            ?: return "Run ${toolLabel(call.name)}"
-        return when (call.name) {
-            "append_log" -> buildString {
-                append("Add a ${args.optString("kind", "quick")} log")
-                args.optString("note").takeIf(String::isNotBlank)?.let { append(": ${it.take(120)}") }
-            }
-            "add_tasks" -> addTasksApprovalSummary(args)
-            "update_task" -> updateTaskApprovalSummary(args)
-            "mark_habit" -> when (args.optString("action")) {
-                "unmark" -> "Unmark today for a habit"
-                else -> "Mark today done for a habit"
-            }
-            "manage_subscription" -> manageSubscriptionApprovalSummary(args)
-            "set_deep_mode" -> if (args.optBoolean("active")) {
-                "Start deep mode: Do Not Disturb on, social apps blocked"
-            } else {
-                "End the running deep mode session"
-            }
-            "set_alarm" -> {
-                val period = when (args.optString("period")) {
-                    "am" -> "AM"
-                    "pm" -> "PM"
-                    "nearest" -> "(next AM or PM)"
-                    else -> "(24-hour)"
-                }
-                "Send ${args.optInt("hour")}:${args.optInt("minute").toString().padStart(2, '0')} $period alarm to Clock"
-            }
-            "start_timer" -> "Send ${args.optInt("seconds")}-second timer to Clock"
-            "open_app" -> {
-                val profile = args.optString("profile").takeIf { it == "personal" || it == "work" }
-                "Open ${args.optString("query")}${profile?.let { " ($it)" }.orEmpty()}"
-            }
-            "run_system_command" -> when (args.optString("command")) {
-                "lock" -> "Lock the screen"
-                "screenshot" -> "Take a screenshot"
-                else -> "Run ${toolLabel(call.name)}"
-            }
-            else -> "Run ${toolLabel(call.name)}"
-        }
-    }
-
-    private fun manageSubscriptionApprovalSummary(args: JSONObject): String {
-        val name = args.optString("name").takeIf(String::isNotBlank)?.take(60)
-        return when (args.optString("action")) {
-            "add" -> {
-                val amount = args.optDouble("amount", 0.0)
-                if (name != null && amount > 0.0) "Add subscription: $name, ${formatAmount(amount)}"
-                else "Add a subscription"
-            }
-            "delete" -> "Delete a subscription"
-            "record_debit" -> "Record a subscription debit"
-            else -> "Update a subscription"
-        }
-    }
-
-    private fun formatAmount(amount: Double): String =
-        CurrencyController.format(prefs, amount, decimals = 2)
-
-    private fun addTasksApprovalSummary(args: JSONObject): String {
-        val tasks = args.optJSONArray("tasks")
-        val texts = (0 until (tasks?.length() ?: 0))
-            .mapNotNull { tasks?.optString(it)?.trim()?.takeIf(String::isNotBlank) }
-        if (texts.isEmpty()) return "Add tasks"
-        val shown = texts.take(APPROVAL_TASK_PREVIEW_COUNT).joinToString(", ") { it.take(60) }
-        val overflow = texts.size - APPROVAL_TASK_PREVIEW_COUNT
-        return buildString {
-            append(if (texts.size == 1) "Add 1 task: " else "Add ${texts.size} tasks: ")
-            append(shown)
-            if (overflow > 0) append(" +$overflow more")
-        }
-    }
-
-    private fun updateTaskApprovalSummary(args: JSONObject): String {
-        val action = args.optString("action").takeIf(String::isNotBlank) ?: "update"
-        val text = args.optString("text").takeIf(String::isNotBlank)?.take(60)
-        return when (action) {
-            "complete" -> "Mark a task complete"
-            "reopen" -> "Reopen a task"
-            "delete" -> "Delete a task"
-            "rename" -> if (text != null) "Rename a task to: $text" else "Rename a task"
-            else -> "Update a task"
-        }
-    }
-
-    private fun toolLabel(name: String): String = name.replace('_', ' ')
-
-    private fun toolActivityLabel(name: String): String = when (name) {
-        "get_spend_summary" -> "Reading spend summary"
-        "list_transactions" -> "Reading transactions"
-        "get_budget_overview" -> "Reading budget"
-        "list_subscriptions" -> "Reading subscriptions"
-        "get_spend_breakdown" -> "Breaking down spend"
-        "get_monthly_report" -> "Building the monthly report"
-        "manage_subscription" -> "Updating subscriptions"
-        "list_log_kinds", "read_logs" -> "Reading logs"
-        "parse_quick_log" -> "Parsing a log entry"
-        "list_habits", "get_habit_history" -> "Reading habits"
-        "mark_habit" -> "Updating a habit"
-        "get_screen_time" -> "Reading screen time"
-        "get_app_usage_patterns" -> "Reading app usage"
-        "list_installed_apps" -> "Reading installed apps"
-        "run_system_command" -> "Running a system command"
-        "set_deep_mode" -> "Updating deep mode"
-        "get_deep_work_history" -> "Reading deep work sessions"
-        "get_device_glance" -> "Checking the device"
-        "get_steps" -> "Reading steps"
-        "recall_memories" -> "Checking memory"
-        "remember_memory" -> "Updating memory"
-        "forget_memory" -> "Forgetting memory"
-        "list_tasks" -> "Reading tasks"
-        "add_tasks" -> "Adding tasks"
-        "update_task" -> "Updating task"
-        "append_log" -> "Writing log"
-        else -> "Using ${toolLabel(name)}"
-    }
-
     private fun usageWindowLabel(seconds: Long): String = when {
         seconds >= 7 * 24 * 60 * 60 -> "Weekly limit"
         seconds >= 24 * 60 * 60 -> "${seconds / (24 * 60 * 60)} day limit"
@@ -1910,6 +2626,8 @@ class ChatGptViewModel internal constructor(
 
     private fun Throwable.isRetryableConversationFailure(): Boolean = when (this) {
         is CodexResponseException -> retryable
+        // Signed out: trying again can't help, Connect can (C29).
+        is CodexAuthException -> false
         is IOException -> true
         else -> false
     }
@@ -1924,21 +2642,32 @@ class ChatGptViewModel internal constructor(
     )
 
     private fun currentStarters(): List<String> = chatStarters(
-        hasMoneyLog = FtwRoot.dir(getApplication()) != null,
+        hasMoneyLog = hasMoneyLog,
         hasBudget = prefs.budgetIncome > 0.0,
         hasHabits = prefs.habitFileRootUri.isNotBlank(),
     )
 
     private data class PendingCall(val callId: String, val name: String, val arguments: String)
-    private data class PendingRound(val call: PendingCall, val remaining: List<PendingCall>, val nextRound: Int)
+    private data class PendingRound(
+        val call: PendingCall,
+        val remaining: List<PendingCall>,
+        val nextRound: Int,
+        /** When the card appeared; the wait is left out of "Thought for 6s". */
+        val shownAt: Long,
+    )
+
+    /** The start of a failed round: transcript size, visible message count, round number. */
+    private data class RetryPoint(val transcriptSize: Int, val messageCount: Int, val round: Int)
 
     private companion object {
         const val TAG = "ChatGptViewModel"
         const val AUTH_WINDOW_MS = 16 * 60_000L
         const val MAX_INPUT_LENGTH = 12_000
+        const val STREAM_FRAME_MS = 40L
         const val MAX_TOOL_ROUNDS = 8
-        const val TOOL_COLLAPSE_MS = 450L
+        const val RECENT_CHATS = 3
         const val MAX_RESPONSE_RETRIES = 3
+        const val STREAM_IDLE_TIMEOUT_SECONDS = 120L
         val RETRY_DELAYS_MS = longArrayOf(1_500L, 3_000L, 6_000L)
         const val CHAT_TITLE_TIMEOUT_MS = 60_000L
         const val CHAT_TITLE_PROMPT_CACHE_KEY = "ftw-chat-title"
@@ -1946,8 +2675,8 @@ class ChatGptViewModel internal constructor(
         const val TITLE_REFRESH_AFTER_MESSAGES = 8
         const val TITLE_REFRESH_SAMPLE_MESSAGES = 8
         const val TITLE_REFRESH_MESSAGE_CHARS = 400
-        const val HISTORY_PAGE_SIZE = 30
-        const val APPROVAL_TASK_PREVIEW_COUNT = 3
         const val SEARCH_DEBOUNCE_MS = 250L
+        /** A little past the delete toast's Undo, which shows for 6 s. */
+        const val UNDO_WINDOW_MS = 8_000L
     }
 }

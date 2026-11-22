@@ -96,6 +96,30 @@ object CurrencyHelper {
 
     private var cachedRates: Map<String, Double>? = null
 
+    // Built once: this runs on every search keystroke.
+    private val conversionPatterns = listOf(
+        // amount fromCurr (to|in|=>|->) toCurr
+        Regex("^(.+?)\\s+([\\p{L}]+)\\s+(?:to|in|->|=>)\\s+([\\p{L}]+)$"),
+        // convert amount fromCurr (to|in) toCurr
+        Regex("^convert\\s+(.+?)\\s+([\\p{L}]+)\\s+(?:to|in)\\s+([\\p{L}]+)$"),
+        // amount fromCurr toCurr
+        Regex("^(.+?)\\s+([\\p{L}]+)\\s+([\\p{L}]+)$"),
+    )
+    private val suffixRegex = Regex("^(.+?)([kmb])$", RegexOption.IGNORE_CASE)
+    private val arithmeticRegex = Regex("^[\\d\\s\\+\\-\\*/().%^]+$")
+    private val thousandsCommaRegex = Regex("(\\d),(?=\\d{3}(?:\\D|$))")
+    private val symbolPatterns: List<Triple<Regex, Regex, String>> = currencySymbols.map { (symbol, code) ->
+        val escaped = Regex.escape(symbol)
+        Triple(
+            Regex("$escaped(\\d+(?:\\.\\d+)?[kmbKMB]?)"),
+            Regex("(\\d+(?:\\.\\d+)?[kmbKMB]?)$escaped"),
+            code,
+        )
+    }
+
+    /** Stored rates JSON and its parsed form; re-parsed only when the JSON changes. */
+    @Volatile private var parsedStoredRates: Pair<String, Map<String, Double>>? = null
+
     // ─── Public API ────────────────────────────────────────────────────────
 
     fun parseAndConvert(query: String, context: Context? = null): SearchResult.Currency? {
@@ -109,16 +133,7 @@ object CurrencyHelper {
         val symbolised = preprocessSymbols(deCommad).lowercase()
 
         // 3. Try the structured patterns.
-        val patterns = listOf(
-            // amount fromCurr (to|in|=>|->) toCurr
-            Regex("^(.+?)\\s+([\\p{L}]+)\\s+(?:to|in|->|=>)\\s+([\\p{L}]+)$"),
-            // convert amount fromCurr (to|in) toCurr
-            Regex("^convert\\s+(.+?)\\s+([\\p{L}]+)\\s+(?:to|in)\\s+([\\p{L}]+)$"),
-            // amount fromCurr toCurr
-            Regex("^(.+?)\\s+([\\p{L}]+)\\s+([\\p{L}]+)$"),
-        )
-
-        for (pattern in patterns) {
+        for (pattern in conversionPatterns) {
             val match = pattern.find(symbolised) ?: continue
             val amountToken = match.groupValues[1].trim()
             val fromToken = match.groupValues[2].trim()
@@ -168,7 +183,6 @@ object CurrencyHelper {
         if (token.isBlank()) return null
 
         // Handle k/m/b suffix
-        val suffixRegex = Regex("^(.+?)([kmb])$", RegexOption.IGNORE_CASE)
         val (numericPart, multiplier) = suffixRegex.matchEntire(token)?.let {
             it.groupValues[1] to when (it.groupValues[2].lowercase()) {
                 "k" -> 1_000.0
@@ -182,7 +196,7 @@ object CurrencyHelper {
         numericPart.trim().toDoubleOrNull()?.let { return it * multiplier }
 
         // Then fall back to an arithmetic expression.
-        if (!numericPart.matches(Regex("^[\\d\\s\\+\\-\\*/().%^]+$"))) return null
+        if (!numericPart.matches(arithmeticRegex)) return null
         return runCatching { Calculator.evaluateMath(numericPart) }
             .getOrNull()
             ?.takeIf { it.isFinite() }
@@ -191,15 +205,14 @@ object CurrencyHelper {
 
     private fun stripCommasInsideNumbers(input: String): String {
         // 1,234.56 → 1234.56 ; leaves "hello, world" alone
-        return Regex("(\\d),(?=\\d{3}(?:\\D|$))").replace(input, "$1")
+        return thousandsCommaRegex.replace(input, "$1")
     }
 
     private fun preprocessSymbols(query: String): String {
         var result = query
-        for ((symbol, code) in currencySymbols) {
-            val escaped = Regex.escape(symbol)
-            result = Regex("$escaped(\\d+(?:\\.\\d+)?[kmbKMB]?)").replace(result) { mr -> "${mr.groupValues[1]} $code" }
-            result = Regex("(\\d+(?:\\.\\d+)?[kmbKMB]?)$escaped").replace(result) { mr -> "${mr.groupValues[1]} $code" }
+        for ((before, after, code) in symbolPatterns) {
+            result = before.replace(result) { mr -> "${mr.groupValues[1]} $code" }
+            result = after.replace(result) { mr -> "${mr.groupValues[1]} $code" }
         }
         return result
     }
@@ -245,8 +258,8 @@ object CurrencyHelper {
             return convertWithRates(amount, from, to, rates)
         }
 
-        val prefs = Prefs(context)
-        if (prefs.exchangeRatesJson.isEmpty()) {
+        val ratesJson = Prefs(context).exchangeRatesJson
+        if (ratesJson.isEmpty()) {
             triggerExchangeRateFetch(context)
             // Use fallback rates so we always show *something* until network
             // returns. The result is still useful as a first approximation.
@@ -254,15 +267,21 @@ object CurrencyHelper {
         }
 
         return try {
-            val json = JSONObject(prefs.exchangeRatesJson)
-            val rates = mutableMapOf<String, Double>()
-            json.keys().forEach { key -> json.getDouble(key).let { rates[key] = it } }
+            val rates = parsedStoredRates?.takeIf { it.first == ratesJson }?.second
+                ?: parseRates(ratesJson).also { parsedStoredRates = ratesJson to it }
             convertWithRates(amount, from, to, rates)
                 ?: convertWithRates(amount, from, to, fallbackRates)
         } catch (e: Exception) {
             e.printStackTrace()
             convertWithRates(amount, from, to, fallbackRates)
         }
+    }
+
+    private fun parseRates(ratesJson: String): Map<String, Double> {
+        val json = JSONObject(ratesJson)
+        val rates = mutableMapOf<String, Double>()
+        json.keys().forEach { key -> json.getDouble(key).let { rates[key] = it } }
+        return rates
     }
 
     private fun convertWithRates(
@@ -287,11 +306,18 @@ object CurrencyHelper {
             val request = androidx.work.OneTimeWorkRequestBuilder<ExchangeRatesWorker>()
                 .setConstraints(constraints)
                 .build()
-            workManager.enqueue(request)
+            // Unique: a currency query re-runs on every keystroke and used to queue a fetch each time.
+            workManager.enqueueUniqueWork(
+                RATES_FETCH_ONCE_WORK,
+                androidx.work.ExistingWorkPolicy.KEEP,
+                request,
+            )
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
+
+    private const val RATES_FETCH_ONCE_WORK = "exchange_rates_fetch_once"
 
     private fun formatResult(value: Double): String {
         val df = if (value >= 100) DecimalFormat("#,##0.00") else DecimalFormat("#,##0.0000")

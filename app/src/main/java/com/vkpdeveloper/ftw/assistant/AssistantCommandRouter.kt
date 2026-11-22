@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -46,6 +47,33 @@ internal object AssistantCommandRouter {
                 "date" to null,
             )
         }
+        Regex("(?:i )?(?:spent|paid) (?:rs\\.? ?|₹)?(\\d+(?:\\.\\d{1,2})?)(?: (?:rupees|rs|bucks|dollars))?(?: (?:on|for) (.+))?")
+            .matchEntire(s.replace(Regex("(?<=\\d),(?=\\d)"), ""))
+            ?.let {
+                val note = it.groupValues[2]
+                if (Regex("\\b(and|yesterday|last|ago)\\b").containsMatchIn(note) || note.length > 80) return null
+                return command("log_spend", "amount" to it.groupValues[1].toDouble(), "note" to note.ifBlank { null })
+            }
+        Regex("(?:i'?m |i am )?(?:done with|finished|i finished) (?:the )?(?:task )?(.+)").matchEntire(s)?.let {
+            val query = it.groupValues[1]
+            if (Regex("\\b(habit|and|then|yesterday|tomorrow)\\b").containsMatchIn(query) || query.length > 80) return null
+            return command("finish_task", "query" to query)
+        }
+        // Ahead of the "after" rule below: "set an alarm after 45 mins" is an alarm, never a timer.
+        Regex("(?:set|add|create) (?:an? )?alarm (?:in|after|for) (.+)").matchEntire(s)?.let { relative ->
+            val minutes = durationSeconds(numbers(relative.groupValues[1]))?.let { it / 60 }
+            if (minutes != null && minutes in 1..ClockRequest.MAX_ALARM_MINUTES)
+                return command(
+                    "set_alarm",
+                    "hour" to null,
+                    "minute" to null,
+                    "period" to "nearest",
+                    "in_minutes" to minutes.toInt(),
+                    "label" to null,
+                )
+        }
+        // Ahead of the comma rule below: "deep mode for 50 minutes, writing the report" is one command.
+        deepModeStart(original)?.let { return it }
         if (
             Regex(
                     "\\b(and|then|after|every|tomorrow|yesterday|not|never|without|instead|before|until)\\b|[,;]"
@@ -189,34 +217,70 @@ internal object AssistantCommandRouter {
             Regex("(?:set|start) (?:an? )?timer (?:for )?(.+)").matchEntire(s)
                 ?: Regex("(?:set|start) (?:an? )?(.+) timer").matchEntire(s)
         if (timer != null) {
-            var rest = numbers(timer.groupValues[1]).replace('-', ' ')
-            var total = 0L
-            val units = mutableSetOf<String>()
-            while (rest.isNotBlank()) {
-                val match =
-                    Regex("^(\\d+) (hours?|hrs?|minutes?|mins?|seconds?|secs?)(?: |$)").find(rest)
-                        ?: return null
-                val unit = match.groupValues[2].take(1)
-                if (!units.add(unit)) return null
-                val n = match.groupValues[1].toLongOrNull()?.takeIf { it <= 86400 } ?: return null
-                total +=
-                    n *
-                        when (unit) {
-                            "h" -> 3600
-                            "m" -> 60
-                            else -> 1
-                        }
-                rest = rest.substring(match.value.length)
-            }
-            if (total in 1..86400)
+            val total = durationSeconds(numbers(timer.groupValues[1]))
+            if (total != null && total in 1..86400)
                 return command("start_timer", "seconds" to total.toInt(), "label" to null)
         }
         return null
     }
 
+    /** "1 hour 30 mins" in seconds, or null when it is not only a duration. */
+    private fun durationSeconds(text: String): Long? {
+        var rest = text.replace('-', ' ')
+        var total = 0L
+        val units = mutableSetOf<String>()
+        while (rest.isNotBlank()) {
+            val match =
+                Regex("^(\\d+) (hours?|hrs?|minutes?|mins?|seconds?|secs?)(?: |$)").find(rest) ?: return null
+            val unit = match.groupValues[2].take(1)
+            if (!units.add(unit)) return null
+            val n = match.groupValues[1].toLongOrNull()?.takeIf { it <= 86400 } ?: return null
+            total +=
+                n *
+                    when (unit) {
+                        "h" -> 3600
+                        "m" -> 60
+                        else -> 1
+                    }
+            rest = rest.substring(match.value.length)
+        }
+        return total
+    }
+
     private fun toggle(target: String, enabled: Boolean) =
         if (target in listOf("torch", "flashlight")) command("set_flashlight", "enabled" to enabled)
-        else command("set_deep_mode", "active" to enabled, "description" to null)
+        else command("set_deep_mode", "active" to enabled, "goal" to null, "minutes" to null, "description" to null)
+
+    /**
+     * A start that names a length or what it is for: "deep mode for 50
+     * minutes, writing the report", "start a 90 minute focus mode". A bare
+     * "deep mode on" is left to [toggle].
+     */
+    private fun deepModeStart(original: String): AssistantCommand? {
+        val match =
+            Regex(
+                    "(?:start |turn on |enable )?(?:a |an )?(?:(\\d+)[ -]min(?:ute)?s? )?(?:deep|focus) mode" +
+                        "(?: for (\\d+) min(?:ute)?s?)?(?:[,:]? (?:for |on |to )?(.+))?",
+                    RegexOption.IGNORE_CASE,
+                )
+                .matchEntire(original) ?: return null
+        val minutes = match.groupValues[1].ifEmpty { match.groupValues[2] }.toIntOrNull()
+        val goal = match.groupValues[3].trim()
+        if (minutes == null && goal.isEmpty()) return null
+        if (minutes != null && minutes !in 1..600) return null
+        // "deep mode on", or a length said some other way ("for an hour"): not ours to guess.
+        if (goal.lowercase(java.util.Locale.ROOT) in setOf("on", "off") ||
+            Regex("\\b(hours?|minutes?|mins?|and|then|after|every|tomorrow|yesterday|not|never|without|instead|before|until)\\b|;", RegexOption.IGNORE_CASE).containsMatchIn(goal) ||
+            goal.length > 120
+        ) return null
+        return command(
+            "set_deep_mode",
+            "active" to true,
+            "goal" to goal.replaceFirstChar { it.uppercase() }.ifEmpty { null },
+            "minutes" to minutes,
+            "description" to null,
+        )
+    }
 
     private fun command(name: String, vararg fields: Pair<String, Any?>) =
         AssistantCommand(

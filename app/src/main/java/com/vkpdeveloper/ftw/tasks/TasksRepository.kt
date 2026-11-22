@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.tasks
 
 import android.content.Context
+import com.vkpdeveloper.ftw.profiles.ProfileTasks
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -11,7 +12,8 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
- * Today-only task list backed by per-day JSON files ([TasksStore]).
+ * Task lists backed by per-day JSON files ([TasksStore]). Home shows today,
+ * plus later days as a fold.
  *
  * Rollover is unconditional for now: any task left undone when the day turns
  * is carried onto today the first time [todayTasks] runs. The old row keeps a
@@ -28,45 +30,94 @@ class TasksRepository(context: Context) {
     /** How far back rollover scans for unfinished work. */
     private val rolloverLookbackDays = 14
 
+    /** Tasks belong to the profile they were typed in; lists show the active one's. */
+    private val owner: String? get() = ProfileTasks.owner(appContext)
+
     suspend fun todayTasks(today: String = TaskDay.today()): List<TaskItem> = withContext(Dispatchers.IO) {
         rollOverInto(today)
-        TasksStore.read(appContext, today).filter { it.isActive }
+        ProfileTasks.owned(TasksStore.read(appContext, today), owner)
     }
 
     suspend fun tasksOn(date: String): List<TaskItem> = withContext(Dispatchers.IO) {
-        TasksStore.read(appContext, date).filter { it.isActive }
+        ProfileTasks.owned(TasksStore.read(appContext, date), owner)
+    }
+
+    /** Other profiles' open tasks for today, by profile id (null is Personal). */
+    suspend fun otherProfilesToday(today: String = TaskDay.today()): Map<String?, List<TaskItem>> =
+        withContext(Dispatchers.IO) {
+            val mine = owner
+            TasksStore.read(appContext, today)
+                .filter { it.isActive && !it.done && it.profile != mine }
+                .groupBy { it.profile }
+        }
+
+    /** Moves every task of profile [from] to [to], on every day. Used when a profile is deleted. */
+    suspend fun moveProfileTasks(from: String, to: String?) = withContext(Dispatchers.IO) {
+        var movedAny = false
+        for (date in TasksStore.dates(appContext)) {
+            val tasks = TasksStore.read(appContext, date)
+            val moved = ProfileTasks.reassign(tasks, from, to)
+            if (moved != tasks) {
+                TasksStore.write(appContext, date, moved)
+                movedAny = true
+            }
+        }
+        if (movedAny) {
+            scheduleMirror()
+            bump()
+        }
     }
 
     suspend fun add(
         text: String,
         date: String = TaskDay.today(),
-    ): TaskItem? = addAll(listOf(text), date).firstOrNull()
+        time: String? = null,
+    ): TaskItem? = insert(listOf(text to time), date).firstOrNull()
 
     /** Bulk insert, used by the AI day-planning flow. */
     suspend fun addAll(
         texts: List<String>,
         date: String = TaskDay.today(),
+    ): List<TaskItem> = insert(texts.map { it to null }, date)
+
+    /**
+     * Every day after [today] that has open tasks, soonest first. Rollover
+     * never touches these files, so a day's tasks show up as "today" on the
+     * morning they're due.
+     */
+    suspend fun laterTasks(today: String = TaskDay.today()): List<Pair<String, List<TaskItem>>> =
+        withContext(Dispatchers.IO) {
+            TasksStore.dates(appContext).filter { it > today }.sorted()
+                .map { date -> date to ProfileTasks.owned(TasksStore.read(appContext, date), owner) }
+                .filter { (_, tasks) -> tasks.isNotEmpty() }
+        }
+
+    private suspend fun insert(
+        entries: List<Pair<String, String?>>,
+        date: String,
     ): List<TaskItem> = withContext(Dispatchers.IO) {
-        val clean = texts.map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .map { it.take(TaskItem.MAX_TEXT_LENGTH) }
+        val clean = entries.map { (text, time) -> text.trim().take(TaskItem.MAX_TEXT_LENGTH) to time }
+            .filter { it.first.isNotEmpty() }
         if (clean.isEmpty()) return@withContext emptyList()
 
         val existing = TasksStore.read(appContext, date)
+        val profile = owner
         // A day holds at most MAX_TASKS_PER_DAY. Overflow is dropped rather
         // than rejected wholesale so a bulk add still lands what it can; the
         // caller compares the returned size against what it asked for.
-        val room = MAX_TASKS_PER_DAY - existing.count { it.isActive }
+        val room = MAX_TASKS_PER_DAY - ProfileTasks.owned(existing, profile).size
         if (room <= 0) return@withContext emptyList()
 
         var nextOrder = (existing.maxOfOrNull { it.order } ?: -1) + 1
         val now = System.currentTimeMillis()
-        val added = clean.take(room).map { text ->
+        val added = clean.take(room).map { (text, time) ->
             TaskItem(
                 id = UUID.randomUUID().toString(),
                 text = text,
                 createdAt = now,
                 order = nextOrder++,
+                time = time,
+                profile = profile,
             )
         }
         persist(date, existing + added)
@@ -87,16 +138,18 @@ class TasksRepository(context: Context) {
         true
     }
 
+    /** Changes the text, and the time too when [time] is given. */
     suspend fun rename(
         id: String,
         text: String,
         date: String = TaskDay.today(),
+        time: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
         val trimmed = text.trim().take(TaskItem.MAX_TEXT_LENGTH)
         if (trimmed.isEmpty()) return@withContext false
         val tasks = TasksStore.read(appContext, date)
         if (tasks.none { it.id == id }) return@withContext false
-        persist(date, tasks.map { if (it.id == id) it.copy(text = trimmed) else it })
+        persist(date, tasks.map { if (it.id == id) it.copy(text = trimmed, time = time ?: it.time) else it })
         true
     }
 
@@ -107,12 +160,26 @@ class TasksRepository(context: Context) {
         true
     }
 
+    /**
+     * Put back a task removed from [date] (Undo after delete or move), at the
+     * position it held. Rows from its old slot onwards shift down one.
+     */
+    suspend fun restore(task: TaskItem, date: String = TaskDay.today()): Boolean = withContext(Dispatchers.IO) {
+        val tasks = TasksStore.read(appContext, date)
+        if (tasks.any { it.id == task.id }) return@withContext false
+        if (ProfileTasks.owned(tasks, task.profile).size >= MAX_TASKS_PER_DAY) return@withContext false
+        val shifted = tasks.map { if (it.order >= task.order) it.copy(order = it.order + 1) else it }
+        persist(date, shifted + task)
+        true
+    }
+
     /** Replace today's list wholesale, preserving ids where the text matches. */
     suspend fun replaceAll(
         texts: List<String>,
         date: String = TaskDay.today(),
     ): List<TaskItem> = withContext(Dispatchers.IO) {
-        val previous = TasksStore.read(appContext, date).filter { it.isActive }
+        val profile = owner
+        val previous = ProfileTasks.owned(TasksStore.read(appContext, date), profile)
         val byText = previous.associateBy { it.text }
         val now = System.currentTimeMillis()
         val replaced = texts.map { it.trim() }
@@ -126,9 +193,10 @@ class TasksRepository(context: Context) {
                         text = capped,
                         createdAt = now,
                         order = index,
+                        profile = profile,
                     )
             }
-        val history = TasksStore.read(appContext, date).filterNot { it.isActive }
+        val history = TasksStore.read(appContext, date).filterNot { it.isActive && it.profile == profile }
         persist(date, history + replaced)
         replaced
     }
@@ -142,7 +210,18 @@ class TasksRepository(context: Context) {
             .filter { TaskDay.daysBetween(it, today) <= rolloverLookbackDays }
             .sorted()
         if (earlier.isEmpty()) return
+        // The outcome depends only on these files, so while none of them has
+        // changed since the last pass (a stat each), skip reading them all again.
+        val fingerprint = (earlier + today).map { date ->
+            TasksStore.file(appContext, date).let { "$date:${it.lastModified()}:${it.length()}" }
+        }
+        if (lastRollover == fingerprint) return
+        rollOver(today, earlier)
+        // Taken before the pass: a move rewrites the files, which only costs one more empty pass.
+        lastRollover = fingerprint
+    }
 
+    private fun rollOver(today: String, earlier: List<String>) {
         val todayTasks = TasksStore.read(appContext, today).toMutableList()
         var nextOrder = (todayTasks.maxOfOrNull { it.order } ?: -1) + 1
         var movedAny = false
@@ -153,9 +232,11 @@ class TasksRepository(context: Context) {
             // its original day — no rolledTo stamp — so it is still pending and
             // gets carried forward again once today has room. Dropping it to
             // honour the cap would lose work the user never finished.
-            val room = MAX_TASKS_PER_DAY - todayTasks.count { it.isActive }
-            if (room <= 0) break
-            val pending = dayTasks.filter { it.isActive && !it.done }.take(room)
+            val pending = ProfileTasks.fitting(
+                dayTasks.filter { it.isActive && !it.done },
+                todayTasks,
+                MAX_TASKS_PER_DAY,
+            )
             if (pending.isEmpty()) continue
 
             val pendingIds = pending.mapTo(mutableSetOf()) { it.id }
@@ -170,6 +251,8 @@ class TasksRepository(context: Context) {
                     order = nextOrder++,
                     rolledFrom = task.rolledFrom ?: date,
                     rolledTo = null,
+                    // A time on a day that has passed means nothing on the next.
+                    time = null,
                 )
             }
             movedAny = true
@@ -208,6 +291,10 @@ class TasksRepository(context: Context) {
         const val MAX_TASKS_PER_DAY = 8
 
         private val mutableChanges = MutableStateFlow(0L)
+
+        /** The files the last rollover pass looked at, with their sizes and times. */
+        @Volatile
+        private var lastRollover: List<String>? = null
 
         /** Emits on every task mutation, app-wide. */
         val changes: StateFlow<Long> = mutableChanges

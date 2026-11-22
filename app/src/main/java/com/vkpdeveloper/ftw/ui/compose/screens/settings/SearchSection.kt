@@ -1,244 +1,234 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.MainViewModel
-import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.config.SearchConfig
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.getAppsList
-import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
-import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.onboarding.EnableCapability
+import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.ranker.SearchHits
+import com.vkpdeveloper.ftw.ranker.UsageSnapshot
+import com.vkpdeveloper.ftw.ranker.UsageStore
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val SCOPES = listOf(
+    "All apps" to SearchConfig.SHORTCUT_SCOPE_ALL,
+    "Apps I pick" to SearchConfig.SHORTCUT_SCOPE_SELECTED,
+)
 
 @Composable
-fun SearchScreen(
-    prefs: Prefs,
-    viewModel: MainViewModel,
-) {
-    var searchExpanded by remember { mutableStateOf(true) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 35.dp, bottom = 28.dp)
-    ) {
-        HiddenSubScreenTitleSpace("Search")
-
-        SearchSection(
-            expanded = searchExpanded,
-            onToggle = { searchExpanded = !searchExpanded },
-            prefs = prefs,
-            viewModel = viewModel,
-        )
-
-        Spacer(Modifier.height(64.dp))
-    }
-}
-
-@Composable
-fun SearchSection(
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    prefs: Prefs,
-    viewModel: MainViewModel,
-) {
+fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapability, onBack: () -> Unit) {
     val context = LocalContext.current
-    var shortcutsEnabled by remember { mutableStateOf(prefs.drawerShortcutsEnabled) }
-    var showScopeSelector by remember { mutableStateOf(false) }
-    var shortcutScope by remember { mutableStateOf(prefs.drawerShortcutScope) }
-    var showAppPicker by remember { mutableStateOf(false) }
-    var selectionVersion by remember { mutableStateOf(0) }
-    val availableApps = remember { mutableStateListOf<AppModel>() }
-
-    LaunchedEffect(prefs) {
-        availableApps.clear()
-        availableApps.addAll(
-            getAppsList(context).filter { AppActionHelper.isShortcutPackageSupported(it.appPackage) }
+    var contactsOn by remember { mutableStateOf(PermissionStatus.isGranted(context, prefs, Capability.CONTACTS)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        contactsOn = PermissionStatus.isGranted(context, prefs, Capability.CONTACTS)
+    }
+    var enabled by remember { mutableStateOf(prefs.drawerShortcutsEnabled) }
+    var scope by remember { mutableStateOf(prefs.drawerShortcutScope) }
+    val apps by produceState(emptyList<AppModel>()) {
+        value = withContext(Dispatchers.IO) {
+            getAppsList(context)
+                .filter { AppActionHelper.isShortcutPackageSupported(it.appPackage) }
                 .distinctBy { it.appPackage }
                 .sortedBy { it.appLabel.lowercase() }
-        )
+        }
     }
 
-    AccordionSection(
-        title = context.getString(R.string.search),
-        expanded = expanded,
-        onToggle = onToggle,
-    ) {
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable {
-                    prefs.drawerShortcutsEnabled = !prefs.drawerShortcutsEnabled
-                    shortcutsEnabled = prefs.drawerShortcutsEnabled
-                }
-                .padding(top = 12.dp, bottom = 8.dp)
-        ) {
-            FtwText(
-                text = context.getString(R.string.drawer_shortcuts),
-                style = FtwTheme.typography.textSmall,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
-            )
-            FtwText(
-                text = context.getString(if (shortcutsEnabled) R.string.on else R.string.off),
-                style = FtwTheme.typography.textSmallBold,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
-            )
-        }
+    // Apps that differ from the scope's default come first: picked ones under
+    // "Apps I pick", hidden ones under "All apps". Ordered once per scope so
+    // rows don't jump while toggling.
+    val ordered = remember(apps, scope) {
+        val picking = scope == SearchConfig.SHORTCUT_SCOPE_SELECTED
+        apps.sortedBy { prefs.isDrawerShortcutAllowed(it.appPackage) != picking }
+    }
 
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable {
-                    showScopeSelector = !showScopeSelector
-                    showAppPicker = false
-                }
-                .padding(top = 12.dp, bottom = 8.dp)
-        ) {
-            FtwText(
-                text = context.getString(R.string.shortcut_app_scope),
-                style = FtwTheme.typography.textSmall,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
-            )
-            FtwText(
-                text = if (shortcutScope == SearchConfig.SHORTCUT_SCOPE_SELECTED) {
-                    context.getString(R.string.selected_apps)
-                } else {
-                    context.getString(R.string.all_apps)
-                },
-                style = FtwTheme.typography.textSmallBold,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
-            )
+    var keyboard by remember { mutableStateOf(prefs.autoShowKeyboard) }
+    var off by remember { mutableStateOf(prefs.searchTypesOff) }
+    val setOn = { type: SearchType, on: Boolean ->
+        off = if (on) off - type else off + type
+        prefs.searchTypesOff = off
+    }
+    // AI chats only exist in search while AI is on; its own switch lives in AI.
+    val aiOn = prefs.chatGptEnabled
+
+    val coroutines = rememberCoroutineScope()
+    var learns by remember { mutableStateOf(prefs.searchLearns) }
+    var suggests by remember { mutableStateOf(prefs.searchSuggests) }
+    var usageAccess by remember { mutableStateOf(PermissionStatus.isUsageStatsGranted(context)) }
+    var countsAll by remember { mutableStateOf(prefs.searchCountsAllOpens) }
+    // Turned on while usage access was missing: finished once the user is back with it.
+    var countAfterAccess by remember { mutableStateOf(false) }
+    var confirmForget by remember { mutableStateOf(false) }
+    var forgets by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        usageAccess = PermissionStatus.isUsageStatsGranted(context)
+        if (countAfterAccess && usageAccess) {
+            prefs.searchCountsAllOpens = true
+            countsAll = true
         }
-        if (showScopeSelector) {
-            OptionSelector(
-                options = listOf(
-                    context.getString(R.string.all_apps),
-                    context.getString(R.string.selected_apps),
-                ),
-                selectedIndex = if (shortcutScope == SearchConfig.SHORTCUT_SCOPE_ALL) 0 else 1,
-                onSelect = { idx ->
-                    prefs.drawerShortcutScope = if (idx == 0) {
-                        SearchConfig.SHORTCUT_SCOPE_ALL
-                    } else {
-                        SearchConfig.SHORTCUT_SCOPE_SELECTED
+        countAfterAccess = false
+    }
+
+    LazySettingsPage(title = "Search", onBack = onBack) {
+        item(key = "keyboard") {
+            SettingsCard {
+                SwitchRow("Keyboard opens with search", keyboard) { on ->
+                    // Turning it off the first time explains what changes.
+                    if (!on && !prefs.keyboardMessageShown) {
+                        viewModel.showDialog.postValue(Constants.Dialog.KEYBOARD)
+                        prefs.keyboardMessageShown = true
                     }
-                    shortcutScope = prefs.drawerShortcutScope
-                    showScopeSelector = false
-                },
-            )
-        }
-
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .clickable {
-                    showAppPicker = !showAppPicker
-                    showScopeSelector = false
+                    prefs.autoShowKeyboard = on
+                    keyboard = on
                 }
-                .padding(top = 12.dp, bottom = 8.dp)
-        ) {
-            FtwText(
-                text = context.getString(R.string.shortcut_apps),
-                style = FtwTheme.typography.textSmall,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
-            )
-            FtwText(
-                text = shortcutAppsSummary(context, prefs, shortcutScope, selectionVersion),
-                style = FtwTheme.typography.textSmallBold,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
-            )
+            }
         }
-        if (showAppPicker) {
-            ShortcutAppsPicker(
-                apps = availableApps,
-                prefs = prefs,
-                onChanged = {
-                    selectionVersion += 1
+        item(key = "search_in") {
+            SettingsCard(label = "Search in") {
+                SearchType.entries.filter { it.inResults }.forEach { type ->
+                    when {
+                        // Without the contacts grant there is nothing to switch off yet.
+                        type == SearchType.PEOPLE && !contactsOn -> ActionRow(type.label, "Turn on") {
+                            onEnable(Capability.CONTACTS, "Type a name in search to find people.")
+                        }
+                        type == SearchType.AI_CHATS && !aiOn -> Unit
+                        else -> SwitchRow(type.label, type !in off) { setOn(type, it) }
+                    }
+                }
+            }
+        }
+        item(key = "learning") {
+            SettingsCard {
+                SwitchRow("Learn from what I open", learns) {
+                    prefs.searchLearns = it
+                    learns = it
+                }
+                AnimatedVisibility(visible = learns) {
+                    SwitchRow("Suggest before I type", suggests) {
+                        prefs.searchSuggests = it
+                        suggests = it
+                    }
+                }
+                AnimatedVisibility(visible = learns) {
+                    SwitchRow("Count apps opened elsewhere", countsAll && usageAccess) { on ->
+                        when {
+                            !on -> {
+                                prefs.searchCountsAllOpens = false
+                                countsAll = false
+                            }
+                            usageAccess -> {
+                                prefs.searchCountsAllOpens = true
+                                countsAll = true
+                            }
+                            else -> {
+                                countAfterAccess = true
+                                onEnable(
+                                    Capability.USAGE_STATS,
+                                    "Search also counts apps you open from notifications or recent apps, so they rank by how much you use them.",
+                                )
+                            }
+                        }
+                    }
+                }
+                ActionRow("Forget what search learned", "Forget") { confirmForget = true }
+            }
+        }
+        if (BuildConfig.DEBUG) {
+            item(key = "hits") { SearchHitsCard(forgets) }
+        }
+        item(key = "when_you_search") {
+            SettingsCard(label = "When you search") {
+                SearchType.entries.filterNot { it.inResults }.forEach { type ->
+                    SwitchRow(type.label, type !in off) { setOn(type, it) }
+                }
+            }
+        }
+        item(key = "shortcuts") {
+            SettingsCard {
+                SwitchRow("App shortcuts", enabled, subtitle = "Show actions like \"new message\" in results") {
+                    prefs.drawerShortcutsEnabled = it
+                    enabled = it
+                }
+                AnimatedVisibility(visible = enabled) {
+                    ChoiceRow(
+                        title = "Shortcuts from",
+                        options = SCOPES.map { it.first },
+                        selected = SCOPES.indexOfFirst { it.second == scope }.coerceAtLeast(0),
+                        onSelect = {
+                            prefs.drawerShortcutScope = SCOPES[it].second
+                            scope = prefs.drawerShortcutScope
+                        },
+                    )
+                }
+            }
+        }
+        if (enabled && apps.isNotEmpty()) {
+            settingsCardItems(ordered, key = { it.appPackage }, label = "Show shortcuts from", animate = true) { app ->
+                // Keyed on scope: the same switch means "hidden" under all
+                // apps and "picked" under apps I pick.
+                var allowed by remember(scope) { mutableStateOf(prefs.isDrawerShortcutAllowed(app.appPackage)) }
+                SwitchRow(app.appLabel, allowed) {
+                    prefs.setDrawerShortcutAllowed(app.appPackage, it)
+                    allowed = it
                     viewModel.getAppList()
-                },
-            )
+                }
+            }
         }
     }
-}
 
-@Composable
-private fun ShortcutAppsPicker(
-    apps: List<AppModel>,
-    prefs: Prefs,
-    onChanged: () -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(320.dp)
-            .padding(top = 8.dp)
-    ) {
-        items(apps, key = { it.appPackage }) { app ->
-            var allowed by remember { mutableStateOf(prefs.isDrawerShortcutAllowed(app.appPackage)) }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        allowed = !allowed
-                        prefs.setDrawerShortcutAllowed(app.appPackage, allowed)
-                        onChanged()
-                    }
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FtwText(
-                    text = app.appLabel,
-                    style = FtwTheme.typography.textSmall,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(12.dp))
-                FtwText(
-                    text = if (allowed) "On" else "Off",
-                    style = FtwTheme.typography.textSmallBold,
-                )
+    if (confirmForget) {
+        FtwSheet(onDismiss = { confirmForget = false }, title = "Forget what search learned?") {
+            SheetText("Results go back to name order until search learns again. Pins stay.")
+            PopupButtons(ghost = "Cancel", solid = "Forget", danger = true, onGhost = { confirmForget = false }) {
+                confirmForget = false
+                coroutines.launch {
+                    UsageStore.reset(context)
+                    forgets++
+                    context.showToast("Search forgot what it learned")
+                }
             }
         }
     }
 }
 
-private fun shortcutAppsSummary(
-    context: android.content.Context,
-    prefs: Prefs,
-    shortcutScope: String,
-    selectionVersion: Int,
-): String {
-    return when (shortcutScope) {
-        SearchConfig.SHORTCUT_SCOPE_SELECTED -> {
-            val count = prefs.drawerShortcutEnabledPackages.size
-            if (count == 0) context.getString(R.string.none_selected) else context.getString(R.string.apps_count, count)
-        }
-
-        else -> {
-            val count = prefs.drawerShortcutDisabledPackages.size
-            if (count == 0) context.getString(R.string.all_apps) else context.getString(R.string.apps_hidden_count, count)
+/** Debug builds: how often the open was the first row, by letters typed. */
+@Composable
+private fun SearchHitsCard(forgets: Int) {
+    val context = LocalContext.current
+    val hits by produceState(emptyList<SearchHits>(), forgets) { value = UsageStore.hits(context) }
+    SettingsCard(label = "First row hits") {
+        if (hits.isEmpty()) ValueRow("Opens from search", "None yet")
+        hits.forEach { row ->
+            val letters = when {
+                row.letters >= UsageSnapshot.MAX_PREFIX -> "${row.letters}+ letters"
+                row.letters == 1 -> "1 letter"
+                else -> "${row.letters} letters"
+            }
+            ValueRow(letters, "${row.firstRow * 100 / row.picks.coerceAtLeast(1)}% of ${row.picks}")
         }
     }
 }

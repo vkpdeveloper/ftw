@@ -15,17 +15,40 @@ sealed class SearchResult {
         override val label: String = appLabel
     }
 
+    data class Link(
+        val link: com.vkpdeveloper.ftw.links.SavedLink,
+    ) : SearchResult() {
+        override val label: String = link.name
+    }
+
+    /** A shortcut pinned to FTW, listed like an app. */
+    data class Shortcut(
+        val shortcut: com.vkpdeveloper.ftw.shortcuts.PinnedShortcut,
+    ) : SearchResult() {
+        override val label: String = shortcut.label
+    }
+
+    /** The query is a URL that isn't saved yet: offer to save it. */
+    data class SaveLink(
+        val url: String,
+    ) : SearchResult() {
+        override val label: String = "Save as link"
+    }
+
     data class Contact(
         val name: String,
         val phoneNumber: String,
-        val photoUri: String?
+        val photoUri: String?,
+        /** "mobile", "work" or a custom label; the assistant shows it before a call. */
+        val phoneType: String? = null,
     ) : SearchResult() {
         override val label: String = name
     }
 
     data class Settings(
         val settingsLabel: String,
-        val intent: android.content.Intent
+        val intent: android.content.Intent,
+        val place: String? = null,
     ) : SearchResult() {
         override val label: String = settingsLabel
     }
@@ -120,15 +143,10 @@ sealed class SearchResult {
         val id: Long,
         val text: String,
         val timestamp: Long,
+        /** File name in ClipImages for an image, null for text. */
+        val image: String? = null,
     ) : SearchResult() {
         override val label: String = text
-    }
-
-    /** Smart entry that switches the drawer into AI file-sharing mode. */
-    data class AskAi(
-        val appCount: Int,
-    ) : SearchResult() {
-        override val label: String = "Ask AI"
     }
 
     /** Opens a clean AI conversation. */
@@ -136,31 +154,9 @@ sealed class SearchResult {
         override val label: String = "New Chat"
     }
 
-    /** Starts a clean AI conversation by immediately sending [query]. */
-    data class ChatGptPrompt(
-        val query: String,
-    ) : SearchResult() {
-        override val label: String = "Start a chat"
-    }
-
     /** Opens the AI conversation history. */
     object ChatGptHistory : SearchResult() {
         override val label: String = "History"
-    }
-
-    /** Back row pinned at the top while in AI mode. */
-    data class AiBack(
-        val title: String = "← Apps",
-    ) : SearchResult() {
-        override val label: String = title
-    }
-
-    /** One AI-shareable file entry. */
-    data class AiFileItem(
-        val fileLabel: String,
-        val path: List<String>,
-    ) : SearchResult() {
-        override val label: String = fileLabel
     }
 
     /** Smart entry that switches the drawer into subscriptions mode. */

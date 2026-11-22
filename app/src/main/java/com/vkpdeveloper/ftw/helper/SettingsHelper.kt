@@ -5,10 +5,18 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import com.vkpdeveloper.ftw.data.SettingsItem
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsSearchIndex
 
 object SettingsHelper {
-    private var cachedSettings: List<SettingsItem>? = null
-    private var trie: SettingsTrie? = null
+    /**
+     * Marks the "App lock" result. It is never started as an activity: the
+     * drawer hands it to home, which opens Settings and asks for the
+     * fingerprint before the page shows.
+     */
+    const val ACTION_OPEN_APP_LOCK = "com.vkpdeveloper.ftw.action.OPEN_APP_LOCK"
+
+    @Volatile private var cachedSettings: List<SettingsItem>? = null
+    @Volatile private var trie: SettingsTrie? = null
 
     private class SettingsTrie {
         private class Node {
@@ -47,6 +55,29 @@ object SettingsHelper {
     }
 
     private fun actionToIntent(action: String): Intent = Intent(action)
+
+    /** Marks one of ftw's own settings pages; home opens Settings on [EXTRA_PANE]. */
+    const val ACTION_OPEN_FTW_SETTINGS = "com.vkpdeveloper.ftw.action.OPEN_SETTINGS"
+    const val EXTRA_PANE = "pane"
+
+    /** FTW's own settings, found by search like the system ones and listed above them. */
+    private fun ftwSettings() = listOf(
+        SettingsItem(
+            label = "App lock",
+            intent = Intent(ACTION_OPEN_APP_LOCK),
+            keywords = listOf("app lock", "lock apps", "lock app", "applock", "fingerprint lock"),
+            place = "Settings › System",
+        ),
+    ) + SettingsSearchIndex.ENTRIES.map { entry ->
+        SettingsItem(
+            label = entry.label,
+            intent = Intent(ACTION_OPEN_FTW_SETTINGS).putExtra(EXTRA_PANE, entry.pane.name),
+            keywords = entry.keywords,
+            place = entry.place,
+        )
+    }
+
+    private fun SettingsItem.isFtw(): Boolean = place != null
 
     private fun predefinedSettings(context: Context): List<SettingsItem> {
         val coreSettings = mutableListOf(
@@ -245,40 +276,49 @@ object SettingsHelper {
         return coreSettings
     }
 
+    /**
+     * Resolving ~40 settings intents is one binder call each, so the drawer
+     * runs this on IO when it opens rather than on the first keystroke.
+     */
+    fun prewarm(context: Context) {
+        val all = getSettings(context)
+        trieFor(all)
+    }
+
     fun getSettings(context: Context): List<SettingsItem> {
         cachedSettings?.let { return it }
-
-        val resolvedSettings = predefinedSettings(context)
-            .filter { settingsItem ->
-            isIntentResolvable(context, settingsItem.intent)
+        return synchronized(this) {
+            cachedSettings ?: (ftwSettings() + predefinedSettings(context).filter { isIntentResolvable(context, it.intent) }
+                .distinctBy { SearchMatcher.normalize(it.label) })
+                .also { cachedSettings = it }
         }
-            .distinctBy { SearchMatcher.normalize(it.label) }
-
-        cachedSettings = resolvedSettings
-        return resolvedSettings
     }
+
+    private fun trieFor(settings: List<SettingsItem>): SettingsTrie =
+        trie ?: synchronized(this) { trie ?: buildTrie(settings).also { trie = it } }
 
     fun searchSettings(context: Context, query: String): List<SettingsItem> {
         val allSettings = getSettings(context)
-        if (trie == null) trie = buildTrie(allSettings)
+        val trie = trieFor(allSettings)
 
         if (query.isBlank()) {
             return allSettings.take(10)
         }
 
-        val normalized = SearchMatcher.normalize(query)
-        val trieHits = trie!!.search(normalized)
+        val prepared = SearchMatcher.Prepared(query)
+        val trieHits = trie.search(prepared.normalized)
         if (trieHits.isEmpty()) return emptyList()
 
         return trieHits.map { item ->
-            val labelScore = SearchMatcher.matchScore(query, item.label)
+            val labelScore = SearchMatcher.matchScore(prepared, SearchMatcher.Prepared(item.label))
             val keywordScore = item.keywords.maxOfOrNull { keyword ->
-                SearchMatcher.matchScore(query, keyword)
+                SearchMatcher.matchScore(prepared, SearchMatcher.Prepared(keyword))
             } ?: 0
             item to maxOf(labelScore, keywordScore)
         }.filter { it.second > 0 }
             .sortedWith(
-                compareByDescending<Pair<SettingsItem, Int>> { it.second }
+                compareByDescending<Pair<SettingsItem, Int>> { it.first.isFtw() }
+                    .thenByDescending { it.second }
                     .thenBy { SearchMatcher.normalize(it.first.label) }
             ).map { it.first }
     }
@@ -295,7 +335,7 @@ object SettingsHelper {
         }
     }
 
-    fun clearCache() {
+    fun clearCache() = synchronized(this) {
         cachedSettings = null
         trie = null
     }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple Icons: Atlassian (CC0 1.0, simpleicons.org) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 7.12 11.084 a 0.683 0.683 0 0 0 -1.16 0.126 L 0.075 22.974 a 0.703 0.703 0 0 0 0.63 1.018 h 8.19 a 0.678 0.678 0 0 0 0.63 -0.39 c 1.767 -3.65 0.696 -9.203 -2.406 -12.52 z M 11.434 0.386 a 15.515 15.515 0 0 0 -0.906 15.317 l 3.95 7.9 a 0.703 0.703 0 0 0 0.628 0.388 h 8.19 a 0.703 0.703 0 0 0 0.63 -1.017 L 12.63 0.38 a 0.664 0.664 0 0 0 -1.196 0.006 z" />
+</vector>

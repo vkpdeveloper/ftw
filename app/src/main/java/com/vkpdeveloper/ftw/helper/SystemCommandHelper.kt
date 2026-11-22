@@ -7,6 +7,8 @@ import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.provider.Settings
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 
 /**
  * System commands surfaced through the drawer search.
@@ -55,7 +57,12 @@ object SystemCommandHelper {
         val subtitle: String,
         val keywords: List<String>,
         val available: (Context) -> Boolean = { true },
-    )
+    ) {
+        // Normalized once; search runs on every keystroke.
+        val matchTexts: List<SearchMatcher.Prepared> by lazy {
+            (listOf(title) + keywords).map { SearchMatcher.Prepared(it) }
+        }
+    }
 
     private val specs: List<Spec> = listOf(
         Spec(ID_LOCK, "Lock screen", "Lock the device",
@@ -90,24 +97,22 @@ object SystemCommandHelper {
             available = { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }),
         Spec(ID_VOLUME_PANEL, "Volume", "Show volume controls",
             listOf("volume", "audio", "sound")),
-        Spec(ID_DEEP_MODE_ON, "Enable deep mode", "DND + block social apps & calls",
+        Spec(ID_DEEP_MODE_ON, "Enable deep mode", "Do Not Disturb on, social apps blocked",
             listOf("deep mode", "deep work", "focus", "enable deep mode", "deep mode on"),
             available = { !DeepModeManager.isActive(it) }),
-        Spec(ID_DEEP_MODE_OFF, "Disable deep mode", "Resume normal mode",
+        Spec(ID_DEEP_MODE_OFF, "Disable deep mode", "Back to normal",
             listOf("deep mode off", "disable deep mode", "stop deep mode", "exit deep mode"),
             available = { DeepModeManager.isActive(it) }),
     )
 
     fun search(context: Context, query: String): List<SearchResult.SystemCommand> {
-        val q = SearchMatcher.normalize(query)
-        if (q.isBlank()) return emptyList()
+        val q = SearchMatcher.Prepared(query)
+        if (q.normalized.isBlank()) return emptyList()
         return specs
             .asSequence()
             .filter { it.available(context) }
             .mapNotNull { spec ->
-                val titleScore = SearchMatcher.matchScore(query, spec.title)
-                val keywordScore = spec.keywords.maxOfOrNull { SearchMatcher.matchScore(query, it) } ?: 0
-                val score = maxOf(titleScore, keywordScore)
+                val score = spec.matchTexts.maxOf { SearchMatcher.matchScore(q, it) }
                 if (score == 0) null else spec to score
             }
             .sortedByDescending { it.second }
@@ -121,6 +126,18 @@ object SystemCommandHelper {
                 )
             }
             .toList()
+    }
+
+    /**
+     * The grant [id] still needs before [perform] can run it, or null. Search
+     * explains it first; [perform] itself still falls back to the settings
+     * page for callers that don't.
+     */
+    fun missingCapability(context: Context, id: String): Capability? = when (id) {
+        ID_LOCK, ID_SCREENSHOT, ID_POWER, ID_RECENTS, ID_NOTIFICATIONS, ID_QUICK_SETTINGS, ID_HOME, ID_BACK ->
+            Capability.ACCESSIBILITY.takeUnless { isAccessServiceEnabled(context) }
+        ID_DND_ON, ID_DND_OFF, ID_DEEP_MODE_ON -> Capability.DND_ACCESS.takeUnless { PermissionStatus.isDndAccessGranted(context) }
+        else -> null
     }
 
     /**
@@ -145,7 +162,7 @@ object SystemCommandHelper {
             ID_BT_PANEL -> openPanel(context, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             ID_INTERNET_PANEL -> openPanel(context, Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             ID_VOLUME_PANEL -> openPanel(context, panelOrSettings(Settings.Panel.ACTION_VOLUME, Settings.ACTION_SOUND_SETTINGS))
-            ID_DEEP_MODE_ON -> DeepModeManager.enable(context)
+            ID_DEEP_MODE_ON -> true // handled by caller to show the start sheet
             ID_DEEP_MODE_OFF -> true // handled by caller to show description dialog
             else -> false
         }

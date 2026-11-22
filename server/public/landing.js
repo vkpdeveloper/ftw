@@ -1,533 +1,416 @@
-const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+// CalmOS landing: slow reveals and the phone replicas.
+// Demos only run while their phone is on screen, and never under reduced motion.
 
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+// ── Timing helpers ──
+
+class Stopped extends Error {}
+
+// Resolves after ms, or rejects once the demo that asked is no longer current.
+function wait(ms, alive) {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => (alive() ? resolve() : reject(new Stopped())), ms);
+  });
 }
 
-// ── Nav ──
-
-function initNav() {
-  const wrap = $("[data-nav-inner]");
-  if (!wrap) return;
-  const onScroll = () => {
-    if (window.scrollY > 16) wrap.setAttribute("data-scrolled", "");
-    else wrap.removeAttribute("data-scrolled");
+// Runs run(alive) each time el comes into view; leaving the view stops it.
+function whileVisible(el, run) {
+  let current = 0;
+  const observer = new IntersectionObserver(
+    ([entry]) => {
+      current += 1;
+      if (!entry.isIntersecting) return;
+      const mine = current;
+      run(() => mine === current).catch((error) => {
+        if (!(error instanceof Stopped)) throw error;
+      });
+    },
+    { threshold: 0.35 },
+  );
+  observer.observe(el);
+  return () => {
+    current += 1;
+    observer.disconnect();
   };
-  onScroll();
-  window.addEventListener("scroll", onScroll, { passive: true });
 }
-
-// ── Reveal on scroll ──
 
 function initReveal() {
-  const items = $$("[data-reveal]");
-  if (!items.length) return;
-
-  if (reduced || !("IntersectionObserver" in window)) {
-    items.forEach((el) => el.classList.add("is-visible"));
-    return;
-  }
-
   const observer = new IntersectionObserver(
     (entries) => {
       entries.forEach((entry) => {
         if (!entry.isIntersecting) return;
-        entry.target.classList.add("is-visible");
+        entry.target.classList.add("is-in");
         observer.unobserve(entry.target);
       });
     },
-    { threshold: 0.1, rootMargin: "0px 0px -6% 0px" },
+    { threshold: 0.12 },
   );
-
-  items.forEach((el) => observer.observe(el));
+  $$("[data-reveal]").forEach((el) => observer.observe(el));
 }
 
-// ── Clock / date on phone (matches app: "EEE, d MMM, battery%") ──
+// ── Home dock: the view button opens into the four views ──
 
-function initClock() {
-  const clock = $("[data-clock]");
-  const date = $("[data-date]");
-
-  if (clock) {
-    const update = () => {
-      const d = new Date();
-      const h = d.getHours();
-      const m = d.getMinutes().toString().padStart(2, "0");
-      // 24h like the store screenshots (19:05), still readable
-      clock.textContent = `${h.toString().padStart(2, "0")}:${m}`;
-    };
-    update();
-    setInterval(update, 30000);
-  }
-
-  if (date) {
-    const now = new Date();
-    const day = now.toLocaleDateString("en-US", { weekday: "short" });
-    const rest = now.toLocaleDateString("en-US", { day: "numeric", month: "short" });
-    date.textContent = `${day}, ${rest}, 87%`;
-  }
+function initHeroDock() {
+  const dock = $("[data-dock]");
+  if (!dock) return;
+  $("[data-dock-open]", dock).addEventListener("click", () => dock.classList.add("is-open"));
+  $("[data-dock-close]", dock).addEventListener("click", () => dock.classList.remove("is-open"));
+  const views = $$(".dock-face--views button", dock);
+  views.forEach((button) =>
+    button.addEventListener("click", () => views.forEach((b) => b.classList.toggle("is-on", b === button))),
+  );
 }
 
-// ── Hero phone: home → swipe up → drawer search loop ──
+// ── Search ──
 
-const ALL_APPS = [
-  "WA Business",
-  "X",
-  "Chrome",
-  "Google",
-  "GPay",
-  "Netflix",
-  "YouTube",
-  "Maps",
-  "Spotify",
-  "Camera",
-  "Notes",
-  "Calculator",
-  "Phone",
-  "Messages",
-  "Settings",
+const APPS = [
+  "Files", "Calendar", "YouTube", "Camera", "Chrome", "Clock", "Drive", "Gmail", "Messages", "Phone",
+  "Contacts", "Photos", "Maps", "Play Store", "Calculator", "Keep Notes", "Spotify", "WhatsApp",
+  "YT Music", "Recorder", "Wallet", "Weather",
 ];
 
-const PHONE_SCENES = [
-  {
-    caption: "swipe up · open an app",
-    query: "maps",
-    results: [
-      { title: "Maps", top: true },
-      { title: "Messages" },
-      { title: "Camera" },
-    ],
-  },
-  {
-    caption: "type · call a contact",
-    query: "mom",
-    results: [
-      { title: "Mom", hint: "tap to call", top: true },
-      { title: "Mom work", hint: "contact" },
-      { title: "Messages" },
-    ],
-  },
-  {
-    caption: "type · it calculates",
-    query: "12*40",
-    results: [
-      { title: "480", hint: "calculator", top: true },
-    ],
-  },
-  {
-    caption: "type a thought · chat with your AI",
-    query: "how much did I spend on food?",
-    results: [
-      { title: "Start a chat", hint: "AI · send this message", top: true },
-      { title: "New Chat", hint: "AI · start a clean conversation" },
-      { title: "History", hint: "AI · past conversations" },
-    ],
-  },
-  {
-    caption: "ask ai · any AI you already have",
-    query: "ask ai",
-    results: [
-      { title: "Ask AI", hint: "share files you choose", top: true },
-      { title: "AI app", hint: "installed app" },
-      { title: "Claude", hint: "installed app" },
-      { title: "Gemini", hint: "installed app" },
-      { title: "Perplexity", hint: "or whatever you use" },
-    ],
-  },
+const OTHERS = [
+  { name: "Dr. Mehta Clinic", sub: "+912240001111", icon: "i-phone", rank: 4 },
+  { name: "Mom", sub: "+919820012345", icon: "i-phone", rank: 4 },
+  { name: "Compose", sub: "Gmail", icon: "i-shortcut", rank: 3 },
+  { name: "New event", sub: "Calendar", icon: "i-shortcut", rank: 3 },
+  { name: "Cast", icon: "i-cog", rank: 2 },
+  { name: "About Phone", icon: "i-cog", rank: 2 },
+  { name: "Battery", icon: "i-cog", rank: 2 },
+  { name: "Display", icon: "i-cog", rank: 2 },
+  { name: "Lock screen", sub: "Lock the device", icon: "i-bolt", rank: 1 },
+  { name: "Screenshot", sub: "Take a screenshot", icon: "i-bolt", rank: 1 },
+  { name: "Toggle torch", sub: "Turn the flashlight on or off", icon: "i-bolt", rank: 1 },
+  { name: "Wi-Fi", sub: "Open Wi-Fi panel", icon: "i-bolt", rank: 1 },
+  { name: "Bluetooth", sub: "Open Bluetooth panel", icon: "i-bolt", rank: 1 },
+  { name: "Volume", sub: "Show volume controls", icon: "i-bolt", rank: 1 },
+  { name: "Enable deep mode", sub: "Do Not Disturb on, social apps blocked", icon: "i-bolt", rank: 1 },
 ];
 
-function initPhoneDemo() {
-  const root = $("[data-phone-demo]");
-  if (!root) return;
-
-  const home = $("[data-phone-home]", root);
-  const drawer = $("[data-phone-drawer]", root);
-  const settings = $("[data-phone-settings]", root);
-  const notif = $("[data-phone-notif]", root);
-  const moneylog = $("[data-phone-moneylog]", root);
-  const chips = $$("[data-money-chips] [data-chip]", root);
-  const saveBtn = $(".ftw-moneylog__save", root);
-  const list = $("[data-drawer-list]", root);
-  const queryEl = $("[data-drawer-query]", root);
-  const finger = $("[data-phone-finger]", root);
-  const press = $("[data-phone-press]", root);
-  const caption = $("[data-phone-caption]", root);
-  const glanceSpend = $("[data-glance-spend]", root);
-  const homeApps = $("[data-home-apps]", root);
-  const homeHabitChips = $("[data-home-habit-chips]", root);
-  const homeHabitRows = $("[data-home-habit-rows]", root);
-  const homeDeep = $("[data-home-deep]", root);
-  const deepTime = $("[data-deep-time]", root);
-
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-  function setCaption(text) {
-    if (caption) caption.textContent = text;
-  }
-
-  function setHomeMode(mode) {
-    // mode: "apps" | "habits" | "deep"
-    home.classList.remove("is-deep");
-    if (homeApps) homeApps.hidden = mode !== "apps";
-    if (homeHabitRows) homeHabitRows.hidden = mode !== "habits";
-    if (homeDeep) homeDeep.hidden = mode !== "deep";
-    if (homeHabitChips) homeHabitChips.hidden = mode === "deep";
-    if (mode === "deep") home.classList.add("is-deep");
-  }
-
-  function setPrivacy(on) {
-    home.classList.toggle("is-privacy", on);
-  }
-
-  function hideAllOverlays() {
-    drawer.classList.remove("is-open");
-    drawer.setAttribute("aria-hidden", "true");
-    settings.classList.remove("is-open");
-    settings.setAttribute("aria-hidden", "true");
-    notif.classList.remove("is-in");
-    notif.setAttribute("aria-hidden", "true");
-    moneylog.classList.remove("is-open");
-    moneylog.setAttribute("aria-hidden", "true");
-    home.classList.remove("is-exit");
-    queryEl.textContent = "";
-    list.innerHTML = "";
-    chips.forEach((c) => c.classList.remove("is-selected"));
-    setPrivacy(false);
-    setHomeMode("apps");
-  }
-
-  function renderList(rows, animate) {
-    list.innerHTML = rows
-      .map(
-        (row, i) =>
-          `<li class="${row.top ? "is-top" : "is-muted"}" style="transition-delay:${animate ? i * 50 : 0}ms">
-            ${escapeHtml(row.title)}
-            ${row.hint ? `<span class="hint">${escapeHtml(row.hint)}</span>` : ""}
-          </li>`,
-      )
-      .join("");
-
-    if (animate) {
-      void list.offsetWidth;
-      $$("li", list).forEach((li) => li.classList.add("is-in"));
-    } else {
-      $$("li", list).forEach((li) => li.classList.add("is-in"));
+// A tiny calculator for queries like "12*45" or "(3+4)/2". Returns null for anything else.
+function calculate(query) {
+  const text = query.replace(/\s+/g, "").replace(/[x×]/g, "*").replace(/÷/g, "/");
+  if (!/^[\d.+\-*/()%]+$/.test(text) || !/\d[+\-*/%]+[\d(.]/.test(text)) return null;
+  let at = 0;
+  const peek = () => text[at];
+  function number() {
+    if (peek() === "(") {
+      at += 1;
+      const value = sum();
+      if (peek() !== ")") throw new Error("paren");
+      at += 1;
+      return value;
     }
+    if (peek() === "-") {
+      at += 1;
+      return -number();
+    }
+    const match = /^\d*\.?\d+/.exec(text.slice(at));
+    if (!match) throw new Error("number");
+    at += match[0].length;
+    return Number(match[0]);
   }
+  function product() {
+    let value = number();
+    while (peek() === "*" || peek() === "/" || peek() === "%") {
+      const op = text[at++];
+      const right = number();
+      value = op === "*" ? value * right : op === "/" ? value / right : value % right;
+    }
+    return value;
+  }
+  function sum() {
+    let value = product();
+    while (peek() === "+" || peek() === "-") {
+      const op = text[at++];
+      value = op === "+" ? value + product() : value - product();
+    }
+    return value;
+  }
+  try {
+    const value = sum();
+    if (at !== text.length || !Number.isFinite(value)) return null;
+    return Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(10)));
+  } catch {
+    return null;
+  }
+}
 
-  function showHomeApps() {
-    renderList(
-      ALL_APPS.slice(0, 8).map((title, i) => ({ title, top: i === 0 })),
-      false,
+function search(raw) {
+  const query = raw.trim().toLowerCase();
+  if (!query) return APPS.slice(0, 13).map((name) => ({ name }));
+  const sum = calculate(query);
+  if (sum !== null) return [{ name: `= ${sum}` }];
+  const words = new RegExp(`(^|[\\s.\\-])${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+  const scored = [];
+  [...APPS.map((name) => ({ name, rank: 0 })), ...OTHERS].forEach((item) => {
+    const name = item.name.toLowerCase();
+    let tier = -1;
+    if (name.startsWith(query)) tier = item.rank === 0 ? 0 : 1;
+    else if (words.test(name)) tier = 2;
+    else if (name.includes(query)) tier = 3;
+    if (tier >= 0) scored.push({ ...item, tier });
+  });
+  scored.sort((a, b) => a.tier - b.tier || a.rank - b.rank || a.name.localeCompare(b.name));
+  return scored.slice(0, 12);
+}
+
+function initSearch() {
+  const screen = $("[data-search]");
+  if (!screen) return;
+  const list = $("[data-results]", screen);
+  const input = $("[data-query]", screen);
+  const view = $("[data-query-view]", screen);
+  const shown = $("[data-query-text]", screen);
+  const round = $("[data-round]", screen);
+
+  function show(query) {
+    shown.textContent = query;
+    view.classList.toggle("has-text", query.length > 0);
+    const results = search(query);
+    round.classList.toggle("is-send", query.trim().length > 0 && results.length === 0);
+    list.replaceChildren(
+      ...results.map((result) => {
+        const row = document.createElement("li");
+        const name = document.createElement("span");
+        name.className = "r-name";
+        if (result.icon) {
+          name.insertAdjacentHTML("beforeend", `<svg aria-hidden="true"><use href="#${result.icon}"/></svg>`);
+        }
+        name.append(result.name);
+        row.append(name);
+        if (result.sub) {
+          const sub = document.createElement("span");
+          sub.className = "r-sub";
+          sub.textContent = result.sub;
+          row.append(sub);
+        }
+        return row;
+      }),
     );
   }
 
-  async function swipeOpen() {
-    setCaption("swipe up · search");
-    if (finger && !reduced) {
-      finger.classList.remove("is-swiping", "is-active");
-      void finger.offsetWidth;
-      finger.classList.add("is-active", "is-swiping");
-      await sleep(280);
-    }
-    home.classList.add("is-exit");
-    drawer.classList.add("is-open");
-    drawer.setAttribute("aria-hidden", "false");
-    await sleep(reduced ? 0 : 520);
-    if (finger) finger.classList.remove("is-swiping", "is-active");
-  }
+  let stopDemo = () => {};
+  const takeOver = () => {
+    stopDemo();
+    stopDemo = () => {};
+  };
+  input.addEventListener("focus", () => {
+    takeOver();
+    input.value = shown.textContent;
+  });
+  input.addEventListener("input", () => show(input.value));
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    input.value = "";
+    show("");
+  });
+  round.addEventListener("click", () => {
+    takeOver();
+    input.value = "";
+    show("");
+  });
 
-  async function swipeClose() {
-    drawer.classList.remove("is-open");
-    drawer.setAttribute("aria-hidden", "true");
-    home.classList.remove("is-exit");
-    queryEl.textContent = "";
-    list.innerHTML = "";
-    await sleep(reduced ? 0 : 480);
-    setCaption("home");
-  }
-
-  async function typeAndShow(scene) {
-    setCaption(scene.caption);
-    queryEl.textContent = "";
-    const pool = ALL_APPS.map((title) => ({ title }));
-
-    for (let i = 0; i < scene.query.length; i++) {
-      queryEl.textContent = scene.query.slice(0, i + 1);
-      const q = scene.query.slice(0, i + 1).toLowerCase();
-
-      // Special progressive hints for non-app queries
-      if (scene.query === "mom" && q.length >= 2) {
-        renderList(
-          [
-            { title: "Mom", top: true, hint: "tap to call" },
-            { title: "Mom work", hint: "contact" },
-          ],
-          false,
-        );
-      } else if (scene.query === "ask ai" && q.length >= 2) {
-        renderList(
-          [
-            { title: "Ask AI", top: true, hint: "share files you choose" },
-            { title: "AI app", hint: "installed app" },
-            { title: "Claude", hint: "installed app" },
-          ],
-          false,
-        );
-      } else if (scene.query.startsWith("how much") && q.length >= 4) {
-        renderList(
-          [
-            { title: "Start a chat", top: true, hint: "AI · send this message" },
-            { title: "New Chat", hint: "AI · start a clean conversation" },
-          ],
-          false,
-        );
-      } else {
-        const filtered = pool.filter((a) => a.title.toLowerCase().includes(q)).slice(0, 6);
-        if (filtered.length) {
-          renderList(
-            filtered.map((a, idx) => ({ title: a.title, top: idx === 0 })),
-            false,
-          );
-        }
-      }
-      await sleep(reduced ? 0 : 55 + Math.random() * 40);
-    }
-
-    await sleep(reduced ? 0 : 280);
-    renderList(scene.results, !reduced);
-    // Ask AI beat holds longer so people read the AI apps
-    const hold = scene.query === "ask ai" ? 2800 : scene.query === "mom" ? 2200 : 1700;
-    await sleep(reduced ? 1000 : hold);
-  }
-
-  async function showHabitDots() {
-    setHomeMode("habits");
-    setCaption("habits · streaks as plain dots");
-    await sleep(reduced ? 1200 : 2800);
-    setHomeMode("apps");
-    setCaption("home");
-    await sleep(reduced ? 200 : 500);
-  }
-
-  async function showDeepMode() {
-    setCaption("deep mode · block social, stay focused");
-    setHomeMode("deep");
-    // tick timer a bit
-    if (deepTime && !reduced) {
-      let secs = 1 * 3600 + 24 * 60 + 8;
-      for (let i = 0; i < 5; i++) {
-        secs += 1;
-        const h = String(Math.floor(secs / 3600)).padStart(2, "0");
-        const m = String(Math.floor((secs % 3600) / 60)).padStart(2, "0");
-        const s = String(secs % 60).padStart(2, "0");
-        deepTime.textContent = `${h}:${m}:${s}`;
-        await sleep(400);
-      }
-    } else {
-      await sleep(reduced ? 1200 : 2200);
-    }
-    setHomeMode("apps");
-    setCaption("home");
-    await sleep(reduced ? 200 : 500);
-  }
-
-  async function showPrivacy() {
-    setCaption("privacy blur · hide money on screen");
-    setPrivacy(true);
-    await sleep(reduced ? 1000 : 2200);
-    setCaption("your amounts stay private");
-    await sleep(reduced ? 600 : 1200);
-    setPrivacy(false);
-    setCaption("home");
-    await sleep(reduced ? 200 : 500);
-  }
-
-  async function showSettings() {
-    setCaption("long-press · settings");
-    if (press && !reduced) {
-      press.classList.remove("is-pressing");
-      void press.offsetWidth;
-      press.classList.add("is-pressing");
-      await sleep(650);
-      press.classList.remove("is-pressing");
-    } else {
-      await sleep(200);
-    }
-    home.classList.add("is-exit");
-    settings.classList.add("is-open");
-    settings.setAttribute("aria-hidden", "false");
-    setCaption("settings · long-press home");
-    await sleep(reduced ? 1400 : 2800);
-    settings.classList.remove("is-open");
-    settings.setAttribute("aria-hidden", "true");
-    home.classList.remove("is-exit");
-    await sleep(reduced ? 0 : 450);
-    setCaption("home");
-  }
-
-  async function showMoneyFlow() {
-    setCaption("bank SMS · money detected");
-    notif.classList.add("is-in");
-    notif.setAttribute("aria-hidden", "false");
-    await sleep(reduced ? 900 : 1700);
-
-    setCaption("log spend · one tap to file");
-    notif.classList.remove("is-in");
-    notif.setAttribute("aria-hidden", "true");
-    moneylog.classList.add("is-open");
-    moneylog.setAttribute("aria-hidden", "false");
-
-    chips.forEach((c) => c.classList.remove("is-selected"));
-    await sleep(reduced ? 200 : 650);
-    const food = chips.find((c) => c.getAttribute("data-chip") === "food") || chips[0];
-    if (food) food.classList.add("is-selected");
-    await sleep(reduced ? 400 : 850);
-
-    if (saveBtn) {
-      saveBtn.classList.remove("is-pulse");
-      void saveBtn.offsetWidth;
-      saveBtn.classList.add("is-pulse");
-    }
-    await sleep(reduced ? 300 : 500);
-
-    moneylog.classList.remove("is-open");
-    moneylog.setAttribute("aria-hidden", "true");
-    if (saveBtn) saveBtn.classList.remove("is-pulse");
-    chips.forEach((c) => c.classList.remove("is-selected"));
-
-    if (glanceSpend) glanceSpend.textContent = "₹2,225";
-    setCaption("logged · ₹340 · Swiggy → food");
-    await sleep(reduced ? 800 : 1400);
-    if (glanceSpend) glanceSpend.textContent = "₹1,885";
-    setCaption("home");
-  }
-
-  async function runLoop() {
-    setHomeMode("apps");
-    await sleep(reduced ? 400 : 1400);
-
-    while (true) {
-      // Habit dots on home
-      await showHabitDots();
-
-      // Search: app, contact, calc, ask ai
-      for (let i = 0; i < PHONE_SCENES.length; i++) {
-        await swipeOpen();
-        showHomeApps();
-        await sleep(reduced ? 80 : 280);
-        await typeAndShow(PHONE_SCENES[i]);
-        await swipeClose();
-        await sleep(reduced ? 250 : 700);
-      }
-
-      // Deep mode
-      await showDeepMode();
-      await sleep(reduced ? 250 : 700);
-
-      // Privacy blur
-      await showPrivacy();
-      await sleep(reduced ? 250 : 700);
-
-      // Settings
-      await showSettings();
-      await sleep(reduced ? 250 : 700);
-
-      // Money log
-      await showMoneyFlow();
-      await sleep(reduced ? 400 : 1100);
-    }
-  }
-
-  if (reduced) {
-    hideAllOverlays();
-    setHomeMode("habits");
-    setCaption("habits · streaks as plain dots");
+  if (reducedMotion) {
+    show("c");
     return;
   }
-
-  if ("IntersectionObserver" in window) {
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          runLoop();
-          io.disconnect();
+  show("");
+  stopDemo = whileVisible(screen, async (alive) => {
+    show("");
+    await wait(1200, alive);
+    while (true) {
+      for (const query of ["c", "ph", "12*45", "deep"]) {
+        for (let i = 1; i <= query.length; i += 1) {
+          show(query.slice(0, i));
+          await wait(190, alive);
         }
-      },
-      { threshold: 0.35 },
-    );
-    io.observe(root);
-  } else {
-    runLoop();
-  }
-}
-
-
-// ── Pricing: IN → ₹299, everywhere else → $10 (never both) ──
-
-function detectIsIndia() {
-  const code = (document.documentElement.getAttribute("data-country") || "").toUpperCase();
-  if (code === "IN") return true;
-  // If the edge set a non-empty country, trust it (not India).
-  if (code && code.length === 2 && code !== "XX" && code !== "T1") return false;
-
-  // Local / missing-header fallbacks
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-    if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") return true;
-  } catch {
-    /* ignore */
-  }
-  const langs = [...(navigator.languages || []), navigator.language].filter(Boolean);
-  if (langs.some((l) => String(l).toLowerCase() === "hi" || String(l).toLowerCase().endsWith("-in"))) {
-    return true;
-  }
-  return false;
-}
-
-function applyPricing() {
-  const india = detectIsIndia();
-  const amount = india ? "₹299" : "$10";
-  const region = india ? "India" : "International";
-
-  $$("[data-price-amount]").forEach((el) => {
-    el.textContent = amount;
+        await wait(2800, alive);
+        show("");
+        await wait(1300, alive);
+      }
+    }
   });
-  $$("[data-price-region]").forEach((el) => {
-    el.textContent = region;
-  });
-
-  document.documentElement.setAttribute("data-pricing", india ? "in" : "intl");
 }
 
-// ── Smooth anchors ──
+// ── Assistant ──
 
-function initSmoothAnchors() {
-  $$('a[href^="#"]').forEach((link) => {
-    link.addEventListener("click", (event) => {
-      const id = link.getAttribute("href");
-      if (!id || id === "#") return;
-      const target = document.querySelector(id);
-      if (!target) return;
-      event.preventDefault();
-      const top = target.getBoundingClientRect().top + window.scrollY - 72;
-      window.scrollTo({ top, behavior: reduced ? "auto" : "smooth" });
+function initAssistant() {
+  const screen = $("[data-assistant]");
+  if (!screen) return;
+  const text = $("[data-bar-text]", screen);
+  const spark = $("[data-spark]", screen);
+  const question = "How much did I spend this month?";
+  $(".answer-heard", screen).textContent = question;
+  $("[data-answer-text]", screen).textContent = "You've spent ₹18,420 this month, about ₹9,500 under your target.";
+
+  const PLACEHOLDER = "Type a question";
+  let turn = 0;
+  function words(value) {
+    text.textContent = value || PLACEHOLDER;
+    text.classList.toggle("has-text", Boolean(value));
+  }
+  const states = ["is-open", "is-typing", "is-send", "is-thinking", "is-answer"];
+  const set = (...on) => states.forEach((state) => screen.classList.toggle(state, on.includes(state)));
+
+  if (reducedMotion) {
+    set("is-open", "is-answer");
+    return;
+  }
+  whileVisible(screen, async (alive) => {
+    set();
+    words("");
+    while (true) {
+      await wait(1400, alive);
+      set("is-open");
+      await wait(900, alive);
+      set("is-open", "is-typing");
+      await wait(700, alive);
+      for (let i = 1; i <= question.length; i += 1) {
+        words(question.slice(0, i));
+        set("is-open", "is-typing", "is-send");
+        await wait(70, alive);
+      }
+      await wait(700, alive);
+      set("is-open", "is-thinking");
+      for (let i = 0; i < 4; i += 1) {
+        turn += 90;
+        spark.style.transform = `rotate(${turn}deg)`;
+        await wait(700, alive);
+      }
+      words("");
+      set("is-open", "is-answer");
+      await wait(7000, alive);
+      set("is-open");
+      await wait(800, alive);
+      set();
+      await wait(2400, alive);
+    }
+  });
+}
+
+// ── Tasks and habits ──
+
+function initToday() {
+  const screen = $("[data-today]");
+  if (!screen) return;
+  const now = new Date();
+  $("[data-date]", screen).textContent =
+    `${now.toLocaleDateString("en-GB", { weekday: "long" })}, ${now.getDate()} ${now.toLocaleDateString("en-GB", { month: "short" })}`;
+
+  const tasks = $$(".task", screen);
+  // The first open task is the one to do now; it gets the highlight.
+  const mark = () => {
+    const next = tasks.find((task) => task.getAttribute("aria-pressed") !== "true");
+    tasks.forEach((task) => task.classList.toggle("is-now", task === next));
+  };
+  const toggle = (button) =>
+    button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+  tasks.forEach((task) =>
+    task.addEventListener("click", () => {
+      toggle(task);
+      mark();
+    }),
+  );
+  $$(".habit", screen).forEach((habit) => habit.addEventListener("click", () => toggle(habit)));
+  mark();
+}
+
+// ── Spends ──
+
+const CATEGORIES = [
+  "Food", "Shopping", "Travel", "Bills", "Health", "Home", "Subscriptions", "Cash", "Investment", "Savings",
+  "Self", "Other",
+];
+
+function initSpends() {
+  const screen = $("[data-spends]");
+  if (!screen) return;
+  const card = $("[data-spend]", screen);
+  const scrim = $("[data-scrim]", screen);
+  const toast = $("[data-toast]", screen);
+  const chips = $("[data-chips]", screen);
+
+  let timers = [];
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+  const clear = () => {
+    timers.forEach(clearTimeout);
+    timers = [];
+  };
+
+  function pick(chosen) {
+    $$(".chip", chips).forEach((chip) => chip.classList.toggle("is-on", chip.textContent === chosen));
+  }
+  function showCard() {
+    clear();
+    pick("Food");
+    toast.classList.remove("is-in");
+    card.classList.remove("is-gone");
+    scrim.classList.remove("is-gone");
+  }
+
+  CATEGORIES.forEach((name) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.textContent = name;
+    chip.addEventListener("click", () => {
+      clear();
+      pick(name);
+      $("[data-toast-cat]", toast).textContent = name;
+      later(140, () => {
+        card.classList.add("is-gone");
+        scrim.classList.add("is-gone");
+        toast.classList.add("is-in");
+      });
+      later(4400, () => toast.classList.remove("is-in"));
+      // Bring the card back so it can be tried again.
+      later(6200, showCard);
     });
+    chips.append(chip);
   });
+  $("[data-undo]", toast).addEventListener("click", showCard);
+  pick("Food");
+}
+
+// ── Deep mode: hold the timer to end ──
+
+function initDeep() {
+  const screen = $("[data-deep]");
+  if (!screen) return;
+  const timer = $("[data-timer]", screen);
+  const card = $("[data-end]", screen);
+  const scrim = $("[data-deep-scrim]", screen);
+  const open = (show) => {
+    card.classList.toggle("is-gone", !show);
+    scrim.classList.toggle("is-gone", !show);
+  };
+  open(false);
+
+  let hold = 0;
+  const cancel = () => clearTimeout(hold);
+  timer.addEventListener("pointerdown", () => {
+    cancel();
+    hold = setTimeout(() => open(true), 550);
+  });
+  ["pointerup", "pointerleave", "pointercancel"].forEach((type) => timer.addEventListener(type, cancel));
+  timer.addEventListener("contextmenu", (event) => event.preventDefault());
+  // Keyboard users get the card straight away.
+  timer.addEventListener("click", (event) => {
+    if (event.detail === 0) open(true);
+  });
+  $("[data-keep]", card).addEventListener("click", () => open(false));
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  applyPricing();
-  initNav();
   initReveal();
-  initClock();
-  initPhoneDemo();
-  initSmoothAnchors();
+  initHeroDock();
+  initSearch();
+  initAssistant();
+  initToday();
+  initSpends();
+  initDeep();
 });

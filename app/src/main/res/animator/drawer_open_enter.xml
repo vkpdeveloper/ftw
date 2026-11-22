@@ -1,21 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- App drawer rises into place, the way the system all-apps sheet does.
+<!-- Search fades in over home without moving: its bar sits exactly on the
+     dock's search pill, so the pill seems to stay put and come alive. The
+     keyboard then carries it up (AppDrawerScreen).
      Property animators, not view animations: Fragment 1.6 fires an entering
      fragment's view Animation without tracking it, and on a ComposeView it
      never visibly ran. -->
-<set xmlns:android="http://schemas.android.com/apk/res/android">
-    <objectAnimator
-        android:duration="320"
-        android:interpolator="@interpolator/emphasized_decelerate"
-        android:propertyName="translationY"
-        android:valueFrom="@dimen/drawer_rise"
-        android:valueTo="0"
-        android:valueType="floatType" />
-    <objectAnimator
-        android:duration="220"
-        android:interpolator="@interpolator/emphasized_decelerate"
-        android:propertyName="alpha"
-        android:valueFrom="0"
-        android:valueTo="1"
-        android:valueType="floatType" />
-</set>
+<objectAnimator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="150"
+    android:interpolator="@interpolator/emphasized_decelerate"
+    android:propertyName="alpha"
+    android:valueFrom="0"
+    android:valueTo="1"
+    android:valueType="floatType" />

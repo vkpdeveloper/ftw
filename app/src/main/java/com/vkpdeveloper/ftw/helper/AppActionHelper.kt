@@ -3,10 +3,14 @@ package com.vkpdeveloper.ftw.helper
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
+import androidx.annotation.RequiresApi
 import com.vkpdeveloper.ftw.config.SearchConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
@@ -23,7 +27,8 @@ import com.vkpdeveloper.ftw.data.SearchResult
  *
  *  2. **Static/dynamic shortcuts** — surfaced by [LauncherApps.getShortcuts]
  *     when FTW is the default launcher and the app has declared shortcuts.
- *     Matched by shortcut label.
+ *     Matched by shortcut label. Pinned ones are left out: they are rows of
+ *     their own (see [com.vkpdeveloper.ftw.shortcuts.PinnedShortcuts]).
  *
  * Both produce [SearchResult.AppAction] so they share rendering and
  * click handling downstream.
@@ -169,7 +174,7 @@ object AppActionHelper {
             }
         }
 
-        // App Shortcuts (static/dynamic/pinned) — only if FTW is the default
+        // App Shortcuts (static/dynamic) — only if FTW is the default
         // launcher. Otherwise the API throws SecurityException.
         results.addAll(searchShortcuts(context, q))
 
@@ -189,9 +194,88 @@ object AppActionHelper {
 
     fun isShortcutPackageSupported(packageName: String): Boolean = packageName !in excludedShortcutPackages
 
+    /** A system shortcut with its labels normalized once per load, not per keystroke. */
+    private class CachedShortcut(
+        val pkg: String,
+        val id: String,
+        val title: String?,
+        val labels: List<SearchMatcher.Prepared>,
+        val promotional: Boolean,
+    )
+
+    // Read once per drawer open (see prewarm) and dropped when any app's
+    // shortcuts change; searching used to query every package per keystroke.
+    @Volatile private var defaultLauncher: Boolean? = null
+    @Volatile private var shortcutCache: List<CachedShortcut>? = null
+    private val appLabels = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile private var watching = false
+
+    /** Run on IO when the drawer opens: becoming home doesn't notify FTW, so check it here. */
+    fun prewarm(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
+        val app = context.applicationContext
+        watchShortcutChanges(app)
+        defaultLauncher = isDefaultLauncherSafe(app)
+        shortcutCache = null
+        appLabels.clear()
+        if (defaultLauncher == true && Prefs(app).drawerShortcutsEnabled) loadShortcuts(app)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N_MR1)
+    private fun watchShortcutChanges(context: Context) {
+        if (watching) return
+        synchronized(this) {
+            if (watching) return
+            val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return
+            launcher.registerCallback(object : LauncherApps.Callback() {
+                override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
+                    shortcutCache = null
+                }
+                override fun onPackageRemoved(packageName: String, user: UserHandle) { shortcutCache = null }
+                override fun onPackageAdded(packageName: String, user: UserHandle) { shortcutCache = null }
+                override fun onPackageChanged(packageName: String, user: UserHandle) { shortcutCache = null }
+                override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) { shortcutCache = null }
+                override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) { shortcutCache = null }
+            }, Handler(Looper.getMainLooper()))
+            watching = true
+        }
+    }
+
+    /** Null when the list can't be read (FTW isn't home, or the query failed). */
+    @RequiresApi(Build.VERSION_CODES.N_MR1)
+    private fun loadShortcuts(context: Context): List<CachedShortcut>? {
+        shortcutCache?.let { return it }
+        val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return null
+        val flags = LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+        val shortcuts = try {
+            val sq = LauncherApps.ShortcutQuery().setQueryFlags(flags)
+            launcher.getShortcuts(sq, Process.myUserHandle()).orEmpty()
+        } catch (e: SecurityException) {
+            return null
+        } catch (e: Exception) {
+            e.printStackTrace()
+            return null
+        }
+        return shortcuts
+            .filter { !it.isPinned && isShortcutPackageSupported(it.`package`) }
+            .map { shortcut ->
+                val labels = listOfNotNull(shortcut.shortLabel?.toString(), shortcut.longLabel?.toString())
+                CachedShortcut(
+                    pkg = shortcut.`package`,
+                    id = shortcut.id,
+                    title = labels.firstOrNull { it.isNotBlank() },
+                    labels = labels.map { SearchMatcher.Prepared(it) },
+                    promotional = labels.any { isPromotionalShortcut(it) },
+                )
+            }
+            .also { shortcutCache = it }
+    }
+
     private fun searchShortcuts(context: Context, query: String): List<SearchResult.AppAction> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return emptyList()
-        if (!isDefaultLauncherSafe(context)) return emptyList()
+        val isDefault = defaultLauncher ?: isDefaultLauncherSafe(context).also { defaultLauncher = it }
+        if (!isDefault) return emptyList()
 
         val prefs = Prefs(context)
         if (!prefs.drawerShortcutsEnabled) return emptyList()
@@ -199,55 +283,41 @@ object AppActionHelper {
         val disabledPackages = prefs.drawerShortcutDisabledPackages
         val enabledPackages = prefs.drawerShortcutEnabledPackages
 
-        val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-            ?: return emptyList()
+        val q = SearchMatcher.Prepared(query)
+        if (q.normalized.isBlank()) return emptyList()
 
-        val q = SearchMatcher.normalize(query)
-        if (q.isBlank()) return emptyList()
-
-        val flags = LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
-            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
-            LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
-        val shortcuts = try {
-            val sq = LauncherApps.ShortcutQuery().setQueryFlags(flags)
-            launcher.getShortcuts(sq, Process.myUserHandle()).orEmpty()
-        } catch (e: SecurityException) {
-            return emptyList()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            return emptyList()
-        }
+        val shortcuts = loadShortcuts(context) ?: return emptyList()
 
         val matched = shortcuts.mapNotNull { shortcut ->
-            if (!isShortcutPackageSupported(shortcut.`package`)) return@mapNotNull null
             val packageAllowed = when (shortcutScope) {
-                SearchConfig.SHORTCUT_SCOPE_SELECTED -> shortcut.`package` in enabledPackages
-                else -> shortcut.`package` !in disabledPackages
+                SearchConfig.SHORTCUT_SCOPE_SELECTED -> shortcut.pkg in enabledPackages
+                else -> shortcut.pkg !in disabledPackages
             }
             if (!packageAllowed) return@mapNotNull null
-            val labels = listOfNotNull(shortcut.shortLabel?.toString(), shortcut.longLabel?.toString())
-            if (labels.any { isPromotionalShortcut(it) }) return@mapNotNull null
-            val score = labels.maxOfOrNull { SearchMatcher.matchScore(query, it) } ?: 0
+            if (shortcut.promotional) return@mapNotNull null
+            val score = shortcut.labels.maxOfOrNull { SearchMatcher.matchScore(q, it) } ?: 0
             if (score == 0) return@mapNotNull null
-            val title = labels.firstOrNull { it.isNotBlank() } ?: return@mapNotNull null
+            val title = shortcut.title ?: return@mapNotNull null
 
             val intent = Intent(Intent.ACTION_MAIN).apply {
-                setPackage(shortcut.`package`)
+                setPackage(shortcut.pkg)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 // Carry shortcut metadata so the click handler can route via
                 // LauncherApps.startShortcut for proper analytics.
                 putExtra("ftw_shortcut_id", shortcut.id)
-                putExtra("ftw_shortcut_pkg", shortcut.`package`)
+                putExtra("ftw_shortcut_pkg", shortcut.pkg)
             }
-            val appLabel = runCatching {
-                val pm = context.packageManager
-                pm.getApplicationLabel(pm.getApplicationInfo(shortcut.`package`, 0)).toString()
-            }.getOrDefault(shortcut.`package`)
+            val appLabel = appLabels.getOrPut(shortcut.pkg) {
+                runCatching {
+                    val pm = context.packageManager
+                    pm.getApplicationLabel(pm.getApplicationInfo(shortcut.pkg, 0)).toString()
+                }.getOrDefault(shortcut.pkg)
+            }
 
             (score to SearchResult.AppAction(
                 title = title,
                 subtitle = appLabel,
-                packageName = shortcut.`package`,
+                packageName = shortcut.pkg,
                 intent = intent,
                 source = SearchResult.AppAction.Source.SHORTCUT,
             ))
@@ -276,14 +346,29 @@ object AppActionHelper {
                 val pkg = action.intent.getStringExtra("ftw_shortcut_pkg")
                 val id = action.intent.getStringExtra("ftw_shortcut_id")
                 if (!pkg.isNullOrBlank() && !id.isNullOrBlank() && isDefaultLauncherSafe(context)) {
-                    val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-                    launcher?.startShortcut(pkg, id, null, null, Process.myUserHandle())
-                    return true
+                    return startShortcut(context, pkg, id, Process.myUserHandle())
                 }
             }
             context.startActivity(action.intent.also { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
             true
         } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    /**
+     * Starts an app shortcut the way a launcher must. Only works while FTW is
+     * the default launcher; false when the shortcut is gone or disabled.
+     */
+    fun startShortcut(context: Context, pkg: String, id: String, user: UserHandle): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return false
+        val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return false
+        return try {
+            launcher.startShortcut(pkg, id, null, null, user)
+            true
+        } catch (e: Exception) {
+            // ActivityNotFoundException, or IllegalStateException for a locked profile.
             e.printStackTrace()
             false
         }
@@ -306,7 +391,4 @@ object AppActionHelper {
     } catch (e: Exception) {
         false
     }
-
-    @Suppress("UNUSED_PARAMETER")
-    private fun unused(handle: UserHandle) = Unit
 }

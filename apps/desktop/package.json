@@ -1,0 +1,59 @@
+{
+  "name": "calmos-desktop",
+  "productName": "CalmOS",
+  "desktopName": "calmos.desktop",
+  "version": "0.1.0",
+  "description": "CalmOS on your computer",
+  "author": "vkpdeveloper",
+  "homepage": "https://calmos.app",
+  "private": true,
+  "main": "out/main/index.js",
+  "scripts": {
+    "postinstall": "install-electron",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "bun test",
+    "fake-phone": "bun scripts/fake-phone.ts",
+    "icons": "bun scripts/make-icons.ts",
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:linux": "electron-vite build && electron-builder --linux AppImage deb --x64",
+    "dist:win": "electron-vite build && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "bonjour-service": "1.4.4",
+    "posthog-node": "5.68.2",
+    "ws": "8.22.0"
+  },
+  "devDependencies": {
+    "@hugeicons/core-free-icons": "4.3.5",
+    "@hugeicons/react": "1.1.10",
+    "@radix-ui/react-context-menu": "2.4.1",
+    "@radix-ui/react-tooltip": "1.4.1",
+    "@tailwindcss/vite": "4.3.3",
+    "@tanstack/react-hotkeys": "0.23.0",
+    "@types/bun": "1.4.4",
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
+    "@vitejs/plugin-react": "6.1.2",
+    "electron": "44.9.3",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "motion": "14.6.0",
+    "playwright-core": "1.64.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "tailwindcss": "4.3.3",
+    "typescript": "6.0.3",
+    "vite": "8.3.5"
+  },
+  "optionalDependencies": {
+    "electron-liquid-glass": "1.1.1",
+    "node-gyp-build": "4.8.4"
+  }
+}

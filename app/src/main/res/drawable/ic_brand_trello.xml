@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple Icons: Trello (CC0 1.0, simpleicons.org) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 21.147 0 H 2.853 A 2.86 2.86 0 0 0 0 2.853 v 18.294 A 2.86 2.86 0 0 0 2.853 24 h 18.294 A 2.86 2.86 0 0 0 24 21.147 V 2.853 A 2.86 2.86 0 0 0 21.147 0 z M 10.34 17.287 a 0.953 0.953 0 0 1 -0.953 0.953 h -4 a 0.954 0.954 0 0 1 -0.954 -0.953 V 5.38 a 0.953 0.953 0 0 1 0.954 -0.953 h 4 a 0.954 0.954 0 0 1 0.953 0.953 z m 9.233 -5.467 a 0.944 0.944 0 0 1 -0.953 0.947 h -4 a 0.947 0.947 0 0 1 -0.953 -0.947 V 5.38 a 0.953 0.953 0 0 1 0.953 -0.953 h 4 a 0.954 0.954 0 0 1 0.953 0.953 z" />
+</vector>

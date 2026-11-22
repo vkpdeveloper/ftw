@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw.storage
 import android.content.Context
 import android.net.Uri
 import android.util.Log
-import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
 import java.io.File
@@ -23,12 +22,10 @@ import java.io.File
  * is a raw `file://` document for the internal root and a SAF `content://` tree
  * for a custom one.
  *
- * Three places have to know which one they are holding:
+ * Two places have to know which one they are holding:
  *  - Creating a file: [createFile] instead of `DocumentFile.createFile`, because
  *    the raw implementation appends an extension derived from the MIME type and
  *    would turn `config.json` into `config.json.json`.
- *  - Handing a file to another app: [shareUri], because a `file://` Uri throws
- *    `FileUriExposedException` the moment it leaves the process.
  *  - SAF-only bulk queries (`DocumentsContract.buildChildDocumentsUriUsingTree`)
  *    are meaningless against a raw document, so callers check [isCustom].
  */
@@ -100,24 +97,6 @@ object FtwRoot {
                 false
             }
         return if (created) DocumentFile.fromFile(target) else null
-    }
-
-    /**
-     * A Uri another app can actually open.
-     *
-     * Documents in a custom root are already `content://` and carry their own
-     * grant. Documents in the internal root are `file://` and go out through
-     * the app's [FileProvider] instead. Callers still add
-     * `FLAG_GRANT_READ_URI_PERMISSION`, which every one of them already does.
-     */
-    fun shareUri(context: Context, document: DocumentFile): Uri? = shareUri(context, document.uri)
-
-    fun shareUri(context: Context, uri: Uri): Uri? {
-        if (uri.scheme != "file") return uri
-        val path = uri.path ?: return null
-        return runCatching {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(path))
-        }.onFailure { Log.w(TAG, "Could not build a shareable uri for $path", it) }.getOrNull()
     }
 
     /**

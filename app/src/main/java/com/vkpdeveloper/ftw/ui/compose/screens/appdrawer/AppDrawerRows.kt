@@ -1,6 +1,19 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.appdrawer
 
 import android.view.Gravity
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.vkpdeveloper.ftw.clipboard.ClipImages
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -34,10 +47,27 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.links.LinkPlatforms
+import com.vkpdeveloper.ftw.links.SavedLink
+import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
+import com.vkpdeveloper.ftw.ui.compose.screens.home.APP_ROW_PADDING
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import com.vkpdeveloper.ftw.ui.compose.glass.glass
+import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 
 private fun gravityToTextAlign(gravity: Int): TextAlign = when (gravity) {
     Gravity.END, Gravity.RIGHT -> TextAlign.End
@@ -68,7 +98,7 @@ private fun CopiedHint(visible: Boolean, modifier: Modifier = Modifier) {
         enter = fadeIn(tween(120)),
         exit = fadeOut(tween(250)),
     ) {
-        FtwText(text = "copied", style = FtwTheme.typography.textSmall, alpha = 0.6f)
+        FtwText(text = "copied", style = FtwTheme.typography.textSmall, alpha = 0.6f, glow = true)
     }
 }
 
@@ -86,11 +116,16 @@ private fun CopyResultRow(
 ) {
     var copied by rememberCopiedFlag()
     val align = gravityToTextAlign(appLabelGravity)
+    val click = { onClick(); copied = true }
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = { onClick(); copied = true }, onLongClick = {})
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = click, onLongClick = {})
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = click, onLongClick = {})
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        },
         horizontalArrangement = when (align) {
             TextAlign.End -> Arrangement.End
             TextAlign.Center -> Arrangement.Center
@@ -101,7 +136,8 @@ private fun CopyResultRow(
         if (align == TextAlign.End) CopiedHint(copied, Modifier.padding(end = 12.dp))
         FtwText(
             text = text,
-            style = FtwTheme.typography.textLarge,
+            glow = true,
+            style = FtwTheme.typography.appName,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
@@ -119,12 +155,22 @@ fun AppRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** Glass only: the best match sits on a faint lens, so the eye finds what Enter opens. */
+    highlight: Boolean = false,
 ) {
-    Box(modifier = modifier.fillMaxWidth()) {
+    val lens = if (highlight) {
+        Modifier
+            .padding(horizontal = GLASS_CARD_MARGIN)
+            .glass(cornerRadius = 100.dp, tint = Color.White.copy(alpha = 0.04f))
+    } else {
+        Modifier
+    }
+    Box(modifier = modifier.fillMaxWidth().then(lens)) {
         val dotColor = FtwTheme.colors.primary
         FtwText(
             text = app.appLabel,
-            style = FtwTheme.typography.textLarge,
+            glow = true,
+            style = FtwTheme.typography.appName,
             textAlign = gravityToTextAlign(appLabelGravity),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -134,7 +180,7 @@ fun AppRow(
                     if (onLongClick == null) Modifier.clickable(onClick = onClick)
                     else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 )
-                .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
+                .padding(horizontal = 20.dp, vertical = APP_ROW_PADDING),
         )
         if (isOtherProfile) {
             Box(
@@ -149,6 +195,87 @@ fun AppRow(
     }
 }
 
+/**
+ * A saved link among the apps: same text and height as [AppRow], with the
+ * platform's icon (or a plain link glyph) just before the name.
+ */
+@Composable
+fun LinkRow(
+    link: SavedLink,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val icon = remember(link.url) { LinkPlatforms.forUrl(link.url)?.icon ?: R.drawable.ic_link }
+    GlyphNameRow(icon, link.name, appLabelGravity, onClick, onLongClick, modifier)
+}
+
+/** A pinned shortcut among the apps, marked with the same glyph app shortcuts use in search. */
+@Composable
+fun ShortcutRow(
+    shortcut: PinnedShortcut,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    GlyphNameRow(R.drawable.ic_arrow_up_right, shortcut.label, appLabelGravity, onClick, onLongClick, modifier)
+}
+
+/**
+ * Same text and height as [AppRow], with a small glyph just before the name.
+ * A matching gap after a centred name keeps the name itself centred.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GlyphNameRow(
+    @DrawableRes icon: Int,
+    name: String,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val align = gravityToTextAlign(appLabelGravity)
+    Row(
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = onClick, onLongClick = onLongClick, vertical = APP_ROW_PADDING / 2)
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = 20.dp, vertical = APP_ROW_PADDING)
+        },
+        horizontalArrangement = when (align) {
+            TextAlign.End -> Arrangement.End
+            TextAlign.Center -> Arrangement.Center
+            else -> Arrangement.Start
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = FtwTheme.colors.primary.copy(alpha = SUBTITLE_ALPHA),
+            modifier = Modifier.size(LINK_ICON_SIZE),
+        )
+        Spacer(Modifier.width(LINK_ICON_GAP))
+        FtwText(
+            text = name,
+            glow = true,
+            style = FtwTheme.typography.appName,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (align == TextAlign.Center) Spacer(Modifier.width(LINK_ICON_SIZE + LINK_ICON_GAP))
+    }
+}
+
+private val LINK_ICON_SIZE = 16.dp
+private val LINK_ICON_GAP = 10.dp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsRow(
@@ -160,12 +287,17 @@ fun SettingsRow(
 ) {
     Column(
         horizontalAlignment = gravityToAlignment(appLabelGravity),
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = {})
-            .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = onClick, onLongClick = {})
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = {})
+                .padding(horizontal = 20.dp, vertical = FtwTheme.dimens.appPaddingVertical)
+        },
     ) {
         IconTitle(title = settings.settingsLabel, iconRes = iconRes, appLabelGravity = appLabelGravity)
+        settings.place?.let { Subtitle(text = it, appLabelGravity = appLabelGravity) }
     }
 }
 
@@ -198,7 +330,8 @@ private fun IconTitle(title: String, iconRes: Int, appLabelGravity: Int) {
         }
         FtwText(
             text = title,
-            style = FtwTheme.typography.textLarge,
+            glow = true,
+            style = FtwTheme.typography.appName,
             textAlign = gravityToTextAlign(appLabelGravity),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -211,6 +344,7 @@ private fun IconTitle(title: String, iconRes: Int, appLabelGravity: Int) {
 private fun Subtitle(text: String, appLabelGravity: Int) {
     FtwText(
         text = text,
+        glow = true,
         style = FtwTheme.typography.textSmall,
         textAlign = gravityToTextAlign(appLabelGravity),
         alpha = SUBTITLE_ALPHA,
@@ -230,10 +364,14 @@ fun ContactRow(
 ) {
     Column(
         horizontalAlignment = gravityToAlignment(appLabelGravity),
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = {})
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = onClick, onLongClick = {})
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = {})
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        },
     ) {
         IconTitle(title = contact.name, iconRes = iconRes, appLabelGravity = appLabelGravity)
         Subtitle(text = contact.phoneNumber, appLabelGravity = appLabelGravity)
@@ -283,19 +421,69 @@ fun TwoLineRow(
     modifier: Modifier = Modifier,
 ) {
     var copied by rememberCopiedFlag()
+    val click = { onClick(); if (copiesOnTap) copied = true }
     Column(
         horizontalAlignment = gravityToAlignment(appLabelGravity),
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = { onClick(); if (copiesOnTap) copied = true },
-                onLongClick = onLongClick,
-            )
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = click, onLongClick = onLongClick)
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = click,
+                    onLongClick = onLongClick,
+                )
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        },
     ) {
         IconTitle(title = title, iconRes = iconRes, appLabelGravity = appLabelGravity)
         if (subtitle.isNotBlank()) {
             Subtitle(text = if (copied) "copied" else subtitle, appLabelGravity = appLabelGravity)
+        }
+    }
+}
+
+/** A copied image in clipboard history: its thumbnail just before the label, like an icon. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ClipboardImageRow(
+    item: SearchResult.ClipboardItem,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val name = item.image.orEmpty()
+    val thumb by produceState<ImageBitmap?>(null, name) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(ClipImages.thumb(context, name).path)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = when (gravityToAlignment(appLabelGravity)) {
+            Alignment.End -> Arrangement.End
+            Alignment.CenterHorizontally -> Arrangement.Center
+            else -> Arrangement.Start
+        },
+        modifier = if (isGlass) {
+            modifier.glassResultCard(onClick = onClick, onLongClick = onLongClick, vertical = 8.dp)
+        } else {
+            modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+        },
+    ) {
+        // The tile shows through transparent and dark images, and stands in while loading.
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(FtwTheme.colors.primary.copy(alpha = 0.12f))) {
+            thumb?.let { Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(horizontalAlignment = gravityToAlignment(appLabelGravity), modifier = Modifier.weight(1f, fill = false)) {
+            IconTitle(title = item.text, iconRes = 0, appLabelGravity = appLabelGravity)
+            Subtitle(text = formatRelative(item.timestamp), appLabelGravity = appLabelGravity)
         }
     }
 }
@@ -310,3 +498,48 @@ fun formatRelative(timestamp: Long): String {
         else -> "${mins / 1440}d ago"
     }
 }
+
+/** Inset of glass cards and capsules from the screen edges, so they float. */
+internal val GLASS_CARD_MARGIN = 16.dp
+private val GLASS_CARD_RADIUS = 24.dp
+
+/**
+ * Glass fill that brightens while [source] is pressed (or [lit] is set), on
+ * the same soft spring as the swell. Search is always dark ink, so the fill
+ * is white light at low alpha.
+ */
+@Composable
+internal fun glassLight(source: InteractionSource, rest: Float, lit: Float, forceLit: Boolean = false): Color {
+    val pressed by source.collectIsPressedAsState()
+    val alpha by animateFloatAsState(
+        targetValue = if (pressed || forceLit) lit else rest,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "glassLight",
+    )
+    return Color.White.copy(alpha = alpha)
+}
+
+/**
+ * Glass only: a smart result as a row straight on the wallpaper, like an app
+ * row, that swells and lights up under the finger. No card at rest: a box
+ * around every contact and setting buried the one lens that marks the top
+ * match. Paper rows never use this.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.glassResultCard(
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    vertical: Dp = 12.dp,
+): Modifier = this.then(
+    composed {
+        val source = remember { MutableInteractionSource() }
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = GLASS_CARD_MARGIN, vertical = 4.dp)
+            .glassPress(source, pressedScale = 1.03f)
+            .clip(RoundedCornerShape(GLASS_CARD_RADIUS))
+            .background(glassLight(source, rest = 0f, lit = 0.12f))
+            .combinedClickable(interactionSource = source, indication = null, onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 18.dp, vertical = vertical)
+    },
+)
