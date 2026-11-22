@@ -20,7 +20,7 @@ import java.io.File
  * background. Phone to computer is limited by Android 10+, which only lets
  * the focused app read the clipboard, so copies reach the computer from
  * ftw's own screens, the Send to computer share target, the quick settings
- * tile and the assistant. Copies ftw sees go on their own only while the
+ * tile and the assistant. Screenshots go too, see [LinkScreenshots]. Copies ftw sees go on their own only while the
  * phone's Clipboard switch is on, and only to a computer whose Share
  * clipboard switch is on.
  */
@@ -96,8 +96,9 @@ object LinkClipboard {
     /**
      * Copies go on their own only while the phone's Clipboard switch is on,
      * and only to computers sharing their clipboard; sends on purpose go to all.
+     * New screenshots follow the same rule.
      */
-    private fun sharing(): List<LinkConnection> {
+    fun sharing(): List<LinkConnection> {
         val ready = Link.readyConnections
         if (ready.isEmpty() || !Prefs(Link.context).companionClipboard) return emptyList()
         return ready.filter { SHARING_FEATURE in it.remoteFeatures }

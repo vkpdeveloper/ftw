@@ -64,6 +64,7 @@ object LinkWatchers {
         LinkSms.unbind(app)
         LinkPhoneFiles.unbind(app)
         ScreenMirror.stop(app)
+        LinkScreenshots.stop(app)
     }
 
     /** A Computers switch changed: features and the watchers that depend on them follow. */
@@ -84,6 +85,7 @@ object LinkWatchers {
         LinkCalls.start(app)
         LinkSms.bind(app)
         LinkPhoneFiles.bind(app)
+        LinkScreenshots.start(app)
         val scope = Link.scope
         jobs = listOf(
             scope.launch { DeepModeManager.changes.drop(1).collect { Link.broadcast(LinkCalm.deepState(app)) } },

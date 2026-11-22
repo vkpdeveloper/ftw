@@ -135,6 +135,9 @@ Either side sends one only to a peer whose `hello.features` has
 `clipimage`, so older apps never see the flag and never save a clipboard
 image to Downloads. The same switches as `clip.set` apply.
 
+The phone sends new screenshots the same way, as a clipboard image only:
+nothing new on the wire.
+
 A computer lists `clipboard` in its hello only while its Share clipboard
 switch is on, and says hello again when the switch changes. Without it the
 phone sends no copy on its own; what the person sends on purpose (Send to
