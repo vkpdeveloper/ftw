@@ -31,6 +31,7 @@ import { PairingAttempt, PhoneLink, type Local } from './link'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
 import { Banners } from './banners'
+import { SeenNotifications } from './seen'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
 import { callAudioSetup, callAudioStatus } from './callaudio'
@@ -314,6 +315,10 @@ function showCall() {
 
 const shown = new Map<string, Notification>()
 const banners = new Banners()
+const seenNotifications = new SeenNotifications(
+  readJson<{ ids: string[] }>('seen-notifications.json', { ids: [] }).ids,
+  (ids) => writeJson('seen-notifications.json', { ids }),
+)
 let heldBack = 0
 const iconCache = new Map<string, string | null>()
 
@@ -381,6 +386,7 @@ function closeShown(key: string) {
 }
 
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
+  if (!seenNotifications.first(link.phone.id, notif)) return
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
   // The phone's Do not disturb and a pause from the tray quiet this computer; the Notifications page still lists them.
   if (link.live.device?.dnd || Date.now() < bannersPausedUntil) return
