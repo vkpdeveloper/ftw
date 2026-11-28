@@ -386,10 +386,12 @@ function closeShown(key: string) {
 }
 
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
-  if (!seenNotifications.first(link.phone.id, notif)) return
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
   // The phone's Do not disturb and a pause from the tray quiet this computer; the Notifications page still lists them.
   if (link.live.device?.dnd || Date.now() < bannersPausedUntil) return
+  // Marked only once it is announced, so one first seen while quiet still gets its banner on a re-post later.
+  // Deep mode counts as announced: its end notice reports what came in, and re-posts must not inflate that count.
+  if (!seenNotifications.first(link.phone.id, notif)) return
   if (link.live.deep?.active) {
     heldBack++
     return
