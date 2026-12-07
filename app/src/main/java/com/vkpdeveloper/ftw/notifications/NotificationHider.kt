@@ -22,20 +22,25 @@ import com.vkpdeveloper.ftw.otp.DefaultSmsApp
 import com.vkpdeveloper.ftw.otp.OtpOnHome
 
 /**
- * "Hide notifications during Do Not Disturb", for phones whose DND silences
- * notifications but still shows them in the shade. Lives inside the app's
- * one notification listener and runs on its main thread.
+ * Hides notifications for two settings: "Hide notifications during Do Not
+ * Disturb", for phones whose DND silences notifications but still shows them
+ * in the shade, and "Show notifications only in the shade", which keeps them
+ * out of the status bar and lock screen until the shade is pulled down
+ * ([NotificationShade]). Lives inside the app's one notification listener and
+ * runs on its main thread.
  *
  * Hiding is a snooze, never a dismissal: Android keeps the notification and
  * posts it again by itself, so nothing is lost if FTW stops or the phone
- * restarts. Each snooze lasts until the next [DndHiding.HIDE_CHUNK_MS] mark;
- * one that comes back while DND is still on is hidden again.
+ * restarts. A DND hide lasts until the next [DndHiding.HIDE_CHUNK_MS] mark and
+ * a shade hide for [ShadeHiding.HIDE_MS]; one that comes back while still
+ * hidden for a reason is hidden again.
  *
- * When DND ends or the setting goes off, every hidden one is re-snoozed for
- * [RETURN_IN_MS], which brings it back right away. A notification back from a
- * snooze sounds like a new one, so notification sounds are muted for
- * [QUIET_FOR_MS] while they return. Android drops that mute itself if the
- * listener goes away.
+ * When a reason ends (DND ends, the shade opens, a setting goes off), every
+ * hidden one is re-snoozed for [RETURN_IN_MS], which brings it back right
+ * away, and whatever the other reason still hides is hidden again. A
+ * notification back from a snooze sounds like a new one, so notification
+ * sounds are muted for [QUIET_FOR_MS] while they return. Android drops that
+ * mute itself if the listener goes away.
  *
  * The SMS app's notifications with a code always stay. Android keeps an app's
  * updates to a snoozed notification to itself, so a code that lands in a
@@ -43,12 +48,18 @@ import com.vkpdeveloper.ftw.otp.OtpOnHome
  * hidden ones are looked at every [CODE_CHECK_MS] and any that now show a
  * code come back.
  */
-class DndHider(private val service: NotificationListenerService) {
+class NotificationHider(private val service: NotificationListenerService) {
 
     private val prefs: SharedPreferences by lazy { service.getSharedPreferences(PREFS_FILE, 0) }
 
-    /** Notification key → when it was last hidden. On disk so a restart can still bring them back. */
+    /** Notification key → when its snooze ends. On disk so a restart can still bring them back. */
     private val hidden: SharedPreferences by lazy { service.getSharedPreferences(HIDDEN_FILE, 0) }
+
+    /** Notification key → when FTW last asked to snooze it. */
+    private val askedAt = HashMap<String, Long>()
+
+    /** The reasons in force at the last [refresh], to tell when one ended. */
+    private var hidingFor = Reasons(dnd = false, shade = false)
 
     private val handler = Handler(Looper.getMainLooper())
     private val unmute = Runnable { runCatching { service.requestListenerHints(0) } }
@@ -75,22 +86,30 @@ class DndHider(private val service: NotificationListenerService) {
     private var lastPruneAt = 0L
 
     private val settingListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == Prefs.HIDE_NOTIFICATIONS_DURING_DND && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) refresh()
+        if (key in SETTINGS && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) refresh()
+    }
+
+    private val shadeListener = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) refresh()
     }
 
     fun onConnected() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         prefs.registerOnSharedPreferenceChangeListener(settingListener)
+        NotificationShade.addListener(shadeListener)
         refresh()
     }
 
     fun onDisconnected() {
         prefs.unregisterOnSharedPreferenceChangeListener(settingListener)
+        NotificationShade.removeListener(shadeListener)
         handler.removeCallbacks(unmute)
         handler.removeCallbacks(recheck)
         handler.removeCallbacks(checkCodes)
         handler.removeCallbacks(pass)
         returning.clear()
+        askedAt.clear()
+        hidingFor = Reasons(dnd = false, shade = false)
     }
 
     fun onInterruptionFilterChanged() {
@@ -136,58 +155,84 @@ class DndHider(private val service: NotificationListenerService) {
         if (stays.isNotEmpty()) hidden.edit { stays.forEach { remove(it) } }
     }
 
+    /**
+     * Brings everything back when a reason ended, since only the reasons still
+     * in force can say what stays hidden, then hides what they hide.
+     */
     @RequiresApi(Build.VERSION_CODES.R)
     private fun refresh() {
-        if (!shouldHide()) {
-            restore()
-            return
-        }
+        val now = reasons()
+        val ended = (hidingFor.dnd && !now.dnd) || (hidingFor.shade && !now.shade)
+        hidingFor = now
+        if (ended || !now.any) restore()
+        if (!now.any) return
         hide()
         // Some may be hidden from before a restart.
         watchForCodes()
     }
 
-    private fun shouldHide(): Boolean =
-        prefs.getBoolean(Prefs.HIDE_NOTIFICATIONS_DURING_DND, false) &&
-            DndHiding.dndOn(service.currentInterruptionFilter)
+    private data class Reasons(val dnd: Boolean, val shade: Boolean) {
+        val any get() = dnd || shade
+    }
 
-    /** Snoozes what DND would silence and returns the keys left showing. */
+    private fun reasons() = Reasons(
+        dnd = prefs.getBoolean(Prefs.HIDE_NOTIFICATIONS_DURING_DND, false) &&
+            DndHiding.dndOn(service.currentInterruptionFilter),
+        // Without the accessibility service nothing would ever bring them back.
+        shade = prefs.getBoolean(Prefs.NOTIFICATIONS_ONLY_IN_SHADE, false) &&
+            NotificationShade.watching && !NotificationShade.open,
+    )
+
+    private fun shouldHide(): Boolean = reasons().any
+
+    /** Snoozes what the reasons in force hide and returns the keys left showing. */
     @RequiresApi(Build.VERSION_CODES.R)
     private fun hide(): Set<String> {
+        val reasons = reasons()
         val rankings = service.currentRanking ?: return emptySet()
         val active = runCatching { service.activeNotifications }.getOrNull() ?: return emptySet()
         val now = System.currentTimeMillis()
         val smsApp = DefaultSmsApp.get(service)
         val shown = active.map { it.toShown(rankings, smsApp) }
-        val decision = DndHiding.decide(
-            service.currentInterruptionFilter,
-            senderRules(),
-            shown,
-            service.packageName,
-            now,
-            ::senderOf,
-        )
+        val decision = if (reasons.dnd) {
+            DndHiding.decide(
+                service.currentInterruptionFilter,
+                senderRules(),
+                shown,
+                service.packageName,
+                now,
+                ::senderOf,
+            )
+        } else {
+            DndHiding.Decision(emptyList(), null)
+        }
         handler.removeCallbacks(recheck)
         decision.recheckAt?.let { handler.postDelayed(recheck, it - now + RECHECK_SLACK_MS) }
-        val keys = decision.hide
+        val shadeKeys = if (reasons.shade) ShadeHiding.decide(shown, service.packageName).toSet() else emptySet()
+        val keys = decision.hide.toSet() + shadeKeys
         if (keys.isNotEmpty()) {
-            val hideFor = DndHiding.hideFor(now)
+            val dndFor = DndHiding.hideFor(now)
             hidden.edit {
                 // Stale keys only need to go now and then, not on every pass.
                 if (now - lastPruneAt > PRUNE_EVERY_MS) {
                     prune(now)
+                    askedAt.values.removeAll { now - it >= ASKED_RECENTLY_MS }
                     lastPruneAt = now
                 }
                 for (key in keys) {
                     // The snooze lands a moment later, and a post and a ranking
                     // update often arrive together: ask once.
-                    if (now - hidden.getLong(key, 0L) < ASKED_RECENTLY_MS) continue
-                    if (runCatching { service.snoozeNotification(key, hideFor) }.isSuccess) putLong(key, now)
+                    if (now - (askedAt[key] ?: 0L) < ASKED_RECENTLY_MS) continue
+                    val hideFor = if (key in shadeKeys) ShadeHiding.HIDE_MS else dndFor
+                    if (runCatching { service.snoozeNotification(key, hideFor) }.isSuccess) {
+                        askedAt[key] = now
+                        putLong(key, now + hideFor)
+                    }
                 }
             }
             if (shown.any { it.packageName == smsApp && it.key in keys }) watchForCodes()
         }
-        return active.map { it.key }.toSet() - keys.toSet()
+        return active.map { it.key }.toSet() - keys
     }
 
     private fun watchForCodes() {
@@ -218,6 +263,8 @@ class DndHider(private val service: NotificationListenerService) {
     @RequiresApi(Build.VERSION_CODES.R)
     private fun restore() {
         hidden.edit { prune(System.currentTimeMillis()) }
+        // A quick peek at the shade must not stop them hiding again once it closes.
+        askedAt.clear()
         val keys = hidden.all.keys
         if (keys.isEmpty()) return
         runCatching { service.requestListenerHints(NotificationListenerService.HINT_HOST_DISABLE_NOTIFICATION_EFFECTS) }
@@ -227,12 +274,12 @@ class DndHider(private val service: NotificationListenerService) {
     }
 
     /**
-     * Forgets keys hidden long enough ago that their snooze has ended. Those
-     * came back or were cleared by their app while hidden.
+     * Forgets keys whose snooze has ended. Those came back or were cleared by
+     * their app while hidden.
      */
     private fun SharedPreferences.Editor.prune(now: Long) {
-        hidden.all.forEach { (key, at) ->
-            if (at !is Long || now - at > DndHiding.HIDE_CHUNK_MS + DndHiding.MIN_HIDE_MS + ASKED_RECENTLY_MS) remove(key)
+        hidden.all.forEach { (key, until) ->
+            if (until !is Long || now > until + ASKED_RECENTLY_MS) remove(key)
         }
     }
 
@@ -316,7 +363,10 @@ class DndHider(private val service: NotificationListenerService) {
 
     private companion object {
         const val PREFS_FILE = "com.vkpdeveloper.ftw"
+        /** Named for the first setting that used it; the shade's hides live here too. */
         const val HIDDEN_FILE = "dnd_hidden_notifications"
+
+        val SETTINGS = setOf(Prefs.HIDE_NOTIFICATIONS_DURING_DND, Prefs.NOTIFICATIONS_ONLY_IN_SHADE)
         const val RETURN_IN_MS = 500L
         const val QUIET_FOR_MS = 3_000L
         const val ASKED_RECENTLY_MS = 2_000L

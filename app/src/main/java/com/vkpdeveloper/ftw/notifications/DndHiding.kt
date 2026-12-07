@@ -5,7 +5,7 @@ import android.os.Build
 
 /**
  * The rules for "Hide notifications during Do Not Disturb", kept free of
- * Android services so they can be tested on their own. [DndHider] feeds them
+ * Android services so they can be tested on their own. [NotificationHider] feeds them
  * what is in the shade and does the hiding.
  */
 object DndHiding {
@@ -105,10 +105,19 @@ object DndHiding {
             silenced(n) && !n.wasHidden && nowMs - n.postedAt in 0 until SETTLE_MS &&
                 mayPassOnSender(interruptionFilter, rules, n.people, lookUp)
         }.toSet()
-        fun hideable(n: Shown) = silenced(n) && n !in settling
+        val hide = keepingGroups(shown) { silenced(it) && it !in settling }
+        return Decision(hide, settling.minOfOrNull { it.postedAt + SETTLE_MS })
+    }
+
+    /**
+     * The keys of [shown] that are [hideable], minus summaries that still have
+     * a child showing: snoozing a summary takes its whole group with it.
+     */
+    fun keepingGroups(shown: List<Shown>, hideable: (Shown) -> Boolean): List<String> {
         val children = shown.filter { it.groupKey != null && !it.isSummary }.groupBy { it.groupKey }
-        val hide = shown.filter { n -> hideable(n) && (!n.isSummary || children[n.groupKey].orEmpty().all(::hideable)) }
-        return Decision(hide.map { it.key }, settling.minOfOrNull { it.postedAt + SETTLE_MS })
+        return shown
+            .filter { n -> hideable(n) && (!n.isSummary || children[n.groupKey].orEmpty().all(hideable)) }
+            .map { it.key }
     }
 
     /**

@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.applock.AppLockActivity
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.notifications.NotificationShade
 import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
@@ -42,6 +43,7 @@ class MyAccessibilityService : AccessibilityService() {
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+            NotificationShade.onScreenOff()
             AppLock.sessions.screenOff()
             foregroundPackage?.takeIf { it != packageName }?.let(::enforceLock)
         }
@@ -52,10 +54,12 @@ class MyAccessibilityService : AccessibilityService() {
         registerCommandReceiver()
         registerScreenOffReceiver()
         AppLock.tracking = true
+        NotificationShade.onServiceConnected()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         AppLock.tracking = false
+        NotificationShade.onServiceDisconnected()
         unregisterReceiverSafe(commandReceiver)
         unregisterReceiverSafe(screenOffReceiver)
         return super.onUnbind(intent)
@@ -85,11 +89,13 @@ class MyAccessibilityService : AccessibilityService() {
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val keyboard = currentKeyboard()
+        NotificationShade.onWindowEvent(this, event, keyboard)
         if (Prefs(this).deepModeActive) watchDeepModeEnd()
         val foreground = event.packageName?.toString() ?: return
         // System UI windows (keyboard, status bar, recents) overlay the app
         // without replacing it, so they do not change what counts as foreground.
-        if (foreground in IGNORED_PACKAGES || foreground == currentKeyboard()) return
+        if (foreground in IGNORED_PACKAGES || foreground == keyboard) return
         // The lock screen and its prompt cover a locked app; the user hasn't left it.
         if (foreground == packageName && AppLockActivity.covers(event.className)) return
         if (isActivity(foreground, event.className)) {

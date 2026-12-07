@@ -6,7 +6,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.vkpdeveloper.ftw.homeline.LiveLines
-import com.vkpdeveloper.ftw.notifications.DndHider
+import com.vkpdeveloper.ftw.notifications.NotificationHider
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
 import com.vkpdeveloper.ftw.offers.OfferFilter
 import com.vkpdeveloper.ftw.otp.OtpOnHome
@@ -14,34 +14,34 @@ import com.vkpdeveloper.ftw.otp.OtpOnHome
 /**
  * The app's only notification listener, so the one notification-access grant
  * covers spend detection, the home screen's Notifications view
- * ([NotifiedApps]), hiding notifications during Do Not Disturb
- * ([DndHider]), codes the SMS app shows ([OtpOnHome]) and home's line for
+ * ([NotifiedApps]), hiding notifications during Do Not Disturb or until
+ * the shade opens ([NotificationHider]), codes the SMS app shows ([OtpOnHome]) and home's line for
  * live notifications ([LiveLines]). Renaming this
  * class would silently revoke that grant.
  */
 class MoneyLogNotificationListenerService : NotificationListenerService() {
-    private val dndHider = DndHider(this)
+    private val hider = NotificationHider(this)
 
     override fun onListenerConnected() {
         val active = runCatching { activeNotifications }.getOrNull()
         NotifiedApps.onConnected(active, packageName)
         LiveLines.onConnected(this, active, packageName)
-        dndHider.onConnected()
+        hider.onConnected()
         com.vkpdeveloper.ftw.link.LinkNotifications.onConnected(this)
     }
 
     override fun onListenerDisconnected() {
         NotifiedApps.onDisconnected()
         LiveLines.onDisconnected()
-        dndHider.onDisconnected()
+        hider.onDisconnected()
     }
 
     override fun onInterruptionFilterChanged(interruptionFilter: Int) {
-        dndHider.onInterruptionFilterChanged()
+        hider.onInterruptionFilterChanged()
     }
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
-        dndHider.onRankingChanged()
+        hider.onRankingChanged()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -55,11 +55,11 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         val notification = sbn ?: return
         NotifiedApps.onPosted(notification, packageName)
         LiveLines.onPosted(this, notification, packageName)
-        val returning = dndHider.onPosted(notification)
-        // Read codes even on the way back from a Do Not Disturb hide: the SMS app
+        val returning = hider.onPosted(notification)
+        // Read codes even on the way back from a hide: the SMS app
         // may have added one while it was hidden. A code read before is ignored.
         OtpOnHome.onNotification(this, notification)
-        // Computers get what is still in the shade a moment later, after Offers and DND had their say.
+        // Computers get what is still in the shade a moment later, after Offers and hiding had their say.
         com.vkpdeveloper.ftw.link.LinkNotifications.onPosted(this, notification)
         // The rest read it when it first arrived.
         if (returning) return

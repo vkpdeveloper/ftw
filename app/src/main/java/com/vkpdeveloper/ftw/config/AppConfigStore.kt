@@ -108,6 +108,7 @@ object AppConfigStore {
         "TIPS_ENABLED",
         // notifications
         Prefs.HIDE_NOTIFICATIONS_DURING_DND,
+        Prefs.NOTIFICATIONS_ONLY_IN_SHADE,
         // offers
         "OFFERS_FILTER_ENABLED",
         "OFFER_CORRECTIONS",
@@ -497,6 +498,7 @@ object AppConfigStore {
         ),
         notifications = NotificationsConfig(
             hideDuringDnd = prefs.hideNotificationsDuringDnd,
+            onlyInShade = prefs.notificationsOnlyInShade,
         ),
         offers = OffersConfig(
             enabled = prefs.offersFilterEnabled,
@@ -648,6 +650,7 @@ object AppConfigStore {
         prefs.tipsEnabled = config.tips.enabled
         // Notifications
         prefs.hideNotificationsDuringDnd = config.notifications.hideDuringDnd
+        prefs.notificationsOnlyInShade = config.notifications.onlyInShade
         // Offers
         prefs.offersFilterEnabled = config.offers.enabled
         prefs.offerCorrectionsJson = com.vkpdeveloper.ftw.offers.OfferCorrections.serialize(config.offers.corrections)
