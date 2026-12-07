@@ -6,7 +6,6 @@ import { calm, clock, usePush } from '../lib/calm'
 import { Icon, Pill, PillField, RoundButton, spring } from '../ui/kit'
 import calmIcon from '../../../resources/icon.png'
 
-const VISIBLE = 3
 /*
  * Liquid glass for this window is drawn in the page: a transparent window's
  * backdrop-filter sees only the page, never the desktop, so the cards carry a
@@ -15,15 +14,22 @@ const VISIBLE = 3
 const STACK_PILL =
   'rounded-full bg-bg px-3.5 py-1.5 text-[13px] text-ink/80 shadow-[0_0_0_1px_var(--surface-strong)] hover:text-ink ' +
   'liquid:bg-[rgb(30_30_33/0.86)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_4px_12px_-4px_rgb(0_0_0/0.45)]'
+/** The cards behind the newest one, drawn as edges peeking out under it. */
+const PEEK =
+  'absolute -z-10 rounded-[20px] bg-bg shadow-[0_6px_16px_rgba(0,0,0,0.3),0_0_0_1px_var(--surface-strong)] ' +
+  'liquid:bg-[rgb(30_30_33/0.84)] liquid:shadow-[inset_0_0_0_0.5px_var(--glass-edge),0_6px_16px_-6px_rgb(0_0_0/0.5)]'
+const PEEK_STEP = 8
+const PEEK_HEIGHT = 48
 const SHOW_MS = 6000
 /** Long enough for a card's exit and the stack closing up, so the shrinking window never clips them. */
 const SHRINK_DELAY_MS = 420
 /**
- * Clear room the window keeps beyond the cards. One card arriving, or a card
+ * Clear room the window keeps beyond the cards. A card arriving, or a card
  * opening its actions or reply field, grows the stack by less than this, so
  * the window is already big enough before it catches up and no card is cut.
+ * Clicks go through this room to the apps below (except on Linux).
  */
-const ROOM = 160
+const ROOM = 100
 /** The tallest card (two lines of text) with the gap under it, used to cap how many fit on the screen. */
 const CARD_MAX = 126
 /** Padding around the stack and the Clear all row. */
@@ -35,27 +41,52 @@ const bottomCorner = navigator.userAgent.includes('Windows')
 type Shown = Banner & { at: number }
 
 /**
- * The banner window: newest card on top, three at most until Show more, and
- * never more than fit on the screen (the rest stay as the N more count).
- * Clear all closes the stack here only; the phone keeps them.
+ * The banner window: the newest card on top with the rest stacked behind it.
+ * Pointing at the stack fans it out, never more than fit on the screen (the
+ * rest stay as the N more count), with Clear all, which closes the stack here
+ * only; the phone keeps them.
  * Each banner leaves a few seconds after it came; hovering the stack or
  * typing a reply holds them all, and letting go gives each its full time again.
+ * Only the cards take the mouse: everywhere else clicks go to the apps below.
  */
 export function Banners() {
   const [list, setList] = useState<Shown[]>([])
   const [hover, setHover] = useState(false)
   const [replying, setReplying] = useState<string | null>(null)
-  // Show N more opens the whole stack until it empties.
   const [expanded, setExpanded] = useState(false)
   const stack = useRef<HTMLDivElement>(null)
   const count = useRef(0)
   count.current = list.length
   const held = hover || replying !== null
+  const heldNow = useRef(held)
+  heldNow.current = held
 
   usePush((event) => {
     if (event.type === 'banner') setList((all) => [{ ...event.banner, at: Date.now() }, ...all.filter((b) => b.id !== event.banner.id)])
     else if (event.type === 'bannerGone') setList((all) => all.filter((b) => b.id !== event.id))
   })
+
+  // The window ignores the mouse (main forwards moves) until the pointer is over a card or a pill.
+  const over = useRef(false)
+  const point = useCallback((on: boolean) => {
+    if (on === over.current) return
+    over.current = on
+    setHover(on)
+    void calm.invoke('bannerMouse', on)
+  }, [])
+  useEffect(() => {
+    const move = (e: MouseEvent) => point(e.target instanceof Element && !!e.target.closest('[data-hit]'))
+    const leave = () => point(false)
+    window.addEventListener('mousemove', move)
+    document.documentElement.addEventListener('mouseleave', leave)
+    return () => {
+      window.removeEventListener('mousemove', move)
+      document.documentElement.removeEventListener('mouseleave', leave)
+    }
+  }, [point])
+  useEffect(() => {
+    if (!list.length) point(false)
+  }, [list.length, point])
 
   useEffect(() => {
     if (replying && !list.some((b) => b.id === replying)) {
@@ -99,43 +130,62 @@ export function Banners() {
     return () => observer.disconnect()
   }, [report])
 
+  const fit = Math.max(1, Math.floor((window.screen.availHeight - ROOM - CHROME) / CARD_MAX))
+  const many = list.length > 1
+  // Fanning out brings several cards in at once, so the window takes their room first and they never slide in cut off.
+  useEffect(() => {
+    if (!held || !many) {
+      setExpanded(false)
+      return
+    }
+    if (expanded) return
+    let live = true
+    void (async () => {
+      await report(reported.current + Math.min(list.length, fit) * CARD_MAX + CHROME)
+      await new Promise(requestAnimationFrame)
+      if (live && heldNow.current) setExpanded(true)
+    })()
+    return () => {
+      live = false
+    }
+  }, [held, many, expanded, list.length, fit, report])
+
   const drop = (id: string, what: BannerDo = { type: 'close' }) => {
     setList((all) => all.filter((b) => b.id !== id))
     void calm.invoke('banner', id, what)
   }
 
-  useEffect(() => {
-    if (!list.length) setExpanded(false)
-  }, [list.length])
-
   const clearAll = () => {
     for (const b of list) void calm.invoke('banner', b.id, { type: 'close' })
     setList([])
   }
-  const fit = Math.max(1, Math.floor((window.screen.availHeight - ROOM - CHROME) / CARD_MAX))
-  const visible = Math.min(expanded ? list.length : VISIBLE, fit)
+  const visible = expanded ? Math.min(list.length, fit) : Math.min(list.length, 1)
   const hidden = list.length - visible
-  // More cards come in at once here, so the window takes their room first and they never slide in cut off.
-  const showMore = async () => {
-    const adding = Math.min(list.length, fit) - visible
-    await report(reported.current + adding * CARD_MAX)
-    await new Promise(requestAnimationFrame)
-    setExpanded(true)
-  }
+  const peeks = expanded ? 0 : Math.min(hidden, 2)
+  const ids = new Set(list.map((b) => b.id))
   return (
     <div className={bottomCorner ? 'flex h-screen flex-col justify-end' : undefined}>
-      <div ref={stack} className="relative flex flex-col items-stretch gap-2 px-4 pb-5 pt-3" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <div ref={stack} className="relative flex flex-col items-stretch gap-2 px-4 pb-5 pt-3">
         {/* popLayout takes a leaving card out of the flow at once, so the rest close up while it slides away. */}
-        <AnimatePresence initial={false} mode="popLayout">
-          {list.slice(0, visible).map((banner) => (
+        <AnimatePresence initial={false} mode="popLayout" custom={ids}>
+          {list.slice(0, visible).map((banner, index) => (
             <motion.div
               key={banner.id}
               layout
-              initial={{ opacity: 0, x: 380 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 380 }}
+              data-hit
+              className="relative isolate"
+              // A new card slides in from the side; one shown by fanning out drops from behind the top card.
+              initial={index === 0 ? { opacity: 0, x: 380 } : { opacity: 0, y: -24, scale: 0.96 }}
+              animate={{ opacity: 1, x: 0, y: 0, scale: 1, marginBottom: index === 0 ? peeks * PEEK_STEP : 0 }}
+              // A closed card slides away; one still in the list tucks back behind the top card.
+              variants={{ exit: (kept: Set<string>) => (kept.has(banner.id) ? { opacity: 0, y: -24, scale: 0.96 } : { opacity: 0, x: 380 }) }}
+              exit="exit"
               transition={spring}
             >
+              <AnimatePresence initial={false}>
+                {index === 0 && peeks > 1 ? <Peek key="peek2" depth={2} /> : null}
+                {index === 0 && peeks > 0 ? <Peek key="peek1" depth={1} /> : null}
+              </AnimatePresence>
               <Card
                 banner={banner}
                 replying={replying === banner.id}
@@ -147,23 +197,35 @@ export function Banners() {
               />
             </motion.div>
           ))}
-          {list.length > 1 ? (
-            <motion.div key="more" layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring} className="flex justify-end gap-2">
+          {expanded ? (
+            <motion.div key="more" layout data-hit initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring} className="flex justify-end gap-2 self-end">
               <button className={STACK_PILL} onClick={clearAll}>
                 Clear all
               </button>
-              {hidden > 0 && !expanded ? (
-                <button className={STACK_PILL} onClick={() => void showMore()}>
-                  Show {hidden} more
-                </button>
-              ) : hidden > 0 ? (
-                <span className={STACK_PILL}>{hidden} more</span>
-              ) : null}
+              {hidden > 0 ? <span className={STACK_PILL}>{hidden} more</span> : null}
             </motion.div>
           ) : null}
         </AnimatePresence>
       </div>
     </div>
+  )
+}
+
+/**
+ * An edge of a card waiting behind the top one; deeper ones sit lower and
+ * narrower. Glass cards are see-through, so each is clipped to the sliver
+ * below the card in front of it.
+ */
+function Peek({ depth }: { depth: 1 | 2 }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 0 }}
+      animate={{ opacity: depth === 1 ? 1 : 0.7, y: depth * PEEK_STEP }}
+      exit={{ opacity: 0, y: 0 }}
+      transition={spring}
+      className={PEEK}
+      style={{ left: depth * 12, right: depth * 12, bottom: 0, height: PEEK_HEIGHT, clipPath: `inset(${PEEK_HEIGHT - PEEK_STEP}px -24px -24px -24px)` }}
+    />
   )
 }
 
