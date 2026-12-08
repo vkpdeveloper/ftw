@@ -79,7 +79,8 @@ import com.vkpdeveloper.ftw.profiles.ProfileAuto
 import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.ui.compose.screens.home.ReorderableColumn
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeDock
-import com.vkpdeveloper.ftw.ui.compose.screens.home.DockTaskField
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DockField
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DockSearch
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.rememberKeyboardMotion
 import androidx.compose.ui.platform.LocalFocusManager
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEmptyState
@@ -373,10 +374,10 @@ fun HomeScreen(
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    BackHandler(enabled = ui.taskTyping || ui.sheetTarget != null || ui.linkSheet != null || ui.shortcutSheet != null || ui.taskSheet != null || ui.dockExpanded || ui.editPrompt || editingHome || editingWidgets || homeView != HomeView.ESSENTIALS) {
+    BackHandler(enabled = ui.dockTyping || ui.sheetTarget != null || ui.linkSheet != null || ui.shortcutSheet != null || ui.taskSheet != null || ui.dockExpanded || ui.editPrompt || editingHome || editingWidgets || homeView != HomeView.ESSENTIALS) {
         when {
             ui.taskSheet != null -> ui.taskSheet = null
-            ui.taskTyping -> focusManager.clearFocus()
+            ui.dockTyping -> focusManager.clearFocus()
             editingHome -> editingHome = false
             editingWidgets -> editingWidgets = false
             ui.editPrompt -> ui.editPrompt = false
@@ -395,7 +396,7 @@ fun HomeScreen(
         if (homeView != HomeView.WIDGETS) editingWidgets = false
         if (homeView != HomeView.TASKS) {
             focusManager.clearFocus()
-            ui.taskTyping = false
+            ui.dockTyping = false
             ui.taskSheet = null
             ui.laterOpen = false
             endTaskEdit()
@@ -635,7 +636,7 @@ fun HomeScreen(
     // The system spends the first back press hiding the keyboard without
     // telling us, so a keyboard going away is what ends typing a task.
     LaunchedEffect(imeVisible) {
-        if (!imeVisible && ui.taskTyping) focusManager.clearFocus()
+        if (!imeVisible && ui.dockTyping) focusManager.clearFocus()
     }
     // The keyboard's edge, or the nav bar's when it is down. Read at layout, so
     // the keyboard sliding moves the dock without recomposing home every frame.
@@ -746,7 +747,7 @@ fun HomeScreen(
         }
     }
     // Rules wait while a task is being typed.
-    LaunchedEffect(ui.taskTyping) { ProfileAuto.setTyping(context, ui.taskTyping) }
+    LaunchedEffect(ui.dockTyping) { ProfileAuto.setTyping(context, ui.dockTyping) }
 
     // React to lifecycle resume — populate screen, status bar, default launcher check.
     // The first resume arrives with the first composition, whose effects above
@@ -859,12 +860,12 @@ fun HomeScreen(
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
     val lineGapPx = with(LocalDensity.current) { 20.dp.toPx() }
-    val rootGestures = remember(prefs, ui.taskComposing, ui.taskTyping, homeView, ui.dockExpanded, ui.sheetTarget, ui.linkSheet, ui.shortcutSheet, ui.editPrompt, editingHome, editingWidgets, profileState, deepModeActive) {
+    val rootGestures = remember(prefs, ui.taskComposing, ui.dockTyping, homeView, ui.dockExpanded, ui.sheetTarget, ui.linkSheet, ui.shortcutSheet, ui.editPrompt, editingHome, editingWidgets, profileState, deepModeActive) {
         if (deepModeActive) {
             FtwGestures(onDoubleClick = onDoubleTapToLock, onSwipeDown = { expandNotificationDrawer(context) })
         } else if (ui.taskComposing || editingHome || editingWidgets) {
             FtwGestures()
-        } else if (ui.taskTyping) {
+        } else if (ui.dockTyping) {
             // A tap outside the field puts the keyboard away; nothing else fires.
             FtwGestures(onClick = { focusManager.clearFocus() })
         } else if (homeView == HomeView.SETTINGS) {
@@ -1536,7 +1537,7 @@ fun HomeScreen(
                 topInset = statusTop + 24.dp,
                 // Clears the dock, and while typing the keyboard plus a field
                 // that may have grown a few lines.
-                bottomInset = DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + if (ui.taskTyping) 64.dp else 8.dp,
+                bottomInset = DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + if (ui.dockTyping) 64.dp else 8.dp,
                 modifier = aboveKeyboard,
                 onToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
@@ -1553,7 +1554,7 @@ fun HomeScreen(
                 onOtherToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
-                onPullUpAtBottom = if (ui.taskTyping || editingTaskId != null) null else openSearch,
+                onPullUpAtBottom = if (ui.dockTyping || editingTaskId != null) null else openSearch,
                 onLeft = { task ->
                     val leave = ui.leavingTasks[task.id]
                     coroutineScope.launch {
@@ -1672,7 +1673,12 @@ fun HomeScreen(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(dockTop + 8.dp)
+                            // Grows with the keyboard, for a search pill riding on it.
+                            .layout { measurable, constraints ->
+                                val height = (dockTop + 8.dp).roundToPx() + keyboard.lift(this)
+                                val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                                layout(placeable.width, height) { placeable.place(0, 0) }
+                            }
                             .background(Color.Black),
                     )
                 }
@@ -1708,9 +1714,16 @@ fun HomeScreen(
                 .padding(top = statusTop + 8.dp),
         )
 
+        // A Settings page searching through the dock's pill.
+        val dockSearch = DockSearch.field.takeIf { homeView == HomeView.SETTINGS }
+        // Leaving the page while typing takes the field away with focus still in it.
+        LaunchedEffect(dockSearch) {
+            if (dockSearch == null && homeView != HomeView.TASKS) ui.dockTyping = false
+        }
         // Hidden while docked, and while typing elsewhere (a new habit): the
         // keyboard covers it anyway and its taps would land on the text. On
-        // Tasks the dock holds the field, so it stays and rides the keyboard.
+        // Tasks, and on a Settings page that searches through it, the dock
+        // holds the field, so it stays and rides the keyboard.
         if ((editingHome || editingWidgets) && !dockActive) {
             EditHomeDone(
                 onClick = {
@@ -1721,7 +1734,7 @@ fun HomeScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBottom + DOCK_BOTTOM_MARGIN),
             )
-        } else if (!dockActive && !deepModeActive && !ui.taskComposing && (!imeVisible || homeView == HomeView.TASKS)) {
+        } else if (!dockActive && !deepModeActive && !ui.taskComposing && (!imeVisible || homeView == HomeView.TASKS || dockSearch != null)) {
             val tasksFull = ui.tasks.size >= TasksRepository.MAX_TASKS_PER_DAY
             val dockModifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1756,21 +1769,22 @@ fun HomeScreen(
                             ui.profileSheet = true
                         }
                     },
-                    taskField = if (homeView != HomeView.TASKS) null else DockTaskField(
+                    field = if (homeView == HomeView.TASKS) DockField(
                         draft = draft,
                         placeholder = if (tasksFull) "Finish a task to add more" else "Type your task",
+                        icon = if (editingTaskId != null) R.drawable.ic_hi_rename else R.drawable.ic_hi_plus,
                         enabled = editingTaskId != null || (!tasksFull && !ui.taskPlanning),
-                        typing = ui.taskTyping,
+                        typing = ui.dockTyping,
                         editing = editingTaskId != null,
                         onDraftChange = {
                             taskDraft = it
                             if (it.isBlank()) ui.keepAsText = false
                         },
                         highlights = draftLine?.spans.orEmpty(),
-                        whenLabel = if (ui.taskTyping) draftLine?.let { TaskWhen.label(it.date!!, it.time, is24Hour) } else null,
+                        whenLabel = if (ui.dockTyping) draftLine?.let { TaskWhen.label(it.date!!, it.time, is24Hour) } else null,
                         onKeepAsText = { ui.keepAsText = true },
                         onTypingChange = { typing ->
-                            ui.taskTyping = typing
+                            ui.dockTyping = typing
                             if (typing) ui.dockExpanded = false
                             // Back or a tap outside drops focus: that cancels an edit.
                             else endTaskEdit()
@@ -1796,7 +1810,23 @@ fun HomeScreen(
                                 coroutineScope.launch { addTypedTask(text, line, readDays) }
                             }
                         },
-                    ),
+                    ) else dockSearch?.let { search ->
+                        DockField(
+                            draft = search.query.value,
+                            placeholder = search.hint,
+                            icon = R.drawable.ic_hi_search,
+                            enabled = true,
+                            typing = ui.dockTyping,
+                            editing = false,
+                            onDraftChange = { search.query.value = it },
+                            onTypingChange = { typing ->
+                                ui.dockTyping = typing
+                                if (typing) ui.dockExpanded = false
+                            },
+                            onSubmit = { focusManager.clearFocus() },
+                            search = true,
+                        )
+                    },
                     modifier = dockModifier,
                 )
             }
@@ -2237,7 +2267,8 @@ private class HomeUiState(prefs: Prefs) {
     // A long-press on empty home space offers "Edit home page"; tapping it
     // turns on editing, where names can be dragged into a new order.
     var editPrompt by mutableStateOf(false)
-    var taskTyping by mutableStateOf(false)
+    // The dock's field (a new task, or a Settings page's search) has focus.
+    var dockTyping by mutableStateOf(false)
     // A held task's sheet.
     var taskSheet by mutableStateOf<HeldTask?>(null)
     // "Keep as text" on the label: this draft's day words stay plain words.

@@ -101,19 +101,21 @@ enum class HomeView(@DrawableRes val icon: Int, val label: String) {
 }
 
 /**
- * On Tasks the dock's search pill is a field for a new task instead. While it
- * has focus ([typing]) the view button slides away and the field takes the
- * whole width, growing upward when the task wraps. [editing] means the draft
- * is an existing task being changed: the field takes focus with the cursor at
- * the end, and shows a pencil instead of the plus.
+ * The dock's search pill turned into a field: on Tasks for a new task, and on a
+ * Settings page that searches through the dock ([search]: one line, the
+ * keyboard's search key). While it has focus ([typing]) the view button slides
+ * away and the field takes the whole width, growing upward when a task wraps.
+ * [editing] means the draft is an existing task being changed: the field takes
+ * focus with the cursor at the end.
  *
  * [highlights] are the ranges of the draft read as a day or time, and
  * [whenLabel] says where the task will land ("Tomorrow, 9 pm"). It sits just
  * above the field with Keep as text, which [onKeepAsText] handles.
  */
-class DockTaskField(
+class DockField(
     val draft: String,
     val placeholder: String,
+    @DrawableRes val icon: Int,
     val enabled: Boolean,
     val typing: Boolean,
     val editing: Boolean,
@@ -123,6 +125,7 @@ class DockTaskField(
     val highlights: List<IntRange> = emptyList(),
     val whenLabel: String? = null,
     val onKeepAsText: () -> Unit = {},
+    val search: Boolean = false,
 )
 
 val DOCK_HEIGHT = 52.dp
@@ -181,7 +184,7 @@ fun HomeDock(
     onSelect: (HomeView) -> Unit,
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
-    taskField: DockTaskField? = null,
+    field: DockField? = null,
     views: List<HomeView> = HomeView.entries,
     onLongPress: (() -> Unit)? = null,
     onSearchLongPress: (() -> Unit)? = null,
@@ -194,17 +197,17 @@ fun HomeDock(
     )
     // 0 = field beside the view button, 1 = field alone across the dock.
     val typing by animateFloatAsState(
-        targetValue = if (taskField?.typing == true) 1f else 0f,
+        targetValue = if (field?.typing == true) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
         label = "homeDockTyping",
     )
 
     // The assistant bar opens drawn as this dock, so it needs to know what the dock shows.
     val face = when {
-        expanded || taskField?.typing == true -> null
-        taskField != null -> DockFace(
-            label = taskField.draft.ifBlank { taskField.placeholder },
-            pillIcon = if (taskField.editing) R.drawable.ic_hi_rename else R.drawable.ic_hi_plus,
+        expanded || field?.typing == true -> null
+        field != null -> DockFace(
+            label = field.draft.ifBlank { field.placeholder },
+            pillIcon = field.icon,
             viewIcon = current.icon,
         )
         else -> DockFace("Search", R.drawable.ic_hi_search, current.icon)
@@ -233,12 +236,12 @@ fun HomeDock(
         val searchWidth = lerp(lerp(wideWidth, DOCK_HEIGHT, shape), maxWidth, type)
 
         Column {
-            if (taskField != null) WhenLabel(label = taskField.whenLabel, onKeepAsText = taskField.onKeepAsText)
+            if (field != null) WhenLabel(label = field.whenLabel, onKeepAsText = field.onKeepAsText)
             // Bottom-aligned so a field that grows to more lines grows upward.
             Row(verticalAlignment = Alignment.Bottom) {
-                if (taskField != null) {
-                    TaskFieldShape(
-                        field = taskField,
+                if (field != null) {
+                    FieldShape(
+                        field = field,
                         progress = shape,
                         expanded = expanded,
                         // Laid out at least as wide as the resting pill, so the
@@ -398,13 +401,13 @@ private fun SearchShape(
 }
 
 /**
- * The search pill's Tasks face: a field for a new task. It grows a line at a
- * time as the task wraps (up to [TASK_FIELD_MAX_LINES], then scrolls) and
+ * The search pill as a field. A task grows a line at a time as it wraps (up
+ * to [TASK_FIELD_MAX_LINES], then scrolls); a search stays one line. Either
  * turns into the same close button as search when the switcher opens.
  */
 @Composable
-private fun TaskFieldShape(
-    field: DockTaskField,
+private fun FieldShape(
+    field: DockField,
     progress: Float,
     expanded: Boolean,
     layoutWidth: Dp,
@@ -457,7 +460,7 @@ private fun TaskFieldShape(
         ) {
             Box(modifier = Modifier.size(SEARCH_ICON_SIZE)) {
                 Icon(
-                    painter = painterResource(if (field.editing) R.drawable.ic_hi_rename else R.drawable.ic_hi_plus),
+                    painter = painterResource(field.icon),
                     contentDescription = null,
                     tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
                     modifier = Modifier
@@ -496,12 +499,12 @@ private fun TaskFieldShape(
                 enabled = field.enabled && !expanded,
                 textStyle = textStyle,
                 cursorBrush = SolidColor(FtwTheme.colors.primary),
-                maxLines = TASK_FIELD_MAX_LINES,
+                maxLines = if (field.search) 1 else TASK_FIELD_MAX_LINES,
                 keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Done,
+                    capitalization = if (field.search) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
+                    imeAction = if (field.search) ImeAction.Search else ImeAction.Done,
                 ),
-                keyboardActions = KeyboardActions(onDone = { field.onSubmit() }),
+                keyboardActions = KeyboardActions(onDone = { field.onSubmit() }, onSearch = { field.onSubmit() }),
                 onTextLayout = { textLayout = it },
                 modifier = Modifier
                     .width(layoutWidth - iconStart - SEARCH_ICON_SIZE - 10.dp - 20.dp)
