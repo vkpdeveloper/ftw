@@ -123,6 +123,7 @@ object AppConfigStore {
         // computers
         Prefs.COMPANION_ENABLED,
         Prefs.COMPANION_NOTIFICATIONS,
+        Prefs.COMPANION_NOTIFICATIONS_OFF,
         Prefs.COMPANION_CALLS,
         Prefs.COMPANION_PHOTOS,
         Prefs.COMPANION_SCREEN_TIME,
@@ -524,6 +525,7 @@ object AppConfigStore {
         companion = CompanionConfig(
             enabled = prefs.companionEnabled,
             notifications = prefs.companionNotifications,
+            notificationsOff = prefs.companionNotificationsOff.sorted(),
             calls = prefs.companionCalls,
             photos = prefs.companionPhotos,
             screenTime = prefs.companionScreenTime,
@@ -677,6 +679,7 @@ object AppConfigStore {
         config.labs?.let { com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets) }
         config.companion?.let {
             prefs.companionNotifications = it.notifications
+            prefs.companionNotificationsOff = it.notificationsOff.toSet()
             prefs.companionCalls = it.calls
             prefs.companionPhotos = it.photos
             prefs.companionScreenTime = it.screenTime

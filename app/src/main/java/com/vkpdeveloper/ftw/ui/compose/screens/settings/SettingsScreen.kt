@@ -76,6 +76,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     PROFILE(PROFILES),
     COMPUTERS(MAIN),
     PAIR_COMPUTER(COMPUTERS),
+    COMPUTER_NOTIFICATIONS(COMPUTERS),
 }
 
 /**
@@ -312,8 +313,18 @@ fun SettingsScreen(
                             pane = SettingsPane.PROFILE
                         })
                         SettingsPane.PROFILE -> ProfilePage(profileId, viewModel, onEnable = enable, onBack = up)
-                        SettingsPane.COMPUTERS -> ComputersPage(prefs, onEnable = enable, onBack = up, onPair = { pane = SettingsPane.PAIR_COMPUTER })
+                        SettingsPane.COMPUTERS -> ComputersPage(
+                            prefs = prefs,
+                            onEnable = enable,
+                            onBack = up,
+                            onPair = { pane = SettingsPane.PAIR_COMPUTER },
+                            onOpenNotificationApps = {
+                                viewModel.getAppList()
+                                pane = SettingsPane.COMPUTER_NOTIFICATIONS
+                            },
+                        )
                         SettingsPane.PAIR_COMPUTER -> PairComputerPage(onBack = up)
+                        SettingsPane.COMPUTER_NOTIFICATIONS -> NotificationAppsPage(viewModel, prefs, onBack = up)
                     }
                 }
             }

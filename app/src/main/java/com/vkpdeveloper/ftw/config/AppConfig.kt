@@ -586,6 +586,8 @@ data class TipsConfig(
 data class CompanionConfig(
     val enabled: Boolean = false,
     val notifications: Boolean = false,
+    /** Packages whose notifications stay on the phone. Empty means every app. */
+    val notificationsOff: List<String> = emptyList(),
     val calls: Boolean = false,
     val photos: Boolean = false,
     val screenTime: Boolean = false,
@@ -595,6 +597,7 @@ data class CompanionConfig(
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
         .put("notifications", notifications)
+        .put("notificationsOff", JSONArray(notificationsOff))
         .put("calls", calls)
         .put("photos", photos)
         .put("screenTime", screenTime)
@@ -605,6 +608,9 @@ data class CompanionConfig(
         fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
             enabled = json.optBoolean("enabled", false),
             notifications = json.optBoolean("notifications", false),
+            notificationsOff = json.optJSONArray("notificationsOff")?.let { array ->
+                List(array.length()) { array.optString(it) }
+            }.orEmpty().filter { it.isNotBlank() }.distinct().sorted(),
             calls = json.optBoolean("calls", false),
             photos = json.optBoolean("photos", false),
             screenTime = json.optBoolean("screenTime", false),

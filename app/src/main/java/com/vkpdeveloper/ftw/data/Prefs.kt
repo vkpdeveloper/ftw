@@ -289,6 +289,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_NOTIFICATIONS, false)
         set(value) = prefs.edit { putBoolean(COMPANION_NOTIFICATIONS, value).apply() }
 
+    /** Apps whose notifications stay off computers. Empty means every app, so apps installed later are on. */
+    var companionNotificationsOff: Set<String>
+        get() = prefs.getStringSet(COMPANION_NOTIFICATIONS_OFF, emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet(COMPANION_NOTIFICATIONS_OFF, value.toSortedSet()) }
+
     var companionCalls: Boolean
         get() = prefs.getBoolean(COMPANION_CALLS, false)
         set(value) = prefs.edit { putBoolean(COMPANION_CALLS, value).apply() }
@@ -1217,6 +1222,7 @@ class Prefs(context: Context) {
         const val SHARE_USAGE = "SHARE_USAGE"
         const val COMPANION_ENABLED = "COMPANION_ENABLED"
         const val COMPANION_NOTIFICATIONS = "COMPANION_NOTIFICATIONS"
+        const val COMPANION_NOTIFICATIONS_OFF = "COMPANION_NOTIFICATIONS_OFF"
         const val COMPANION_CALLS = "COMPANION_CALLS"
         const val COMPANION_PHOTOS = "COMPANION_PHOTOS"
         const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"

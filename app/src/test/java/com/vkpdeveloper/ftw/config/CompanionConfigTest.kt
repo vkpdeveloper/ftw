@@ -1,0 +1,20 @@
+package com.vkpdeveloper.ftw.config
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class CompanionConfigTest {
+    @Test
+    fun `apps turned off for computers survive config serialization`() {
+        val companion = CompanionConfig(enabled = true, notifications = true, notificationsOff = listOf("com.bank", "com.whatsapp"))
+        val restored = AppConfig.fromJson(JSONObject(AppConfig(companion = companion).toJson().toString()))
+        assertEquals(companion, restored.companion)
+    }
+
+    @Test
+    fun `a file from before app choices sends every app`() {
+        val json = """{"companion":{"enabled":true,"notifications":true}}"""
+        assertEquals(emptyList<String>(), AppConfig.fromJson(JSONObject(json)).companion?.notificationsOff)
+    }
+}
