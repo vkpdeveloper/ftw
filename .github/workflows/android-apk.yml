@@ -2,6 +2,15 @@ name: FTW APK
 
 on:
   push:
+    # Only the Android apps (app/, link/) and the Gradle build feed the APK.
+    paths-ignore:
+      - apps/**
+      - server/**
+      - docs/**
+      - screenshot-studio/**
+      - screenshots/**
+      - "*.md"
+      - .github/workflows/desktop.yml
   workflow_dispatch:
 
 permissions:
@@ -11,12 +20,108 @@ concurrency:
   group: ftw-apk-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
+env:
+  # Everything a job needs to skip work it already did on main: downloaded
+  # dependencies, the Gradle distribution, and the incremental compile state
+  # (task history in .gradle, Kotlin and KSP caches in app/build). The
+  # Robolectric Android jars only exist in the test job.
+  BUILD_STATE: |
+    ~/.gradle/caches
+    ~/.gradle/wrapper
+    ~/.m2/repository/org/robolectric
+    .gradle
+    app/build
+  # Main saves a fresh entry per commit; every branch starts from main's latest.
+  SAVE_BUILD_STATE: ${{ github.ref == 'refs/heads/main' }}
+
 jobs:
-  build-apk:
-    name: Build and verify APK
+  test:
+    name: Unit tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        with:
+          # BUILD_STATE below covers the Gradle home, with restore keys.
+          cache-disabled: true
+
+      - name: Restore build state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD_STATE }}
+          key: ftw-${{ github.job }}-${{ github.sha }}
+          restore-keys: ftw-${{ github.job }}-
+
+      - name: Run unit tests
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Save build state
+        if: env.SAVE_BUILD_STATE == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD_STATE }}
+          key: ftw-${{ github.job }}-${{ github.sha }}
+
+  lint:
+    name: Android lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        with:
+          # BUILD_STATE below covers the Gradle home, with restore keys.
+          cache-disabled: true
+
+      - name: Restore build state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD_STATE }}
+          key: ftw-${{ github.job }}-${{ github.sha }}
+          restore-keys: ftw-${{ github.job }}-
+
+      # Advisory only: lint findings never block the APK or a release.
+      - name: Run Android lint
+        continue-on-error: true
+        run: ./gradlew --no-daemon :app:lintDebug
+
+      - name: Save build state
+        if: env.SAVE_BUILD_STATE == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD_STATE }}
+          key: ftw-${{ github.job }}-${{ github.sha }}
+
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    outputs:
+      is_release: ${{ steps.version.outputs.is_release }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      version_name: ${{ steps.version.outputs.version_name }}
 
     steps:
       - name: Check out source
@@ -34,7 +139,17 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
-          cache-provider: basic
+          # BUILD_STATE below covers the Gradle home, with restore keys.
+          cache-disabled: true
+
+      - name: Restore build state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD_STATE }}
+          key: ftw-${{ github.job }}-${{ github.sha }}
+          # Branch APKs are debug builds, so they start from main's test job
+          # (debug compile) rather than main's release build.
+          restore-keys: ${{ github.ref == 'refs/heads/main' && 'ftw-build-' || 'ftw-test-' }}
 
       - name: Test release tag classification
         run: .github/scripts/test-release-metadata.sh
@@ -119,13 +234,6 @@ jobs:
             echo "::error::Production releases require all four FTW release-signing secrets. Refusing to publish a debug APK as a release."
             exit 1
           fi
-
-      - name: Run unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
-
-      - name: Run Android lint
-        continue-on-error: true
-        run: ./gradlew --no-daemon :app:lintDebug
 
       - name: Configure release signing
         if: steps.version.outputs.is_release == 'true'
@@ -222,22 +330,59 @@ jobs:
           echo "::warning::APK build passed, but the debug APK could not be uploaded. Check the artifact upload step for storage quota or service errors."
           echo "Debug APK built successfully, but its downloadable artifact is unavailable. See the artifact upload step for details." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Classify release tag
+      - name: Hand the release APK to the publish job
         if: steps.version.outputs.is_release == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ftw-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Save build state
+        if: env.SAVE_BUILD_STATE == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD_STATE }}
+          key: ftw-${{ github.job }}-${{ github.sha }}
+
+  release:
+    name: Publish release
+    # Unit tests run alongside the build; a release still needs both to pass.
+    needs: [build, test]
+    if: needs.build.outputs.is_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download release APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ftw-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+
+      - name: Classify release tag
         id: metadata
         env:
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
         run: .github/scripts/release-metadata.sh "$RELEASE_TAG"
 
       - name: Publish GitHub release
-        if: steps.version.outputs.is_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ steps.metadata.outputs.channel }}
           PRERELEASE: ${{ steps.metadata.outputs.prerelease }}
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           RELEASE_TITLE: ${{ steps.metadata.outputs.title }}
-          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
         shell: bash
         run: |
           set -euo pipefail
