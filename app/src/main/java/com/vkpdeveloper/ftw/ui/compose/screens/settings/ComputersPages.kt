@@ -23,7 +23,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +47,7 @@ import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DockSearch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
@@ -224,14 +224,14 @@ private fun FeatureSwitch(
 
 /**
  * Settings > Computers > Notifications: which apps' notifications reach
- * computers, all of them until turned off. Select all and Deselect all act on
- * the apps the search shows.
+ * computers, all of them until turned off. The dock's pill searches the list,
+ * and Select all and Deselect all act on the apps it shows.
  */
 @Composable
 fun NotificationAppsPage(viewModel: MainViewModel, prefs: Prefs, onBack: () -> Unit) {
     val context = LocalContext.current
     var off by remember { mutableStateOf(prefs.companionNotificationsOff) }
-    var query by rememberSaveable { mutableStateOf("") }
+    val query by DockSearch.remember("Search apps")
     // CalmOS's own notifications never go to computers, so it is not listed.
     val apps = rememberSwitchApps(rememberAppList(viewModel), selected = off, exclude = setOf(context.packageName))
     val shown = remember(apps, query) {
@@ -246,12 +246,9 @@ fun NotificationAppsPage(viewModel: MainViewModel, prefs: Prefs, onBack: () -> U
     }
 
     LazySettingsPage(title = "Notifications", onBack = onBack) {
-        item(key = "search") {
-            SheetField(value = query, onValueChange = { query = it }, hint = "Search apps")
-        }
         if (!shown.isNullOrEmpty()) {
             item(key = "all") {
-                Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val packages = shown.map { it.appPackage }
                     PillButton("Select all") { save(off - packages.toSet()) }
                     PillButton("Deselect all") { save(off + packages) }
