@@ -37,6 +37,7 @@ import { setAppMenu } from './menu'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { liquidOn } from './glass'
+import { startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
@@ -134,6 +135,9 @@ let mirrorWindow: BrowserWindow | null = null
 let mirrorStream: number | null = null
 let tray: Tray | null = null
 let quitting = false
+let updates: ReturnType<typeof startUpdates> = null
+/** A downloaded release that installs on quit, offered in the tray as a restart. */
+let updateReady: string | null = null
 
 const deep = new DesktopDeep(
   () => settings,
@@ -1357,7 +1361,7 @@ function updateTray(snap: Snapshot) {
     : phone.connected
       ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
       : `${phone.name} is away`
-  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused])
+  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused, updateReady])
   if (key === lastTrayKey) return
   lastTrayKey = key
   tray.setToolTip(`CalmOS: ${status}`)
@@ -1424,6 +1428,7 @@ function updateTray(snap: Snapshot) {
         },
       },
       { type: 'separator' },
+      ...(updateReady && updates ? [{ label: `Restart to update to ${updateReady}`, click: () => updates?.restart() }] : []),
       { label: 'Quit CalmOS', click: () => app.quit() },
     ]),
   )
@@ -1517,4 +1522,8 @@ void app.whenReady().then(async () => {
     showMain()
   }
   changed()
+  updates = startUpdates((version) => {
+    updateReady = version
+    changed()
+  })
 })

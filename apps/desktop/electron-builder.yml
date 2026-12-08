@@ -15,6 +15,10 @@ extraResources:
     to: extension
 icon: resources/icon.png
 artifactName: ${productName}-${version}-${arch}.${ext}
+# Builds write latest*.yml for this feed; src/main/updates.ts reads it. CI publishes releases.
+publish:
+  provider: generic
+  url: https://ftw.ordinity.com/desktop/update
 
 mac:
   category: public.app-category.productivity
