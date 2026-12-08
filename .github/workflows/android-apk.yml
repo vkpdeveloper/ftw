@@ -67,6 +67,12 @@ jobs:
       - name: Run unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
 
+      # Branch APK builds start from this cache. Building the debug APK here
+      # caches the dexed libraries too, which otherwise cost every branch ~2 min.
+      - name: Warm the branch APK cache
+        if: env.SAVE_BUILD_STATE == 'true'
+        run: ./gradlew --no-daemon :app:assembleDebug
+
       - name: Save build state
         if: env.SAVE_BUILD_STATE == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -148,7 +154,7 @@ jobs:
           path: ${{ env.BUILD_STATE }}
           key: ftw-${{ github.job }}-${{ github.sha }}
           # Branch APKs are debug builds, so they start from main's test job
-          # (debug compile) rather than main's release build.
+          # (debug compile and dex) rather than main's release build.
           restore-keys: ${{ github.ref == 'refs/heads/main' && 'ftw-build-' || 'ftw-test-' }}
 
       - name: Test release tag classification
