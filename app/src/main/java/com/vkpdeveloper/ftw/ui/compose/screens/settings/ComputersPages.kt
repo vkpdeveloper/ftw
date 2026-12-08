@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -45,6 +48,7 @@ import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
 
@@ -104,10 +108,8 @@ fun ComputersPage(
                 onEnable = onEnable,
                 read = { prefs.companionNotifications },
                 write = { prefs.companionNotifications = it },
-            ) {
-                val off = prefs.companionNotificationsOff.size
-                NavRow("Apps", value = if (off == 0) "All" else "$off off", onClick = onOpenNotificationApps)
-            }
+                onOpen = onOpenNotificationApps,
+            )
             FeatureSwitch(
                 title = "Calls",
                 setting = Analytics.CompanionSetting.CALLS,
@@ -164,7 +166,8 @@ private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) 
 /**
  * A switch that also needs an Android grant: on only while both hold. Turning
  * it on without the grant asks first, and flips on when the person returns
- * with it. [whileOn] shows under the switch while it is on.
+ * with it. With [onOpen], tapping the row outside the switch opens a page
+ * for the feature's details instead of toggling.
  */
 @Composable
 private fun FeatureSwitch(
@@ -175,7 +178,7 @@ private fun FeatureSwitch(
     onEnable: EnableCapability,
     read: () -> Boolean,
     write: (Boolean) -> Unit,
-    whileOn: @Composable () -> Unit = {},
+    onOpen: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
@@ -195,7 +198,7 @@ private fun FeatureSwitch(
         if (waiting && now) set(true) else if (changed) Link.sync(context)
         waiting = false
     }
-    SwitchRow(title, on && granted) { value ->
+    val toggle = { value: Boolean ->
         when {
             !value -> set(false)
             granted -> set(true)
@@ -205,11 +208,22 @@ private fun FeatureSwitch(
             }
         }
     }
-    if (on && granted) whileOn()
+    if (onOpen == null) {
+        SwitchRow(title, on && granted, onCheckedChange = toggle)
+        return
+    }
+    SettingsItem(title = title, onClick = onOpen) {
+        Spacer(Modifier.width(12.dp))
+        // Keeps the row as tall as a plain switch row; touches near the switch still reach it.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            FtwSwitch(checked = on && granted, onCheckedChange = toggle)
+        }
+        Chevron()
+    }
 }
 
 /**
- * Settings > Computers > Notifications > Apps: which apps' notifications reach
+ * Settings > Computers > Notifications: which apps' notifications reach
  * computers, all of them until turned off. Select all and Deselect all act on
  * the apps the search shows.
  */

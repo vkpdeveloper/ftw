@@ -76,7 +76,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 | `app.icon` | desktop, request | `pkg` -> reply `data` (PNG base64, 96 px) |
 | `live.state` | phone | `items: [{key, pkg, appName, title, status, trip: bool, percent?}]`, the whole list on connect and on every change, in the phone's order. Live notifications (a ride, an order, an upload) as home's line shows them; `trip` marks rides and deliveries, `percent` is 0-100 for a progress bar with an end. An older phone never sends it. |
 
-The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. Apps turned off under Settings > Computers > Notifications > Apps are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`).
+The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`).
 
 ### `otp`
 
