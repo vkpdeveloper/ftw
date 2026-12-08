@@ -845,11 +845,21 @@ class Prefs(context: Context) {
     /**
      * Snooze notifications Do Not Disturb would silence until it ends, for
      * phones that still show them in the shade. Mirrored to `config.json`;
-     * [com.vkpdeveloper.ftw.notifications.DndHider] acts on changes.
+     * [com.vkpdeveloper.ftw.notifications.NotificationHider] acts on changes.
      */
     var hideNotificationsDuringDnd: Boolean
         get() = prefs.getBoolean(HIDE_NOTIFICATIONS_DURING_DND, false)
         set(value) = prefs.edit { putBoolean(HIDE_NOTIFICATIONS_DURING_DND, value).apply() }
+
+    /**
+     * Snooze notifications while the shade is closed, so they only show once
+     * it is pulled down. Needs the accessibility service to see the shade.
+     * Mirrored to `config.json`; [com.vkpdeveloper.ftw.notifications.NotificationHider]
+     * acts on changes.
+     */
+    var notificationsOnlyInShade: Boolean
+        get() = prefs.getBoolean(NOTIFICATIONS_ONLY_IN_SHADE, false)
+        set(value) = prefs.edit { putBoolean(NOTIFICATIONS_ONLY_IN_SHADE, value).apply() }
 
     /** App lock: off by default. Mirrored to `config.json` with [appLockPackages]. */
     var appLockEnabled: Boolean
@@ -1197,6 +1207,7 @@ class Prefs(context: Context) {
         const val BACKUP_STATUS_OK = "ok"
         const val BACKUP_STATUS_ERROR = "error"
         const val HIDE_NOTIFICATIONS_DURING_DND = "HIDE_NOTIFICATIONS_DURING_DND"
+        const val NOTIFICATIONS_ONLY_IN_SHADE = "NOTIFICATIONS_ONLY_IN_SHADE"
         const val APP_LOCK_ENABLED = "APP_LOCK_ENABLED"
         const val APP_LOCK_PACKAGES = "APP_LOCK_PACKAGES"
         const val AI_MODE = "AI_MODE"

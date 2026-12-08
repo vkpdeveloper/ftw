@@ -60,6 +60,7 @@ internal object FeatureSnapshot {
             "otp_codes" to prefs.glanceShowCodes,
             "offers_filter" to prefs.offersFilterEnabled,
             "dnd_hide" to prefs.hideNotificationsDuringDnd,
+            "only_in_shade" to prefs.notificationsOnlyInShade,
             "now_playing" to prefs.nowPlayingEnabled,
             "profiles" to runCatching { ProfileStore.snapshot(context).profiles.size }.getOrDefault(1),
             "links" to LinkController.parse(prefs.savedLinksJson).size,

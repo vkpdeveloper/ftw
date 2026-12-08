@@ -646,15 +646,19 @@ data class PrivacyConfig(
 data class NotificationsConfig(
     /** Hide notifications Do Not Disturb silences until it ends. Off by default. */
     val hideDuringDnd: Boolean = false,
+    /** Keep notifications hidden until the shade is pulled down. Off by default. */
+    val onlyInShade: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("hideDuringDnd", hideDuringDnd)
+        .put("onlyInShade", onlyInShade)
 
     companion object {
         fun fromJson(json: JSONObject?): NotificationsConfig {
             if (json == null) return NotificationsConfig()
             return NotificationsConfig(
                 hideDuringDnd = json.optBoolean("hideDuringDnd", false),
+                onlyInShade = json.optBoolean("onlyInShade", false),
             )
         }
     }

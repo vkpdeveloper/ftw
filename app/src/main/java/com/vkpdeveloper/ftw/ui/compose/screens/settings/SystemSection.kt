@@ -58,7 +58,32 @@ fun SystemPage(
                 prefs.tipsEnabled = it
                 tips = it
             }
-            if (Build.VERSION.SDK_INT >= DndHiding.MIN_SDK) HideDuringDndRow(prefs, onEnable)
+            if (Build.VERSION.SDK_INT >= DndHiding.MIN_SDK) {
+                NeedsAccessSwitchRow(
+                    "Hide notifications during Do Not Disturb",
+                    prefs,
+                    initial = prefs.hideNotificationsDuringDnd,
+                    save = { prefs.hideNotificationsDuringDnd = it },
+                    needs = listOf(
+                        PermissionStatus.Capability.NOTIFICATION_LISTENER to
+                            "To hide notifications during Do Not Disturb, ftw needs to see them arrive.",
+                    ),
+                    onEnable = onEnable,
+                )
+                NeedsAccessSwitchRow(
+                    "Show notifications only in the shade",
+                    prefs,
+                    initial = prefs.notificationsOnlyInShade,
+                    save = { prefs.notificationsOnlyInShade = it },
+                    needs = listOf(
+                        PermissionStatus.Capability.NOTIFICATION_LISTENER to
+                            "To keep notifications for the shade, ftw needs to see them arrive.",
+                        PermissionStatus.Capability.ACCESSIBILITY to
+                            "To show notifications when you pull down the shade, ftw needs to see when it opens.",
+                    ),
+                    onEnable = onEnable,
+                )
+            }
             SwitchRow(
                 "Share anonymous usage",
                 shareUsage,
@@ -97,32 +122,42 @@ fun SystemPage(
     }
 }
 
-/** Needs notification access; turning it on without that sends the user to grant it first. */
+/**
+ * A switch that only works with [needs] granted. Turning it on without them
+ * sends the user to grant the first one missing, each with its reason, and
+ * coming back finishes turning it on once all are there.
+ */
 @Composable
-private fun HideDuringDndRow(prefs: Prefs, onEnable: EnableCapability) {
+private fun NeedsAccessSwitchRow(
+    title: String,
+    prefs: Prefs,
+    initial: Boolean,
+    save: (Boolean) -> Unit,
+    needs: List<Pair<PermissionStatus.Capability, String>>,
+    onEnable: EnableCapability,
+) {
     val context = LocalContext.current
-    var access by remember { mutableStateOf(PermissionStatus.isNotificationListenerEnabled(context)) }
-    var hide by remember { mutableStateOf(prefs.hideNotificationsDuringDnd) }
+    fun missing() = needs.firstOrNull { (capability, _) -> !PermissionStatus.isGranted(context, prefs, capability) }
+    var granted by remember { mutableStateOf(missing() == null) }
+    var on by remember { mutableStateOf(initial) }
     // Set while the user is off granting access, so coming back finishes turning it on.
     var waitingForAccess by rememberSaveable { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        access = PermissionStatus.isNotificationListenerEnabled(context)
-        if (waitingForAccess && access) {
-            prefs.hideNotificationsDuringDnd = true
-            hide = true
+        granted = missing() == null
+        if (waitingForAccess && granted) {
+            save(true)
+            on = true
         }
         waitingForAccess = false
     }
-    SwitchRow("Hide notifications during Do Not Disturb", hide && access) { on ->
-        if (on && !access) {
+    SwitchRow(title, on && granted) { turnOn ->
+        val need = missing()
+        if (turnOn && need != null) {
             waitingForAccess = true
-            onEnable(
-                PermissionStatus.Capability.NOTIFICATION_LISTENER,
-                "To hide notifications during Do Not Disturb, ftw needs to see them arrive.",
-            )
+            onEnable(need.first, need.second)
         } else {
-            prefs.hideNotificationsDuringDnd = on
-            hide = on
+            save(turnOn)
+            on = turnOn
         }
     }
 }
