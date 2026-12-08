@@ -147,6 +147,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
@@ -260,6 +261,7 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
+    val ui = remember { HomeUiState(prefs) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Observe ViewModel state
@@ -274,44 +276,13 @@ fun HomeScreen(
         if (!MINIMAL_HOME) viewModel.getTodaysScreenTime()
     }
 
-    // Local state mirroring fragment fields
-    var todaySpend by remember { mutableStateOf(0.0) }
-    var todaySteps by remember { mutableStateOf<Long?>(null) }
-    var habits by remember { mutableStateOf<List<HabitOnHome>>(emptyList()) }
-    var recentHabits by remember { mutableStateOf<List<HabitHomeHistory>>(emptyList()) }
-    var tasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
-    var laterTasks by remember { mutableStateOf<List<Pair<String, List<TaskItem>>>>(emptyList()) }
-    var otherTasks by remember { mutableStateOf<List<Pair<String, List<TaskItem>>>>(emptyList()) }
-    // Filled in when home starts, and only when something shows them.
-    var dateText by remember { mutableStateOf("") }
-    var timeText by remember { mutableStateOf("") }
-    var dockSubtitle by remember { mutableStateOf("") }
-    var glanceParts by remember { mutableStateOf<List<GlancePart>>(emptyList()) }
 
     // Dock mode: aesthetic full-screen clock shown only while charging AND
     // physically held in landscape (detected via the accelerometer, since the
     // launcher activity itself never rotates). Disabled by default.
     val dockModeEnabled = remember(refreshTrigger) { prefs.dockModeEnabled }
-    var dockCharging by remember { mutableStateOf(false) }
-    var dockLandscape by remember { mutableStateOf(false) }
-    var dockClockwise by remember { mutableStateOf(true) }
-    // Session-only opt-out: tapping the dot disables dock mode until the
-    // charger is unplugged and replugged (charging flips false → true).
-    var dockSessionDisabled by remember { mutableStateOf(false) }
 
-    // Glance bar drag offset (persisted across sessions)
-    var glanceOffsetX by remember { mutableFloatStateOf(prefs.glanceBarOffsetX) }
-    var glanceOffsetY by remember { mutableFloatStateOf(prefs.glanceBarOffsetY) }
 
-    // Daily tip dialog state. `tipShown` decides whether the overlay is
-    // visible at all; `tipCursor` is the index inside [LauncherTips.ALL]
-    // currently being displayed (lets "Next" walk forward without
-    // dismissing the dialog).
-    var tipShown by remember { mutableStateOf(false) }
-    var tipCursor by remember { mutableStateOf(0) }
-    // "How did it go?" prompt shown right after marking a habit done when the
-    // habit opted in. Holds the habit's (id, name) or null when hidden.
-    var howItWentHabit by remember { mutableStateOf<Pair<String, String>?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
     // Essentials / Notifications / Tasks / Settings all live on this one
@@ -321,13 +292,6 @@ fun HomeScreen(
     com.vkpdeveloper.ftw.ui.compose.glass.BlurWallpaper(
         isGlass && homeView != HomeView.ESSENTIALS && homeView != HomeView.WIDGETS,
     )
-    var dockExpanded by remember { mutableStateOf(false) }
-    var sheetTarget by remember { mutableStateOf<AppSheetTarget?>(null) }
-    var linkSheet by remember { mutableStateOf<SavedLink?>(null) }
-    var shortcutSheet by remember { mutableStateOf<PinnedShortcut?>(null) }
-    // A long-press on empty home space offers "Edit home page"; tapping it
-    // turns on editing, where names can be dragged into a new order.
-    var editPrompt by remember { mutableStateOf(false) }
     var editingHome by rememberSaveable { mutableStateOf(false) }
     // The same long-press, pill and Done on the Widgets view (Settings > Labs).
     var editingWidgets by rememberSaveable { mutableStateOf(false) }
@@ -344,15 +308,10 @@ fun HomeScreen(
     // Read only in TaskDraftScope and in callbacks, so typing recomposes the dock alone.
     val taskDraftState = rememberSaveable { mutableStateOf("") }
     var taskDraft by taskDraftState
-    var taskTyping by remember { mutableStateOf(false) }
-    // A held task's sheet, and the task whose text is in the field for editing.
-    // What was being typed before Edit is put back when editing ends.
-    var taskSheet by remember { mutableStateOf<HeldTask?>(null) }
+    // The task whose text is in the field for editing. What was being typed
+    // before Edit is put back when editing ends.
     var editingTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingDate by rememberSaveable { mutableStateOf("") }
-    // "Keep as text" on the label: this draft's day words stay plain words.
-    var keepAsText by remember { mutableStateOf(false) }
-    var laterOpen by remember { mutableStateOf(false) }
     var draftBeforeEdit by rememberSaveable { mutableStateOf("") }
     fun endTaskEdit() {
         if (editingTaskId == null) return
@@ -360,9 +319,6 @@ fun HomeScreen(
         taskDraft = draftBeforeEdit
         draftBeforeEdit = ""
     }
-    // Tasks shrinking out of the list after Delete or Move to tomorrow; the
-    // write happens once the row is gone.
-    var leavingTasks by remember { mutableStateOf(emptyMap<String, TaskLeave>()) }
     val focusManager = LocalFocusManager.current
     var tourStep by remember {
         mutableStateOf(prefs.homeTourStep?.let { name -> TourStep.entries.firstOrNull { it.name == name } })
@@ -371,13 +327,6 @@ fun HomeScreen(
         tourStep = step
         prefs.homeTourStep = step?.name
     }
-    var dockBounds by remember { mutableStateOf<Rect?>(null) }
-    var lineBounds by remember { mutableStateOf<Rect?>(null) }
-    var lineShown by remember { mutableStateOf(false) }
-    var firstNameBounds by remember { mutableStateOf<Rect?>(null) }
-    var findAppsBounds by remember { mutableStateOf<Rect?>(null) }
-    // Find apps, and Add app while editing: tick names, then add them all at once.
-    var pickingApps by remember { mutableStateOf(false) }
     val endTour = { goToTourStep(null) }
     BackHandler(enabled = tourStep != null) { endTour() }
     val showTour = {
@@ -400,7 +349,6 @@ fun HomeScreen(
         host?.startListening()
         onStopOrDispose { host?.stopListening() }
     }
-    var profileSheet by remember { mutableStateOf(false) }
 
     // Pressing home while already home goes back to Essentials, like any launcher.
     DisposableEffect(context) {
@@ -413,29 +361,29 @@ fun HomeScreen(
             DockHandoff.pendingHomeView = null
             focusManager.clearFocus()
             homeView = view
-            dockExpanded = false
-            sheetTarget = null
-            linkSheet = null
-            shortcutSheet = null
-            taskSheet = null
-            editPrompt = false
+            ui.dockExpanded = false
+            ui.sheetTarget = null
+            ui.linkSheet = null
+            ui.shortcutSheet = null
+            ui.taskSheet = null
+            ui.editPrompt = false
             editingHome = false
             editingWidgets = false
         }
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    BackHandler(enabled = taskTyping || sheetTarget != null || linkSheet != null || shortcutSheet != null || taskSheet != null || dockExpanded || editPrompt || editingHome || editingWidgets || homeView != HomeView.ESSENTIALS) {
+    BackHandler(enabled = ui.taskTyping || ui.sheetTarget != null || ui.linkSheet != null || ui.shortcutSheet != null || ui.taskSheet != null || ui.dockExpanded || ui.editPrompt || editingHome || editingWidgets || homeView != HomeView.ESSENTIALS) {
         when {
-            taskSheet != null -> taskSheet = null
-            taskTyping -> focusManager.clearFocus()
+            ui.taskSheet != null -> ui.taskSheet = null
+            ui.taskTyping -> focusManager.clearFocus()
             editingHome -> editingHome = false
             editingWidgets -> editingWidgets = false
-            editPrompt -> editPrompt = false
-            sheetTarget != null -> sheetTarget = null
-            linkSheet != null -> linkSheet = null
-            shortcutSheet != null -> shortcutSheet = null
-            dockExpanded -> dockExpanded = false
+            ui.editPrompt -> ui.editPrompt = false
+            ui.sheetTarget != null -> ui.sheetTarget = null
+            ui.linkSheet != null -> ui.linkSheet = null
+            ui.shortcutSheet != null -> ui.shortcutSheet = null
+            ui.dockExpanded -> ui.dockExpanded = false
             else -> homeView = HomeView.ESSENTIALS
         }
     }
@@ -447,9 +395,9 @@ fun HomeScreen(
         if (homeView != HomeView.WIDGETS) editingWidgets = false
         if (homeView != HomeView.TASKS) {
             focusManager.clearFocus()
-            taskTyping = false
-            taskSheet = null
-            laterOpen = false
+            ui.taskTyping = false
+            ui.taskSheet = null
+            ui.laterOpen = false
             endTaskEdit()
         }
         if (previousView == HomeView.SETTINGS && homeView != HomeView.SETTINGS) {
@@ -533,9 +481,9 @@ fun HomeScreen(
     // the minimal home, so with dock mode off there is nothing to keep fresh.
     val clockShown = !MINIMAL_HOME || dockModeEnabled
     fun refreshClock() {
-        if (!MINIMAL_HOME) dateText = buildDateText(context, prefs)
-        timeText = buildTimeText(context)
-        dockSubtitle = buildDockSubtitle(context)
+        if (!MINIMAL_HOME) ui.dateText = buildDateText(context, prefs)
+        ui.timeText = buildTimeText(context)
+        ui.dockSubtitle = buildDockSubtitle(context)
     }
     // Recompute date text whenever date/time visibility changes or status bar pref changes
     LaunchedEffect(toggleDateTimeTick, prefs.dateTimeVisibility, prefs.showStatusBar) {
@@ -554,14 +502,14 @@ fun HomeScreen(
                     val charging = isChargingFromIntent(i)
                     // Charger replugged: clear the session opt-out so the next
                     // docking session honours the dock mode setting again.
-                    if (charging && !dockCharging) dockSessionDisabled = false
-                    dockCharging = charging
+                    if (charging && !ui.dockCharging) ui.dockSessionDisabled = false
+                    ui.dockCharging = charging
                 }
                 if (!MINIMAL_HOME) {
-                    glanceParts = GlanceBar.buildParts(
+                    ui.glanceParts = GlanceBar.buildParts(
                         context = context,
-                        todaySpend = todaySpend,
-                        todaySteps = todaySteps,
+                        todaySpend = ui.todaySpend,
+                        todaySteps = ui.todaySteps,
                     )
                 }
             }
@@ -578,11 +526,11 @@ fun HomeScreen(
     // Accelerometer listener for dock mode — only registered while dock mode is
     // enabled and the phone is charging, so it costs nothing the rest of the
     // time. Decides "physical landscape" from gravity on the X/Y axes.
-    DisposableEffect(dockModeEnabled, dockCharging) {
+    DisposableEffect(dockModeEnabled, ui.dockCharging) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        if (!dockModeEnabled || !dockCharging || accel == null) {
-            dockLandscape = false
+        if (!dockModeEnabled || !ui.dockCharging || accel == null) {
+            ui.dockLandscape = false
             onDispose { }
         } else {
             val listener = object : SensorEventListener {
@@ -593,13 +541,13 @@ fun HomeScreen(
                     // before flipping; inside that band the current orientation
                     // sticks, so resting near the diagonal can't flicker.
                     if (abs(ax) > abs(ay) + DOCK_AXIS_MARGIN && abs(ax) > DOCK_LANDSCAPE_THRESHOLD) {
-                        dockLandscape = true
+                        ui.dockLandscape = true
                         // ax > 0 → the device's right edge points up (rotated
                         // counter-clockwise), so the clock rotates +90°
                         // clockwise to read upright; ax < 0 → the mirror case.
-                        dockClockwise = ax > 0f
+                        ui.dockClockwise = ax > 0f
                     } else if (abs(ay) > abs(ax) + DOCK_AXIS_MARGIN && abs(ay) > DOCK_LANDSCAPE_THRESHOLD) {
-                        dockLandscape = false
+                        ui.dockLandscape = false
                     }
                 }
 
@@ -617,11 +565,11 @@ fun HomeScreen(
             SpentsDatabase.getInstance(context).spentsDao()
                 .observeDailySpend(SpentsCalendar.today())
                 .collect { total ->
-                    todaySpend = total
-                    glanceParts = GlanceBar.buildParts(
+                    ui.todaySpend = total
+                    ui.glanceParts = GlanceBar.buildParts(
                         context = context,
                         todaySpend = total,
-                        todaySteps = todaySteps,
+                        todaySteps = ui.todaySteps,
                     )
                 }
         }
@@ -629,15 +577,15 @@ fun HomeScreen(
 
     fun refreshSteps() {
         if (MINIMAL_HOME || !prefs.glanceShowSteps) {
-            todaySteps = null
+            ui.todaySteps = null
             return
         }
         coroutineScope.launch {
-            todaySteps = runCatching { HealthSteps.readTodaySteps(context.applicationContext) }.getOrNull()
-            glanceParts = GlanceBar.buildParts(
+            ui.todaySteps = runCatching { HealthSteps.readTodaySteps(context.applicationContext) }.getOrNull()
+            ui.glanceParts = GlanceBar.buildParts(
                 context = context,
-                todaySpend = todaySpend,
-                todaySteps = todaySteps,
+                todaySpend = ui.todaySpend,
+                todaySteps = ui.todaySteps,
             )
         }
     }
@@ -645,18 +593,17 @@ fun HomeScreen(
     LaunchedEffect(prefs.glanceShowSteps) { refreshSteps() }
 
     // Observe habits
-    var habitsRegistryTick by remember { mutableIntStateOf(0) }
     DisposableEffect(Unit) {
-        val listener: () -> Unit = { habitsRegistryTick++ }
+        val listener: () -> Unit = { ui.habitsRegistryTick++ }
         HabitsRegistry.listeners.add(listener)
         onDispose { HabitsRegistry.listeners.remove(listener) }
     }
     suspend fun reloadHabits(repo: HabitsRepository) {
-        habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
+        ui.habits = runCatching { repo.snapshotForHome() }.getOrDefault(emptyList())
         // The week of dots is only drawn by the full home's habits mode.
-        if (!MINIMAL_HOME) recentHabits = runCatching { repo.recentForHome() }.getOrDefault(emptyList())
+        if (!MINIMAL_HOME) ui.recentHabits = runCatching { repo.recentForHome() }.getOrDefault(emptyList())
     }
-    LaunchedEffect(habitsRegistryTick) {
+    LaunchedEffect(ui.habitsRegistryTick) {
         val repo = HabitsRepository(context.applicationContext)
         // Room emits the current value first, which doubles as the initial load.
         repo.observeChangeTicks().collect { reloadHabits(repo) }
@@ -667,14 +614,12 @@ fun HomeScreen(
     val tasksRepo = remember(context) { TasksRepository(context.applicationContext) }
     // Timed tasks lead, earliest first; untimed ones keep the order they were added.
     val byTime = compareBy<TaskItem, String?>(nullsLast()) { it.time }
-    // The day the lists were last read for; a resume on a new day re-reads them.
-    var tasksDay by remember { mutableStateOf("") }
     suspend fun reloadTasks() {
-        tasksDay = TaskDay.today()
-        tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList()).sortedWith(byTime)
-        laterTasks = runCatching { tasksRepo.laterTasks() }.getOrDefault(emptyList())
+        ui.tasksDay = TaskDay.today()
+        ui.tasks = runCatching { tasksRepo.todayTasks() }.getOrDefault(emptyList()).sortedWith(byTime)
+        ui.laterTasks = runCatching { tasksRepo.laterTasks() }.getOrDefault(emptyList())
             .map { (date, dayTasks) -> date to dayTasks.sortedWith(byTime) }
-        otherTasks = otherProfileTasks(context, tasksRepo)
+        ui.otherTasks = otherProfileTasks(context, tasksRepo)
     }
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     // "8/11" is read in the phone's own day and month order.
@@ -686,16 +631,11 @@ fun HomeScreen(
     // on opening Tasks and on resume there, rather than per keystroke, because it
     // involves reading stored credentials; a stale `false` only costs a local comma split.
     val taskPlanner = remember(context) { TaskPlanner(context.applicationContext) }
-    var taskAiAvailable by remember { mutableStateOf(false) }
-    var taskPlanning by remember { mutableStateOf(false) }
-    // Owned here, not in the composer, because the root gesture handler below
-    // has to know when a field is focused.
-    var taskComposing by remember { mutableStateOf(false) }
     val imeVisible = ComposeInsets.isImeVisible
     // The system spends the first back press hiding the keyboard without
     // telling us, so a keyboard going away is what ends typing a task.
     LaunchedEffect(imeVisible) {
-        if (!imeVisible && taskTyping) focusManager.clearFocus()
+        if (!imeVisible && ui.taskTyping) focusManager.clearFocus()
     }
     // The keyboard's edge, or the nav bar's when it is down. Read at layout, so
     // the keyboard sliding moves the dock without recomposing home every frame.
@@ -711,7 +651,7 @@ fun HomeScreen(
     }
     val tasksOpen = homeView == HomeView.TASKS
     suspend fun checkTaskAi() {
-        taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
+        ui.taskAiAvailable = runCatching { taskPlanner.isAvailable() }.getOrDefault(false)
     }
     LaunchedEffect(tasksOpen) { if (tasksOpen) checkTaskAi() }
 
@@ -722,7 +662,7 @@ fun HomeScreen(
      * call fails the local split still lands so the typing isn't lost.
      */
     suspend fun addTypedTask(text: String, line: TaskLine?, readDays: Boolean) {
-        val plan = TaskInputClassifier.classify(line?.text ?: text, taskAiAvailable)
+        val plan = TaskInputClassifier.classify(line?.text ?: text, ui.taskAiAvailable)
         val texts = when (plan) {
             is TaskInputPlan.Single -> listOf(plan.text)
             is TaskInputPlan.LocalSplit -> plan.texts
@@ -730,9 +670,9 @@ fun HomeScreen(
                 // The model's output is never shown for editing — it is parsed
                 // into tasks and added. A tick marks the moment they appear,
                 // since the user is no longer looking at a field they submitted.
-                taskPlanning = true
+                ui.taskPlanning = true
                 val planned = taskPlanner.plan(plan.text).getOrNull()?.takeIf { it.isNotEmpty() }
-                taskPlanning = false
+                ui.taskPlanning = false
                 planned ?: plan.fallback
             }
         }
@@ -753,17 +693,17 @@ fun HomeScreen(
         if (added.isNotEmpty()) Analytics.use(context, Analytics.Feature.TASK_ADD, Analytics.Source.HOME)
         entries.firstOrNull { it !in added }?.let { missed ->
             val day = TaskWhen.day(missed.date ?: today, today)
-            context.showToast("$day already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
+            context.showToast("$day already has ${TasksRepository.MAX_TASKS_PER_DAY} ui.tasks")
         }
         // Tasks for another day don't appear in today's list, so say where they went.
         val elsewhere = added.filter { (it.date ?: today) != today }
         if (elsewhere.isNotEmpty()) {
             val message = elsewhere.singleOrNull()
                 ?.let { "Added to ${whereLabel(it.date!!, it.time, is24Hour)}" }
-                ?: "Added ${elsewhere.size} tasks to later days"
+                ?: "Added ${elsewhere.size} ui.tasks to later days"
             FtwToast.show(context, ToastMessage(message, action = "View", onAction = {
                 focusManager.clearFocus()
-                laterOpen = true
+                ui.laterOpen = true
             }))
         }
     }
@@ -780,7 +720,7 @@ fun HomeScreen(
         loadedProfile = profileState.activeId
         viewModel.refreshHome(false)
         reloadTasks()
-        habits = runCatching { HabitsRepository(context.applicationContext).snapshotForHome() }.getOrDefault(emptyList())
+        ui.habits = runCatching { HabitsRepository(context.applicationContext).snapshotForHome() }.getOrDefault(emptyList())
     }
     LaunchedEffect(dockViews) {
         if (homeView !in dockViews) homeView = HomeView.ESSENTIALS
@@ -806,7 +746,7 @@ fun HomeScreen(
         }
     }
     // Rules wait while a task is being typed.
-    LaunchedEffect(taskTyping) { ProfileAuto.setTyping(context, taskTyping) }
+    LaunchedEffect(ui.taskTyping) { ProfileAuto.setTyping(context, ui.taskTyping) }
 
     // React to lifecycle resume — populate screen, status bar, default launcher check.
     // The first resume arrives with the first composition, whose effects above
@@ -837,16 +777,16 @@ fun HomeScreen(
                 if (prefs.showStatusBar) showStatusBar(context) else hideStatusBar(context)
                 if (!MINIMAL_HOME) {
                     // Refresh glance parts on every resume so battery/alarm stay current
-                    glanceParts = GlanceBar.buildParts(
+                    ui.glanceParts = GlanceBar.buildParts(
                         context = context,
-                        todaySpend = todaySpend,
-                        todaySteps = todaySteps,
+                        todaySpend = ui.todaySpend,
+                        todaySteps = ui.todaySteps,
                     )
                     refreshSteps()
                 }
                 // Edits anywhere arrive through `TasksRepository.changes`; a new
                 // day needs a re-read, since `todayTasks()` performs the rollover.
-                if (!first && tasksDay != TaskDay.today()) coroutineScope.launch { reloadTasks() }
+                if (!first && ui.tasksDay != TaskDay.today()) coroutineScope.launch { reloadTasks() }
                 // Re-checked here so connecting AI in Settings and coming
                 // straight back changes what the composer offers.
                 if (!first && tasksOpenNow) coroutineScope.launch { checkTaskAi() }
@@ -855,12 +795,12 @@ fun HomeScreen(
                 // locally, and (c) we haven't already shown one today.
                 // The home tour is enough for day one: count it as today's tip.
                 if (tourStep != null) markTipShownToday(prefs)
-                if (!tipShown && shouldShowTipNow(prefs)) {
+                if (!ui.tipShown && shouldShowTipNow(prefs)) {
                     val tips = LauncherTips.ALL
                     if (tips.isNotEmpty()) {
                         markTipShownToday(prefs)
-                        tipCursor = prefs.tipIndex.coerceIn(0, tips.size - 1)
-                        tipShown = true
+                        ui.tipCursor = prefs.tipIndex.coerceIn(0, tips.size - 1)
+                        ui.tipShown = true
                     }
                 }
                 // Auto-pull: detect external changes to config.json / habit.json.
@@ -901,16 +841,16 @@ fun HomeScreen(
         }
         // Home is only the session while it runs.
         homeView = HomeView.ESSENTIALS
-        dockExpanded = false
-        editPrompt = false
+        ui.dockExpanded = false
+        ui.editPrompt = false
         editingHome = false
         editingWidgets = false
         deepStartSheet = false
     }
 
     val openSearch = {
-        dockExpanded = false
-        editPrompt = false
+        ui.dockExpanded = false
+        ui.editPrompt = false
         onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false)
     }
 
@@ -919,23 +859,23 @@ fun HomeScreen(
     // key, scrolling the field — reads as a full swipe, opens the app drawer,
     // and takes the half-typed text with it.
     val lineGapPx = with(LocalDensity.current) { 20.dp.toPx() }
-    val rootGestures = remember(prefs, taskComposing, taskTyping, homeView, dockExpanded, sheetTarget, linkSheet, shortcutSheet, editPrompt, editingHome, editingWidgets, profileState, deepModeActive) {
+    val rootGestures = remember(prefs, ui.taskComposing, ui.taskTyping, homeView, ui.dockExpanded, ui.sheetTarget, ui.linkSheet, ui.shortcutSheet, ui.editPrompt, editingHome, editingWidgets, profileState, deepModeActive) {
         if (deepModeActive) {
             FtwGestures(onDoubleClick = onDoubleTapToLock, onSwipeDown = { expandNotificationDrawer(context) })
-        } else if (taskComposing || editingHome || editingWidgets) {
+        } else if (ui.taskComposing || editingHome || editingWidgets) {
             FtwGestures()
-        } else if (taskTyping) {
+        } else if (ui.taskTyping) {
             // A tap outside the field puts the keyboard away; nothing else fires.
             FtwGestures(onClick = { focusManager.clearFocus() })
         } else if (homeView == HomeView.SETTINGS) {
             // Settings rows own every touch; only a tap outside closes the dock.
-            FtwGestures(onClick = { if (dockExpanded) dockExpanded = false })
+            FtwGestures(onClick = { if (ui.dockExpanded) ui.dockExpanded = false })
         } else {
             FtwGestures(
                 onClick = {
                     when {
-                        editPrompt -> editPrompt = false
-                        dockExpanded -> dockExpanded = false
+                        ui.editPrompt -> ui.editPrompt = false
+                        ui.dockExpanded -> ui.dockExpanded = false
                         else -> viewModel.checkForMessages.call()
                     }
                 },
@@ -943,16 +883,16 @@ fun HomeScreen(
                 // Only on Essentials and Widgets: in the lists a long-press means an app.
                 onLongClick = if (homeView != HomeView.ESSENTIALS && homeView != HomeView.WIDGETS) null else {
                     {
-                        dockExpanded = false
-                        editPrompt = true
+                        ui.dockExpanded = false
+                        ui.editPrompt = true
                         context.hapticTick()
                     }
                 },
                 // Swipe up opens search, as on most launchers. Pages that scroll keep
                 // the drag and open it from a pull past their end (AppNameList, WidgetsPage).
-                onSwipeUp = if (sheetTarget != null || linkSheet != null || shortcutSheet != null) null else openSearch,
+                onSwipeUp = if (ui.sheetTarget != null || ui.linkSheet != null || ui.shortcutSheet != null) null else openSearch,
                 // With the app sheet up, a swipe down belongs to the sheet.
-                onSwipeDown = if (sheetTarget != null || linkSheet != null || shortcutSheet != null) null else {
+                onSwipeDown = if (ui.sheetTarget != null || ui.linkSheet != null || ui.shortcutSheet != null) null else {
                     {
                         Analytics.use(context, Analytics.Feature.NOTIFICATIONS_PULL, Analytics.Source.HOME)
                         expandNotificationDrawer(context)
@@ -969,8 +909,8 @@ fun HomeScreen(
                 // own gestures: profile swipes start above both, with 20dp to spare
                 // over the line. With no line, the dock's top is the edge.
                 sidewaysAbove = {
-                    val line = lineBounds?.takeIf { lineShown }
-                    line?.let { it.top - lineGapPx } ?: dockBounds?.top ?: Float.POSITIVE_INFINITY
+                    val line = ui.lineBounds?.takeIf { ui.lineShown }
+                    line?.let { it.top - lineGapPx } ?: ui.dockBounds?.top ?: Float.POSITIVE_INFINITY
                 },
             )
         }
@@ -989,7 +929,7 @@ fun HomeScreen(
         // landscape (e.g. a tablet with auto-rotate), the canvas is landscape
         // so the clock needs no rotation; otherwise the activity stayed
         // portrait and we rotate the clock ±90° to sit upright for the viewer.
-        val dockActive = dockModeEnabled && dockCharging && dockLandscape && !dockSessionDisabled
+        val dockActive = dockModeEnabled && ui.dockCharging && ui.dockLandscape && !ui.dockSessionDisabled
         // dockActive flips instantly; dockAlpha animates so the dock face and
         // the home content crossfade instead of hard-cutting. Home blocks fade
         // by homeContentAlpha, the dock face fades in by dockAlpha.
@@ -1024,7 +964,7 @@ fun HomeScreen(
             LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val dockClockRotation = when {
             uiAlreadyLandscape -> 0f
-            dockClockwise -> 90f
+            ui.dockClockwise -> 90f
             else -> -90f
         }
 
@@ -1033,7 +973,7 @@ fun HomeScreen(
         // a bottom-aligned list grows up into the clock's fixed 56dp band and
         // the two overlap. The clock is the thing you can spare for the moment
         // you're typing.
-        if (!MINIMAL_HOME && homeContentShown && !taskComposing && !deepModeActive && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
+        if (!MINIMAL_HOME && homeContentShown && !ui.taskComposing && !deepModeActive && prefs.dateTimeVisibility != Constants.DateTime.OFF) {
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
@@ -1044,7 +984,7 @@ fun HomeScreen(
             ) {
                 if (Constants.DateTime.isTimeVisible(prefs.dateTimeVisibility)) {
                     CountUpClock(
-                        time = timeText,
+                        time = ui.timeText,
                         modifier = Modifier.ftwGestures(
                             FtwGestures(
                                 onClick = { openClock(context, prefs, viewModel) },
@@ -1060,7 +1000,7 @@ fun HomeScreen(
                 }
                 if (Constants.DateTime.isDateVisible(prefs.dateTimeVisibility)) {
                     FtwText(
-                        text = dateText,
+                        text = ui.dateText,
                         glow = !glass,
                         style = if (glass) FtwTheme.typography.dateText.copy(shadow = GLASS_LIFT) else FtwTheme.typography.dateText,
                         modifier = Modifier
@@ -1078,7 +1018,7 @@ fun HomeScreen(
                             ),
                     )
                 }
-                if (habits.isNotEmpty() && !deepModeActive && homeContent != Constants.HomeContent.HABITS) {
+                if (ui.habits.isNotEmpty() && !deepModeActive && homeContent != Constants.HomeContent.HABITS) {
                     val view = LocalView.current
                     // Wraps instead of running off the edge once three or more
                     // habits (or one long name) no longer fit on a single line.
@@ -1088,7 +1028,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp, horizontalAlignment),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        habits.forEach { item ->
+                        ui.habits.forEach { item ->
                             HabitChip(
                                 item = item,
                                 onTap = {
@@ -1106,7 +1046,7 @@ fun HomeScreen(
                                             }.onSuccess { state ->
                                                 if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
                                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
-                                                    howItWentHabit = item.definition.id to item.definition.name
+                                                    ui.howItWentHabit = item.definition.id to item.definition.name
                                                 }
                                             }
                                         }
@@ -1259,12 +1199,12 @@ fun HomeScreen(
             )
         }
 
-        howItWentHabit?.let { (habitId, habitName) ->
+        ui.howItWentHabit?.let { (habitId, habitName) ->
             HabitNoteSheet(
                 habitName = habitName,
-                onDismiss = { howItWentHabit = null },
+                onDismiss = { ui.howItWentHabit = null },
                 onSave = { note ->
-                    howItWentHabit = null
+                    ui.howItWentHabit = null
                     coroutineScope.launch {
                         runCatching {
                             HabitsRepository(context.applicationContext)
@@ -1281,8 +1221,8 @@ fun HomeScreen(
                     icon = R.drawable.ic_hi_essentials,
                     title = "No essentials yet",
                     action = "Find apps",
-                    onAction = { pickingApps = true },
-                    actionModifier = Modifier.onGloballyPositioned { findAppsBounds = it.boundsInRoot() },
+                    onAction = { ui.pickingApps = true },
+                    actionModifier = Modifier.onGloballyPositioned { ui.findAppsBounds = it.boundsInRoot() },
                     modifier = Modifier
                         .align(Alignment.Center)
                         .fadeAlpha { appsAlpha.value * homeContentAlpha.value },
@@ -1326,7 +1266,7 @@ fun HomeScreen(
                                     .padding(vertical = APP_ROW_PADDING - 6.dp)
                                     .homePress(addPress)
                                     .homeSurface()
-                                    .clickable(interactionSource = addPress, indication = homeIndication(), role = Role.Button) { pickingApps = true }
+                                    .clickable(interactionSource = addPress, indication = homeIndication(), role = Role.Button) { ui.pickingApps = true }
                                     .padding(horizontal = 18.dp, vertical = 12.dp),
                             ) {
                                 Icon(
@@ -1344,7 +1284,7 @@ fun HomeScreen(
                     Box(
                         modifier = rowModifier
                             .then(
-                                if (index == 0) Modifier.onGloballyPositioned { firstNameBounds = it.boundsInRoot() }
+                                if (index == 0) Modifier.onGloballyPositioned { ui.firstNameBounds = it.boundsInRoot() }
                                 else Modifier,
                             )
                             .then(if (editingHome) Modifier else Modifier.ftwGestures(
@@ -1372,13 +1312,13 @@ fun HomeScreen(
                                         val link = app.linkId?.let { id -> savedLinks.firstOrNull { it.id == id } }
                                         val shortcut = if (app.isShortcut) PinnedShortcuts.find(app.pkg, app.user) else null
                                         if (link != null) {
-                                            linkSheet = link
+                                            ui.linkSheet = link
                                         } else if (shortcut != null) {
-                                            shortcutSheet = shortcut
+                                            ui.shortcutSheet = shortcut
                                         } else if (app.isShortcut) {
                                             context.showToast("Make FTW your home app first")
                                         } else {
-                                            sheetTarget = AppSheetTarget(
+                                            ui.sheetTarget = AppSheetTarget(
                                                 app = AppModel(
                                                     app.label,
                                                     null,
@@ -1432,7 +1372,7 @@ fun HomeScreen(
             }
         }
 
-        if (homeContentShown && !deepModeActive && homeContent == Constants.HomeContent.HABITS && recentHabits.isNotEmpty()) {
+        if (homeContentShown && !deepModeActive && homeContent == Constants.HomeContent.HABITS && ui.recentHabits.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1442,7 +1382,7 @@ fun HomeScreen(
                 verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
                 horizontalAlignment = horizontalAlignment,
             ) {
-                recentHabits.forEach { item ->
+                ui.recentHabits.forEach { item ->
                     HabitHistoryRow(
                         item = item,
                         horizontalAlignment = horizontalAlignment,
@@ -1455,7 +1395,7 @@ fun HomeScreen(
                                     }.onSuccess { state ->
                                         if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
                                         if (state?.isDoneToday == true && item.definition.askHowItWent) {
-                                            howItWentHabit = item.definition.id to item.definition.name
+                                            ui.howItWentHabit = item.definition.id to item.definition.name
                                         }
                                     }
                                 }
@@ -1478,22 +1418,22 @@ fun HomeScreen(
 
         if (homeContentShown && !deepModeActive && homeContent == Constants.HomeContent.TASKS) {
             HomeTasksColumn(
-                tasks = tasks,
+                tasks = ui.tasks,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 20.dp)
                     // The 112dp band exists to clear the clock; with the clock
                     // hidden for composing, the list gets that space back
                     // instead of being squeezed against the keyboard.
-                    .padding(top = if (taskComposing) 24.dp else 112.dp, bottom = if (taskComposing) 78.dp else dockTop + 54.dp)
+                    .padding(top = if (ui.taskComposing) 24.dp else 112.dp, bottom = if (ui.taskComposing) 78.dp else dockTop + 54.dp)
                     .fadeAlpha { appsAlpha.value * homeContentAlpha.value },
                 bottomAligned = bottomAlignment,
                 horizontalAlignment = horizontalAlignment,
                 textAlign = textAlign,
-                aiAvailable = taskAiAvailable,
-                planning = taskPlanning,
-                composing = taskComposing,
-                onComposingChange = { taskComposing = it },
+                aiAvailable = ui.taskAiAvailable,
+                planning = ui.taskPlanning,
+                composing = ui.taskComposing,
+                onComposingChange = { ui.taskComposing = it },
                 onToggle = { task ->
                     coroutineScope.launch {
                         runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) }
@@ -1509,13 +1449,13 @@ fun HomeScreen(
         }
 
         // Glance bar — native Compose icons + draggable
-        if (!MINIMAL_HOME && homeContentShown && !deepModeActive && glanceParts.isNotEmpty()) {
+        if (!MINIMAL_HOME && homeContentShown && !deepModeActive && ui.glanceParts.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = dockTop + 8.dp)
                     .fadeAlpha { homeContentAlpha.value }
-                    .offset { IntOffset(glanceOffsetX.roundToInt(), glanceOffsetY.roundToInt()) }
+                    .offset { IntOffset(ui.glanceOffsetX.roundToInt(), ui.glanceOffsetY.roundToInt()) }
                     .pointerInput(Unit) {
                         // Low-level handler: consume DOWN immediately so the outer
                         // ftwGestures cannot race with this drag (it uses
@@ -1535,14 +1475,14 @@ fun HomeScreen(
                                     change.consume()
                                     if (change.pressed) {
                                         val delta = change.position - lastPosition
-                                        glanceOffsetX += delta.x
-                                        glanceOffsetY += delta.y
+                                        ui.glanceOffsetX += delta.x
+                                        ui.glanceOffsetY += delta.y
                                         lastPosition = change.position
                                         moved = true
                                     } else {
                                         if (moved) {
-                                            prefs.glanceBarOffsetX = glanceOffsetX
-                                            prefs.glanceBarOffsetY = glanceOffsetY
+                                            prefs.glanceBarOffsetX = ui.glanceOffsetX
+                                            prefs.glanceBarOffsetY = ui.glanceOffsetY
                                         }
                                         break
                                     }
@@ -1553,7 +1493,7 @@ fun HomeScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                glanceParts.forEachIndexed { index, part ->
+                ui.glanceParts.forEachIndexed { index, part ->
                     if (index > 0) {
                         FtwText(
                             text = "  ·  ",
@@ -1588,34 +1528,34 @@ fun HomeScreen(
             exit = fadeOut(tween(VIEW_FADE_MS)),
         ) {
             HomeTasksList(
-                tasks = tasks,
-                habits = habits,
-                planning = taskPlanning,
+                tasks = ui.tasks,
+                habits = ui.habits,
+                planning = ui.taskPlanning,
                 editingId = editingTaskId,
-                leaving = leavingTasks.keys,
+                leaving = ui.leavingTasks.keys,
                 topInset = statusTop + 24.dp,
                 // Clears the dock, and while typing the keyboard plus a field
                 // that may have grown a few lines.
-                bottomInset = DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + if (taskTyping) 64.dp else 8.dp,
+                bottomInset = DOCK_BOTTOM_MARGIN + DOCK_HEIGHT + if (ui.taskTyping) 64.dp else 8.dp,
                 modifier = aboveKeyboard,
                 onToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
-                onHold = { task -> taskSheet = HeldTask(task, TaskDay.today()) },
-                later = laterTasks,
-                laterOpen = laterOpen,
-                onLaterOpenChange = { laterOpen = it },
+                onHold = { task -> ui.taskSheet = HeldTask(task, TaskDay.today()) },
+                later = ui.laterTasks,
+                laterOpen = ui.laterOpen,
+                onLaterOpenChange = { ui.laterOpen = it },
                 onLaterToggle = { task, date ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done, date) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
-                onLaterHold = { task, date -> taskSheet = HeldTask(task, date) },
-                others = otherTasks,
+                onLaterHold = { task, date -> ui.taskSheet = HeldTask(task, date) },
+                others = ui.otherTasks,
                 onOtherToggle = { task ->
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
-                onPullUpAtBottom = if (taskTyping || editingTaskId != null) null else openSearch,
+                onPullUpAtBottom = if (ui.taskTyping || editingTaskId != null) null else openSearch,
                 onLeft = { task ->
-                    val leave = leavingTasks[task.id]
+                    val leave = ui.leavingTasks[task.id]
                     coroutineScope.launch {
                         when (leave) {
                             TaskLeave.DELETE -> deleteTask(context, tasksRepo, task, TaskDay.today(), coroutineScope)
@@ -1625,7 +1565,7 @@ fun HomeScreen(
                             }
                             null -> Unit
                         }
-                        leavingTasks = leavingTasks - task.id
+                        ui.leavingTasks = ui.leavingTasks - task.id
                     }
                 },
                 onHabitToggle = { item ->
@@ -1638,12 +1578,12 @@ fun HomeScreen(
                                 val state = repo.markToday(item.definition.id)
                                 if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
-                                    howItWentHabit = item.definition.id to item.definition.name
+                                    ui.howItWentHabit = item.definition.id to item.definition.name
                                 }
                             }
                             // The change ticks follow the newest check-in, so
                             // unmarking an older one would not be noticed.
-                            habits = repo.snapshotForHome()
+                            ui.habits = repo.snapshotForHome()
                         }
                     }
                 },
@@ -1685,7 +1625,7 @@ fun HomeScreen(
                         bottomInset = dockTop + 8.dp + if (waitingSpends > 0) 62.dp else 0.dp,
                         onOpen = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
                         onLongPress = { app ->
-                            sheetTarget = AppSheetTarget(
+                            ui.sheetTarget = AppSheetTarget(
                                 app = app,
                                 essentialSlot = essentials.firstOrNull {
                                     it.pkg == app.appPackage && it.user == app.user.toString()
@@ -1740,9 +1680,9 @@ fun HomeScreen(
         }
 
         // Essentials only: Tasks and Notifications already use this slot.
-        val lineVisible = homeView == HomeView.ESSENTIALS && !dockActive && !deepModeActive && !editPrompt && !editingHome && !taskComposing && !imeVisible
+        val lineVisible = homeView == HomeView.ESSENTIALS && !dockActive && !deepModeActive && !ui.editPrompt && !editingHome && !ui.taskComposing && !imeVisible
         // Hidden, the line leaves composition and its last bounds go stale.
-        SideEffect { lineShown = lineVisible && hasLines }
+        SideEffect { ui.lineShown = lineVisible && hasLines }
         val openLineApp: (String) -> Unit = { pkg ->
             Analytics.use(context, Analytics.Feature.NOW_PLAYING, Analytics.Source.HOME)
             viewModel.selectedApp(AppModel(pkg, null, pkg, null, false, android.os.Process.myUserHandle()), Constants.FLAG_LAUNCH_APP)
@@ -1755,14 +1695,14 @@ fun HomeScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = dockTop + NOW_PLAYING_DOCK_GAP)
-                .onGloballyPositioned { lineBounds = it.boundsInRoot() },
+                .onGloballyPositioned { ui.lineBounds = it.boundsInRoot() },
         )
 
         // At the top, clear of the dock and Now playing, so Copy is hard to miss.
         // Essentials keeps 112dp free up there. Essentials only, like Now playing.
         OtpLine(
             home = homeOtp,
-            visible = homeView == HomeView.ESSENTIALS && !dockActive && !editPrompt && !editingHome && !taskComposing && !imeVisible,
+            visible = homeView == HomeView.ESSENTIALS && !dockActive && !ui.editPrompt && !editingHome && !ui.taskComposing && !imeVisible,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusTop + 8.dp),
@@ -1781,21 +1721,21 @@ fun HomeScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBottom + DOCK_BOTTOM_MARGIN),
             )
-        } else if (!dockActive && !deepModeActive && !taskComposing && (!imeVisible || homeView == HomeView.TASKS)) {
-            val tasksFull = tasks.size >= TasksRepository.MAX_TASKS_PER_DAY
+        } else if (!dockActive && !deepModeActive && !ui.taskComposing && (!imeVisible || homeView == HomeView.TASKS)) {
+            val tasksFull = ui.tasks.size >= TasksRepository.MAX_TASKS_PER_DAY
             val dockModifier = Modifier
                 .align(Alignment.BottomCenter)
                 // Rides on the keyboard's edge, up and back down with it.
                 .then(aboveKeyboard)
                 .padding(bottom = DOCK_BOTTOM_MARGIN)
-                .onGloballyPositioned { dockBounds = it.boundsInRoot() }
-            TaskDraftScope(taskDraftState, keepAsText, dayFirst) { draft, draftLine ->
+                .onGloballyPositioned { ui.dockBounds = it.boundsInRoot() }
+            TaskDraftScope(taskDraftState, ui.keepAsText, dayFirst) { draft, draftLine ->
                 HomeDock(
                     current = homeView,
-                    expanded = dockExpanded,
-                    onExpandedChange = { dockExpanded = it },
+                    expanded = ui.dockExpanded,
+                    onExpandedChange = { ui.dockExpanded = it },
                     onSelect = { view ->
-                        editPrompt = false
+                        ui.editPrompt = false
                         if (view != homeView) context.hapticTick()
                         homeView = view
                     },
@@ -1812,34 +1752,34 @@ fun HomeScreen(
                     onLongPress = if (!profileState.multiple) null else {
                         {
                             context.hapticTick()
-                            dockExpanded = false
-                            profileSheet = true
+                            ui.dockExpanded = false
+                            ui.profileSheet = true
                         }
                     },
                     taskField = if (homeView != HomeView.TASKS) null else DockTaskField(
                         draft = draft,
                         placeholder = if (tasksFull) "Finish a task to add more" else "Type your task",
-                        enabled = editingTaskId != null || (!tasksFull && !taskPlanning),
-                        typing = taskTyping,
+                        enabled = editingTaskId != null || (!tasksFull && !ui.taskPlanning),
+                        typing = ui.taskTyping,
                         editing = editingTaskId != null,
                         onDraftChange = {
                             taskDraft = it
-                            if (it.isBlank()) keepAsText = false
+                            if (it.isBlank()) ui.keepAsText = false
                         },
                         highlights = draftLine?.spans.orEmpty(),
-                        whenLabel = if (taskTyping) draftLine?.let { TaskWhen.label(it.date!!, it.time, is24Hour) } else null,
-                        onKeepAsText = { keepAsText = true },
+                        whenLabel = if (ui.taskTyping) draftLine?.let { TaskWhen.label(it.date!!, it.time, is24Hour) } else null,
+                        onKeepAsText = { ui.keepAsText = true },
                         onTypingChange = { typing ->
-                            taskTyping = typing
-                            if (typing) dockExpanded = false
+                            ui.taskTyping = typing
+                            if (typing) ui.dockExpanded = false
                             // Back or a tap outside drops focus: that cancels an edit.
                             else endTaskEdit()
                         },
                         onSubmit = {
                             val text = taskDraft.trim()
                             val line = draftLine
-                            val readDays = !keepAsText
-                            keepAsText = false
+                            val readDays = !ui.keepAsText
+                            ui.keepAsText = false
                             val editing = editingTaskId
                             if (editing != null) {
                                 val from = editingDate
@@ -1863,7 +1803,7 @@ fun HomeScreen(
         }
 
         AnimatedVisibility(
-            visible = editPrompt && !editingHome && !editingWidgets &&
+            visible = ui.editPrompt && !editingHome && !editingWidgets &&
                 (homeView == HomeView.ESSENTIALS || homeView == HomeView.WIDGETS) && !dockActive,
             enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it / 3 },
             exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 },
@@ -1874,15 +1814,15 @@ fun HomeScreen(
             EditHomePrompt(
                 text = if (homeView == HomeView.WIDGETS) "Edit widgets" else "Edit home page",
                 onClick = {
-                    editPrompt = false
+                    ui.editPrompt = false
                     if (homeView == HomeView.WIDGETS) editingWidgets = true else editingHome = true
                 },
             )
         }
 
         ProfileOverlays(
-            sheetOpen = profileSheet,
-            onSheetOpenChange = { profileSheet = it },
+            sheetOpen = ui.profileSheet,
+            onSheetOpenChange = { ui.profileSheet = it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusTop + 28.dp),
@@ -1892,7 +1832,7 @@ fun HomeScreen(
         val showFirstRun = prefs.firstSettingsOpen
         val showSetDefault = !showFirstRun && tourStep == null && (isDefault == false) && !prefs.hideSetDefaultLauncher
 
-        if (dockActive || deepModeActive || homeView != HomeView.ESSENTIALS || editPrompt || editingHome) {
+        if (dockActive || deepModeActive || homeView != HomeView.ESSENTIALS || ui.editPrompt || editingHome) {
             // nothing else on the home surface while docked, in the lists or editing
         } else if (showFirstRun && !MINIMAL_HOME) {
             FtwText(
@@ -1946,11 +1886,11 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     CountUpClock(
-                        time = timeText,
+                        time = ui.timeText,
                         style = FtwTheme.typography.timeText.copy(fontSize = DOCK_CLOCK_FONT_SIZE),
                     )
                     FtwText(
-                        text = dockSubtitle,
+                        text = ui.dockSubtitle,
                         glow = true,
                         style = FtwTheme.typography.dateText,
                         alpha = DOCK_SUBTITLE_ALPHA,
@@ -1972,7 +1912,7 @@ fun HomeScreen(
                     .size(12.dp)
                     .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(Color.White.copy(alpha = 0.35f))
-                    .clickable { dockSessionDisabled = true },
+                    .clickable { ui.dockSessionDisabled = true },
             )
         }
 
@@ -1989,9 +1929,9 @@ fun HomeScreen(
 
         // Daily tip overlay. Sits last in the Box so it draws on top of
         // everything else and the scrim catches stray gestures.
-        if (tipShown && !dockActive) {
+        if (ui.tipShown && !dockActive) {
             val tips = LauncherTips.ALL
-            val safeIndex = tipCursor.coerceIn(0, tips.size - 1)
+            val safeIndex = ui.tipCursor.coerceIn(0, tips.size - 1)
             val tip: LauncherTip = tips[safeIndex]
             TipDialog(
                 state = TipDialogState(
@@ -2000,18 +1940,18 @@ fun HomeScreen(
                     position = safeIndex + 1,
                     total = tips.size,
                     onNext = {
-                        tipCursor = (safeIndex + 1) % tips.size
+                        ui.tipCursor = (safeIndex + 1) % tips.size
                     },
                     onClose = {
                         // Whatever tip the user last looked at, advance the
                         // catalogue so tomorrow they see the next one.
                         prefs.tipIndex = (safeIndex + 1) % tips.size
-                        tipShown = false
+                        ui.tipShown = false
                     },
                     onDontShowAgain = {
                         prefs.tipsEnabled = false
                         prefs.tipIndex = (safeIndex + 1) % tips.size
-                        tipShown = false
+                        ui.tipShown = false
                     },
                 )
             )
@@ -2020,7 +1960,7 @@ fun HomeScreen(
         tourStep?.let { step ->
             val density = LocalDensity.current
             // The dock's search pill: everything left of the view circle.
-            val searchBounds = dockBounds?.let { dock ->
+            val searchBounds = ui.dockBounds?.let { dock ->
                 with(density) {
                     Rect(
                         left = dock.left + 20.dp.toPx(),
@@ -2033,11 +1973,11 @@ fun HomeScreen(
             HomeTour(
                 step = step,
                 searchBounds = searchBounds,
-                nameBounds = firstNameBounds,
-                findAppsBounds = findAppsBounds.takeIf { essentials.isEmpty() && homeContent == Constants.HomeContent.APPS },
+                nameBounds = ui.firstNameBounds,
+                findAppsBounds = ui.findAppsBounds.takeIf { essentials.isEmpty() && homeContent == Constants.HomeContent.APPS },
                 onFindApps = {
                     endTour()
-                    pickingApps = true
+                    ui.pickingApps = true
                 },
                 onNext = {
                     goToTourStep(when (step) {
@@ -2060,7 +2000,7 @@ fun HomeScreen(
             )
         }
 
-        if (pickingApps) {
+        if (ui.pickingApps) {
             val onHome = remember(essentials) { essentials.map { it.pkg to it.user }.toSet() }
             val apps = remember(appList, onHome) {
                 appList.orEmpty().filter { (it.appPackage to it.user.toString()) !in onHome }
@@ -2071,9 +2011,9 @@ fun HomeScreen(
                 onAdd = { picked ->
                     picked.forEach { Essentials.add(prefs, it) }
                     viewModel.refreshHome(false)
-                    pickingApps = false
+                    ui.pickingApps = false
                 },
-                onClose = { pickingApps = false },
+                onClose = { ui.pickingApps = false },
             )
         }
 
@@ -2084,7 +2024,7 @@ fun HomeScreen(
         // default one grows the container from the empty state, clipping the
         // sheet so it seemed to open out of a corner.
         AnimatedContent(
-            targetState = sheetTarget,
+            targetState = ui.sheetTarget,
             modifier = Modifier.fillMaxSize(),
             transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
             label = "appSheet",
@@ -2092,7 +2032,7 @@ fun HomeScreen(
             target?.let { current ->
                 AppSheet(
                     target = current,
-                    onDismiss = { sheetTarget = null },
+                    onDismiss = { ui.sheetTarget = null },
                     onToggleEssential = {
                         val slot = current.essentialSlot
                         val label = current.app.appLabel
@@ -2105,7 +2045,7 @@ fun HomeScreen(
                             context.showToast("Essentials holds ${Essentials.MAX} apps")
                         }
                         viewModel.refreshHome(false)
-                        sheetTarget = null
+                        ui.sheetTarget = null
                     },
                     onRename = { label ->
                         val slot = current.essentialSlot
@@ -2117,16 +2057,16 @@ fun HomeScreen(
                             viewModel.getAppList()
                         }
                         viewModel.refreshHome(false)
-                        sheetTarget = null
+                        ui.sheetTarget = null
                     },
                     onInfo = {
                         openAppInfo(context, current.app.user, current.app.appPackage)
-                        sheetTarget = null
+                        ui.sheetTarget = null
                     },
                     onSetAliases = { aliases ->
                         AppAliasController.setAliases(context, prefs, current.app.appPackage, aliases)
                         viewModel.getAppList()
-                        sheetTarget = null
+                        ui.sheetTarget = null
                     },
                     onUninstall = {
                         if (context.isSystemApp(current.app.appPackage)) {
@@ -2134,39 +2074,39 @@ fun HomeScreen(
                         } else {
                             context.uninstall(current.app.appPackage)
                         }
-                        sheetTarget = null
+                        ui.sheetTarget = null
                     },
                 )
             }
         }
 
         AnimatedContent(
-            targetState = linkSheet,
+            targetState = ui.linkSheet,
             modifier = Modifier.fillMaxSize(),
             transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
-            label = "linkSheet",
+            label = "ui.linkSheet",
         ) { target ->
             target?.let { link ->
-                LinkSheet(link = link, onDismiss = { linkSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
+                LinkSheet(link = link, onDismiss = { ui.linkSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
             }
         }
 
         AnimatedContent(
-            targetState = shortcutSheet,
+            targetState = ui.shortcutSheet,
             modifier = Modifier.fillMaxSize(),
             transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
-            label = "shortcutSheet",
+            label = "ui.shortcutSheet",
         ) { target ->
             target?.let { shortcut ->
-                ShortcutSheet(shortcut = shortcut, onDismiss = { shortcutSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
+                ShortcutSheet(shortcut = shortcut, onDismiss = { ui.shortcutSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
             }
         }
 
         AnimatedContent(
-            targetState = taskSheet,
+            targetState = ui.taskSheet,
             modifier = Modifier.fillMaxSize(),
             transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
-            label = "taskSheet",
+            label = "ui.taskSheet",
         ) { target ->
             target?.let { held ->
                 val task = held.task
@@ -2174,16 +2114,16 @@ fun HomeScreen(
                 TaskSheet(
                     task = task,
                     moveLabel = if (onToday) "Move to tomorrow" else "Move to today",
-                    onDismiss = { taskSheet = null },
+                    onDismiss = { ui.taskSheet = null },
                     onEdit = {
-                        taskSheet = null
+                        ui.taskSheet = null
                         if (editingTaskId == null) draftBeforeEdit = taskDraft
                         taskDraft = task.text
                         editingTaskId = task.id
                         editingDate = held.date
                     },
                     onMove = {
-                        taskSheet = null
+                        ui.taskSheet = null
                         // Later rows have no leaving motion; the fold just updates.
                         if (!onToday) {
                             coroutineScope.launch {
@@ -2197,16 +2137,16 @@ fun HomeScreen(
                                 tasksRepo.tasksOn(tomorrow).size >= TasksRepository.MAX_TASKS_PER_DAY
                             }.getOrDefault(false)
                             if (full) {
-                                context.showToast("Tomorrow already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks")
+                                context.showToast("Tomorrow already has ${TasksRepository.MAX_TASKS_PER_DAY} ui.tasks")
                             } else {
-                                leavingTasks = leavingTasks + (task.id to TaskLeave.TOMORROW)
+                                ui.leavingTasks = ui.leavingTasks + (task.id to TaskLeave.TOMORROW)
                             }
                         }
                     },
                     onDelete = {
-                        taskSheet = null
+                        ui.taskSheet = null
                         if (onToday) {
-                            leavingTasks = leavingTasks + (task.id to TaskLeave.DELETE)
+                            ui.leavingTasks = ui.leavingTasks + (task.id to TaskLeave.DELETE)
                         } else {
                             coroutineScope.launch { deleteTask(context, tasksRepo, task, held.date, coroutineScope) }
                         }
@@ -2253,6 +2193,77 @@ private fun Modifier.padBottom(extra: () -> Dp) = layout { measurable, constrain
 }
 
 /** Why a task is leaving today's list. */
+/**
+ * HomeScreen's plain UI state, held in one object rather than as dozens of locals.
+ * A debug build keeps every local of a function alive, and past 256 registers D8 emits
+ * moves that ART's verifier rejects (VerifyError in HomeScreenKt on launch).
+ */
+@Stable
+private class HomeUiState(prefs: Prefs) {
+    var todaySpend by mutableStateOf(0.0)
+    var todaySteps by mutableStateOf<Long?>(null)
+    var habits by mutableStateOf<List<HabitOnHome>>(emptyList())
+    var recentHabits by mutableStateOf<List<HabitHomeHistory>>(emptyList())
+    var tasks by mutableStateOf<List<TaskItem>>(emptyList())
+    var laterTasks by mutableStateOf<List<Pair<String, List<TaskItem>>>>(emptyList())
+    var otherTasks by mutableStateOf<List<Pair<String, List<TaskItem>>>>(emptyList())
+    // Filled in when home starts, and only when something shows them.
+    var dateText by mutableStateOf("")
+    var timeText by mutableStateOf("")
+    var dockSubtitle by mutableStateOf("")
+    var glanceParts by mutableStateOf<List<GlancePart>>(emptyList())
+    var dockCharging by mutableStateOf(false)
+    var dockLandscape by mutableStateOf(false)
+    var dockClockwise by mutableStateOf(true)
+    // Session-only opt-out: tapping the dot disables dock mode until the
+    // charger is unplugged and replugged (charging flips false → true).
+    var dockSessionDisabled by mutableStateOf(false)
+    // Glance bar drag offset (persisted across sessions)
+    var glanceOffsetX by mutableFloatStateOf(prefs.glanceBarOffsetX)
+    var glanceOffsetY by mutableFloatStateOf(prefs.glanceBarOffsetY)
+    // Daily tip dialog state. `tipShown` decides whether the overlay is
+    // visible at all; `tipCursor` is the index inside [LauncherTips.ALL]
+    // currently being displayed (lets "Next" walk forward without
+    // dismissing the dialog).
+    var tipShown by mutableStateOf(false)
+    var tipCursor by mutableStateOf(0)
+    // "How did it go?" prompt shown right after marking a habit done when the
+    // habit opted in. Holds the habit's (id, name) or null when hidden.
+    var howItWentHabit by mutableStateOf<Pair<String, String>?>(null)
+    var dockExpanded by mutableStateOf(false)
+    var sheetTarget by mutableStateOf<AppSheetTarget?>(null)
+    var linkSheet by mutableStateOf<SavedLink?>(null)
+    var shortcutSheet by mutableStateOf<PinnedShortcut?>(null)
+    // A long-press on empty home space offers "Edit home page"; tapping it
+    // turns on editing, where names can be dragged into a new order.
+    var editPrompt by mutableStateOf(false)
+    var taskTyping by mutableStateOf(false)
+    // A held task's sheet.
+    var taskSheet by mutableStateOf<HeldTask?>(null)
+    // "Keep as text" on the label: this draft's day words stay plain words.
+    var keepAsText by mutableStateOf(false)
+    var laterOpen by mutableStateOf(false)
+    // Tasks shrinking out of the list after Delete or Move to tomorrow; the
+    // write happens once the row is gone.
+    var leavingTasks by mutableStateOf(emptyMap<String, TaskLeave>())
+    var dockBounds by mutableStateOf<Rect?>(null)
+    var lineBounds by mutableStateOf<Rect?>(null)
+    var lineShown by mutableStateOf(false)
+    var firstNameBounds by mutableStateOf<Rect?>(null)
+    var findAppsBounds by mutableStateOf<Rect?>(null)
+    // Find apps, and Add app while editing: tick names, then add them all at once.
+    var pickingApps by mutableStateOf(false)
+    var profileSheet by mutableStateOf(false)
+    var habitsRegistryTick by mutableIntStateOf(0)
+    // The day the lists were last read for; a resume on a new day re-reads them.
+    var tasksDay by mutableStateOf("")
+    var taskAiAvailable by mutableStateOf(false)
+    var taskPlanning by mutableStateOf(false)
+    // Owned here, not in the composer, because the root gesture handler below
+    // has to know when a field is focused.
+    var taskComposing by mutableStateOf(false)
+}
+
 private enum class TaskLeave { DELETE, TOMORROW }
 
 /** A held task and the day it lives on. */
