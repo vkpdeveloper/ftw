@@ -77,6 +77,7 @@ object LinkWatchers {
         if (LinkPhoneFiles.enabled(app)) LinkPhoneFiles.bind(app) else LinkPhoneFiles.unbind(app)
         Link.featuresChanged()
         LinkLive.publish(app)
+        LinkNotifications.retractTurnedOff(app)
     }
 
     private fun start(app: Context) {

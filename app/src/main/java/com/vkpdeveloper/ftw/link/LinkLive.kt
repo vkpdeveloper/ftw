@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.link
 
 import android.content.Context
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.homeline.HomeLineKind
 import com.vkpdeveloper.ftw.homeline.HomeLines
@@ -12,7 +13,8 @@ import org.json.JSONObject
 /**
  * `live.state`: the live notifications home's line shows (a ride, an order,
  * an upload), pushed whole on every change. Part of `notifications`, so the
- * same switch covers it, and deep mode keeps blocked apps back the same way.
+ * same switch and app choices cover it, and deep mode keeps blocked apps
+ * back the same way.
  */
 object LinkLive {
     @Volatile private var lastSent: String? = null
@@ -20,7 +22,9 @@ object LinkLive {
     fun state(context: Context): JSONObject {
         val lines = if (LinkFeatures.notifications(context)) LiveLines.lines.value.values.toList() else emptyList()
         val deep = DeepModeManager.isActive(context)
-        return toJson(lines.filterNot { deep && DeepModeManager.isBlockedApp(it.packageName) }, System.currentTimeMillis())
+        val off = Prefs(context).companionNotificationsOff
+        val shown = lines.filterNot { it.packageName in off || (deep && DeepModeManager.isBlockedApp(it.packageName)) }
+        return toJson(shown, System.currentTimeMillis())
     }
 
     /** In home's order: rides and orders first, then newest. */

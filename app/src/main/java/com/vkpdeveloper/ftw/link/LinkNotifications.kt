@@ -14,6 +14,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Base64
 import androidx.core.app.NotificationCompat
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.homeline.LiveLines
 import org.json.JSONArray
@@ -29,7 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  * A computer only sees what the phone itself still shows. The Offers filter
  * cancels held ads and Do Not Disturb hiding snoozes notifications as they
  * arrive, so each one is forwarded a moment later and only if it is still in
- * the shade. Deep mode's blocked apps stay back while a session runs.
+ * the shade. Deep mode's blocked apps stay back while a session runs, and
+ * apps turned off in Settings > Computers > Notifications always do.
  * Ongoing, live and media notifications never go this way (live ones have
  * [LinkLive], media has `media.*`).
  */
@@ -38,8 +40,8 @@ object LinkNotifications {
 
     private val handler = Handler(Looper.getMainLooper())
     private var listener = WeakReference<NotificationListenerService>(null)
-    /** Keys sent to computers, so removals are only sent for those. */
-    private val forwarded = ConcurrentHashMap.newKeySet<String>()
+    /** Keys sent to computers with their app, so removals are only sent for those. */
+    private val forwarded = ConcurrentHashMap<String, String>()
     private val labels = ConcurrentHashMap<String, String>()
 
     fun onConnected(service: NotificationListenerService) {
@@ -54,14 +56,14 @@ object LinkNotifications {
         val key = sbn.key
         handler.postDelayed({
             val live = active(service).firstOrNull { it.key == key } ?: return@postDelayed
-            forwarded += key
+            forwarded[key] = live.packageName
             Link.broadcast(toJson(service, live).put("t", "notif.posted"))
         }, SETTLE_MS)
     }
 
     fun onRemoved(sbn: StatusBarNotification) {
         LinkCalls.onNotificationRemoved(sbn)
-        if (!forwarded.remove(sbn.key)) return
+        if (forwarded.remove(sbn.key) == null) return
         Link.broadcast(JSONObject().put("t", "notif.removed").put("key", sbn.key))
     }
 
@@ -69,10 +71,18 @@ object LinkNotifications {
         val service = requireListener()
         val items = JSONArray()
         active(service).filter { forwardable(context, it) }.forEach {
-            forwarded += it.key
+            forwarded[it.key] = it.packageName
             items.put(toJson(context, it))
         }
         return JSONObject().put("items", items)
+    }
+
+    /** Takes back what computers already show from apps that were just turned off. */
+    fun retractTurnedOff(context: Context) {
+        val off = Prefs(context).companionNotificationsOff
+        forwarded.filterValues { it in off }.keys.forEach { key ->
+            if (forwarded.remove(key) != null) Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
+        }
     }
 
     fun dismiss(key: String) {
@@ -124,6 +134,7 @@ object LinkNotifications {
     private fun forwardable(context: Context, sbn: StatusBarNotification): Boolean {
         val n = sbn.notification ?: return false
         if (sbn.packageName == context.packageName) return false
+        if (sbn.packageName in Prefs(context).companionNotificationsOff) return false
         if (sbn.isOngoing || !sbn.isClearable) return false
         if (sbn.key in LiveLines.lines.value) return false
         if (n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return false

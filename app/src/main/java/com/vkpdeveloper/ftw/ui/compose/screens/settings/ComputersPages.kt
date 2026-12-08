@@ -7,12 +7,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,17 +23,20 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.analytics.Analytics
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.Link
@@ -42,6 +48,7 @@ import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
 
@@ -54,7 +61,13 @@ fun computersValue(prefs: Prefs): String = when {
 
 /** Settings > Computers: the switch, paired computers, and what they may use. */
 @Composable
-fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, onPair: () -> Unit) {
+fun ComputersPage(
+    prefs: Prefs,
+    onEnable: EnableCapability,
+    onBack: () -> Unit,
+    onPair: () -> Unit,
+    onOpenNotificationApps: () -> Unit,
+) {
     val context = LocalContext.current
     var enabled by remember { mutableStateOf(prefs.companionEnabled) }
     LinkPeers.ensureLoaded(context)
@@ -95,6 +108,7 @@ fun ComputersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit, 
                 onEnable = onEnable,
                 read = { prefs.companionNotifications },
                 write = { prefs.companionNotifications = it },
+                onOpen = onOpenNotificationApps,
             )
             FeatureSwitch(
                 title = "Calls",
@@ -152,7 +166,8 @@ private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) 
 /**
  * A switch that also needs an Android grant: on only while both hold. Turning
  * it on without the grant asks first, and flips on when the person returns
- * with it.
+ * with it. With [onOpen], tapping the row outside the switch opens a page
+ * for the feature's details instead of toggling.
  */
 @Composable
 private fun FeatureSwitch(
@@ -163,6 +178,7 @@ private fun FeatureSwitch(
     onEnable: EnableCapability,
     read: () -> Boolean,
     write: (Boolean) -> Unit,
+    onOpen: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
@@ -182,7 +198,7 @@ private fun FeatureSwitch(
         if (waiting && now) set(true) else if (changed) Link.sync(context)
         waiting = false
     }
-    SwitchRow(title, on && granted) { value ->
+    val toggle = { value: Boolean ->
         when {
             !value -> set(false)
             granted -> set(true)
@@ -191,6 +207,68 @@ private fun FeatureSwitch(
                 onEnable(capability, why)
             }
         }
+    }
+    if (onOpen == null) {
+        SwitchRow(title, on && granted, onCheckedChange = toggle)
+        return
+    }
+    SettingsItem(title = title, onClick = onOpen) {
+        Spacer(Modifier.width(12.dp))
+        // Keeps the row as tall as a plain switch row; touches near the switch still reach it.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            FtwSwitch(checked = on && granted, onCheckedChange = toggle)
+        }
+        Chevron()
+    }
+}
+
+/**
+ * Settings > Computers > Notifications: which apps' notifications reach
+ * computers, all of them until turned off. Select all and Deselect all act on
+ * the apps the search shows.
+ */
+@Composable
+fun NotificationAppsPage(viewModel: MainViewModel, prefs: Prefs, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var off by remember { mutableStateOf(prefs.companionNotificationsOff) }
+    var query by rememberSaveable { mutableStateOf("") }
+    // CalmOS's own notifications never go to computers, so it is not listed.
+    val apps = rememberSwitchApps(rememberAppList(viewModel), selected = off, exclude = setOf(context.packageName))
+    val shown = remember(apps, query) {
+        val text = query.trim()
+        apps?.filter { text.isEmpty() || it.appLabel.contains(text, ignoreCase = true) }
+    }
+    val on = remember(apps, off) { apps.orEmpty().map { it.appPackage }.filterNot { it in off }.toSet() }
+    fun save(next: Set<String>) {
+        off = next
+        prefs.companionNotificationsOff = next
+        Link.sync(context)
+    }
+
+    LazySettingsPage(title = "Notifications", onBack = onBack) {
+        item(key = "search") {
+            SheetField(value = query, onValueChange = { query = it }, hint = "Search apps")
+        }
+        if (!shown.isNullOrEmpty()) {
+            item(key = "all") {
+                Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val packages = shown.map { it.appPackage }
+                    PillButton("Select all") { save(off - packages.toSet()) }
+                    PillButton("Deselect all") { save(off + packages) }
+                }
+            }
+        }
+        if (shown != null && shown.isEmpty()) {
+            item(key = "none") { SettingsNote("No apps match") }
+        }
+        appSwitchItems(
+            apps = shown,
+            selected = on,
+            onToggle = { app ->
+                val pkg = app.appPackage
+                save(if (pkg in off) off - pkg else off + pkg)
+            },
+        )
     }
 }
 
