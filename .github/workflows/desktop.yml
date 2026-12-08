@@ -190,7 +190,7 @@ jobs:
           identity="$(security find-identity -p codesigning "$keychain" | awk '/CalmOS Release/ {print $2; exit}')"
           [[ -n "$identity" ]] || { echo "::error::CalmOS Release certificate not found."; exit 1; }
           cp /usr/bin/true "$RUNNER_TEMP/sign-probe"
-          codesign --sign "$identity" --keychain "$keychain" "$RUNNER_TEMP/sign-probe"
+          codesign --force --sign "$identity" --keychain "$keychain" "$RUNNER_TEMP/sign-probe"
           {
             echo "CALMOS_SIGN_KEYCHAIN=$keychain"
             echo "CALMOS_SIGN_IDENTITY=$identity"
