@@ -16,7 +16,12 @@ permissions:
 
 concurrency:
   group: calmos-desktop-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel main halfway through publishing a release.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # Electron zips, NSIS, AppImage and fpm tools, cached with the bun packages.
+  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
 
 jobs:
   check:
@@ -53,3 +58,194 @@ jobs:
 
       - name: Build
         run: bun run build
+
+  version:
+    name: Pick version
+    # Pull requests stop at the check. Pushes to main publish a release; other
+    # pushes and manual runs build the installers as downloadable artifacts.
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    outputs:
+      is_release: ${{ steps.version.outputs.is_release }}
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Check out scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            apps/desktop/package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Next desktop-vX.Y.Z
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Desktop tags are desktop-vX.Y.Z so they never collide with the Android vX.Y.Z tags.
+          refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/desktop-v" --jq '.[] | "\(.object.sha) \(.ref | ltrimstr("refs/tags/"))"')"
+          tags="$(printf '%s\n' "$refs" | awk '{print $2}' | grep -E '^desktop-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V || true)"
+
+          # A rerun of an already released commit keeps its tag.
+          tag="$(printf '%s\n' "$refs" | awk -v sha="$GITHUB_SHA" '$1 == sha {print $2}' | grep -E '^desktop-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          if [[ -z "$tag" ]]; then
+            latest="$(printf '%s\n' "$tags" | tail -n 1)"
+            # The first release follows the version in package.json.
+            base="v$(jq -r .version apps/desktop/package.json)"
+            [[ -n "$latest" ]] && base="${latest#desktop-}"
+            tag="desktop-$(.github/scripts/next-release-tag.sh "$base")"
+          fi
+
+          {
+            printf 'is_release=%s\n' "$([[ "$GITHUB_REF" == refs/heads/main ]] && echo true || echo false)"
+            printf 'tag=%s\n' "$tag"
+            printf 'version=%s\n' "${tag#desktop-v}"
+          } >> "$GITHUB_OUTPUT"
+          echo "CalmOS desktop $tag" >> "$GITHUB_STEP_SUMMARY"
+
+  package:
+    name: Package (${{ matrix.name }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The zip is what the updater installs on macOS. scripts/sign-mac.cjs signs it.
+          - name: macOS Apple Silicon
+            os: macos-latest
+            targets: --mac zip --arm64 -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.sign=./scripts/sign-mac.cjs
+          - name: Linux
+            os: ubuntu-latest
+            targets: --linux AppImage deb --x64
+          - name: Windows
+            os: windows-latest
+            targets: --win nsis --x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+        shell: bash
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Restore caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/cache
+            ${{ env.ELECTRON_BUILDER_CACHE }}
+          key: calmos-package-${{ runner.os }}-${{ hashFiles('apps/desktop/bun.lock') }}
+          restore-keys: calmos-package-${{ runner.os }}-
+
+      # Scripts off: the postinstall only fetches the Electron binary for `bun dev`;
+      # electron-builder downloads (and caches) its own copy.
+      - name: Install
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      # Typecheck and tests run in the check job alongside this one.
+      - name: Build
+        run: bun run build
+
+      # A self-signed certificate, kept in secrets. It is not a Developer ID, so a first
+      # download needs right-click Open, but it stays the same across updates.
+      - name: Set up macOS signing
+        if: runner.os == 'macOS'
+        env:
+          CERT_P12_BASE64: ${{ secrets.CALMOS_MAC_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.CALMOS_MAC_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          keychain="$RUNNER_TEMP/calmos-sign.keychain-db"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/calmos-sign.p12"
+          security create-keychain -p ci "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p ci "$keychain"
+          security import "$RUNNER_TEMP/calmos-sign.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$keychain" >/dev/null
+          rm "$RUNNER_TEMP/calmos-sign.p12"
+
+          identity="$(security find-identity -p codesigning "$keychain" | awk '/CalmOS Release/ {print $2; exit}')"
+          [[ -n "$identity" ]] || { echo "::error::CalmOS Release certificate not found."; exit 1; }
+          {
+            echo "CALMOS_SIGN_KEYCHAIN=$keychain"
+            echo "CALMOS_SIGN_IDENTITY=$identity"
+          } >> "$GITHUB_ENV"
+
+      - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: bunx electron-builder ${{ matrix.targets }} --publish never -c.extraMetadata.version="$VERSION"
+
+      - name: Upload installers
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: calmos-${{ needs.version.outputs.tag }}-${{ runner.os }}-${{ github.run_attempt }}
+          path: |
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ needs.version.outputs.is_release == 'true' && 1 || 3 }}
+
+  release:
+    name: Publish release
+    needs: [version, check, package]
+    if: needs.version.outputs.is_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: calmos-${{ needs.version.outputs.tag }}-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: dist/
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for feed in latest.yml latest-mac.yml latest-linux.yml; do
+            [[ -f "dist/$feed" ]] || { echo "::error::Missing update feed $feed."; exit 1; }
+          done
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+
+          # Never "latest": that slot is the Android APK, which the site's /download serves.
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "CalmOS desktop $VERSION" \
+            --notes "Source commit: \`$GITHUB_SHA\`" \
+            --latest=false
