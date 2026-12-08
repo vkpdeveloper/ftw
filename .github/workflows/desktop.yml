@@ -180,8 +180,17 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k ci "$keychain" >/dev/null
           rm "$RUNNER_TEMP/calmos-sign.p12"
 
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+          # codesign on the runner only uses a self-signed identity it trusts for code signing.
+          security find-certificate -c "CalmOS Release" -p "$keychain" > "$RUNNER_TEMP/calmos-sign.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/calmos-sign.pem"
+          rm "$RUNNER_TEMP/calmos-sign.pem"
+
           identity="$(security find-identity -p codesigning "$keychain" | awk '/CalmOS Release/ {print $2; exit}')"
           [[ -n "$identity" ]] || { echo "::error::CalmOS Release certificate not found."; exit 1; }
+          cp /usr/bin/true "$RUNNER_TEMP/sign-probe"
+          codesign --sign "$identity" --keychain "$keychain" "$RUNNER_TEMP/sign-probe"
           {
             echo "CALMOS_SIGN_KEYCHAIN=$keychain"
             echo "CALMOS_SIGN_IDENTITY=$identity"
