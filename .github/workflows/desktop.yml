@@ -118,7 +118,7 @@ jobs:
         include:
           # The zip is what the updater installs on macOS. scripts/sign-mac.cjs signs it.
           - name: macOS Apple Silicon
-            os: macos-latest
+            os: macos-15
             targets: --mac zip --arm64 -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.sign=./scripts/sign-mac.cjs
           - name: Linux
             os: ubuntu-latest
