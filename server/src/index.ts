@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { env, isProd, logger } from "./lib/index.js";
 import { dashboard } from "./dashboard/index.js";
+import { latestDesktopTag } from "./lib/desktopTags.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -776,6 +777,65 @@ app.get("/download", async (c) => {
     apkAssetCache = null;
     logger.error(`APK download failed: ${(err as Error).message}`);
     return c.json({ error: "Download unavailable" }, 502);
+  }
+});
+
+// --- Desktop update feed ----------------------------------------------------
+// The companion app's updater reads latest*.yml and the installers from here.
+// Each file redirects to a short-lived signed GitHub URL, so large installers
+// never pass through this function.
+type DesktopRelease = { tag: string; assets: Map<string, string> };
+let desktopReleaseCache: { release: DesktopRelease; fetchedAt: number } | null = null;
+
+const getLatestDesktopRelease = async (): Promise<DesktopRelease> => {
+  if (desktopReleaseCache && Date.now() - desktopReleaseCache.fetchedAt < RELEASE_CACHE_MS) {
+    return desktopReleaseCache.release;
+  }
+  const api = "application/vnd.github+json";
+  // Android releases come several times a day, so look up desktop tags directly
+  // rather than paging through releases.
+  const refsRes = await fetch(
+    `https://api.github.com/repos/${GITHUB_REPO}/git/matching-refs/tags/desktop-v`,
+    { headers: githubHeaders(api) },
+  );
+  if (!refsRes.ok) throw new Error(`GitHub desktop tags -> ${refsRes.status}`);
+  const refs = (await refsRes.json()) as { ref: string }[];
+  const tag = latestDesktopTag(refs.map((r) => r.ref));
+  if (!tag) throw new Error("No desktop release yet");
+
+  const res = await fetch(
+    `https://api.github.com/repos/${GITHUB_REPO}/releases/tags/${tag}`,
+    { headers: githubHeaders(api) },
+  );
+  if (!res.ok) throw new Error(`GitHub release ${tag} -> ${res.status}`);
+  const release = (await res.json()) as { assets: { url: string; name: string }[] };
+  desktopReleaseCache = {
+    release: { tag, assets: new Map(release.assets.map((a) => [a.name, a.url])) },
+    fetchedAt: Date.now(),
+  };
+  return desktopReleaseCache.release;
+};
+
+app.get("/desktop/update/:file", async (c) => {
+  if (!env.GITHUB_TOKEN) {
+    return c.json({ error: "Updates unavailable" }, 503);
+  }
+  try {
+    const release = await getLatestDesktopRelease();
+    const assetUrl = release.assets.get(c.req.param("file"));
+    if (!assetUrl) return c.json({ error: "Not Found" }, 404);
+    const res = await fetch(assetUrl, {
+      headers: githubHeaders("application/octet-stream"),
+      redirect: "manual",
+    });
+    const location = res.headers.get("location");
+    if (!location) throw new Error(`GitHub asset ${release.tag} -> ${res.status}`);
+    c.header("Cache-Control", "no-store");
+    return c.redirect(location, 302);
+  } catch (err) {
+    desktopReleaseCache = null;
+    logger.error(`Desktop update failed: ${(err as Error).message}`);
+    return c.json({ error: "Updates unavailable" }, 502);
   }
 });
 
