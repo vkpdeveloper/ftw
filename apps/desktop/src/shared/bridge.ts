@@ -252,6 +252,8 @@ export interface Actions {
   bannerHeight(height: number): Promise<void>
   /** Lets the banner window take the keyboard while a reply is typed. */
   bannerFocus(on: boolean): Promise<void>
+  /** Whether the banner window takes the mouse; off lets clicks through to the apps below. */
+  bannerMouse(on: boolean): Promise<void>
   /** One usage feature from a window; see shared/analytics.ts. */
   track(feature: UsageFeature): Promise<void>
 }

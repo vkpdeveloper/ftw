@@ -1308,6 +1308,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async bannerFocus(on) {
     banners.focus(on)
   },
+  async bannerMouse(on) {
+    banners.mouse(on)
+  },
 })
 
 ipcMain.handle('action', (event, name: keyof Actions, args: unknown[]) => {

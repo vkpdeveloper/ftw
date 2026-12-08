@@ -15,8 +15,9 @@ export interface BannerHandlers {
 
 /**
  * Phone notifications and CalmOS's own notices as cards in the top right
- * corner, in one window of their own. The window shows without focus and
- * sizes itself to the cards, so it covers nothing else.
+ * corner, in one window of their own. The window shows without focus,
+ * sizes itself to the cards and lets clicks through around them, so it
+ * covers nothing else.
  */
 export class Banners {
   /** Wayland lets no window place itself, so banners there stay with the system's notifications. */
@@ -59,6 +60,7 @@ export class Banners {
     if (!win || win.isDestroyed()) return
     if (height <= 0) {
       this.focus(false)
+      this.mouse(false)
       win.hide()
       this.idleTimer ??= setTimeout(() => {
         this.idleTimer = null
@@ -69,6 +71,16 @@ export class Banners {
     const showing = win.isVisible()
     placeBanners(win, height)
     if (!showing) win.showInactive()
+  }
+
+  /**
+   * Clicks outside the cards go through to the apps below. Linux gets no
+   * pointer moves while ignoring the mouse, so the window there always takes it.
+   */
+  mouse(on: boolean) {
+    const win = this.win
+    if (!win || win.isDestroyed() || process.platform === 'linux') return
+    win.setIgnoreMouseEvents(!on, { forward: true })
   }
 
   focus(on: boolean) {
@@ -95,6 +107,7 @@ export class Banners {
     if (!this.win || this.win.isDestroyed()) {
       const win = createBannerWindow()
       this.win = win
+      this.mouse(false)
       this.ready = false
       win.webContents.once('did-finish-load', () => {
         this.ready = true

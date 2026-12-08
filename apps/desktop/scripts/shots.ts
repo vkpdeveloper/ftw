@@ -248,9 +248,9 @@ async function smallWindows(app: ElectronApplication, page: Page, theme: string)
 }
 
 /**
- * Banners (always dark): one arriving, one held open by the pointer, a stack
- * with Show more, and the whole stack. They show on the real screen, so this
- * sends few and clears them at the end.
+ * Banners (always dark): one arriving, one held open by the pointer, a
+ * collapsed stack, and the stack fanned out under the pointer. They show on
+ * the real screen, so this sends few and clears them at the end.
  */
 async function bannerShots(app: ElectronApplication) {
   step('banners')
@@ -267,15 +267,20 @@ async function bannerShots(app: ElectronApplication) {
   await banners.getByText('Riya', { exact: true }).first().hover()
   await sleep(800)
   await snap('hover')
+  // Off the cards, so the stack can collapse.
+  await banners.mouse.move(5, 5)
   say('burst 4')
   await sleep(2600)
-  await banners.mouse.move(200, 40)
-  await sleep(800)
   await snap('stack')
-  await banners.getByRole('button', { name: /^Show \d+ more$/ }).click()
-  await sleep(1200)
+  // The window forwards the real pointer's moves too, so a stray one can fold the stack back; point again until it fans out.
+  const clearAll = banners.getByRole('button', { name: 'Clear all' })
+  for (let attempt = 0; attempt < 5 && !(await clearAll.isVisible()); attempt++) {
+    await banners.mouse.move(5, 5)
+    await banners.getByText('Riya', { exact: true }).first().hover()
+    await sleep(1400)
+  }
   await snap('expanded')
-  await banners.getByRole('button', { name: 'Clear all' }).click()
+  await clearAll.click()
   await sleep(600)
 }
 
