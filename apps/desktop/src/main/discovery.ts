@@ -39,6 +39,56 @@ export interface TailscalePeer {
   ip: string
 }
 
+const sameTailnetName = (a: string | undefined, b: string | undefined) =>
+  !!a && !!b && a.replace(/\.$/, '').toLowerCase() === b.replace(/\.$/, '').toLowerCase()
+
+/**
+ * The addresses to dial for one paired phone, same Wi-Fi first. [lan] is what
+ * mDNS sees for its fingerprint, [known] every address that worked before.
+ * On the tailnet, the phone's own Tailscale name wins. A phone paired on the
+ * same Wi-Fi (QR pairing nearly always is) has no Tailscale name yet, so then
+ * every online Android peer no other paired phone claims is tried too: the
+ * handshake checks the phone's key, so another device just fails and the
+ * right one is learned ([tailnetNameOf]) for next time.
+ */
+export function dialHosts(
+  phone: { addresses: string[]; tailscaleName?: string },
+  lan: string[],
+  tailnet: TailscalePeer[],
+  claimedByOthers: Set<string>,
+): string[] {
+  const own = tailnet.filter((p) => sameTailnetName(p.dnsName, phone.tailscaleName))
+  const claimed = [...claimedByOthers]
+  const tail = own.length
+    ? own.map((p) => p.ip)
+    : tailnet.filter((p) => !claimed.some((name) => sameTailnetName(name, p.dnsName))).map((p) => p.ip)
+  const all = [...lan, ...phone.addresses, ...tail]
+  // Same Wi-Fi first: it is faster and does not need Tailscale up.
+  return [...new Set(all)].sort((a, b) => Number(pathOf(a) === 'tailscale') - Number(pathOf(b) === 'tailscale'))
+}
+
+/** The Tailscale name of the tailnet peer at [host], if it is one. */
+export function tailnetNameOf(host: string, tailnet: TailscalePeer[]): string | undefined {
+  return tailnet.find((p) => p.ip.toLowerCase() === host.toLowerCase())?.dnsName
+}
+
+/**
+ * Pairing again with a phone the computer already knew (same key) keeps the
+ * addresses and Tailscale name it had, so re-pairing on the same Wi-Fi does
+ * not drop the way back over Tailscale.
+ */
+export function keepKnownRoutes<T extends { publicKey: string; addresses: string[]; tailscaleName?: string }>(
+  fresh: T,
+  before: T | undefined,
+): T {
+  if (!before || before.publicKey !== fresh.publicKey) return fresh
+  return {
+    ...fresh,
+    addresses: [...new Set([...fresh.addresses, ...before.addresses])].slice(0, 6),
+    tailscaleName: fresh.tailscaleName ?? before.tailscaleName,
+  }
+}
+
 const TAILSCALE_PATHS = ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', 'tailscale']
 
 /** Online Android peers on the tailnet, or [] when Tailscale is not here. */

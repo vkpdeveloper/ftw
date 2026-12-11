@@ -26,7 +26,7 @@ import { pathToFileURL } from 'node:url'
 import { Readable } from 'node:stream'
 import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
-import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
+import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes } from './discovery'
 import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
 import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
@@ -777,6 +777,8 @@ function addLink(phone: PairedPhone): PhoneLink {
       persistPhones()
       changed()
     },
+    tailnetNamesOfOthers: (l) =>
+      new Set(phones.filter((p) => p.id !== l.phone.id).map((p) => p.tailscaleName).filter((n): n is string => !!n)),
   })
   links.set(phone.id, link)
   return link
@@ -801,10 +803,11 @@ function removePhone(id: string) {
 
 /** Keeps a phone that confirmed pairing (by code or QR) and hands its connection to a link. */
 function finishPairing(result: PairResult) {
-  phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
+  const phone = keepKnownRoutes(result.phone, phones.find((p) => p.id === result.phone.id))
+  phones = [phone, ...phones.filter((p) => p.id !== phone.id)]
   persistPhones()
-  links.get(result.phone.id)?.stop()
-  addLink(result.phone).adopt(result.peer, result.host, result.early, true)
+  links.get(phone.id)?.stop()
+  addLink(phone).adopt(result.peer, result.host, result.early, true)
   pairing = { stage: 'done', name: result.phone.name }
   changed()
   usage.track({ event: 'pairing_finished' })

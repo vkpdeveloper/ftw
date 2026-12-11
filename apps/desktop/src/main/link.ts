@@ -5,7 +5,7 @@ import { Peer, type Wire } from '../core/peer'
 import type { LivePhone } from '../shared/bridge'
 import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
 import { qrProofMatches } from '../core/pairuri'
-import { pathOf, PHONE_PORT, type Discovery } from './discovery'
+import { dialHosts, pathOf, PHONE_PORT, tailnetNameOf, type Discovery } from './discovery'
 import type { PairedPhone } from './store'
 
 const DIAL_TIMEOUT_MS = 4000
@@ -135,6 +135,8 @@ export interface LinkHooks {
   onChange(): void
   onUnpaired(link: PhoneLink): void
   onPhoneUpdated(phone: PairedPhone): void
+  /** Tailscale names other paired phones hold, so this phone never dials them. */
+  tailnetNamesOfOthers?(link: PhoneLink): Set<string>
 }
 
 /** Keeps one paired phone connected: dials every known address, backs off, reconnects. */
@@ -193,13 +195,7 @@ export class PhoneLink {
       .lanPhones()
       .filter((p) => p.fingerprint === this.phone.id)
       .flatMap((p) => p.addresses)
-    const tail = this.discovery
-      .tailnetPhones()
-      .filter((p) => p.dnsName === this.phone.tailscaleName)
-      .map((p) => p.ip)
-    const all = [...lan, ...this.phone.addresses, ...tail]
-    // Same Wi-Fi first: it is faster and does not need Tailscale up.
-    return [...new Set(all)].sort((a, b) => Number(pathOf(a) === 'tailscale') - Number(pathOf(b) === 'tailscale'))
+    return dialHosts(this.phone, lan, this.discovery.tailnetPhones(), this.hooks.tailnetNamesOfOthers?.(this) ?? new Set())
   }
 
   private async attempt() {
@@ -245,6 +241,8 @@ export class PhoneLink {
       lastSeen: Date.now(),
       lastPath: path,
       addresses: [host, ...this.phone.addresses.filter((a) => a !== host)].slice(0, 6),
+      // Reached over the tailnet: remember the phone's Tailscale name, so its next address is found too.
+      tailscaleName: tailnetNameOf(host, this.discovery.tailnetPhones()) ?? this.phone.tailscaleName,
     }
     this.hooks.onPhoneUpdated(this.phone)
     this.live = { ...emptyLive(this.phone), sync: this.live.sync, connected: true, path }
