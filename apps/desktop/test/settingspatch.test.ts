@@ -5,13 +5,19 @@ import { cleanSettingsPatch } from '../src/main/settingspatch'
 const defaults: Settings = {
   clipboardSync: true,
   startAtLogin: false,
+  notifPictures: true,
   shortcut: 'CommandOrControl+Shift+Space',
   blockedApps: [],
   blockedSites: [],
   extensionToken: 'abc',
+  phoneRemote: true,
+  nearbyLock: false,
+  nearbyGraceS: 30,
+  nearbyRange: 'room',
   hideDockInBackground: false,
   shareUsage: true,
   look: 'paper',
+  sendToMenus: true,
 }
 
 test('known keys with the right type are kept', () => {
@@ -45,4 +51,9 @@ test('prototype keys never get through', () => {
   const clean = cleanSettingsPatch(patch, defaults)
   expect(Object.keys(clean)).toEqual([])
   expect(({} as Record<string, unknown>).shareUsage).toBeUndefined()
+})
+
+test('Nearby range and wait only take their listed values', () => {
+  expect(cleanSettingsPatch({ nearbyRange: 'any', nearbyGraceS: 60 }, defaults)).toEqual({ nearbyRange: 'any', nearbyGraceS: 60 })
+  expect(cleanSettingsPatch({ nearbyRange: 'far', nearbyGraceS: 1 }, defaults)).toEqual({})
 })
