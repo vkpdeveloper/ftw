@@ -278,7 +278,7 @@ object LinkRichNotifications {
     }
 
     private fun iconBitmap(context: Context, pkg: String, icon: IconCompat, max: Int): Bitmap? {
-        val type = runCatching { icon.type }.getOrDefault(IconCompat.TYPE_UNKNOWN)
+        val type = runCatching { icon.type }.getOrNull()
         if (type == IconCompat.TYPE_URI || type == IconCompat.TYPE_URI_ADAPTIVE_BITMAP) {
             return runCatching { icon.uri }.getOrNull()?.takeIf { ownedBy(context, it, pkg) }?.let { decode(context, it, max) }
         }
