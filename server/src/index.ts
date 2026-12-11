@@ -6,7 +6,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { env, isProd, logger } from "./lib/index.js";
 import { dashboard } from "./dashboard/index.js";
-import { latestDesktopTag } from "./lib/desktopTags.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -710,15 +709,16 @@ ${FAQ.map((item) => `### ${item.q}\n\n${item.a}`).join("\n\n")}
 - [Sitemap](${SITE.url}/sitemap.xml)
 `;
 
-// --- APK download proxy -----------------------------------------------------
-// The repo is private, so the site can't link release assets directly.
-// This route looks up the latest release with GITHUB_TOKEN and streams the
-// APK bytes through, keeping the token server-side.
+// --- Release downloads --------------------------------------------------------
+// The repo is private, so the site can't link release assets directly. Every
+// release holds the APK and the desktop installers, so both the APK download
+// and the desktop update feed read the latest release with GITHUB_TOKEN.
 const GITHUB_REPO = "vkpdeveloper/ftw";
 const RELEASE_CACHE_MS = 5 * 60 * 1000;
 
-type ApkAsset = { url: string; name: string; size: number };
-let apkAssetCache: { asset: ApkAsset; fetchedAt: number } | null = null;
+type ReleaseAsset = { url: string; name: string; size: number };
+type Release = { tag: string; assets: Map<string, ReleaseAsset> };
+let releaseCache: { release: Release; fetchedAt: number } | null = null;
 
 const githubHeaders = (accept: string) => ({
   Accept: accept,
@@ -727,9 +727,9 @@ const githubHeaders = (accept: string) => ({
   "User-Agent": "ftw-server",
 });
 
-const getLatestApkAsset = async (): Promise<ApkAsset> => {
-  if (apkAssetCache && Date.now() - apkAssetCache.fetchedAt < RELEASE_CACHE_MS) {
-    return apkAssetCache.asset;
+const getLatestRelease = async (): Promise<Release> => {
+  if (releaseCache && Date.now() - releaseCache.fetchedAt < RELEASE_CACHE_MS) {
+    return releaseCache.release;
   }
   const res = await fetch(
     `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`,
@@ -738,19 +738,15 @@ const getLatestApkAsset = async (): Promise<ApkAsset> => {
   if (!res.ok) {
     throw new Error(`GitHub releases/latest -> ${res.status}`);
   }
-  const release = (await res.json()) as {
-    tag_name: string;
-    assets: { url: string; name: string; size: number }[];
-  };
-  const apk = release.assets.find((a) => a.name.endsWith(".apk"));
-  if (!apk) {
-    throw new Error(`No .apk asset on release ${release.tag_name}`);
-  }
-  apkAssetCache = {
-    asset: { url: apk.url, name: apk.name, size: apk.size },
+  const release = (await res.json()) as { tag_name: string; assets: ReleaseAsset[] };
+  releaseCache = {
+    release: {
+      tag: release.tag_name,
+      assets: new Map(release.assets.map(({ url, name, size }) => [name, { url, name, size }])),
+    },
     fetchedAt: Date.now(),
   };
-  return apkAssetCache.asset;
+  return releaseCache.release;
 };
 
 app.get("/download", async (c) => {
@@ -758,7 +754,9 @@ app.get("/download", async (c) => {
     return c.json({ error: "Download unavailable" }, 503);
   }
   try {
-    const asset = await getLatestApkAsset();
+    const release = await getLatestRelease();
+    const asset = [...release.assets.values()].find((a) => a.name.endsWith(".apk"));
+    if (!asset) throw new Error(`No .apk asset on release ${release.tag}`);
     // Accept: octet-stream on the asset API URL redirects to a short-lived
     // signed URL; fetch follows it and we stream the body straight through.
     const res = await fetch(asset.url, {
@@ -774,7 +772,7 @@ app.get("/download", async (c) => {
       "Cache-Control": "no-store",
     });
   } catch (err) {
-    apkAssetCache = null;
+    releaseCache = null;
     logger.error(`APK download failed: ${(err as Error).message}`);
     return c.json({ error: "Download unavailable" }, 502);
   }
@@ -784,47 +782,15 @@ app.get("/download", async (c) => {
 // The companion app's updater reads latest*.yml and the installers from here.
 // Each file redirects to a short-lived signed GitHub URL, so large installers
 // never pass through this function.
-type DesktopRelease = { tag: string; assets: Map<string, string> };
-let desktopReleaseCache: { release: DesktopRelease; fetchedAt: number } | null = null;
-
-const getLatestDesktopRelease = async (): Promise<DesktopRelease> => {
-  if (desktopReleaseCache && Date.now() - desktopReleaseCache.fetchedAt < RELEASE_CACHE_MS) {
-    return desktopReleaseCache.release;
-  }
-  const api = "application/vnd.github+json";
-  // Android releases come several times a day, so look up desktop tags directly
-  // rather than paging through releases.
-  const refsRes = await fetch(
-    `https://api.github.com/repos/${GITHUB_REPO}/git/matching-refs/tags/desktop-v`,
-    { headers: githubHeaders(api) },
-  );
-  if (!refsRes.ok) throw new Error(`GitHub desktop tags -> ${refsRes.status}`);
-  const refs = (await refsRes.json()) as { ref: string }[];
-  const tag = latestDesktopTag(refs.map((r) => r.ref));
-  if (!tag) throw new Error("No desktop release yet");
-
-  const res = await fetch(
-    `https://api.github.com/repos/${GITHUB_REPO}/releases/tags/${tag}`,
-    { headers: githubHeaders(api) },
-  );
-  if (!res.ok) throw new Error(`GitHub release ${tag} -> ${res.status}`);
-  const release = (await res.json()) as { assets: { url: string; name: string }[] };
-  desktopReleaseCache = {
-    release: { tag, assets: new Map(release.assets.map((a) => [a.name, a.url])) },
-    fetchedAt: Date.now(),
-  };
-  return desktopReleaseCache.release;
-};
-
 app.get("/desktop/update/:file", async (c) => {
   if (!env.GITHUB_TOKEN) {
     return c.json({ error: "Updates unavailable" }, 503);
   }
   try {
-    const release = await getLatestDesktopRelease();
-    const assetUrl = release.assets.get(c.req.param("file"));
-    if (!assetUrl) return c.json({ error: "Not Found" }, 404);
-    const res = await fetch(assetUrl, {
+    const release = await getLatestRelease();
+    const asset = release.assets.get(c.req.param("file"));
+    if (!asset) return c.json({ error: "Not Found" }, 404);
+    const res = await fetch(asset.url, {
       headers: githubHeaders("application/octet-stream"),
       redirect: "manual",
     });
@@ -833,7 +799,7 @@ app.get("/desktop/update/:file", async (c) => {
     c.header("Cache-Control", "no-store");
     return c.redirect(location, 302);
   } catch (err) {
-    desktopReleaseCache = null;
+    releaseCache = null;
     logger.error(`Desktop update failed: ${(err as Error).message}`);
     return c.json({ error: "Updates unavailable" }, 502);
   }

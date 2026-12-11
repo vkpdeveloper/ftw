@@ -207,9 +207,9 @@ The release APK lands at `app/build/outputs/apk/full/release/app-full-release.ap
 
 ### Automated APKs and tagged releases
 
-Every branch or tag push runs the `FTW APK` GitHub Actions workflow. Branch pushes produce debug APKs for testing. Tag pushes produce minified, production-signed release APKs. Each APK is stored as a workflow artifact for 14 days.
+Every branch push runs the `FTW release` GitHub Actions workflow and produces a debug APK for testing. Pushes to `main` and tag pushes publish one GitHub release holding the production-signed APK, the CalmOS desktop installers (macOS, Windows, Linux) and their update feeds, plus SHA-256 checksums for all of them.
 
-Tag pushes also create a GitHub release attached to that exact tag and upload the APK plus its SHA-256 checksum. The app version name comes from the tag, and the version code is deterministically derived from the tagged commit timestamp. Tags containing `nightly`, `alpha`, `beta`, `rc`, `canary`, `dev`, `snapshot`, or `preview` are published as prereleases in the matching channel. Plain semantic versions such as `v1.2.3` are stable releases and become the latest release. Unrecognized tag formats are safely treated as preview releases.
+The release tag is the Android version (`vX.Y.Z`). The desktop app keeps its own version, counted on bare `desktop-vX.Y.Z` tags and shown in the release notes. The app version name comes from the tag, and the version code is deterministically derived from the tagged commit timestamp. Tags containing `nightly`, `alpha`, `beta`, `rc`, `canary`, `dev`, `snapshot`, or `preview` are published as prereleases in the matching channel. Plain semantic versions such as `v1.2.3` are stable releases and become the latest release. Unrecognized tag formats are safely treated as preview releases.
 
 Tagged releases require all four repository Actions signing secrets:
 
