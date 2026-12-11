@@ -299,7 +299,7 @@ object LinkCamera {
         runCatching { context.getSystemService(NotificationManager::class.java).notify(ASK_NOTIFICATION, notification) }
     }
 
-    private fun cancelAsk(context: Context) {
+    internal fun cancelAsk(context: Context) {
         runCatching { context.getSystemService(NotificationManager::class.java).cancel(ASK_NOTIFICATION) }
     }
 
@@ -391,6 +391,8 @@ class LinkCameraActivity : ComponentActivity() {
         if (request == null || LinkCamera.claimed === request) return finish()
         LinkCamera.claimed = request
         ask = request
+        // This screen answers the request now, so the notification that leads here is done.
+        LinkCamera.cancelAsk(this)
         if (request.mode == LinkCamera.DOCUMENT) {
             startScan()
             return
