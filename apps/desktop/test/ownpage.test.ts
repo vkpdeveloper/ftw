@@ -1,11 +1,16 @@
 import { expect, test } from 'bun:test'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { isOwnPage } from '../src/main/ownpage'
 
 const file = '/Applications/CalmOS.app/Contents/Resources/app.asar/out/renderer/index.html'
+/** The same kind of page as a path on the machine running the tests (a drive letter on Windows). */
+const local = resolve('out/renderer/index.html')
+const localUrl = pathToFileURL(local).href
 
 test('the bundled page counts, with any query or hash', () => {
-  expect(isOwnPage(`file://${file}`, undefined, file, 'darwin')).toBe(true)
-  expect(isOwnPage(`file://${file}?w=bar#x`, undefined, file, 'darwin')).toBe(true)
+  expect(isOwnPage(localUrl, undefined, local)).toBe(true)
+  expect(isOwnPage(`${localUrl}?w=bar#x`, undefined, local)).toBe(true)
 })
 
 test('other files, schemes and garbage do not', () => {
@@ -18,8 +23,9 @@ test('other files, schemes and garbage do not', () => {
 })
 
 test('a path with spaces matches its encoded URL', () => {
-  const spaced = '/Users/me/My Apps/out/renderer/index.html'
-  expect(isOwnPage('file:///Users/me/My%20Apps/out/renderer/index.html', undefined, spaced, 'darwin')).toBe(true)
+  const spaced = resolve('My Apps/out/renderer/index.html')
+  expect(pathToFileURL(spaced).href).toContain('My%20Apps')
+  expect(isOwnPage(pathToFileURL(spaced).href, undefined, spaced)).toBe(true)
 })
 
 test('while developing, only the dev server origin counts', () => {
