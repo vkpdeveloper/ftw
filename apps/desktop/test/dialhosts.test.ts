@@ -32,8 +32,9 @@ test('the Tailscale name of a tailnet address is found', () => {
 })
 
 test('pairing the same phone again keeps its Tailscale name and addresses', () => {
-  const before = { publicKey: 'aa', addresses: ['100.101.2.3'], tailscaleName: 'pixel.tail1234.ts.net' }
-  const fresh = { publicKey: 'aa', addresses: ['192.168.1.20'] }
+  type Known = { publicKey: string; addresses: string[]; tailscaleName?: string }
+  const before: Known = { publicKey: 'aa', addresses: ['100.101.2.3'], tailscaleName: 'pixel.tail1234.ts.net' }
+  const fresh: Known = { publicKey: 'aa', addresses: ['192.168.1.20'] }
   expect(keepKnownRoutes(fresh, before)).toEqual({
     publicKey: 'aa',
     addresses: ['192.168.1.20', '100.101.2.3'],
