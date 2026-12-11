@@ -83,4 +83,25 @@ class LinkControlTest {
     fun `the computer cannot open the power menu`() {
         assertFalse("power" in LinkControl.NAV)
     }
+
+    @Test
+    fun `a share offers show only first, so it is the default`() {
+        val choices = LinkControl.shareChoices("Studio Mac")
+        assertEquals(listOf("Show only", "Show and let Studio Mac control"), choices)
+    }
+
+    @Test
+    fun `the computer name in the ask stays one short line`() {
+        assertEquals("Studio Mac Show only", LinkControl.askName("Studio Mac\n\nShow only"))
+        assertEquals("your computer", LinkControl.askName(" \n\t"))
+        assertEquals(40, LinkControl.askName("x".repeat(80)).length)
+    }
+
+    @Test
+    fun `control comes only with a share the person picked it for`() {
+        assertFalse(LinkControl.grants(available = true, picked = false))
+        assertFalse(LinkControl.grants(available = false, picked = true))
+        assertFalse(LinkControl.grants(available = false, picked = false))
+        assertTrue(LinkControl.grants(available = true, picked = true))
+    }
 }

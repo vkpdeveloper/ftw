@@ -379,7 +379,7 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
-  /** Control ended for the share running now (the person stopped it on the phone); the share goes on. */
+  /** Control is off for the share running now (the person chose show only, or stopped control on the phone); the share goes on. */
   'control.state': { on: boolean }
   unpair: Empty
 }

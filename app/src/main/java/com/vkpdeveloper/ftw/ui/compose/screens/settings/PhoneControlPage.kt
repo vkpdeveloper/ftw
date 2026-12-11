@@ -95,9 +95,10 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
             if (on && !serviceOn) ActionRow("Accessibility settings", "Open") { openAccessibility() }
         }
         SettingsNote(
-            "Show the phone's screen on your computer, then click, drag, scroll and type in that window. " +
-                "Android asks on this phone each time a computer wants the screen. A red pill at the top of the " +
-                "screen shows while a computer can control the phone; tap it to stop.",
+            "Each time a computer wants the phone's screen, this phone asks first: Show only, or Show and let it " +
+                "control. Show only is picked unless you choose control. Then click, drag, scroll and type in that " +
+                "window on the computer. A red pill at the top of the screen shows while a computer can control the " +
+                "phone; tap it to stop.",
         )
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             SettingsNote("Typing from the computer's keyboard needs Android 13 or newer. Taps and swipes work here.")
@@ -124,8 +125,9 @@ private fun DisclosureLines(name: String) {
             "settings, change the volume and lock this phone. It never works while the phone is locked.",
     )
     SettingsNote(
-        "It only replays what you do with the mouse and keyboard on that computer, and only while you share this " +
-            "phone's screen with it. It never acts on its own and never reads what is on your screen.",
+        "It only replays what you do with the mouse and keyboard on that computer, and only during a screen share " +
+            "where you chose, on this phone, to let that computer control it. Every share asks again, and Show only is " +
+            "the default. It never acts on its own and never reads what is on your screen.",
     )
     SettingsNote(
         "The picture of your screen goes straight to your own computer over your Wi-Fi or Tailscale, encrypted. " +

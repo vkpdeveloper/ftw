@@ -221,14 +221,14 @@ The assistant runs on the phone with the phone's tools and login. The desktop ne
 
 | t | From | Fields |
 |---|---|---|
-| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. Newer phones add `control: true` when this computer may also control the phone through this share. |
+| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. Newer phones add `control: true` when this computer may also control the phone through this share: the person picked "Show and let … control" on the phone for this share (show only is the default). |
 | `screen.stop` | both | | |
 
 Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
 
 ### `control` (tap and type on the phone through the mirror)
 
-The phone lists `control` only while Settings > Computers > Control from computers is on (after its disclosure was accepted) and Android runs its accessibility service, `PhoneControlService`. That service listens to no accessibility events and cannot read the screen; it only replays input. A computer may control the phone only through a `screen` share it started, which the person allowed on the phone, and only until that share ends. While it can, the phone shows a pill on top of every app; tapping it ends control and sends `control.state` with `on: false`, and the share goes on view only. Anything else is `err denied`. While the phone is locked, or while a share of one app (Android 14+) has that app off the screen, `control.*` answers `err failed`.
+The phone lists `control` only while Settings > Computers > Control from computers is on (after its disclosure was accepted) and Android runs its accessibility service, `PhoneControlService`. That service listens to no accessibility events and cannot read the screen; it only replays input. A computer may control the phone only through a `screen` share it started, which the person allowed on the phone, and only when, for that share, the person picked "Show and let … control" in the phone's own ask before Android's screen capture consent (show only is picked unless they change it); control ends with that share. Every share asks again. While it can, the phone shows a pill on top of every app; tapping it ends control and sends `control.state` with `on: false`, and the share goes on view only. Anything else is `err denied`. While the phone is locked, or while a share of one app (Android 14+) has that app off the screen, `control.*` answers `err failed`.
 
 | t | From | Fields |
 |---|---|---|
@@ -236,7 +236,7 @@ The phone lists `control` only while Settings > Computers > Control from compute
 | `control.text` | desktop, request | `text` (up to 4000 chars) typed into the focused field. Android 13+; older phones answer `err unsupported`. |
 | `control.key` | desktop, request | `key`: `backspace`, `delete`, `enter`, `tab`, `left`, `right`, `up`, `down`, `home`, `end`, `select_all`, `copy`, `cut`. Android 13+. |
 | `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `lock` (Android 9+), `volume_up`, `volume_down`. No power menu. |
-| `control.state` | phone, event | `on: false` when the person stopped control on the phone. |
+| `control.state` | phone, event | `on: false` when control is off for the share running now: right after the `screen.start` reply when the person chose show only, or when the person stopped control on the phone. |
 
 ### `phonefiles` (needs CalmOS Link with All files access)
 

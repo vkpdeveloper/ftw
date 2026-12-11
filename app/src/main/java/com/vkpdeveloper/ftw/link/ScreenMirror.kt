@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.link
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -8,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
@@ -32,8 +34,9 @@ import kotlin.math.roundToInt
 /**
  * `screen`: the phone's screen on the computer. Android asks the person on
  * the phone for consent every session. It is view only unless Control from
- * computers is on ([LinkControl]); then the computer that started the share
- * may also tap and type on the phone until the share ends.
+ * computers is on ([LinkControl]) and the person also picked, on the phone,
+ * to let that computer control it for this share; then the computer that
+ * started the share may also tap and type on the phone until the share ends.
  *
  * Video goes out as one stream of H.264 access units, each chunk led by an
  * 8-byte header (flags, then 7 bytes of presentation time in microseconds).
@@ -46,7 +49,10 @@ object ScreenMirror {
     internal const val NOTIFICATION = 0x11_54
 
     /** A computer's screen.start waiting for consent. */
-    internal class Request(val connection: LinkConnection, val id: Int, val maxSize: Int)
+    internal class Request(val connection: LinkConnection, val id: Int, val maxSize: Int) {
+        /** The person picked "Show and let … control" for this share on the phone. Show only unless they did. */
+        @Volatile var control = false
+    }
 
     @Volatile internal var request: Request? = null
     @Volatile internal var running: Session? = null
@@ -57,7 +63,7 @@ object ScreenMirror {
         request = Request(connection, id, maxSize.coerceIn(320, 1920))
         val consent = Intent(app, ScreenConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Android may refuse to open it from the background; the notification is the way in then.
-        showAsk(app, connection.peerName, consent, controlled = LinkControl.available(app))
+        showAsk(app, connection.peerName, consent)
         runCatching { app.startActivity(consent) }
     }
 
@@ -97,12 +103,12 @@ object ScreenMirror {
         }
     }
 
-    private fun showAsk(context: Context, from: String, consent: Intent, controlled: Boolean) {
+    private fun showAsk(context: Context, from: String, consent: Intent) {
         ensureChannel(context)
         val open = PendingIntent.getActivity(context, 0, consent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_computer_tile)
-            .setContentTitle(if (controlled) "Let $from see and control your screen?" else "Show your screen on $from?")
+            .setContentTitle("Show your screen on $from?")
             .setContentText("Tap to choose")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(open)
@@ -279,12 +285,61 @@ object ScreenMirror {
     }
 }
 
-/** Asks Android for screen capture consent, on the phone, every session. */
+/**
+ * Asks on the phone, every session. While Control from computers is on, it
+ * first asks whether the computer may only see the screen or also control the
+ * phone, with show only picked; then Android's own screen capture consent.
+ */
 class ScreenConsentActivity : Activity() {
+    private var asking: AlertDialog? = null
+    private var projecting = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState != null) return
-        if (ScreenMirror.request == null) return finish()
+        if (savedInstanceState?.getBoolean(PROJECTING) == true) {
+            projecting = true
+            return
+        }
+        val waiting = ScreenMirror.request ?: return finish()
+        if (LinkControl.available(this)) askControl(waiting) else project()
+    }
+
+    private fun askControl(waiting: ScreenMirror.Request) {
+        val name = LinkControl.askName(waiting.connection.peerName)
+        val choices = LinkControl.shareChoices(name)
+        var picked = 0
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val theme = if (night) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        asking = AlertDialog.Builder(this, theme)
+            .setTitle("Show your screen on $name?")
+            .setSingleChoiceItems(choices.toTypedArray(), 0) { _, which -> picked = which }
+            .setPositiveButton("Continue") { _, _ ->
+                asking = null
+                if (ScreenMirror.request !== waiting) {
+                    finish()
+                } else {
+                    waiting.control = LinkControl.grants(available = LinkControl.available(this), picked = picked == 1)
+                    project()
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                asking = null
+                decline(waiting)
+            }
+            .setOnCancelListener {
+                asking = null
+                decline(waiting)
+            }
+            .show()
+    }
+
+    private fun decline(waiting: ScreenMirror.Request) {
+        if (ScreenMirror.request === waiting) ScreenMirror.consentResult(this, false, null)
+        finish()
+    }
+
+    private fun project() {
+        projecting = true
         val manager = getSystemService(MediaProjectionManager::class.java)
         runCatching { startActivityForResult(manager.createScreenCaptureIntent(), 1) }.onFailure {
             ScreenMirror.consentResult(this, false, null)
@@ -292,11 +347,28 @@ class ScreenConsentActivity : Activity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(PROJECTING, projecting)
+    }
+
+    override fun onDestroy() {
+        // Turned or closed while asking: the ask comes back with the activity, or the request waits as before.
+        asking?.setOnCancelListener(null)
+        asking?.dismiss()
+        asking = null
+        super.onDestroy()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         ScreenMirror.consentResult(this, resultCode == RESULT_OK, data)
         finish()
+    }
+
+    private companion object {
+        const val PROJECTING = "projecting"
     }
 }
 
@@ -329,7 +401,7 @@ class ScreenMirrorService : Service() {
             }
             ScreenMirror.running = session
             session.begin(waiting.maxSize)
-            val controlled = LinkControl.onMirrorStarted(applicationContext, session)
+            val controlled = LinkControl.onMirrorStarted(applicationContext, session, picked = waiting.control)
             if (controlled) {
                 runCatching {
                     getSystemService(android.app.NotificationManager::class.java)
@@ -341,6 +413,10 @@ class ScreenMirrorService : Service() {
                 JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
                     .put("control", controlled),
             )
+            // Control is on the phone but not for this share: the computer offers no input.
+            if (!controlled && LinkControl.available(applicationContext)) {
+                waiting.connection.send(JSONObject().put("t", "control.state").put("on", false))
+            }
             session.run()
         } catch (e: Exception) {
             Log.w("ScreenMirror", "Could not start", e)

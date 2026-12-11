@@ -16,12 +16,14 @@ import kotlin.math.min
  * API for gestures.
  *
  * Only what the person does on the computer is replayed; the phone never acts
- * on its own. Four things gate it, all off until the person turns them on:
+ * on its own. Five things gate it, all off until the person turns them on:
  * the Control from computers switch (behind its own disclosure and consent),
  * the separate accessibility service Android lists for it, a screen share
- * the person allowed on the phone for this session, and that share belonging
- * to the computer that asks. While a computer can control the phone, a pill
- * stays on top of the phone's screen with a way to stop it.
+ * the person allowed on the phone for this session, their pick on the phone
+ * to let that computer control it for this share (show only is the default),
+ * and that share belonging to the computer that asks. While a computer can
+ * control the phone, a pill stays on top of the phone's screen with a way to
+ * stop it.
  */
 object LinkControl {
     const val FEATURE = "control"
@@ -54,9 +56,22 @@ object LinkControl {
         Link.featuresChanged()
     }
 
+    /**
+     * What the phone offers when a computer asks for the screen while control is available.
+     * The first, show only, stays picked unless the person picks the other.
+     */
+    fun shareChoices(computer: String): List<String> = listOf("Show only", "Show and let $computer control")
+
+    /** The computer's own name for the ask: one short line, so it cannot pose as one of the choices. */
+    fun askName(peerName: String): String =
+        peerName.replace(Regex("[\\s\\p{Cntrl}\\p{Z}]+"), " ").trim().take(40).ifBlank { "your computer" }
+
+    /** Control for one share: only when it is available and the person picked it for that share. */
+    fun grants(available: Boolean, picked: Boolean): Boolean = available && picked
+
     /** A screen share started; [ScreenMirrorService] asks this before it replies, so the reply can say. */
-    internal fun onMirrorStarted(context: Context, session: ScreenMirror.Session): Boolean {
-        if (!available(context)) return false
+    internal fun onMirrorStarted(context: Context, session: ScreenMirror.Session, picked: Boolean): Boolean {
+        if (!grants(available(context), picked)) return false
         appContext = context.applicationContext
         active = session
         main.post { PhoneControlService.running?.showIndicator(session.connection.peerName.ifBlank { "your computer" }) }
