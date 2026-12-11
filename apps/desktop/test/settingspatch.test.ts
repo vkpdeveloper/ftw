@@ -5,13 +5,19 @@ import { cleanSettingsPatch } from '../src/main/settingspatch'
 const defaults: Settings = {
   clipboardSync: true,
   startAtLogin: false,
+  notifPictures: true,
   shortcut: 'CommandOrControl+Shift+Space',
   blockedApps: [],
   blockedSites: [],
   extensionToken: 'abc',
+  phoneRemote: false,
+  nearbyLock: false,
+  nearbyGraceS: 30,
+  nearbyRange: 'room',
   hideDockInBackground: false,
   shareUsage: true,
   look: 'paper',
+  sendToMenus: true,
 }
 
 test('known keys with the right type are kept', () => {
