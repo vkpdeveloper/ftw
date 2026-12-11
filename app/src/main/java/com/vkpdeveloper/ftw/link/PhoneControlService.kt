@@ -146,7 +146,6 @@ class PhoneControlService : AccessibilityService() {
             "recents" -> GLOBAL_ACTION_RECENTS
             "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
             "quick_settings" -> GLOBAL_ACTION_QUICK_SETTINGS
-            "power" -> GLOBAL_ACTION_POWER_DIALOG
             "lock" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) GLOBAL_ACTION_LOCK_SCREEN else return false
             "volume_up", "volume_down" -> {
                 val direction = if (action == "volume_up") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
@@ -187,7 +186,11 @@ class PhoneControlService : AccessibilityService() {
         }
         runCatching { getSystemService(WindowManager::class.java).addView(pill, params) }
             .onSuccess { indicator = pill }
-            .onFailure { android.util.Log.w(TAG, "No indicator", it) }
+            .onFailure {
+                android.util.Log.w(TAG, "No indicator", it)
+                // No pill, no control: the person must always see it and be able to stop it.
+                LinkControl.revoke()
+            }
     }
 
     fun hideIndicator() {

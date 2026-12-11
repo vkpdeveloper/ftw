@@ -57,7 +57,7 @@ object ScreenMirror {
         request = Request(connection, id, maxSize.coerceIn(320, 1920))
         val consent = Intent(app, ScreenConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Android may refuse to open it from the background; the notification is the way in then.
-        showAsk(app, connection.peerName, consent)
+        showAsk(app, connection.peerName, consent, controlled = LinkControl.available(app))
         runCatching { app.startActivity(consent) }
     }
 
@@ -97,12 +97,12 @@ object ScreenMirror {
         }
     }
 
-    private fun showAsk(context: Context, from: String, consent: Intent) {
+    private fun showAsk(context: Context, from: String, consent: Intent, controlled: Boolean) {
         ensureChannel(context)
         val open = PendingIntent.getActivity(context, 0, consent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_computer_tile)
-            .setContentTitle("Show your screen on $from?")
+            .setContentTitle(if (controlled) "Let $from see and control your screen?" else "Show your screen on $from?")
             .setContentText("Tap to choose")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(open)
@@ -145,10 +145,17 @@ object ScreenMirror {
             private set
         var height = 0
             private set
+        /** False while a share of one app (Android 14+) has that app off the screen; control waits for it. */
+        @Volatile var contentVisible = true
+            private set
 
         fun begin(maxSize: Int) {
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() = stop(notify = true)
+
+                override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+                    contentVisible = isVisible
+                }
             }, Handler(Looper.getMainLooper()))
             val metrics = context.resources.displayMetrics
             // The whole screen, bars included, so the mirror fills its frame and taps land where they look.

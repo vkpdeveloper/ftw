@@ -120,7 +120,8 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
 private fun DisclosureLines(name: String) {
     SettingsNote(
         "$name uses Android's Accessibility API (an accessibility service named Control from computers) to let a " +
-            "computer you paired tap, swipe, scroll, type and press back, home and recents on this phone.",
+            "computer you paired tap, swipe, scroll, type, press back, home and recents, open notifications and quick " +
+            "settings, change the volume and lock this phone. It never works while the phone is locked.",
     )
     SettingsNote(
         "It only replays what you do with the mouse and keyboard on that computer, and only while you share this " +

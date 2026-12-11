@@ -228,14 +228,14 @@ Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-b
 
 ### `control` (tap and type on the phone through the mirror)
 
-The phone lists `control` only while Settings > Computers > Control from computers is on (after its disclosure was accepted) and Android runs its accessibility service, `PhoneControlService`. That service listens to no accessibility events and cannot read the screen; it only replays input. A computer may control the phone only through a `screen` share it started, which the person allowed on the phone, and only until that share ends. While it can, the phone shows a pill on top of every app; tapping it ends control and sends `control.state` with `on: false`, and the share goes on view only. Anything else is `err denied`.
+The phone lists `control` only while Settings > Computers > Control from computers is on (after its disclosure was accepted) and Android runs its accessibility service, `PhoneControlService`. That service listens to no accessibility events and cannot read the screen; it only replays input. A computer may control the phone only through a `screen` share it started, which the person allowed on the phone, and only until that share ends. While it can, the phone shows a pill on top of every app; tapping it ends control and sends `control.state` with `on: false`, and the share goes on view only. Anything else is `err denied`. While the phone is locked, or while a share of one app (Android 14+) has that app off the screen, `control.*` answers `err failed`.
 
 | t | From | Fields |
 |---|---|---|
 | `control.gesture` | desktop, request | `path`: flat `[x, y, t, x, y, t, ...]`, x and y 0..1 of the mirrored frame, t ms since the press. One point or no movement is a press of the last `t` (a long press when long enough); movement is a swipe or drag, and a still hold of 350 ms or more before moving stays a hold, then a drag (one finger, Android 8+). A press that starts on the frame's black bars (the phone turned since the share began) is `err failed`. |
 | `control.text` | desktop, request | `text` (up to 4000 chars) typed into the focused field. Android 13+; older phones answer `err unsupported`. |
 | `control.key` | desktop, request | `key`: `backspace`, `delete`, `enter`, `tab`, `left`, `right`, `up`, `down`, `home`, `end`, `select_all`, `copy`, `cut`. Android 13+. |
-| `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `power`, `lock` (Android 9+), `volume_up`, `volume_down`. |
+| `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `lock` (Android 9+), `volume_up`, `volume_down`. No power menu. |
 | `control.state` | phone, event | `on: false` when the person stopped control on the phone. |
 
 ### `phonefiles` (needs CalmOS Link with All files access)

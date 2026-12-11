@@ -5,7 +5,9 @@ import com.vkpdeveloper.ftw.link.LinkControl.Plan
 import com.vkpdeveloper.ftw.link.LinkControl.Point
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,5 +65,22 @@ class LinkControlTest {
     fun `the path arrives flat as x, y, t`() {
         val points = LinkControl.parsePath(JSONArray(listOf(0.1, 0.2, 0, 0.3, 0.4, 50)))
         assertEquals(listOf(Point(0.1f, 0.2f, 0), Point(0.3f, 0.4f, 50)), points)
+    }
+
+    @Test
+    fun `a point that is not a number is no gesture`() {
+        assertThrows(LinkError::class.java) { LinkControl.parsePath(JSONArray(listOf("NaN", 0.2, 0))) }
+        assertThrows(LinkError::class.java) { LinkControl.parsePath(JSONArray(listOf(0.1, "Infinity", 0))) }
+    }
+
+    @Test
+    fun `times past the longest gesture are capped`() {
+        val points = LinkControl.parsePath(JSONArray(listOf(0.1, 0.2, Long.MAX_VALUE)))
+        assertEquals(10_000L, points.single().t)
+    }
+
+    @Test
+    fun `the computer cannot open the power menu`() {
+        assertFalse("power" in LinkControl.NAV)
     }
 }

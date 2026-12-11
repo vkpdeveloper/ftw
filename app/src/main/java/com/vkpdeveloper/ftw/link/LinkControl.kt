@@ -30,6 +30,8 @@ object LinkControl {
 
     private const val NOT_SHARING = "Show the phone's screen on this computer first"
     private const val OFF = "Control from computers is off on the phone"
+    private const val LOCKED = "Unlock the phone to control it"
+    private const val HIDDEN = "The app you shared is not on the phone's screen"
 
     /** The mirror session a computer may control, or null. */
     @Volatile private var active: ScreenMirror.Session? = null
@@ -96,6 +98,10 @@ object LinkControl {
         if (!switchedOn(context)) throw LinkError.denied(OFF)
         val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
         if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)
+        // The lock screen is the phone's own: its quick settings, emergency call and PIN pad stay with the person there.
+        if (locked(context)) throw LinkError.failed(LOCKED)
+        // A share of one app (Android 14+) covers that app only, not what is behind it.
+        if (!session.contentVisible) throw LinkError.failed(HIDDEN)
         val ok = JSONObject()
         when (type) {
             "control.gesture" -> {
@@ -123,6 +129,9 @@ object LinkControl {
         return ok
     }
 
+    private fun locked(context: Context): Boolean =
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked ?: true
+
     private fun typingError(): LinkError =
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
             LinkError.unsupported("Typing from the computer needs Android 13 or newer. Tap the phone's keyboard on screen instead.")
@@ -138,8 +147,8 @@ object LinkControl {
         "select_all", "copy", "cut",
     )
 
-    /** `control.nav` names. */
-    val NAV = setOf("back", "home", "recents", "notifications", "quick_settings", "power", "lock", "volume_up", "volume_down")
+    /** `control.nav` names. No power menu: it holds power off and emergency SOS, which stay with the person on the phone. */
+    val NAV = setOf("back", "home", "recents", "notifications", "quick_settings", "lock", "volume_up", "volume_down")
 
     // ---- gestures --------------------------------------------------------
 
@@ -171,11 +180,10 @@ object LinkControl {
         val count = min(array.length() / 3, MAX_POINTS)
         if (count == 0) throw LinkError.failed("No gesture")
         return List(count) { i ->
-            Point(
-                array.optDouble(i * 3).toFloat(),
-                array.optDouble(i * 3 + 1).toFloat(),
-                array.optLong(i * 3 + 2).coerceAtLeast(0),
-            )
+            val x = array.optDouble(i * 3).toFloat()
+            val y = array.optDouble(i * 3 + 1).toFloat()
+            if (!x.isFinite() || !y.isFinite()) throw LinkError.failed("No gesture")
+            Point(x, y, array.optLong(i * 3 + 2).coerceIn(0, MAX_MS))
         }
     }
 
