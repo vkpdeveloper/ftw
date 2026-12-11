@@ -4,7 +4,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { NearbyRange } from '../shared/bridge'
 
-export const EPOCH_MS = 600_000
+/** The token changes every minute (the phone's alarm, see LinkProximity.kt). */
+export const EPOCH_MS = 60_000
 export const TOKEN_BYTES = 12
 export const COMPANY_ID = 0xffff
 /** A phone seen again after this long counts as just arrived, for a quick dial. */
@@ -23,11 +24,43 @@ export function beaconToken(key: Buffer, epoch: number): Buffer {
   return createHmac('sha256', key).update(message).digest().subarray(0, TOKEN_BYTES)
 }
 
-/** True when [payload] is this phone's token now, or a period either side of now. */
-export function matchesBeacon(payload: Buffer, key: Buffer, now: number, epochMs = EPOCH_MS): boolean {
-  if (payload.length !== TOKEN_BYTES) return false
-  const epoch = Math.floor(now / epochMs)
-  return [epoch, epoch - 1, epoch + 1].some((e) => timingSafeEqual(beaconToken(key, e), payload))
+/**
+ * One phone's beacon key, how far the phone's clock is ahead of ours, and the
+ * newest period heard from it. A token counts only for the phone's current
+ * period or one either side (its alarm can change the token late, and the
+ * clocks are known only to a second or so), and never for a period older than
+ * one already heard. So a recorded beacon is no good once the phone has moved
+ * on, and two periods (about two minutes) after it was sent at the latest.
+ */
+export class BeaconKey {
+  private newest = -Infinity
+
+  constructor(
+    readonly key: Buffer,
+    /** Phone time minus our time, learned with the key. */
+    readonly offsetMs = 0,
+  ) {}
+
+  /** True when [payload] is this phone's token now; then nothing older counts again. */
+  accept(payload: Buffer, now: number): boolean {
+    if (payload.length !== TOKEN_BYTES) return false
+    const epoch = Math.floor((now + this.offsetMs) / EPOCH_MS)
+    for (const e of [epoch, epoch - 1, epoch + 1]) {
+      if (e < this.newest || !timingSafeEqual(beaconToken(this.key, e), payload)) continue
+      this.newest = e
+      return true
+    }
+    return false
+  }
+}
+
+/**
+ * Phone time minus ours, from the phone's `now` in its `proximity.key` reply,
+ * taken halfway between asking and the answer. 0 when the phone sent none.
+ */
+export function clockOffset(phoneNow: unknown, sentAt: number, receivedAt: number): number {
+  if (typeof phoneNow !== 'number' || !Number.isFinite(phoneNow)) return 0
+  return Math.round(phoneNow - (sentAt + receivedAt) / 2)
 }
 
 export type ScanLine =

@@ -30,10 +30,10 @@ Off by default. The switch is on the phone: Settings > Computers > **Nearby** (`
 
 | t | From | Fields |
 |---|---|---|
-| `proximity.key` | computer, request | -> `key` (32 bytes, base64), `epochMs` (600000) |
+| `proximity.key` | computer, request | -> `key` (32 bytes, base64), `epochMs` (60000), `now` (the phone's clock, unix ms) |
 | `proximity.changed` | phone, event | none: the key changed, ask for it again |
 
-The computer asks for the key whenever the phone's hello lists `proximity`, and forgets the key when a hello from the phone does not list it. It keeps the key encrypted with Electron `safeStorage`, next to the pairing, so it can recognise the phone while it is not connected.
+The computer asks for the key whenever the phone's hello lists `proximity`, and forgets the key when a hello from the phone does not list it. It keeps the key encrypted with Electron `safeStorage`, next to the pairing, so it can recognise the phone while it is not connected. With the key it keeps how far the phone's clock is ahead of its own: `now` minus the middle of the time between asking and the answer (0 when a reply has no `now`), learned again on each connection.
 
 ### The beacon
 
@@ -43,7 +43,13 @@ A legacy, non-connectable BLE advertisement with no name, no service UUID and no
 token = HMAC-SHA256(key, ASCII "calmos-near" || u64 big-endian floor(unixMs / epochMs))[0..12]
 ```
 
-The token changes every 10 minutes and Android rotates the Bluetooth address on its own, so the beacon carries no fixed identifier: only a computer holding the key can tell whose phone it is. The computer accepts the token of the current period and the one on each side, for clocks a few minutes apart.
+The token changes every minute and Android rotates the Bluetooth address on its own, so the beacon carries no fixed identifier: only a computer holding the key can tell whose phone it is.
+
+The phone changes the token with an inexact alarm that Android allows while the phone is idle, restarting the advertisement with the new token. A minute is as short as that can go: Android 12 and later allow an app about 72 such alarms an hour, and the alarm may come up to about three quarters of a minute late.
+
+The computer works out the phone's current period from its own clock plus the phone's clock offset, and accepts a token only for that period or one on each side (the earlier one for a late alarm, the later one for clock error). It also remembers the newest period it has heard from each phone and never accepts an older one again. So a recorded beacon stops working as soon as the phone's next token has been heard, and two periods (about two minutes) after it was first sent at the latest. Replaying it to keep **Lock when my phone walks away** from firing works only for that long.
+
+What it cannot stop is a live relay: someone who picks up the beacon near the phone and rebroadcasts it near the computer as it is sent. Telling that apart needs a two-way exchange with the phone, which this one-way beacon does not have. The lock is off by default, only ever locks, and waits for the computer to be idle, so a relay can only delay a lock, never unlock anything.
 
 The key is the phone's own, one for all its computers. The phone makes a new one when Nearby is turned on and when a computer is unpaired, then sends `proximity.changed` so connected computers ask for it again; an unpaired computer is left with a key that no longer matches.
 

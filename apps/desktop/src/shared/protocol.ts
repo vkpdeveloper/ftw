@@ -412,7 +412,8 @@ export interface Requests {
   'dnd.set': [{ on: boolean }, Empty]
   'find.ring': [{ on: boolean }, Empty]
   'media.control': [{ action: MediaAction }, Empty]
-  'proximity.key': [Empty, { key: string; epochMs: number }]
+  /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. */
+  'proximity.key': [Empty, { key: string; epochMs: number; now?: number }]
   'apps.list': [Empty, { apps: PhoneApp[] }]
   'app.open': [{ pkg: string; shortcutId?: string }, Empty]
   'app.shortcuts': [{ pkg: string }, { shortcuts: AppShortcut[] }]

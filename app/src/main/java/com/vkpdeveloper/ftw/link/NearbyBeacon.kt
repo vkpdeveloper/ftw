@@ -7,10 +7,17 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * The Nearby beacon's payload (docs/companion-protocol-remote.md): a token
  * that changes every [EPOCH_MS] and that only a computer holding the key can
- * tie to this phone. Pure, so it is tested on the JVM.
+ * tie to this phone. Computers take a period's token only until the one after
+ * it ends, so a recorded beacon is no good after about two minutes. Pure, so
+ * it is tested on the JVM.
  */
 object NearbyBeacon {
-    const val EPOCH_MS = 600_000L
+    /**
+     * One minute: short, so a recorded token soon goes stale, and no shorter,
+     * because each change wakes the phone with an alarm Android allows while
+     * idle, and Android 12 and later allow an app about 72 of those an hour.
+     */
+    const val EPOCH_MS = 60_000L
     const val TOKEN_BYTES = 12
     const val KEY_BYTES = 32
     /** Bluetooth SIG's id for tests: owned by no company. */

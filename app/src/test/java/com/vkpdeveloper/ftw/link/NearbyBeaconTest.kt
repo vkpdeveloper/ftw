@@ -21,7 +21,8 @@ class NearbyBeaconTest {
     }
 
     @Test
-    fun `a token is twelve bytes and changes every ten minutes`() {
+    fun `a token is twelve bytes and changes every minute`() {
+        assertEquals(60_000L, NearbyBeacon.EPOCH_MS)
         val start = 2_900_000L * NearbyBeacon.EPOCH_MS
         assertEquals(12, NearbyBeacon.token(key, NearbyBeacon.epochOf(start)).size)
         assertEquals(2_900_000L, NearbyBeacon.epochOf(start))

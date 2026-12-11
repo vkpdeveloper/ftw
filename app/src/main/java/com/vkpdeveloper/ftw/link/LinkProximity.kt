@@ -35,8 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * paired computer can tell it is close, to connect sooner and, if the
  * person asks it to, lock when the phone walks away. Off by default.
  *
- * The beacon carries only [NearbyBeacon]'s token, which changes every ten
- * minutes and means something only to a computer holding this phone's key.
+ * The beacon carries only [NearbyBeacon]'s token, which changes every
+ * minute and means something only to a computer holding this phone's key.
  * Low-power interval, medium power, not connectable, no name: the cheapest
  * advertisement Android sends. Nothing runs while the switch is off,
  * Computers is off, Bluetooth is off or no computer is paired.
@@ -114,12 +114,17 @@ object LinkProximity {
         main.post { if (knownPeers != null) refresh(app, announce = false) }
     }
 
-    /** `proximity.key`: the key computers use to recognise the beacon. */
+    /**
+     * `proximity.key`: the key computers use to recognise the beacon, and this
+     * phone's clock, so a computer whose clock differs still knows which
+     * minute's token is the current one.
+     */
     fun keyReply(context: Context): JSONObject {
         if (!listed(context)) throw LinkError.denied("Nearby is off on this phone")
         return JSONObject()
             .put("key", Base64.encodeToString(key(context), Base64.NO_WRAP))
             .put("epochMs", NearbyBeacon.EPOCH_MS)
+            .put("now", System.currentTimeMillis())
     }
 
     // ── state ────────────────────────────────────────────────────────────────
@@ -223,10 +228,12 @@ object LinkProximity {
     }
 
     /**
-     * Wakes the phone when the token changes. A handler would stall while the
-     * phone sleeps on the desk, which is exactly when the beacon matters;
-     * this alarm is inexact but allowed while idle, and computers accept the
-     * period on each side.
+     * Wakes the phone when the token changes, once a minute while the beacon
+     * is on. A handler would stall while the phone sleeps on the desk, which
+     * is exactly when the beacon matters; this alarm is inexact (late by up
+     * to about three quarters of the wait) but allowed while idle, and
+     * computers still accept the previous period's token, so a late change
+     * never reads as walking away.
      */
     private fun scheduleNext(app: Context, now: Long) {
         val at = SystemClock.elapsedRealtime() + NearbyBeacon.untilNextEpoch(now) + EPOCH_SLACK_MS
@@ -268,7 +275,11 @@ object LinkProximity {
     /** The token's period ended: send the next one. */
     class EpochReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            // Keep the alarm's wake until the refresh that sync posts has run;
+            // this runs on the main thread, so the finish below comes after it.
+            val pending = goAsync()
             sync(context)
+            main.post { pending.finish() }
         }
     }
 }

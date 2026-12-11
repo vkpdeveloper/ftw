@@ -9,7 +9,7 @@ import type { Feature } from '../shared/protocol'
 import type { NearbyStatus, Settings } from '../shared/bridge'
 import { readJson, writeJson } from './store'
 import { powershellArgs, systemTools, type Os, type RemoteContext } from './remote'
-import { NearTracker, matchesBeacon, nearOptions, parseBluez, parseScanLine, SCANNER_SILENT_MS, type ScanLine } from './proximity'
+import { BeaconKey, clockOffset, NearTracker, nearOptions, parseBluez, parseScanLine, SCANNER_SILENT_MS, type ScanLine } from './proximity'
 
 const OS: Os = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux'
 
@@ -130,6 +130,8 @@ const BLUETOOTHCTL_SCAN = ['menu scan', 'transport le', 'duplicate-data on', 'ba
 interface KeysFile {
   /** Phone id -> beacon key, encrypted by safeStorage, base64. */
   keys: Record<string, string>
+  /** Phone id -> how far its clock is ahead of ours, ms. */
+  offsets?: Record<string, number>
 }
 
 const OFF_WORDS: Record<string, string> = {
@@ -139,7 +141,7 @@ const OFF_WORDS: Record<string, string> = {
 }
 
 export class Nearby {
-  private readonly keys = new Map<string, Buffer>()
+  private readonly keys = new Map<string, BeaconKey>()
   private readonly trackers = new Map<string, NearTracker>()
   private readonly lastKick = new Map<string, number>()
   /** Sessions already asked for their phone's key. */
@@ -254,12 +256,13 @@ export class Nearby {
     }
     if (this.asked.has(peer)) return
     this.asked.add(peer)
+    const sentAt = Date.now()
     void peer
       .request('proximity.key', {}, { timeoutMs: 10_000 })
       .then((reply) => {
         const key = typeof reply.key === 'string' ? Buffer.from(reply.key, 'base64') : null
         if (!key || key.length !== 32) return
-        this.keys.set(link.phone.id, key)
+        this.keys.set(link.phone.id, new BeaconKey(key, clockOffset(reply.now, sentAt, Date.now())))
         this.saveKeys()
         this.hooks.changed()
       })
@@ -315,7 +318,7 @@ export class Nearby {
     if (line.kind !== 'adv') return
     const options = this.options()
     for (const [id, key] of this.keys) {
-      if (!matchesBeacon(line.payload, key, now)) continue
+      if (!key.accept(line.payload, now)) continue
       let tracker = this.trackers.get(id)
       if (!tracker) this.trackers.set(id, (tracker = new NearTracker()))
       const arrived = tracker.reading(now, line.rssi, options)
@@ -411,7 +414,8 @@ export class Nearby {
     for (const [id, sealed] of Object.entries(file.keys ?? {})) {
       try {
         const key = Buffer.from(safeStorage.decryptString(Buffer.from(sealed, 'base64')), 'base64')
-        if (key.length === 32) this.keys.set(id, key)
+        const offset = file.offsets?.[id]
+        if (key.length === 32) this.keys.set(id, new BeaconKey(key, typeof offset === 'number' && Number.isFinite(offset) ? offset : 0))
       } catch {
         // A key from another keychain: the phone gives it again on its next hello.
       }
@@ -422,7 +426,11 @@ export class Nearby {
   private saveKeys() {
     if (!safeStorage.isEncryptionAvailable()) return
     const keys: Record<string, string> = {}
-    for (const [id, key] of this.keys) keys[id] = safeStorage.encryptString(key.toString('base64')).toString('base64')
-    writeJson('nearby.json', { keys } satisfies KeysFile)
+    const offsets: Record<string, number> = {}
+    for (const [id, beacon] of this.keys) {
+      keys[id] = safeStorage.encryptString(beacon.key.toString('base64')).toString('base64')
+      offsets[id] = beacon.offsetMs
+    }
+    writeJson('nearby.json', { keys, offsets } satisfies KeysFile)
   }
 }

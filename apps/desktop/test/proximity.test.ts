@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { NearbyRange } from '../src/shared/bridge'
-import { beaconToken, EPOCH_MS, matchesBeacon, NearTracker, nearOptions, parseBluez, parseScanLine } from '../src/main/proximity'
+import { BeaconKey, beaconToken, clockOffset, EPOCH_MS, NearTracker, nearOptions, parseBluez, parseScanLine } from '../src/main/proximity'
 
 const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i))
 
@@ -10,12 +10,43 @@ test('the token matches the phone (docs/companion-protocol-remote.md test vector
 
 test('a token is good for its period and one either side, and only for its key', () => {
   const now = 2_900_000 * EPOCH_MS + 1000
-  expect(matchesBeacon(beaconToken(key, 2_900_000), key, now)).toBe(true)
-  expect(matchesBeacon(beaconToken(key, 2_899_999), key, now)).toBe(true)
-  expect(matchesBeacon(beaconToken(key, 2_900_001), key, now)).toBe(true)
-  expect(matchesBeacon(beaconToken(key, 2_899_998), key, now)).toBe(false)
-  expect(matchesBeacon(beaconToken(Buffer.alloc(32, 7), 2_900_000), key, now)).toBe(false)
-  expect(matchesBeacon(Buffer.alloc(5), key, now)).toBe(false)
+  const accepts = (period: number, k = key) => new BeaconKey(key).accept(beaconToken(k, period), now)
+  expect(EPOCH_MS).toBe(60_000)
+  expect(accepts(2_900_000)).toBe(true)
+  expect(accepts(2_899_999)).toBe(true)
+  expect(accepts(2_900_001)).toBe(true)
+  expect(accepts(2_899_998)).toBe(false)
+  expect(accepts(2_900_000, Buffer.alloc(32, 7))).toBe(false)
+  expect(new BeaconKey(key).accept(Buffer.alloc(5), now)).toBe(false)
+})
+
+test('a recorded token is no good two periods on, or once a newer one was heard', () => {
+  const start = 2_900_000 * EPOCH_MS
+  const recorded = beaconToken(key, 2_900_000)
+  const late = new BeaconKey(key)
+  expect(late.accept(recorded, start + 5000)).toBe(true)
+  expect(late.accept(recorded, start + 2 * EPOCH_MS - 1)).toBe(true)
+  expect(late.accept(recorded, start + 2 * EPOCH_MS)).toBe(false)
+
+  const moved = new BeaconKey(key)
+  expect(moved.accept(recorded, start + 1000)).toBe(true)
+  expect(moved.accept(beaconToken(key, 2_900_001), start + EPOCH_MS + 1000)).toBe(true)
+  expect(moved.accept(recorded, start + EPOCH_MS + 2000)).toBe(false)
+  // The same period again is the phone still sending it.
+  expect(moved.accept(beaconToken(key, 2_900_001), start + EPOCH_MS + 3000)).toBe(true)
+})
+
+test("the phone's clock, learned with the key, picks the period", () => {
+  const phoneStart = 2_900_000 * EPOCH_MS
+  // The phone is five minutes ahead of this computer.
+  const ahead = 5 * 60_000
+  const ours = phoneStart - ahead + 1000
+  expect(new BeaconKey(key).accept(beaconToken(key, 2_900_000), ours)).toBe(false)
+  expect(new BeaconKey(key, ahead).accept(beaconToken(key, 2_900_000), ours)).toBe(true)
+  expect(clockOffset(10_000 + ahead, 9000, 11_000)).toBe(ahead)
+  expect(clockOffset(undefined, 9000, 11_000)).toBe(0)
+  expect(clockOffset(Number.NaN, 9000, 11_000)).toBe(0)
+  expect(clockOffset('1', 9000, 11_000)).toBe(0)
 })
 
 test('scanner lines', () => {
