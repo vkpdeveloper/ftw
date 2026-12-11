@@ -339,6 +339,9 @@ class ChatGptViewModelTest {
     fun `a deleted chat comes back with undo`() {
         rounds += answer("Monday is gym.")
         send("plan my week")
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // Saves run in the background; history only lists the chat once one lands.
+        settleOn { app.filesDir.walkTopDown().any { it.parentFile?.name == "ai" && "Monday is gym." in it.readText() } }
         viewModel.openHistory()
         settleOn { viewModel.historyState.value.items.isNotEmpty() }
         val chat = viewModel.historyState.value.items.single()
@@ -353,7 +356,6 @@ class ChatGptViewModelTest {
             FtwToast.current.value!!.onAction()
             settleOn { viewModel.historyState.value.items.isNotEmpty() }
             assertEquals(chat.id, viewModel.historyState.value.items.single().id)
-            val app = ApplicationProvider.getApplicationContext<Application>()
             assertNotNull(runBlocking { ChatHistoryRepository(app).load(chat.id) })
         } finally {
             FtwToast.hosts -= host

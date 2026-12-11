@@ -1,16 +1,16 @@
-name: FTW APK
+name: FTW release
 
+# Every push to main publishes one release holding the APK and the desktop
+# installers. The release tag is the Android version (vX.Y.Z); the desktop app
+# counts its own version on bare desktop-vX.Y.Z tags.
 on:
   push:
-    # Only the Android app (app/) and the Gradle build feed the APK.
     paths-ignore:
-      - apps/**
       - server/**
       - docs/**
       - screenshot-studio/**
       - screenshots/**
       - "*.md"
-      - .github/workflows/desktop.yml
   workflow_dispatch:
 
 permissions:
@@ -358,10 +358,62 @@ jobs:
           path: ${{ env.BUILD_STATE }}
           key: ftw-${{ github.job }}-${{ github.sha }}
 
+  desktop-version:
+    name: Pick desktop version
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Check out scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            apps/desktop/package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Next desktop-vX.Y.Z
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/desktop-v" --jq '.[] | "\(.object.sha) \(.ref | ltrimstr("refs/tags/"))"')"
+          tags="$(printf '%s\n' "$refs" | awk '{print $2}' | grep -E '^desktop-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V || true)"
+
+          # A rerun of an already released commit keeps its desktop version.
+          tag="$(printf '%s\n' "$refs" | awk -v sha="$GITHUB_SHA" '$1 == sha {print $2}' | grep -E '^desktop-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          if [[ -z "$tag" ]]; then
+            latest="$(printf '%s\n' "$tags" | tail -n 1)"
+            # The first release follows the version in package.json.
+            base="v$(jq -r .version apps/desktop/package.json)"
+            [[ -n "$latest" ]] && base="${latest#desktop-}"
+            tag="desktop-$(.github/scripts/next-release-tag.sh "$base")"
+          fi
+
+          {
+            printf 'tag=%s\n' "$tag"
+            printf 'version=%s\n' "${tag#desktop-v}"
+          } >> "$GITHUB_OUTPUT"
+
+  desktop:
+    name: Desktop
+    needs: desktop-version
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.desktop-version.outputs.version }}
+    secrets: inherit
+
   release:
     name: Publish release
-    # Unit tests run alongside the build; a release still needs both to pass.
-    needs: [build, test]
+    # The APK and the desktop installers ship together or not at all.
+    needs: [build, test, desktop-version, desktop]
     if: needs.build.outputs.is_release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -380,6 +432,13 @@ jobs:
           name: ftw-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist/
 
+      - name: Download desktop installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: calmos-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: dist/
+
       - name: Classify release tag
         id: metadata
         env:
@@ -394,6 +453,8 @@ jobs:
           RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           RELEASE_TITLE: ${{ steps.metadata.outputs.title }}
           VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          DESKTOP_TAG: ${{ needs.desktop-version.outputs.tag }}
+          DESKTOP_VERSION: ${{ needs.desktop-version.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -404,21 +465,33 @@ jobs:
             echo "::error::Expected exactly one release APK, found ${#apk_files[@]}."
             exit 1
           fi
-          apk_path="${apk_files[0]}"
+          # The site's desktop update feed reads these from the latest release.
+          for feed in latest.yml latest-mac.yml latest-linux.yml; do
+            [[ -f "dist/$feed" ]] || { echo "::error::Missing desktop update feed $feed."; exit 1; }
+          done
+          # One checksum file for everything, replacing the APK-only one.
+          rm dist/SHA256SUMS.txt
+          (cd dist && sha256sum -- *) > "$RUNNER_TEMP/SHA256SUMS.txt"
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" dist/
 
           release_notes="$(mktemp)"
           {
             printf 'Channel: **%s**\n\n' "$CHANNEL"
             printf 'APK build type: **release**\n\n'
             printf 'App version: **%s**\n\n' "$VERSION_NAME"
+            printf 'Desktop version: **%s**\n\n' "$DESKTOP_VERSION"
             printf "Source commit: \`%s\`\n" "$GITHUB_SHA"
           } > "$release_notes"
 
+          # Marks the desktop version as used. Rerunning a released commit finds it already there.
+          tag_desktop_version() {
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$DESKTOP_TAG" >/dev/null 2>&1 ||
+              gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$DESKTOP_TAG" -f sha="$GITHUB_SHA" >/dev/null
+          }
+
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" \
-              "$apk_path" \
-              "dist/SHA256SUMS.txt" \
-              --clobber
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+            tag_desktop_version
             exit 0
           fi
 
@@ -445,7 +518,5 @@ jobs:
             release_flags+=(--latest)
           fi
 
-          gh release create "$RELEASE_TAG" \
-            "$apk_path" \
-            "dist/SHA256SUMS.txt" \
-            "${release_flags[@]}"
+          gh release create "$RELEASE_TAG" dist/* "${release_flags[@]}"
+          tag_desktop_version
