@@ -49,6 +49,16 @@ object MmsPdu {
 
     const val SMIL_ID = "<smil>"
 
+    /** Printable ASCII with no spaces, one @ and something either side. */
+    private val EMAIL = Regex("[!-?A-~]+@[!-?A-~]+")
+
+    /** A part's type as `type/subtype` in plain ASCII, so it cannot break the part's headers. */
+    private val MIME = Regex("[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*")
+
+    /** [mime] lower-cased when it is a plain `type/subtype`, else a generic binary type. */
+    fun safeMime(mime: String): String =
+        mime.trim().lowercase().substringBefore(';').trim().takeIf { it.length <= 100 && MIME.matches(it) } ?: "application/octet-stream"
+
     /**
      * [addresses] are phone numbers or email addresses; [text] may be empty
      * when there are attachments. [transactionId] is any unique ASCII token.
@@ -130,7 +140,12 @@ object MmsPdu {
     /** Phone numbers go as `+15551234567/TYPE=PLMN`; email addresses as they are. */
     fun recipient(address: String): String {
         val trimmed = address.trim()
-        if ('@' in trimmed) return trimmed
+        if ('@' in trimmed) {
+            // Written as a NUL-ended text-string: a NUL or control byte would end the To
+            // header early and let the rest pass as more headers (more recipients).
+            require(trimmed.length <= 254 && EMAIL.matches(trimmed)) { "Not an email address: $address" }
+            return trimmed
+        }
         val digits = trimmed.filterIndexed { i, c -> c.isDigit() || (c == '+' && i == 0) }
         require(digits.any(Char::isDigit)) { "Not a number: $address" }
         return "$digits/TYPE=PLMN"

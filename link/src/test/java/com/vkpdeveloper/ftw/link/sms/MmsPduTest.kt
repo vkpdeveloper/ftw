@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link.sms
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -38,6 +39,21 @@ class MmsPduTest {
         assertEquals("+15551234567/TYPE=PLMN", MmsPdu.recipient("+1 (555) 123-4567"))
         assertEquals("9800000011/TYPE=PLMN", MmsPdu.recipient("98000 00011"))
         assertEquals("a@b.com", MmsPdu.recipient(" a@b.com "))
+    }
+
+    @Test
+    fun emailCannotSmuggleMoreHeaders() {
+        for (bad in listOf("a@b.com\u0000\u0097+15550001111/TYPE=PLMN", "a b@c.com", "a@b@c", "@b.com", "a@")) {
+            assertThrows(IllegalArgumentException::class.java) { MmsPdu.recipient(bad) }
+        }
+    }
+
+    @Test
+    fun partTypesArePlainTypeSlashSubtype() {
+        assertEquals("image/jpeg", MmsPdu.safeMime("Image/JPEG; name=x"))
+        assertEquals("application/octet-stream", MmsPdu.safeMime("image/jpeg\u0000\u008E"))
+        assertEquals("application/octet-stream", MmsPdu.safeMime("text"))
+        assertEquals("application/octet-stream", MmsPdu.safeMime(""))
     }
 
     @Test

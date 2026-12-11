@@ -23,6 +23,7 @@ import java.util.UUID
 object MmsSender {
     private const val TAG = "MmsSender"
     private const val DEFAULT_MAX = 300 * 1024
+    private const val MAX_PARTS = 10
     const val ACTION_SENT = "com.vkpdeveloper.ftw.link.MMS_SENT"
     const val EXTRA_FILE = "file"
 
@@ -50,13 +51,21 @@ object MmsSender {
         if (specs != null && specs.length() > 0) {
             val input = DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(data ?: throw IllegalArgumentException("The pictures did not arrive")))
             input.use {
+                if (specs.length() > MAX_PARTS) throw IllegalArgumentException("Up to $MAX_PARTS pictures in a text")
+                // Checked before any bytes are read, so a request cannot make Link hold more than one text's worth.
+                val limit = maxSize(context)
+                var total = 0L
+                for (i in 0 until specs.length()) {
+                    val size = specs.getJSONObject(i).optInt("size", -1)
+                    if (size !in 1..(2 * 1024 * 1024)) throw IllegalArgumentException("A picture is too big to text")
+                    total += size
+                }
+                if (total > limit) throw IllegalArgumentException("Too big for a picture text (${limit / 1024} KB at most)")
                 for (i in 0 until specs.length()) {
                     val spec = specs.getJSONObject(i)
-                    val size = spec.optInt("size", -1)
-                    if (size !in 1..(2 * 1024 * 1024)) throw IllegalArgumentException("A picture is too big to text")
-                    val bytes = ByteArray(size)
+                    val bytes = ByteArray(spec.optInt("size"))
                     it.readFully(bytes)
-                    attachments += MmsPdu.Attachment(spec.optString("mime", "application/octet-stream"), spec.optString("name", "part"), bytes)
+                    attachments += MmsPdu.Attachment(MmsPdu.safeMime(spec.optString("mime", "application/octet-stream")), spec.optString("name", "part"), bytes)
                 }
             }
         } else {
