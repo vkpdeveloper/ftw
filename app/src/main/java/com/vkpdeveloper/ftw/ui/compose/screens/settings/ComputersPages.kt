@@ -76,6 +76,12 @@ fun ComputersPage(
     LinkPeers.ensureLoaded(context)
     val peers by LinkPeers.peers.collectAsStateWithLifecycle()
     val state by Link.state.collectAsStateWithLifecycle()
+    var openControl by remember { mutableStateOf(false) }
+    if (openControl) {
+        BackHandler { openControl = false }
+        PhoneControlPage(prefs, onBack = { openControl = false })
+        return
+    }
     // One computer's own page, opened from its row; back returns here.
     var openPeer by remember { mutableStateOf<String?>(null) }
     peers.firstOrNull { it.fingerprint == openPeer }?.let { peer ->
@@ -155,6 +161,7 @@ fun ComputersPage(
                 Analytics.companionSetting(Analytics.CompanionSetting.CAMERA, on)
             }
             TextMessagesRow()
+            NavRow("Control from computers", value = phoneControlValue(context)) { openControl = true }
         }
         SettingsNote("Deep mode, music, apps, lists and chats are always on here. Tap a computer to choose what it can use.")
     }

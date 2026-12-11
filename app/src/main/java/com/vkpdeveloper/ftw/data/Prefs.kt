@@ -316,6 +316,16 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
         set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
 
+    /** Control from computers. Off until turned on, and only with [companionControlConsent]. Device state, not backed up. */
+    var companionControl: Boolean
+        get() = prefs.getBoolean(COMPANION_CONTROL, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CONTROL, value).apply() }
+
+    /** The person accepted Control from computers' disclosure on this phone. Device state, not backed up. */
+    var companionControlConsent: Boolean
+        get() = prefs.getBoolean(COMPANION_CONTROL_CONSENT, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CONTROL_CONSENT, value).apply() }
+
     /**
      * Settings > Computers > Notifications > Sync Do Not Disturb: computers go
      * quiet while the phone is on Do Not Disturb. On by default, as computers
@@ -1257,6 +1267,8 @@ class Prefs(context: Context) {
         const val COMPANION_NEARBY = "COMPANION_NEARBY"
         const val COMPANION_FILES = "COMPANION_FILES"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
+        const val COMPANION_CONTROL = "COMPANION_CONTROL"
+        const val COMPANION_CONTROL_CONSENT = "COMPANION_CONTROL_CONSENT"
         const val COMPANION_DND_SYNC = "COMPANION_DND_SYNC"
         const val COMPANION_NOTIFY_DURING_DND = "COMPANION_NOTIFY_DURING_DND"
         const val COMPANION_CAMERA = "COMPANION_CAMERA"

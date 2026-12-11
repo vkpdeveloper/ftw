@@ -1,0 +1,250 @@
+package com.vkpdeveloper.ftw.link
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.vkpdeveloper.ftw.data.Prefs
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.hypot
+import kotlin.math.min
+
+/**
+ * `control`: the computer drives the phone through its screen mirror. Taps,
+ * swipes, long presses, scrolling, typing and the back/home/recents keys,
+ * replayed on the phone by [PhoneControlService], Android's accessibility
+ * API for gestures.
+ *
+ * Only what the person does on the computer is replayed; the phone never acts
+ * on its own. Five things gate it, all off until the person turns them on:
+ * the Control from computers switch (behind its own disclosure and consent),
+ * the separate accessibility service Android lists for it, a screen share
+ * the person allowed on the phone for this session, their pick on the phone
+ * to let that computer control it for this share (show only is the default),
+ * and that share belonging to the computer that asks. While a computer can
+ * control the phone, a pill stays on top of the phone's screen with a way to
+ * stop it.
+ */
+object LinkControl {
+    const val FEATURE = "control"
+
+    /** Its row in Settings > Computers > (a computer). */
+    const val ACCESS = "control"
+
+    val REQUESTS = setOf("control.gesture", "control.text", "control.key", "control.nav")
+
+    private const val NOT_SHARING = "Show the phone's screen on this computer first"
+    private const val OFF = "Control from computers is off on the phone"
+    private const val LOCKED = "Unlock the phone to control it"
+    private const val HIDDEN = "The app you shared is not on the phone's screen"
+
+    /** The mirror session a computer may control, or null. */
+    @Volatile private var active: ScreenMirror.Session? = null
+    @Volatile private var appContext: Context? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    /** The switch is on, its disclosure was accepted, and Android runs the service. */
+    fun available(context: Context): Boolean = switchedOn(context) && PhoneControlService.running != null
+
+    /** [available], and Settings > Computers > (that computer) lets [connection] control the phone. */
+    fun availableFor(context: Context, connection: LinkConnection): Boolean =
+        available(context) && LinkPermissions.allows(context, connection.fingerprint, REQUESTS.first())
+
+    fun switchedOn(context: Context): Boolean {
+        val prefs = Prefs(context)
+        return prefs.companionControl && prefs.companionControlConsent
+    }
+
+    /** Turns control off: forgets the switch, ends any control session, and turns the service off in Android. */
+    fun turnOff(context: Context) {
+        Prefs(context).companionControl = false
+        revoke()
+        PhoneControlService.running?.let { service -> main.post { runCatching { service.disableSelf() } } }
+        Link.featuresChanged()
+    }
+
+    /**
+     * What the phone offers when a computer asks for the screen while control is available.
+     * The first, show only, stays picked unless the person picks the other.
+     */
+    fun shareChoices(computer: String): List<String> = listOf("Show only", "Show and let $computer control")
+
+    /** The computer's own name for the ask: one short line, so it cannot pose as one of the choices. */
+    fun askName(peerName: String): String =
+        peerName.replace(Regex("[\\s\\p{Cntrl}\\p{Z}]+"), " ").trim().take(40).ifBlank { "your computer" }
+
+    /** Control for one share: only when it is available and the person picked it for that share. */
+    fun grants(available: Boolean, picked: Boolean): Boolean = available && picked
+
+    /** A screen share started; [ScreenMirrorService] asks this before it replies, so the reply can say. */
+    internal fun onMirrorStarted(context: Context, session: ScreenMirror.Session, picked: Boolean): Boolean {
+        if (!grants(available(context), picked)) return false
+        appContext = context.applicationContext
+        active = session
+        main.post { PhoneControlService.running?.showIndicator(session.connection.peerName.ifBlank { "your computer" }) }
+        return true
+    }
+
+    internal fun onMirrorStopped(session: ScreenMirror.Session) {
+        if (active !== session) return
+        active = null
+        main.post { PhoneControlService.running?.hideIndicator() }
+    }
+
+    /** Stops control for the share running now; the computer keeps seeing the screen. */
+    fun revoke() {
+        val session = active ?: return
+        active = null
+        main.post { PhoneControlService.running?.hideIndicator() }
+        if (session.connection.closed) return
+        session.connection.send(JSONObject().put("t", "control.state").put("on", false))
+        // The share goes on, view only; its notification says so again.
+        val context = appContext ?: return
+        if (ScreenMirror.running === session) {
+            runCatching {
+                context.getSystemService(android.app.NotificationManager::class.java)
+                    .notify(ScreenMirror.NOTIFICATION, ScreenMirror.notification(context, session.connection.peerName))
+            }
+        }
+    }
+
+    /** The service went away in Android: nothing can be controlled. */
+    internal fun onServiceGone() {
+        revoke()
+        Link.featuresChanged()
+    }
+
+    /** One `control.*` request, already known to be in [REQUESTS]. */
+    fun handle(context: Context, connection: LinkConnection, type: String, m: JSONObject): JSONObject {
+        val session = active
+        if (!switchedOn(context)) throw LinkError.denied(OFF)
+        val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
+        if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)
+        // The lock screen is the phone's own: its quick settings, emergency call and PIN pad stay with the person there.
+        if (locked(context)) throw LinkError.failed(LOCKED)
+        // A share of one app (Android 14+) covers that app only, not what is behind it.
+        if (!session.contentVisible) throw LinkError.failed(HIDDEN)
+        val ok = JSONObject()
+        when (type) {
+            "control.gesture" -> {
+                val points = parsePath(m.optJSONArray("path"))
+                val (screenW, screenH) = service.screenSize()
+                val plan = plan(points, session.width, session.height, screenW, screenH)
+                    ?: throw LinkError.failed("That was outside the phone's screen")
+                if (!service.perform(plan)) throw LinkError.failed("The phone did not take the gesture")
+            }
+            "control.text" -> {
+                val text = m.optString("text").take(MAX_TEXT)
+                if (text.isNotEmpty() && !service.type(text)) throw typingError()
+            }
+            "control.key" -> {
+                val key = m.optString("key")
+                if (key !in KEYS) throw LinkError.unsupported("This phone does not know the key $key")
+                if (!service.key(key)) throw typingError()
+            }
+            "control.nav" -> {
+                val action = m.optString("action")
+                if (action !in NAV) throw LinkError.unsupported("This phone does not know $action")
+                if (!service.nav(action)) throw LinkError.unsupported("This phone can't do that")
+            }
+        }
+        return ok
+    }
+
+    private fun locked(context: Context): Boolean =
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked ?: true
+
+    private fun typingError(): LinkError =
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
+            LinkError.unsupported("Typing from the computer needs Android 13 or newer. Tap the phone's keyboard on screen instead.")
+        } else {
+            LinkError.failed("Tap a text field on the phone first")
+        }
+
+    const val MAX_TEXT = 4_000
+
+    /** `control.key` names. */
+    val KEYS = setOf(
+        "backspace", "delete", "enter", "tab", "left", "right", "up", "down", "home", "end",
+        "select_all", "copy", "cut",
+    )
+
+    /** `control.nav` names. No power menu: it holds power off and emergency SOS, which stay with the person on the phone. */
+    val NAV = setOf("back", "home", "recents", "notifications", "quick_settings", "lock", "volume_up", "volume_down")
+
+    // ---- gestures --------------------------------------------------------
+
+    /** One point of what the person drew on the computer: 0..1 of the mirrored frame, and ms since the press. */
+    data class Point(val x: Float, val y: Float, val t: Long)
+
+    /** A point on the phone's screen, in pixels. */
+    data class Px(val x: Float, val y: Float)
+
+    sealed class Plan {
+        /** Press at [at] for [ms]: a tap, or a long press when long enough. */
+        data class Press(val at: Px, val ms: Long) : Plan()
+
+        /** Hold at the first point for [holdMs] (0 for none), then move along [path] over [moveMs]. */
+        data class Drag(val path: List<Px>, val holdMs: Long, val moveMs: Long) : Plan()
+    }
+
+    private const val MAX_POINTS = 400
+    private const val MAX_PATH_POINTS = 120
+    /** Movement under this share of the frame's diagonal is a press, not a drag. */
+    private const val SLOP = 0.012f
+    /** A still press this long before moving is a long press then drag (moving icons, selecting text). */
+    private const val HOLD_MS = 350L
+    private const val MAX_MS = 10_000L
+
+    /** `path` is a flat array: x, y, t, x, y, t… */
+    fun parsePath(array: JSONArray?): List<Point> {
+        if (array == null) throw LinkError.failed("No gesture")
+        val count = min(array.length() / 3, MAX_POINTS)
+        if (count == 0) throw LinkError.failed("No gesture")
+        return List(count) { i ->
+            val x = array.optDouble(i * 3).toFloat()
+            val y = array.optDouble(i * 3 + 1).toFloat()
+            if (!x.isFinite() || !y.isFinite()) throw LinkError.failed("No gesture")
+            Point(x, y, array.optLong(i * 3 + 2).coerceIn(0, MAX_MS))
+        }
+    }
+
+    /**
+     * Turns what was drawn on the [frameW]×[frameH] mirror into a gesture on
+     * the [screenW]×[screenH] screen. Android letterboxes the screen into the
+     * mirror when they differ (after the phone turns), so the frame's bars
+     * map nowhere. Null when the press began outside the screen.
+     */
+    fun plan(points: List<Point>, frameW: Int, frameH: Int, screenW: Int, screenH: Int): Plan? {
+        if (points.isEmpty() || frameW <= 0 || frameH <= 0 || screenW <= 0 || screenH <= 0) return null
+        val start = points.first()
+        val first = toScreen(start.x, start.y, frameW, frameH, screenW, screenH, clamp = false) ?: return null
+        val end = points.last().t.coerceIn(1, MAX_MS)
+        val diagonal = hypot(1f, frameH.toFloat() / frameW)
+        val moved = points.indexOfFirst { hypot(it.x - start.x, (it.y - start.y) * frameH / frameW) > SLOP * diagonal }
+        if (moved < 0) return Plan.Press(first, end)
+        val holdMs = points[moved - 1].t.coerceIn(0, MAX_MS).let { if (it >= HOLD_MS) it else 0L }
+        val moving = points.subList(if (holdMs > 0) moved - 1 else 0, points.size)
+        val path = thin(moving).map { toScreen(it.x, it.y, frameW, frameH, screenW, screenH, clamp = true)!! }
+        val moveMs = (end - holdMs).coerceIn(10, MAX_MS)
+        return Plan.Drag(listOf(first) + path.drop(1), holdMs, moveMs)
+    }
+
+    private fun thin(points: List<Point>): List<Point> {
+        if (points.size <= MAX_PATH_POINTS) return points
+        val step = (points.size - 1).toFloat() / (MAX_PATH_POINTS - 1)
+        return List(MAX_PATH_POINTS) { points[(it * step).toInt().coerceAtMost(points.size - 1)] }
+    }
+
+    /** A 0..1 frame point on the screen; outside the screen is null unless [clamp]. */
+    fun toScreen(nx: Float, ny: Float, frameW: Int, frameH: Int, screenW: Int, screenH: Int, clamp: Boolean): Px? {
+        val scale = min(frameW.toFloat() / screenW, frameH.toFloat() / screenH)
+        val offsetX = (frameW - screenW * scale) / 2f
+        val offsetY = (frameH - screenH * scale) / 2f
+        val x = (nx * frameW - offsetX) / scale
+        val y = (ny * frameH - offsetY) / scale
+        val inside = x >= -1f && y >= -1f && x <= screenW + 1f && y <= screenH + 1f
+        if (!inside && !clamp) return null
+        return Px(x.coerceIn(0f, screenW - 1f), y.coerceIn(0f, screenH - 1f))
+    }
+}
