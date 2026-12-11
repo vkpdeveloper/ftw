@@ -15,6 +15,7 @@ export const KEPT_ANSWERS = new Set<RequestType>([
   'photos.recent',
   'sms.threads',
   'sms.messages',
+  'calllog.list',
   'chats.list',
   'chats.get',
   'screentime.days',

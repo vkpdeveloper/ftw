@@ -203,6 +203,10 @@ export interface Actions {
   chatSend(params: { chatId?: string; text: string; paths: string[] }, tag: string): Promise<RequestOutcome<'chats.send'>>
   /** Opens a photo or file from a chat in its app on this computer. */
   chatOpenFile(attachmentId: string, name: string): Promise<boolean>
+  /** mms.send with pictures from this computer; their bytes stream right after the request. */
+  mmsSend(params: { addresses: string[]; body: string; paths: string[] }): Promise<RequestOutcome<'mms.send'>>
+  /** Opens a picture or file from a text in its app on this computer. */
+  smsOpenPart(partId: string, name: string): Promise<boolean>
   /** Fetches the full item to disk, so a drag can start right away. */
   itemPrefetch(item: PhoneItem): Promise<boolean>
   /** Waits a moment for items still on their way. False when they did not arrive in time. */
@@ -270,6 +274,7 @@ export type PushEvent =
   | { type: 'videoStop' }
   | { type: 'otp'; code: string; appName: string }
   | { type: 'sms' }
+  | { type: 'calllog' }
   | { type: 'banner'; banner: Banner }
   | { type: 'bannerGone'; id: string }
 

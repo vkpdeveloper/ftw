@@ -328,18 +328,18 @@ private fun PhoneFilesRow(prefs: Prefs, onEnable: EnableCapability) {
     )
 }
 
-/** Texts live in the separate CalmOS Link app, which holds the SMS permissions. */
+/** Texts and call history live in the separate CalmOS Link app, which holds the SMS and call log permissions. */
 @Composable
 private fun TextMessagesRow() {
     val context = LocalContext.current
     var installed by remember { mutableStateOf(LinkSms.installed(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = LinkSms.installed(context) }
     if (installed) {
-        NavRow("Text messages", value = "CalmOS Link") {
+        NavRow("Texts and call history", value = "CalmOS Link") {
             context.packageManager.getLaunchIntentForPackage(BuildConfig.LINK_PACKAGE)?.let(context::startActivity)
         }
     } else {
-        GetLinkRow("Text messages")
+        GetLinkRow("Texts and call history")
     }
 }
 
