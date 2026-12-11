@@ -16,9 +16,13 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONObject
 
-/** `device`: battery, ringer and Do Not Disturb, plus find my phone. */
+/**
+ * `device`: battery, ringer and Do Not Disturb, plus find my phone. The
+ * status also carries what computers do during Do Not Disturb ([LinkDnd]).
+ */
 object LinkDevice {
     private const val RING_CHANNEL = "link_find_phone"
     private const val RING_NOTIFICATION = 0x11_4E
@@ -52,6 +56,11 @@ object LinkDevice {
         stopRing(context)
     }
 
+    /** A Do Not Disturb switch in Settings > Computers changed; sent only while watching. */
+    fun refresh(context: Context) {
+        if (receiver != null) publish(context.applicationContext)
+    }
+
     /** Battery changes many times a minute while charging; only real changes go out. */
     private fun publish(context: Context) {
         val status = status(context)
@@ -68,6 +77,7 @@ object LinkDevice {
         val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val audio = context.getSystemService(AudioManager::class.java)
         val nm = context.getSystemService(NotificationManager::class.java)
+        val prefs = Prefs(context)
         return JSONObject()
             .put("t", "device.status")
             .put("battery", if (level >= 0 && scale > 0) level * 100 / scale else JSONObject.NULL)
@@ -81,6 +91,8 @@ object LinkDevice {
                 },
             )
             .put("dnd", nm.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL)
+            .put("dndSync", prefs.companionDndSync)
+            .put("dndShow", LinkDnd.showDuring(prefs.companionDndSync, prefs.companionNotifyDuringDnd))
     }
 
     fun setRinger(context: Context, mode: String) {

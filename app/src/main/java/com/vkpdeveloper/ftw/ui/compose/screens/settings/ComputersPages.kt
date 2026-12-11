@@ -247,9 +247,10 @@ private fun FeatureSwitch(
 }
 
 /**
- * Settings > Computers > Notifications: which apps' notifications reach
- * computers, all of them until turned off. The dock's pill searches the list,
- * and Select all and Deselect all act on the apps it shows.
+ * Settings > Computers > Notifications: what computers do while the phone is
+ * on Do Not Disturb, then which apps' notifications reach computers, all of
+ * them until turned off. The dock's pill searches the apps, and Select all and
+ * Deselect all act on the apps it shows.
  */
 @Composable
 fun NotificationAppsPage(viewModel: MainViewModel, prefs: Prefs, onBack: () -> Unit) {
@@ -270,6 +271,14 @@ fun NotificationAppsPage(viewModel: MainViewModel, prefs: Prefs, onBack: () -> U
     }
 
     LazySettingsPage(title = "Notifications", onBack = onBack) {
+        if (query.isBlank()) {
+            item(key = "dnd") {
+                Column {
+                    DndCard(prefs)
+                    Spacer(Modifier.height(14.dp))
+                }
+            }
+        }
         if (!shown.isNullOrEmpty()) {
             item(key = "all") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -290,6 +299,33 @@ fun NotificationAppsPage(viewModel: MainViewModel, prefs: Prefs, onBack: () -> U
                 save(if (pkg in off) off - pkg else off + pkg)
             },
         )
+    }
+}
+
+/**
+ * Sync Do Not Disturb, and with it off, Show during Do Not Disturb. The
+ * second only means something while the first is off, so it shows only then.
+ */
+@Composable
+private fun DndCard(prefs: Prefs) {
+    val context = LocalContext.current
+    var sync by remember { mutableStateOf(prefs.companionDndSync) }
+    var show by remember { mutableStateOf(prefs.companionNotifyDuringDnd) }
+    SettingsCard(label = "Do Not Disturb") {
+        SwitchRow("Sync Do Not Disturb", sync, subtitle = "Your computer goes quiet when your phone does") { on ->
+            prefs.companionDndSync = on
+            sync = on
+            Link.sync(context)
+            Analytics.companionSetting(Analytics.CompanionSetting.DND_SYNC, on)
+        }
+        if (!sync) {
+            SwitchRow("Show during Do Not Disturb", show, subtitle = "Notifications still pop up on your computer") { on ->
+                prefs.companionNotifyDuringDnd = on
+                show = on
+                Link.sync(context)
+                Analytics.companionSetting(Analytics.CompanionSetting.NOTIFY_DURING_DND, on)
+            }
+        }
     }
 }
 

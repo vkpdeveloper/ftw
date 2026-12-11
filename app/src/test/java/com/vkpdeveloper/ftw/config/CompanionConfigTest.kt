@@ -17,4 +17,19 @@ class CompanionConfigTest {
         val json = """{"companion":{"enabled":true,"notifications":true}}"""
         assertEquals(emptyList<String>(), AppConfig.fromJson(JSONObject(json)).companion?.notificationsOff)
     }
+
+    @Test
+    fun `do not disturb switches survive config serialization`() {
+        val companion = CompanionConfig(enabled = true, dndSync = false, notifyDuringDnd = true)
+        val restored = AppConfig.fromJson(JSONObject(AppConfig(companion = companion).toJson().toString()))
+        assertEquals(companion, restored.companion)
+    }
+
+    @Test
+    fun `a file from before the do not disturb switches keeps computers quiet`() {
+        val json = """{"companion":{"enabled":true,"notifications":true}}"""
+        val companion = AppConfig.fromJson(JSONObject(json)).companion
+        assertEquals(true, companion?.dndSync)
+        assertEquals(false, companion?.notifyDuringDnd)
+    }
 }
