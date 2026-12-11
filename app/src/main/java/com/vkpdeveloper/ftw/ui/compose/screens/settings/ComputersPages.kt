@@ -248,7 +248,12 @@ fun NotificationAppsPage(viewModel: MainViewModel, prefs: Prefs, onBack: () -> U
 
     LazySettingsPage(title = "Notifications", onBack = onBack) {
         if (query.isBlank()) {
-            item(key = "dnd") { DndCard(prefs) }
+            item(key = "dnd") {
+                Column {
+                    DndCard(prefs)
+                    Spacer(Modifier.height(14.dp))
+                }
+            }
         }
         if (!shown.isNullOrEmpty()) {
             item(key = "all") {
