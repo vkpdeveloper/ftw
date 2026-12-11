@@ -281,6 +281,18 @@ The assistant runs on the phone with the phone's tools and login. The desktop ne
 
 Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
 
+### `camera` (photos, scans and the live camera)
+
+Every use is confirmed on the phone: the camera app or document scanner opens there, or the phone asks before the live camera starts. The phone lists `camera` when it has any camera.
+
+| t | From | Fields |
+|---|---|---|
+| `camera.capture` | desktop, request | `mode: "photo" \| "document"`. The phone opens its camera app, or the document scanner (edge detection and cropping, up to 20 pages). Reply `ok` with `stream`, `name`, `size`, `mime`, `mode`, and `pages` for a scan, then the file streams under `stream`. One page comes as `image/jpeg`, more as `application/pdf`. Photos are turned upright. `err denied` when the person cancels on the phone, `err busy` while another camera request waits, `err unsupported` when the phone can't (a scan needs Google Play services). The phone waits up to 5 minutes. |
+| `camera.start` | desktop, request | `facing?` (`back` default, `front`), `maxSize?` (long side px, default 1280, 320 to 1920). After the person taps Start on the phone: reply `ok` with `stream`, `width`, `height`, `codec: "avc"` and the camera state below. Frames use the `screen` video format. |
+| `camera.set` | desktop, request | `facing?`, `torch?`, while the live camera runs. Reply `ok` with the camera state. |
+| `camera.state` | phone, event | The camera state: `rotation` (clockwise degrees that turn the picture upright, 0/90/180/270, follows how the phone is held), `facing`, `torch`, `hasTorch`, `canSwitch`. Frames are not rotated on the phone; the desktop turns them, and mirrors the front camera in its own preview only. |
+| `camera.stop` | both | `reason?` from the phone. From the desktop it stops the live camera, or withdraws a `camera.start` the phone is still asking about; a photo or scan it waits for is left alone. |
+
 ### `phonefiles` (needs CalmOS Link with All files access)
 
 A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS Link manage all files. ftw never holds that access: it passes each call to Link's `FilesLinkService` (signature permission `com.vkpdeveloper.ftw.link.permission.FILES_BRIDGE`, so only apps signed with our key can bind it).
@@ -306,4 +318,4 @@ Play: All files access (`MANAGE_EXTERNAL_STORAGE`) lives only in CalmOS Link, so
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`.
