@@ -31,6 +31,7 @@ import { PairingAttempt, PhoneLink, type Local } from './link'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
 import { Banners } from './banners'
+import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { SeenNotifications } from './seen'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
@@ -426,6 +427,7 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
         time: notif.time,
         icon: iconData ? `data:image/png;base64,${iconData}` : null,
         phone: { name: link.phone.name, appName: notif.appName, canReply: notif.canReply, actions: notif.actions },
+        rich: richBanner(link, notif, settings.notifPictures),
       },
       {
         open: showNotifications,
@@ -751,6 +753,7 @@ function removePhone(id: string) {
   delete syncCache[id]
   writeJson('sync-cache.json', syncCache)
   diskCache.dropPhone(id)
+  forgetNotifImages(id)
   delete recentCalls[id]
   writeJson('calls.json', recentCalls)
   usage.phoneForgotten(id)
@@ -1299,6 +1302,21 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async testNotice() {
     showNotice('Test notification', 'Notifications from your phone show like this.', showNotifications)
+  },
+  async notifImage(phoneId, key, imageId) {
+    // The Pictures from notifications switch holds here too, whatever a window asks.
+    if (settings.notifPictures === false) return null
+    const link = links.get(phoneId)
+    return link ? notifImage(link, key, imageId) : null
+  },
+  async notifOpen(phoneId, key, where) {
+    const link = links.get(phoneId)
+    if (!link || (where !== 'phone' && where !== 'app' && where !== 'link')) return false
+    used(where === 'phone' ? 'notif_open_phone' : 'notif_open_here', sourceOf(event))
+    return openNotif(link, key, where, (view) => {
+      if (process.platform === 'darwin') app.focus({ steal: true })
+      showMain(view)
+    })
   },
   async textBack(address, name) {
     used('text_back', 'call')

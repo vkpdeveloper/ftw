@@ -122,6 +122,17 @@ object LinkNotifications {
         return JSONObject().put("data", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
     }
 
+    /**
+     * The live notification behind [key] while computers may still reach it:
+     * it was forwarded, is still in the shade, and would still be forwarded
+     * now (its app not turned off since, deep mode not holding it back).
+     */
+    fun reachable(context: Context, key: String): StatusBarNotification? {
+        if (!forwarded.containsKey(key)) return null
+        val service = listener.get() ?: return null
+        return active(service).firstOrNull { it.key == key }?.takeIf { forwardable(context, it) }
+    }
+
     private fun requireListener(): NotificationListenerService =
         listener.get() ?: throw LinkError.denied("Notification access is off")
 
@@ -183,6 +194,7 @@ object LinkNotifications {
                     })
                 }
             }
+            .let { LinkRichNotifications.enrich(context, sbn, it) }
     }
 
     private fun silent(sbn: StatusBarNotification): Boolean {

@@ -402,6 +402,17 @@ function General({ snap }: { snap: Snapshot }) {
           )
         }
       />
+      <Row
+        title="Pictures from notifications"
+        sub="Photos, pictures and senders' faces from your phone"
+        trailing={
+          <Switch
+            label="Pictures from notifications"
+            checked={settings.notifPictures !== false}
+            onChange={(on) => void calm.invoke('setSettings', { notifPictures: on })}
+          />
+        }
+      />
       <Row title="Send a test notification" onClick={() => void calm.invoke('testNotice')} />
       <Row
         title="Share anonymous usage"

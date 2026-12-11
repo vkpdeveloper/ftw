@@ -78,6 +78,33 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 
 The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`).
 
+#### Richer notifications
+
+Newer phones add optional fields to every `notif.posted` (and `notif.list` item). Older computers ignore them; a computer must treat each one as possibly missing.
+
+| Field | Meaning |
+|---|---|
+| `canOpen: bool` | `notif.open` works for it. |
+| `subText?`, `category?`, `color?` (`#RRGGBB`) | The app's sub text, Android category and accent. |
+| `avatar?` | Image id of the large icon, usually the sender's photo. |
+| `picture?` | Image id of the big picture (BigPictureStyle). |
+| `progress?: {value, max, indeterminate}` | A notification that reports progress. |
+| `conversation?: {id, title?, group: bool}` | MessagingStyle only. `id` is the conversation shortcut, else its title, else the key. |
+| `messages[]` adds `me: bool`, `avatar?`, `picture?` | `me` marks the phone owner's own lines (their `sender` is their name or `You`). Each sender's photo has one id shared by their lines; `picture` is an image a message carries. |
+| `actions[]` adds `semantic?` | What the button does, from `Notification.Action.getSemanticAction()`: `reply`, `mark_read`, `mark_unread`, `delete`, `archive`, `mute`, `unmute`, `thumbs_up`, `thumbs_down`, `call`, `mark_conversation_as_priority`, `conversation_is_phishing`. |
+| `replies?: string[]` | Up to 3 ready-made answers: the app's own reply choices, then Android's suggested replies. Sent with `notif.reply` like typed text. |
+
+| t | From | Fields |
+|---|---|---|
+| `notif.open` | desktop, request | `key` -> `ok`. Opens it on the phone as a tap in the shade would: the app's own target, else its conversation shortcut, else the app. One that clears when tapped is cleared, so `notif.removed` follows. `denied` while deep mode blocks the app. |
+| `notif.image` | desktop, request | `key`, `imageId` -> `data` (base64 PNG or JPEG, under 64 KB: pictures at most 720 px on the long side, photos 128 px). `not_found` once the notification changed or is gone. |
+
+Both requests answer `not_found` once the notification is gone from the shade or would no longer be forwarded (its app turned off, deep mode, Do Not Disturb hiding). A picture that points at a file is read only from the posting app's own content provider.
+
+An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>.p`), so a re-post names its pictures anew. Ask for them while the notification is the one you were told about. Notification pictures are private: the desktop keeps them in memory only, never on disk, and shows them only while its Pictures from notifications switch is on (on by default).
+
+The desktop also opens a notification on the computer itself, with no message: in the app's web or desktop app for a few well-known apps, on CalmOS's own Messages or Calls page for the phone's texts and dialer, or the first web link written in it.
+
 ### `otp`
 
 | t | From | Fields |

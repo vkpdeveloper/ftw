@@ -82,6 +82,14 @@ object LinkHandlers {
                 LinkNotifications.action(m.optString("key"), m.optString("actionId"))
                 ok
             }
+            "notif.open" -> {
+                requireNotifications(context)
+                ok.also { LinkRichNotifications.open(context, m.optString("key")) }
+            }
+            "notif.image" -> {
+                requireNotifications(context)
+                LinkRichNotifications.image(context, m.optString("key"), m.optString("imageId"))
+            }
             "app.icon" -> LinkNotifications.icon(context, m.optString("pkg"))
 
             "sms.threads" -> LinkSms.threads(context, m.optInt("limit", 50).coerceIn(1, 200))
@@ -161,7 +169,7 @@ object LinkHandlers {
         if (!LinkFeatures.notifications(context)) throw LinkError.denied("Notifications are off in Settings > Computers")
     }
 
-    private val requests = setOf(
+    private val requests = LinkRichNotifications.REQUESTS + setOf(
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send",
         "call.answer", "call.decline", "call.dial", "contacts.search",
