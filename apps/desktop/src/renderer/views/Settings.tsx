@@ -1,8 +1,9 @@
 import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, Refresh01Icon } from '@hugeicons/core-free-icons'
 import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { CallAudioStatus, Candidate, Snapshot } from '../../shared/bridge'
+import { qrMatrix, qrPath } from '../../shared/qr'
 import { calm, timeAgo, useNow, useSnapshot } from '../lib/calm'
 import { bytesLabel, pathLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
@@ -98,6 +99,24 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
     const timer = setInterval(refresh, 5000)
     return () => clearInterval(timer)
   }, [open])
+  const [qrText, setQrText] = useState<string | null>(null)
+  useEffect(() => {
+    if (!open) return
+    // A fresh code on open, when the window shows again and before the main process lets one lapse (5 minutes).
+    let live = true
+    const start = () => void calm.invoke('qrStart').then((uri) => live && setQrText(uri))
+    const onVisibility = () => (document.hidden ? void calm.invoke('qrStop') : start())
+    start()
+    const timer = setInterval(start, 4 * 60_000)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      live = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      setQrText(null)
+      void calm.invoke('qrStop')
+    }
+  }, [open])
   useEffect(() => {
     if (pairing?.stage !== 'done') return
     const timer = setTimeout(onClose, 1400)
@@ -159,10 +178,25 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
               />
               <TypedAddress />
             </div>
+            {qrText ? <PairQr text={qrText} /> : null}
           </motion.div>
         )}
       </AnimatePresence>
     </Sheet>
+  )
+}
+
+/** The pairing link as a QR code, dark on white so a phone reads it in dark mode too. */
+function PairQr({ text }: { text: string }) {
+  const { size, d } = useMemo(() => qrPath(qrMatrix(text)), [text])
+  return (
+    <div className="flex flex-col items-center gap-3 px-1 pt-5">
+      <svg viewBox={`0 0 ${size} ${size}`} width={180} height={180} shapeRendering="crispEdges" className="rounded-[14px]" role="img" aria-label="Pairing QR code">
+        <rect width={size} height={size} fill="#fff" />
+        <path d={d} fill="#000" />
+      </svg>
+      <div className="text-center text-[13.5px] leading-relaxed text-ink/60">{'Or scan with your phone: Settings > Computers > Pair a computer > Scan QR code'}</div>
+    </div>
   )
 }
 
@@ -360,6 +394,21 @@ function General({ snap }: { snap: Snapshot }) {
         title="Open at login"
         trailing={<Switch label="Open at login" checked={settings.startAtLogin} onChange={(on) => void calm.invoke('setSettings', { startAtLogin: on })} />}
       />
+      {os === 'darwin' ? (
+        <Row title="Send to phone from Finder" sub="Use Open With > CalmOS, or drop files on the Dock icon" />
+      ) : (
+        <Row
+          title="Send to phone in right-click menus"
+          sub={os === 'win32' ? 'Right-click a file, then Send to > Phone (CalmOS)' : 'Adds Send to phone to Files, Dolphin and Nemo'}
+          trailing={
+            <Switch
+              label="Send to phone in right-click menus"
+              checked={settings.sendToMenus}
+              onChange={(on) => void calm.invoke('setSettings', { sendToMenus: on })}
+            />
+          }
+        />
+      )}
       {os === 'darwin' ? (
         <Row
           title="Style"

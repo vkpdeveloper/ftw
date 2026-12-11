@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,8 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.Link
 import com.vkpdeveloper.ftw.link.LinkPeer
 import com.vkpdeveloper.ftw.link.LinkPeers
+import com.vkpdeveloper.ftw.link.LinkQrPairing
+import com.vkpdeveloper.ftw.link.LinkQrState
 import com.vkpdeveloper.ftw.link.LinkSms
 import com.vkpdeveloper.ftw.link.LinkWire
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
@@ -73,6 +76,13 @@ fun ComputersPage(
     LinkPeers.ensureLoaded(context)
     val peers by LinkPeers.peers.collectAsStateWithLifecycle()
     val state by Link.state.collectAsStateWithLifecycle()
+    // One computer's own page, opened from its row; back returns here.
+    var openPeer by remember { mutableStateOf<String?>(null) }
+    peers.firstOrNull { it.fingerprint == openPeer }?.let { peer ->
+        BackHandler { openPeer = null }
+        ComputerAccessPage(peer, onBack = { openPeer = null })
+        return
+    }
 
     SettingsPage(title = "Computers", onBack = onBack) {
         SettingsCard {
@@ -87,7 +97,9 @@ fun ComputersPage(
         SettingsCard(label = "Paired") {
             peers.forEach { peer ->
                 key(peer.fingerprint) {
-                    PeerRow(peer, state.connected[peer.fingerprint]) { Link.unpair(context, peer.fingerprint) }
+                    PeerRow(peer, state.connected[peer.fingerprint], onOpen = { openPeer = peer.fingerprint }) {
+                        Link.unpair(context, peer.fingerprint)
+                    }
                 }
             }
             AddRow("Pair a computer", onPair)
@@ -144,12 +156,12 @@ fun ComputersPage(
             }
             TextMessagesRow()
         }
-        SettingsNote("Deep mode, music, apps, lists and chats are always shared with paired computers.")
+        SettingsNote("Deep mode, music, apps, lists and chats are always on here. Tap a computer to choose what it can use.")
     }
 }
 
 @Composable
-private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) {
+private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onOpen: () -> Unit, onUnpair: () -> Unit) {
     val where = when {
         path != null -> "Connected now via ${path.label}"
         else -> "Last seen " + DateUtils.getRelativeTimeSpanString(
@@ -169,7 +181,7 @@ private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) 
         }
         return
     }
-    SettingsItem(title = peer.name, subtitle = "${peer.platformLabel} · $where") {
+    SettingsItem(title = peer.name, subtitle = "${peer.platformLabel} · $where", onClick = onOpen) {
         Spacer(Modifier.width(12.dp))
         PillButton("Unpair") { confirming = true }
     }
@@ -388,6 +400,13 @@ fun PairComputerPage(onBack: () -> Unit) {
     }
     val offer = state.offer
     val until = state.pairingUntil
+    val qr by LinkQrPairing.state.collectAsStateWithLifecycle()
+    LaunchedEffect(qr) {
+        if (qr is LinkQrState.Paired) {
+            LinkQrPairing.reset()
+            onBack()
+        }
+    }
 
     SettingsPage(title = "Pair a computer", onBack = onBack) {
         when {
@@ -422,6 +441,7 @@ fun PairComputerPage(onBack: () -> Unit) {
                     ValueRow("Open for", "%d:%02d".format(left / 60, left % 60))
                 }
                 SettingsNote("In CalmOS on your computer, pick this phone. It has to be on the same Wi-Fi or Tailscale.")
+                QrPairSection()
             }
             else -> {
                 SettingsNote("Pairing closed.")

@@ -126,6 +126,8 @@ dependencies {
     implementation 'com.google.android.gms:play-services-auth:21.6.0'
     // Profiles: place rules use Android geofencing. 21.4.0 needs Kotlin 2.3.
     implementation 'com.google.android.gms:play-services-location:21.3.0'
+    // Pair a computer > Scan QR code. Play services draws the scanner, so the app needs no camera permission for it.
+    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'
     // Task.await(). Arrives transitively via play-services-auth, but this code
     // imports it directly, so declare it rather than depend on that staying true.
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.0'

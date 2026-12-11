@@ -50,6 +50,8 @@ export interface DesktopHandshake {
   name: string
   platform: Platform
   mode: 'pair' | 'connect'
+  /** Pair mode after a valid QR proof: the phone that scanned may skip the code. */
+  qr?: boolean
 }
 
 export interface Notif {

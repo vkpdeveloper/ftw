@@ -27,9 +27,11 @@ import { Readable } from 'node:stream'
 import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
-import { PairingAttempt, PhoneLink, type Local } from './link'
+import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
+import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
+import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSendText, setSendMenus, startSendTo } from './sendto'
 import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { SeenNotifications } from './seen'
@@ -87,6 +89,8 @@ if (process.env.CALMOS_USER_DATA) app.setPath('userData', process.env.CALMOS_USE
 else if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'CalmOS Dev'))
 enableWaylandShortcuts()
 if (!app.requestSingleInstanceLock()) app.exit(0)
+// Before ready: macOS hands over the files that launched CalmOS from Open With or the Dock.
+listenForOpenFile()
 app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
 // Full-size phone photos and files load from calmfile://, thumbnails and icons from calmimg:// (see shared/items.ts).
 protocol.registerSchemesAsPrivileged([
@@ -153,6 +157,7 @@ const deep = new DesktopDeep(
   },
 )
 deep.onChange = () => changed()
+deep.onSend = (kind, value) => queueSendText(kind, value)
 
 /** The phone remote and Nearby (docs/companion-protocol-remote.md). */
 const nearby = new Nearby(() => settings, () => links.values(), {
@@ -629,6 +634,7 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     const notice = connectNotice(link.phone.name, link.live.path, { ...link.session, quietBefore: lastResume, now: Date.now() })
     if (notice) showNotice(notice.title, notice.body)
   }
+  phoneReady()
   const has = (f: string) => link.live.features.includes(f as never)
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
     try {
@@ -781,6 +787,35 @@ function removePhone(id: string) {
   persistPhones()
   changed()
 }
+
+/** Keeps a phone that confirmed pairing (by code or QR) and hands its connection to a link. */
+function finishPairing(result: PairResult) {
+  phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
+  persistPhones()
+  links.get(result.phone.id)?.stop()
+  addLink(result.phone).adopt(result.peer, result.host, result.early, true)
+  pairing = { stage: 'done', name: result.phone.name }
+  changed()
+  usage.track({ event: 'pairing_finished' })
+  setTimeout(() => {
+    if (pairing?.stage === 'done') {
+      pairing = null
+      changed()
+    }
+  }, 2500)
+}
+
+const qrPairing = new QrPairing({
+  local: () => local,
+  candidates: () =>
+    discovery.candidates(new Set(phones.map((p) => p.id)), new Set(phones.map((p) => p.tailscaleName).filter((n): n is string => !!n))),
+  onPaired: (result) => {
+    // The phone that scanned paired already; a code attempt still open is moot.
+    pairAttempt?.cancel()
+    pairAttempt = null
+    finishPairing(result)
+  },
+})
 
 // ---- actions -------------------------------------------------------------
 
@@ -1050,19 +1085,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
         pairing = { stage: 'code', name, code, until }
         changed()
       })
-      phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
-      persistPhones()
-      links.get(result.phone.id)?.stop()
-      addLink(result.phone).adopt(result.peer, result.host, result.early, true)
-      pairing = { stage: 'done', name: result.phone.name }
-      changed()
-      usage.track({ event: 'pairing_finished' })
-      setTimeout(() => {
-        if (pairing?.stage === 'done') {
-          pairing = null
-          changed()
-        }
-      }, 2500)
+      finishPairing(result)
     } catch (error) {
       if (pairAttempt !== attempt) return true
       const message = error instanceof Error ? error.message : 'Pairing failed'
@@ -1079,6 +1102,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     pairAttempt = null
     pairing = null
     changed()
+  },
+  async qrStart() {
+    return qrPairing.start()
+  },
+  async qrStop() {
+    qrPairing.stop()
   },
   async unpair(phoneId) {
     removePhone(phoneId)
@@ -1105,6 +1134,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       else void app.dock?.show()
     }
     if (patch.look !== undefined && patch.look !== before.look && process.platform === 'darwin') lookChanged()
+    if (patch.sendToMenus !== undefined && patch.sendToMenus !== before.sendToMenus) setSendMenus(settings.sendToMenus)
     deep.settingsChanged()
     changed()
   },
@@ -1563,7 +1593,10 @@ function watchNetwork() {
   })
 }
 
-app.on('second-instance', () => showMain())
+// A file manager's Send to phone starts CalmOS again with the files: send them, leave the window be.
+app.on('second-instance', (_event, argv, workingDirectory) => {
+  if (!queueSendArgs(argv, workingDirectory)) showMain()
+})
 app.on('activate', () => showMain())
 app.on('before-quit', () => {
   quitting = true
@@ -1608,6 +1641,18 @@ void app.whenReady().then(async () => {
   tracker.onSample = (front) => deep.check(front)
   tracker.start()
   deep.startExtensionServer()
+  startSendTo({
+    phone: (files) => {
+      const able = (l: PhoneLink | null) => !!l?.peer && (!files || l.live.features.includes('files'))
+      const link = [focused(), ...links.values()].find(able)
+      return link?.peer ? { name: link.phone.name, peer: link.peer } : null
+    },
+    transfers,
+    notice: (title, body) => showNotice(title, body),
+    used: (feature) => used(feature, 'menu'),
+  })
+  queueSendArgs(process.argv, process.cwd())
+  setSendMenus(settings.sendToMenus)
   startClipboardWatch()
   watchNetwork()
   setInterval(() => {
@@ -1621,7 +1666,7 @@ void app.whenReady().then(async () => {
   })
   if (startHidden) {
     if (process.platform === 'darwin') app.dock?.hide()
-  } else {
+  } else if (!launchedToSend()) {
     showMain()
   }
   changed()

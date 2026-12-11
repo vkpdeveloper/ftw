@@ -50,6 +50,8 @@ export interface Settings {
   shareUsage: boolean
   /** macOS only; other systems always draw Paper. */
   look: Look
+  /** "Send to phone" in Windows' Send to menu and Linux file managers (see main/sendto.ts). */
+  sendToMenus: boolean
 }
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
@@ -232,6 +234,10 @@ export interface Actions {
   /** Pairs a found phone, or a typed address as `addr:host[:port]`. False when there is nothing to dial. */
   pair(candidateKey: string): Promise<boolean>
   pairCancel(): Promise<void>
+  /** Shows a pairing QR code: a fresh `calmos://pair` link, null without a key. Found phones are dialed until one that scanned it pairs. */
+  qrStart(): Promise<string | null>
+  /** Stops dialing for the QR code; it no longer pairs. */
+  qrStop(): Promise<void>
   unpair(phoneId: string): Promise<void>
   /** Dials away phones now instead of waiting out the backoff. */
   tryNow(): Promise<void>

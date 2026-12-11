@@ -190,6 +190,7 @@ object Link {
         pairingTimeout = null
         pending?.let { if (!it.ready) it.rejectPairing() }
         pending = null
+        LinkQrPairing.clear()
         mutable.update { it.copy(pairingUntil = null, offer = null) }
     }
 
@@ -264,6 +265,9 @@ object Link {
         if (!hasReady) return
         broadcast(hello())
     }
+
+    /** Sends hello to one computer, after its access changed. */
+    internal fun helloTo(connection: LinkConnection) = connection.send(hello())
 
     private fun hello(): JSONObject {
         val (share, id) = Analytics.companionUsage()

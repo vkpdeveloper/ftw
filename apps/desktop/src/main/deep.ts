@@ -2,6 +2,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import type { Settings } from '../shared/bridge'
 import type { DeepState } from '../shared/protocol'
 import type { FrontApp } from './activity'
+import { parseSendMessage } from './sendtoPure'
 
 export const EXTENSION_PORT = 47812
 
@@ -15,6 +16,8 @@ export class DesktopDeep {
   private server: WebSocketServer | null = null
   private readonly recentlyClosed = new Map<string, number>()
   onChange: () => void = () => {}
+  /** The extension's "Send to phone" menus: a link to open or text to copy on the phone. */
+  onSend?: (kind: 'link' | 'text', value: string) => void
 
   constructor(
     private readonly settings: () => Settings,
@@ -73,8 +76,10 @@ export class DesktopDeep {
         this.clients.delete(socket)
         this.onChange()
       })
-      socket.on('message', () => {
-        // The extension only sends keep-alive pings; answer with the state.
+      socket.on('message', (data, isBinary) => {
+        // Keep-alive pings, and { type: 'send' } from its right-click menus; answer with the state.
+        const send = isBinary ? null : parseSendMessage(data.toString())
+        if (send) this.onSend?.(send.kind, send.value)
         socket.send(JSON.stringify(this.message()))
       })
     })
