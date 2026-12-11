@@ -28,6 +28,8 @@ export const FEATURES = [
   'banner_action',
   'notif_reply',
   'notif_action',
+  'notif_open_phone',
+  'notif_open_here',
   'sms_send',
   'call_dial',
   'call_answer',

@@ -47,6 +47,7 @@ export const phonesStore = {
 export const defaultSettings = (): Settings => ({
   clipboardSync: true,
   startAtLogin: false,
+  notifPictures: true,
   shortcut: 'CommandOrControl+Shift+Space',
   blockedApps: [],
   blockedSites: [],

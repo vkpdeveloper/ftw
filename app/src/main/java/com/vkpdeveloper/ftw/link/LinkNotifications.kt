@@ -183,6 +183,7 @@ object LinkNotifications {
                     })
                 }
             }
+            .let { LinkRichNotifications.enrich(context, sbn, it) }
     }
 
     private fun silent(sbn: StatusBarNotification): Boolean {

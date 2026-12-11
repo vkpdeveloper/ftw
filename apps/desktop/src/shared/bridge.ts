@@ -19,6 +19,7 @@ import type {
   SyncKind,
 } from './protocol'
 import type { UsageFeature } from './analytics'
+import type { OpenWhere, RichBanner } from './richnotif'
 
 export type PathKind = 'lan' | 'tailscale'
 export type OsName = 'darwin' | 'linux' | 'win32'
@@ -29,6 +30,8 @@ export type Look = 'paper' | 'liquid'
 export interface Settings {
   clipboardSync: boolean
   startAtLogin: boolean
+  /** Pictures and sender photos from phone notifications, in banners and on the Notifications page. */
+  notifPictures: boolean
   shortcut: string
   blockedApps: string[]
   blockedSites: string[]
@@ -235,6 +238,10 @@ export interface Actions {
   openMain(view?: View): Promise<void>
   /** Shows one notification the way phone ones show, to check they work. */
   testNotice(): Promise<void>
+  /** A notification's picture or sender photo from the phone, as a data URL; null when it has none now. */
+  notifImage(phoneId: string, key: string, imageId: string): Promise<string | null>
+  /** Opens a notification on the phone, in its app here, or the link written in it. */
+  notifOpen(phoneId: string, key: string, where: OpenWhere): Promise<boolean>
   /** From the call popup: Messages on [address] with the text field ready. */
   textBack(address: string, name?: string): Promise<void>
   openExternal(url: string): Promise<void>
@@ -287,6 +294,8 @@ export interface Banner {
   /** Data URL of the phone app's icon. CalmOS's own notices have none. */
   icon: string | null
   phone?: { name: string; appName: string; canReply: boolean; actions: Notif['actions'] }
+  /** Pictures, the conversation and more ways to open it, from phones that send them. */
+  rich?: RichBanner
 }
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
