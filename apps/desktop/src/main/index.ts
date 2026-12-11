@@ -36,6 +36,7 @@ import { SeenNotifications } from './seen'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
 import { callAudioSetup, callAudioStatus } from './callaudio'
+import { PhoneCamera } from './camera'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { liquidOn } from './glass'
 import { startUpdates } from './updates'
@@ -711,6 +712,10 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       mirrorStream = null
       push({ type: 'videoStop' }, mirrorWindow)
       return
+    case 'camera.state':
+    case 'camera.stop':
+      camera.onMessage(message)
+      return
     default:
       if (typeof message.id === 'number') peer?.replyError(message.id, 'unsupported', 'Not on this computer')
       else peer?.logUnknown(message.t)
@@ -788,6 +793,7 @@ function sourceOf(event: IpcMainInvokeEvent): UsageSource {
   if (win === barWindow) return 'bar'
   if (win === callWindow) return 'call'
   if (win === mirrorWindow) return 'mirror'
+  if (camera.owns(win)) return 'camera'
   return win === mainWindow ? 'main' : 'banner'
 }
 
@@ -919,6 +925,14 @@ async function copyFiles(files: string[]): Promise<boolean> {
   }
   return false
 }
+
+const camera = new PhoneCamera({
+  peer: () => focused()?.peer ?? null,
+  transfers,
+  notice: showNotice,
+  copyFiles,
+  used,
+})
 
 function sendFromWindow(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender)
@@ -1284,6 +1298,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       mirrorWindow = null
     })
   },
+  async openCamera() {
+    camera.open()
+  },
+  cameraShot: (mode) => camera.shot(mode, sourceOf(event)),
+  cameraLive: (params) => camera.start(params, sourceOf(event)),
+  virtualCameraStatus: () => camera.status(),
+  virtualCamera: (on) => camera.setVirtual(on),
   async openBar() {
     used('ask_bar', sourceOf(event))
     toggleBar()

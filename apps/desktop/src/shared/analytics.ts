@@ -23,6 +23,9 @@ export const FEATURES = [
   'assistant_ask',
   'chat_send',
   'screen_mirror',
+  'camera_photo',
+  'camera_scan',
+  'camera_live',
   'banner_open',
   'banner_reply',
   'banner_action',
@@ -54,7 +57,7 @@ export const FEATURES = [
 export type UsageFeature = (typeof FEATURES)[number]
 
 /** Where it was reached from: a window, the tray, the global shortcut, or the other device. */
-export const SOURCES = ['main', 'bar', 'call', 'mirror', 'banner', 'tray', 'shortcut', 'phone', 'computer', 'drop'] as const
+export const SOURCES = ['main', 'bar', 'call', 'mirror', 'camera', 'banner', 'tray', 'shortcut', 'phone', 'computer', 'drop'] as const
 export type UsageSource = (typeof SOURCES)[number]
 
 export const isFeature = (value: unknown): value is UsageFeature => (FEATURES as readonly unknown[]).includes(value)
