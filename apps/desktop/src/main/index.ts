@@ -24,7 +24,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Readable } from 'node:stream'
-import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
+import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
 import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
@@ -47,6 +47,9 @@ import { startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
+import { fromOwnWindow } from './ipcguard'
+import { cleanSettingsPatch } from './settingspatch'
+import { safeToOpen } from './safeopen'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
@@ -1129,7 +1132,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     await discovery.refresh()
     changed()
   },
-  async setSettings(patch) {
+  async setSettings(raw) {
+    const patch = cleanSettingsPatch(raw, defaultSettings())
     const before = settings
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
@@ -1301,6 +1305,11 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       mkdirSync(dir, { recursive: true })
       if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
     }
+    // Only types that cannot run code open directly; anything else shows in its folder.
+    if (!safeToOpen(target)) {
+      shell.showItemInFolder(target)
+      return true
+    }
     return (await shell.openPath(target)) === ''
   },
   async mmsSend({ addresses, body, paths }) {
@@ -1461,12 +1470,15 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
 })
 
-ipcMain.handle('action', (event, name: keyof Actions, args: unknown[]) => {
-  const handler = actions(event)[name] as (...a: unknown[]) => Promise<unknown>
-  return handler(...args)
+ipcMain.handle('action', (event, name: unknown, args: unknown) => {
+  if (!fromOwnWindow(event)) throw new Error('Not allowed from this page')
+  const all = actions(event)
+  if (typeof name !== 'string' || !Object.hasOwn(all, name)) throw new Error(`Unknown action ${String(name)}`)
+  const handler = all[name as keyof Actions] as (...a: unknown[]) => Promise<unknown>
+  return handler(...(Array.isArray(args) ? args : []))
 })
 ipcMain.on('snapshot', (event) => {
-  event.returnValue = snapshot()
+  event.returnValue = fromOwnWindow(event) ? snapshot() : null
 })
 
 // ---- tray ----------------------------------------------------------------

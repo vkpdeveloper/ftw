@@ -46,7 +46,7 @@ First byte is the kind:
 - `0x02` stream chunk: 4-byte big-endian stream id, then raw bytes (at most 60 000 bytes per chunk).
 - `0x03` JSON part: a JSON message too long for one transport message (65 519 bytes of plaintext) is split across `0x03` messages, and the last piece is sent as a normal `0x01`. The receiver joins the pieces in order. A full message is at most 16 MB. Lists such as `notif.list` or `sms.messages` can need this.
 
-Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged.
+Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. A file stream (`file.offer`, `photos.get`, `files.get`, `chats.file`) must not run past the `size` it announced: the desktop refuses an offer whose `size` is missing, negative or over 256 GB, and cancels a stream that sends more bytes than announced, deleting the partial file. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged.
 
 Field names never reuse `id` or `re` for anything but the envelope, so request fields that name a thing are `chatId`, `profileId`, `photoId`, `itemId` and so on. Nested objects may use `id`.
 
@@ -88,7 +88,7 @@ The phone keeps, for each paired computer, which feature groups it may use (Sett
 | `app.icon` | desktop, request | `pkg` -> reply `data` (PNG base64, 96 px) |
 | `live.state` | phone | `items: [{key, pkg, appName, title, status, trip: bool, percent?}]`, the whole list on connect and on every change, in the phone's order. Live notifications (a ride, an order, an upload) as home's line shows them; `trip` marks rides and deliveries, `percent` is 0-100 for a progress bar with an end. An older phone never sends it. |
 
-The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`).
+The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`). `notif.dismiss`, `notif.reply` and `notif.action` only reach a notification the phone forwarded and would still forward now; any other key answers `not_found` (and `notif.dismiss` does nothing).
 
 #### Richer notifications
 

@@ -9,6 +9,8 @@ export const FLAG_CONFIG = 0x02
 export const FLAG_CONTINUED = 0x80
 const HEADER = 8
 const ROOM = MAX_STREAM_CHUNK - HEADER
+/** Most bytes held for one access unit; a phone that keeps continuing past this gets the unit dropped. */
+export const MAX_ACCESS_UNIT = 8 * 1024 * 1024
 
 export interface AccessUnit {
   key: boolean
@@ -49,6 +51,7 @@ export function packAccessUnit(data: Uint8Array, flags: number, ptsUs: number): 
  */
 export class AccessUnitAssembler {
   private parts: Uint8Array[] = []
+  private held = 0
   private flags = 0
   private ptsUs = 0
 
@@ -67,7 +70,12 @@ export class AccessUnitAssembler {
       this.flags = flags
       this.ptsUs = ptsUs
     }
+    if (this.held + body.length > MAX_ACCESS_UNIT) {
+      this.drop() // too big for any frame; its later continuations drop too
+      return out
+    }
     this.parts.push(body)
+    this.held += body.length
     if (body.length < ROOM) {
       const done = this.flush()
       if (done) out.push(done)
@@ -75,16 +83,20 @@ export class AccessUnitAssembler {
     return out
   }
 
+  private drop(): void {
+    this.parts = []
+    this.held = 0
+  }
+
   private flush(): AccessUnit | null {
     if (!this.parts.length) return null
-    const length = this.parts.reduce((sum, part) => sum + part.length, 0)
-    const data = new Uint8Array(length)
+    const data = new Uint8Array(this.held)
     let offset = 0
     for (const part of this.parts) {
       data.set(part, offset)
       offset += part.length
     }
-    this.parts = []
+    this.drop()
     return {
       key: (this.flags & FLAG_KEY) !== 0,
       config: (this.flags & FLAG_CONFIG) !== 0,
