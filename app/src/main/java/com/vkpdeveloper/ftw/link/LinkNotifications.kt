@@ -86,7 +86,9 @@ object LinkNotifications {
     }
 
     fun dismiss(key: String) {
-        listener.get()?.let { runCatching { it.cancelNotification(key) } }
+        val service = listener.get() ?: return
+        val sbn = runCatching { find(key) }.getOrNull() ?: return
+        runCatching { service.cancelNotification(sbn.key) }
     }
 
     fun reply(key: String, text: String) {
@@ -128,8 +130,18 @@ object LinkNotifications {
     private fun active(service: NotificationListenerService): List<StatusBarNotification> =
         runCatching { service.activeNotifications.toList() }.getOrDefault(emptyList())
 
-    private fun find(key: String): StatusBarNotification =
-        active(requireListener()).firstOrNull { it.key == key } ?: throw LinkError.notFound("That notification is gone")
+    /**
+     * A notification computers may act on: one this phone forwarded to them
+     * that is still in the shade and still forwardable now, so a guessed key
+     * never reaches apps turned off for computers, held back by deep mode or
+     * never sent.
+     */
+    private fun find(key: String): StatusBarNotification {
+        val service = requireListener()
+        if (!forwarded.containsKey(key)) throw LinkError.notFound("That notification is gone")
+        return active(service).firstOrNull { it.key == key && forwardable(service, it) }
+            ?: throw LinkError.notFound("That notification is gone")
+    }
 
     private fun forwardable(context: Context, sbn: StatusBarNotification): Boolean {
         val n = sbn.notification ?: return false
