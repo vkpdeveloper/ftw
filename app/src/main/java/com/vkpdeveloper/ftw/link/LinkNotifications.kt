@@ -68,7 +68,9 @@ object LinkNotifications {
         handler.postDelayed({
             val showing = active(service).firstOrNull { it.key == key }
             if (showing != null) shownWhileHidden -= key
-            val live = showing ?: sbn.takeIf { key in shownWhileHidden } ?: return@postDelayed
+            // A hidden one goes only while Show during Do Not Disturb still applies, so a key
+            // left over from before (its app cleared it while snoozed) never sends one now.
+            val live = showing ?: sbn.takeIf { key in shownWhileHidden && LinkDnd.showsThrough(service) } ?: return@postDelayed
             forwarded[key] = live.packageName
             Link.broadcast(toJson(service, live).put("t", "notif.posted"))
         }, SETTLE_MS)
@@ -117,7 +119,10 @@ object LinkNotifications {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList()
         if (!LinkDnd.showsThrough(service)) return emptyList()
         val snoozed = runCatching { service.snoozedNotifications?.toList() }.getOrNull().orEmpty()
-        return snoozed.filter { NotificationHider.isHidden(service, it.key) }.onEach { shownWhileHidden += it.key }
+        // Same rules as what is showing: apps turned off for computers and deep mode's blocked apps stay back,
+        // also for replies and buttons from a computer.
+        return snoozed.filter { NotificationHider.isHidden(service, it.key) && forwardable(service, it) }
+            .onEach { shownWhileHidden += it.key }
     }
 
     /**
@@ -127,16 +132,28 @@ object LinkNotifications {
      */
     fun retractTurnedOff(context: Context) {
         val off = Prefs(context).companionNotificationsOff
-        val hidden = if (LinkDnd.showsThrough(context)) emptySet<String>() else shownWhileHidden.toSet()
+        val applies = LinkFeatures.notifications(context) && LinkDnd.showsThrough(context)
+        val hidden = if (applies) emptySet<String>() else shownWhileHidden.toSet()
         shownWhileHidden -= hidden
-        forwarded.filter { (key, pkg) -> pkg in off || key in hidden }.keys.forEach { key ->
+        val retract = forwarded.filter { (key, pkg) -> pkg in off || key in hidden }.keys
+        // An app turned off keeps none of its hidden ones on computers either.
+        shownWhileHidden -= retract
+        retract.forEach { key ->
             if (forwarded.remove(key) != null) Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
         }
     }
 
     fun dismiss(key: String) {
         listener.get()?.let { runCatching { it.cancelNotification(key) } }
-        // Android may not report clearing one that is snoozed, so computers hear it from here.
+        onCancelledWhileHidden(key)
+    }
+
+    /**
+     * FTW cleared [key] itself (a dismissal from a computer, or the Offers
+     * filter holding it). Android may not report clearing one that is
+     * snoozed, so computers that still show it hear it from here.
+     */
+    fun onCancelledWhileHidden(key: String) {
         if (shownWhileHidden.remove(key) && forwarded.remove(key) != null) {
             Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
         }
