@@ -47,6 +47,7 @@ object LinkPhoneFiles {
      * storage permission before.
      */
     fun granted(context: Context): Boolean {
+        if (!LinkPackage.trusted(context)) return false
         val pm = context.packageManager
         val info = runCatching { pm.getApplicationInfo(BuildConfig.LINK_PACKAGE, 0) }.getOrNull() ?: return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
