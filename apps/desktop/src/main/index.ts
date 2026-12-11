@@ -974,6 +974,8 @@ async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, 
   const peer = mirrorPeer
   const win = sendFromWindow(event)
   if (!peer || !win || win !== mirrorWindow) return { ok: false, code: 'denied', msg: "Show the phone's screen here first" }
+  const feature = REQUEST_FEATURES[t]
+  if (feature) used(feature, sourceOf(event))
   try {
     const reply = await peer.request(t, params, { timeoutMs: requestTimeout(t) })
     const { t: _t, re: _re, ...data } = reply
