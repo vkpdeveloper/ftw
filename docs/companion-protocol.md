@@ -28,6 +28,12 @@ Every connection runs **`Noise_XX_25519_AESGCM_SHA256`** exactly as in the Noise
 - After the handshake:
   - `mode:"connect"`: the phone closes the socket unless the desktop's static key is paired. The desktop closes unless the phone's static key matches the one it paired with.
   - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. The same connection then goes straight on to `hello`, as a `connect` would. If either side closes it instead, the desktop reconnects with `mode:"connect"`. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
+
+#### Pairing by QR code
+
+The desktop's Add a phone sheet also shows a QR code holding `calmos://pair?v=1&k=<key>&s=<secret>&n=<name>&p=<platform>`: `k` is the desktop's static public key and `s` a fresh 16-byte secret, both base64url without padding; `n` and `p` are percent-encoded. The desktop makes a new secret each time the sheet opens and forgets it when the sheet closes or after 5 minutes.
+
+The phone scans it under Settings > Computers > Pair a computer > Scan QR code, opens its pairing window and remembers the key and secret. While it waits, its msg 2 also carries `"qr": hex(HMAC-SHA256(secret, ASCII "calmos-qr-phone" || phone static public key))`. While the code is shown, the desktop dials every phone it can find that it hasn't paired, every 2.5 s. It sends `mode:"pair"` with `"qr": true` in msg 3 only to a phone whose `qr` proof checks out against that phone's static key, and closes the others. The phone accepts it only if the desktop's static key is the scanned `k`; it then skips the 6-digit code and sends `pair.ok` straight away. Everything after that is the same as code pairing. Test vector: secret bytes 0..15 and phone key bytes 32..63 give `9c0197ccdad9fe304bf6dce37bb00dcea835bd259a7950038fae188915caaf5a`.
 - Transport messages: Noise's own nonce counter, AES-GCM nonce = 4 zero bytes + 8-byte big-endian counter (as the spec says). No rekey in v1. Close and reconnect if the counter would pass 2^63.
 
 ### Plaintext inside a transport message
@@ -46,7 +52,7 @@ Field names never reuse `id` or `re` for anything but the envelope, so request f
 
 Envelope: `{"t":"<type>", ...fields}`. Requests carry an `"id"` (integer, unique per sender per connection). Replies are `{"t":"ok","re":<id>, ...data}` or `{"t":"err","re":<id>,"code":"<code>","msg":"<plain words>"}`. Messages without `id` are events and get no reply. Unknown `t` values are ignored (log once), so either side can ship new messages first.
 
-Error codes: `denied` (Android permission off), `unsupported` (feature not on this device or not built), `not_found`, `busy`, `failed`.
+Error codes: `denied` (Android permission off, or the feature is turned off for this computer, below), `unsupported` (feature not on this device or not built), `not_found`, `busy`, `failed`.
 
 Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field only when under 64 KB, otherwise sent as a stream.
 
@@ -58,6 +64,10 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 | `ping` / `pong` | both | | Ping every 20 s. Drop the connection after 60 s with nothing received. |
 | `unpair` | both | | The other side forgets this device and closes. |
 | `appearance` | phone | `theme: "dark"\|"light"`, `ink: "#RRGGBB"`, `font: string` | Sent after hello and on change. The desktop matches the phone's look. `font` is the launcher font's id (`FtwFont.id`, such as `geist`, `figtree`, `jetbrains_mono`, `system`), never its display name. |
+
+#### Per-computer access
+
+The phone keeps, for each paired computer, which feature groups it may use (Settings > Computers, tap a computer). All are on by default, so a pairing made before this existed keeps working as it did. For a computer with a group off, the phone leaves that group's names out of `hello.features` (and sends `hello` again when a switch changes), answers its requests with `err` code `denied`, cancels its streams with `stream.cancel`, and does not send it that group's events. Turning a group off for a connected computer closes the connection so it reconnects with the new list. Message types the phone doesn't map to a group stay open; a new feature gates itself by adding its types to the phone's list (`LinkPermissions`).
 
 #### Usage stats in `hello`
 
