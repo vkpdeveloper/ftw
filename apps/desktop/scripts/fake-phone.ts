@@ -661,6 +661,24 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
       const q = str('q').toLowerCase()
       return ok({ contacts: contacts.filter((c) => c.name.toLowerCase().includes(q) || c.numbers.some((n) => n.replace(/\D/g, '').includes(q.replace(/\D/g, '') || '#'))) })
     }
+    case 'calllog.list': {
+      if (!LINK_APP) return err('unsupported', 'Update CalmOS Link on the phone for call history')
+      const now = Date.now()
+      const calls = [
+        { callId: 'c1', number: '+91 98000 00011', name: 'Mom', type: 'missed', time: now - 20 * 60_000, duration: 0, new: true },
+        { callId: 'c2', number: '+91 98000 00011', name: 'Mom', type: 'missed', time: now - 25 * 60_000, duration: 0 },
+        { callId: 'c3', number: '555 0100', type: 'out', time: now - 3 * 3600_000, duration: 252_000 },
+        { callId: 'c4', number: '', hidden: true, type: 'rejected', time: now - 26 * 3600_000, duration: 0 },
+        { callId: 'c5', number: '555 0177', name: 'Ben', type: 'in', time: now - 50 * 3600_000, duration: 45_000, video: true },
+      ]
+      return ok({ calls: calls.slice(0, Number(m.limit) || 100) })
+    }
+    case 'mms.send': {
+      if (!LINK_APP) return err('unsupported', 'Update CalmOS Link on the phone for picture texts')
+      const attachments = Array.isArray(m.attachments) ? m.attachments.length : 0
+      log(`mms to ${Array.isArray(m.addresses) ? m.addresses.join(', ') : '?'}: ${str('body')} (${attachments} attachments, not stored)`)
+      return ok()
+    }
     case 'clip.set':
       log(`clipboard: ${str('text')}`)
       return

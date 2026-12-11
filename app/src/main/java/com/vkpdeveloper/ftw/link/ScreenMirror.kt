@@ -301,7 +301,7 @@ class ScreenConsentActivity : Activity() {
             return
         }
         val waiting = ScreenMirror.request ?: return finish()
-        if (LinkControl.available(this)) askControl(waiting) else project()
+        if (LinkControl.availableFor(this, waiting.connection)) askControl(waiting) else project()
     }
 
     private fun askControl(waiting: ScreenMirror.Request) {
@@ -318,7 +318,7 @@ class ScreenConsentActivity : Activity() {
                 if (ScreenMirror.request !== waiting) {
                     finish()
                 } else {
-                    waiting.control = LinkControl.grants(available = LinkControl.available(this), picked = picked == 1)
+                    waiting.control = LinkControl.grants(available = LinkControl.availableFor(this, waiting.connection), picked = picked == 1)
                     project()
                 }
             }
@@ -414,7 +414,7 @@ class ScreenMirrorService : Service() {
                     .put("control", controlled),
             )
             // Control is on the phone but not for this share: the computer offers no input.
-            if (!controlled && LinkControl.available(applicationContext)) {
+            if (!controlled && LinkControl.availableFor(applicationContext, waiting.connection)) {
                 waiting.connection.send(JSONObject().put("t", "control.state").put("on", false))
             }
             session.run()

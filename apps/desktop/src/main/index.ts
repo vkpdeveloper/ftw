@@ -27,14 +27,20 @@ import { Readable } from 'node:stream'
 import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
-import { PairingAttempt, PhoneLink, type Local } from './link'
+import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
+import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
+import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSendText, setSendMenus, startSendTo } from './sendto'
 import { Banners } from './banners'
+import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { SeenNotifications } from './seen'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
+import { Nearby, remoteContext } from './nearby'
+import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
+import { PhoneCamera } from './camera'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { liquidOn } from './glass'
 import { startUpdates } from './updates'
@@ -43,6 +49,7 @@ import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
+import { isOpenablePart, isPartId, partFileName } from './textparts'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { SEGMENT, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
@@ -59,6 +66,7 @@ import {
   type ChatUpload,
   type FileOffer,
   type MediaPart,
+  type MmsUpload,
   type Notif,
   type Otp,
   type Platform,
@@ -81,6 +89,8 @@ if (process.env.CALMOS_USER_DATA) app.setPath('userData', process.env.CALMOS_USE
 else if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'CalmOS Dev'))
 enableWaylandShortcuts()
 if (!app.requestSingleInstanceLock()) app.exit(0)
+// Before ready: macOS hands over the files that launched CalmOS from Open With or the Dock.
+listenForOpenFile()
 app.setName(app.isPackaged ? 'CalmOS' : 'CalmOS Dev')
 // Full-size phone photos and files load from calmfile://, thumbnails and icons from calmimg:// (see shared/items.ts).
 protocol.registerSchemesAsPrivileged([
@@ -149,6 +159,13 @@ const deep = new DesktopDeep(
   },
 )
 deep.onChange = () => changed()
+deep.onSend = (kind, value) => queueSendText(kind, value)
+
+/** The phone remote and Nearby (docs/companion-protocol-remote.md). */
+const nearby = new Nearby(() => settings, () => links.values(), {
+  lock: () => lockComputer(remoteContext(true)),
+  changed: () => changed(),
+})
 
 // Dev runs send nothing unless pointed at a host on purpose (CALMOS_POSTHOG_HOST), so tests never reach the real project.
 const postHogHost = app.isPackaged ? POSTHOG_HOST : process.env.CALMOS_POSTHOG_HOST
@@ -192,6 +209,7 @@ function snapshot(): Snapshot {
     pairing,
     phone: link ? { ...link.live, sync: syncCache[link.phone.id] ?? {}, recentCalls: recentCalls[link.phone.id] ?? [] } : null,
     settings,
+    nearby: nearby.status(),
     transfers: transfers.list,
     notes,
     version: app.getVersion(),
@@ -426,6 +444,7 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
         time: notif.time,
         icon: iconData ? `data:image/png;base64,${iconData}` : null,
         phone: { name: link.phone.name, appName: notif.appName, canReply: notif.canReply, actions: notif.actions },
+        rich: richBanner(link, notif, settings.notifPictures),
       },
       {
         open: showNotifications,
@@ -617,6 +636,7 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     const notice = connectNotice(link.phone.name, link.live.path, { ...link.session, quietBefore: lastResume, now: Date.now() })
     if (notice) showNotice(notice.title, notice.body)
   }
+  phoneReady()
   const has = (f: string) => link.live.features.includes(f as never)
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
     try {
@@ -674,6 +694,13 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       }
       return
     }
+    case 'remote.state':
+    case 'remote.control':
+      if (peer) void handleRemote(peer, message, remoteContext(settings.phoneRemote))
+      return
+    case 'proximity.changed':
+      nearby.keyChanged(link)
+      return
     case 'clip.set':
       if (typeof message.text === 'string') writeClipboard(message.text)
       used('clipboard_sync', 'phone')
@@ -702,6 +729,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'sms.new':
       push({ type: 'sms' })
       return
+    case 'calllog.changed':
+      push({ type: 'calllog' })
+      return
     case 'screen.stop':
       mirrorStream = null
       mirrorPeer = null
@@ -709,6 +739,10 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'control.state':
       if (!mirrorPeer || link.peer === mirrorPeer) push({ type: 'controlState', on: message.on === true }, mirrorWindow)
+      return
+    case 'camera.state':
+    case 'camera.stop':
+      camera.onMessage(peer, message)
       return
     default:
       if (typeof message.id === 'number') peer?.replyError(message.id, 'unsupported', 'Not on this computer')
@@ -752,12 +786,49 @@ function removePhone(id: string) {
   delete syncCache[id]
   writeJson('sync-cache.json', syncCache)
   diskCache.dropPhone(id)
+  forgetNotifImages(id)
   delete recentCalls[id]
   writeJson('calls.json', recentCalls)
   usage.phoneForgotten(id)
   persistPhones()
   changed()
 }
+
+/** Keeps a phone that confirmed pairing (by code or QR) and hands its connection to a link. */
+function finishPairing(result: PairResult) {
+  phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
+  persistPhones()
+  links.get(result.phone.id)?.stop()
+  addLink(result.phone).adopt(result.peer, result.host, result.early, true)
+  pairing = { stage: 'done', name: result.phone.name }
+  changed()
+  usage.track({ event: 'pairing_finished' })
+  setTimeout(() => {
+    if (pairing?.stage === 'done') {
+      pairing = null
+      changed()
+    }
+  }, 2500)
+}
+
+const qrPairing = new QrPairing({
+  local: () => local,
+  candidates: () =>
+    discovery.candidates(new Set(phones.map((p) => p.id)), new Set(phones.map((p) => p.tailscaleName).filter((n): n is string => !!n))),
+  onAsk: (code, name, until) => {
+    // The phone that scanned is through; a code attempt still open is moot.
+    pairAttempt?.cancel()
+    pairAttempt = null
+    pairing = { stage: 'confirm', name, code, until }
+    changed()
+  },
+  onPaired: (result) => finishPairing(result),
+  onFailed: (message) => {
+    pairing = { stage: 'failed', name: pairing?.name ?? 'Phone', message }
+    changed()
+    usage.track({ event: 'pairing_failed', reason: pairFailReason(message) })
+  },
+})
 
 // ---- actions -------------------------------------------------------------
 
@@ -769,6 +840,7 @@ const REQUEST_FEATURES: Partial<Record<RequestType, UsageFeature>> = {
   'notif.reply': 'notif_reply',
   'notif.action': 'notif_action',
   'sms.send': 'sms_send',
+  'mms.send': 'sms_send',
   'call.dial': 'call_dial',
   'call.answer': 'call_answer',
   'call.decline': 'call_decline',
@@ -785,6 +857,7 @@ function sourceOf(event: IpcMainInvokeEvent): UsageSource {
   if (win === barWindow) return 'bar'
   if (win === callWindow) return 'call'
   if (win === mirrorWindow) return 'mirror'
+  if (camera.owns(win)) return 'camera'
   return win === mainWindow ? 'main' : 'banner'
 }
 
@@ -803,7 +876,7 @@ function pairFailReason(message: string): PairFailReason {
 const DRAG_WAIT_MS = 1500
 
 const requestTimeout = (t: string) =>
-  t === 'assistant.ask' || t === 'chats.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
+  t === 'assistant.ask' || t === 'chats.send' || t === 'mms.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
 
 /** The item fetched to disk from the focused phone, or null when it is away or the fetch failed. */
 async function fetchItem(item: PhoneItem): Promise<string | null> {
@@ -916,6 +989,14 @@ async function copyFiles(files: string[]): Promise<boolean> {
   }
   return false
 }
+
+const camera = new PhoneCamera({
+  peer: () => focused()?.peer ?? null,
+  transfers,
+  notice: showNotice,
+  copyFiles,
+  used,
+})
 
 function sendFromWindow(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender)
@@ -1041,19 +1122,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
         pairing = { stage: 'code', name, code, until }
         changed()
       })
-      phones = [result.phone, ...phones.filter((p) => p.id !== result.phone.id)]
-      persistPhones()
-      links.get(result.phone.id)?.stop()
-      addLink(result.phone).adopt(result.peer, result.host, result.early, true)
-      pairing = { stage: 'done', name: result.phone.name }
-      changed()
-      usage.track({ event: 'pairing_finished' })
-      setTimeout(() => {
-        if (pairing?.stage === 'done') {
-          pairing = null
-          changed()
-        }
-      }, 2500)
+      finishPairing(result)
     } catch (error) {
       if (pairAttempt !== attempt) return true
       const message = error instanceof Error ? error.message : 'Pairing failed'
@@ -1068,7 +1137,19 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async pairCancel() {
     pairAttempt?.cancel()
     pairAttempt = null
+    qrPairing.cancel()
     pairing = null
+    changed()
+  },
+  async qrStart() {
+    return qrPairing.start()
+  },
+  async qrStop() {
+    qrPairing.stop()
+  },
+  async qrConfirm() {
+    if (pairing?.stage !== 'confirm' || !qrPairing.confirm()) return
+    pairing = { stage: 'connecting', name: pairing.name }
     changed()
   },
   async unpair(phoneId) {
@@ -1096,6 +1177,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       else void app.dock?.show()
     }
     if (patch.look !== undefined && patch.look !== before.look && process.platform === 'darwin') lookChanged()
+    if (patch.sendToMenus !== undefined && patch.sendToMenus !== before.sendToMenus) setSendMenus(settings.sendToMenus)
     deep.settingsChanged()
     changed()
   },
@@ -1251,6 +1333,46 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     return (await shell.openPath(target)) === ''
   },
+  async mmsSend({ addresses, body, paths }) {
+    const peer = focused()?.peer
+    if (!peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+    let files: (MmsUpload & { path: string })[]
+    try {
+      files = paths.map((path) => ({
+        path,
+        stream: peer.allocStream(),
+        name: basename(path),
+        size: statSync(path).size,
+        mime: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream',
+      }))
+    } catch {
+      return { ok: false, code: 'failed', msg: "Couldn't open one of the files" }
+    }
+    // The request goes out first; the phone takes the streams it names.
+    const params = { addresses, ...(body ? { body } : {}), ...(files.length ? { attachments: files.map(({ path: _path, ...upload }) => upload) } : {}) }
+    const reply = requestFor(event, 'mms.send', params)
+    for (const file of files) void peer.sendStream(file.stream, createReadStream(file.path, { highWaterMark: 240_000 })).catch(() => false)
+    return reply
+  },
+  async smsOpenPart(partId, name) {
+    if (!isPartId(partId)) return false
+    const peer = focused()?.peer
+    const dir = join(app.getPath('temp'), 'CalmOS texts', partId)
+    const target = join(dir, partFileName(name, partId))
+    if (!existsSync(target)) {
+      if (!peer) return false
+      const offer = await requestFor(event, 'sms.part', { partId })
+      if (!offer.ok) return false
+      mkdirSync(dir, { recursive: true })
+      if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
+    }
+    // A stranger can name what they text: only pictures, sound, video and a few plain kinds open; the rest shows in its folder.
+    if (!isOpenablePart(target)) {
+      shell.showItemInFolder(target)
+      return true
+    }
+    return (await shell.openPath(target)) === ''
+  },
   async openMirror() {
     if (mirrorWindow && !mirrorWindow.isDestroyed()) {
       mirrorWindow.focus()
@@ -1267,6 +1389,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       mirrorWindow = null
     })
   },
+  async openCamera() {
+    camera.open()
+  },
+  cameraShot: (mode) => camera.shot(mode, sourceOf(event)),
+  cameraLive: (params) => camera.start(params, sourceOf(event)),
+  virtualCameraStatus: () => camera.status(),
+  virtualCamera: (on) => camera.setVirtual(on),
   async openBar() {
     used('ask_bar', sourceOf(event))
     toggleBar()
@@ -1285,6 +1414,21 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async testNotice() {
     showNotice('Test notification', 'Notifications from your phone show like this.', showNotifications)
+  },
+  async notifImage(phoneId, key, imageId) {
+    // The Pictures from notifications switch holds here too, whatever a window asks.
+    if (settings.notifPictures === false) return null
+    const link = links.get(phoneId)
+    return link ? notifImage(link, key, imageId) : null
+  },
+  async notifOpen(phoneId, key, where) {
+    const link = links.get(phoneId)
+    if (!link || (where !== 'phone' && where !== 'app' && where !== 'link')) return false
+    used(where === 'phone' ? 'notif_open_phone' : 'notif_open_here', sourceOf(event))
+    return openNotif(link, key, where, (view) => {
+      if (process.platform === 'darwin') app.focus({ steal: true })
+      showMain(view)
+    })
   },
   async textBack(address, name) {
     used('text_back', 'call')
@@ -1494,7 +1638,10 @@ function watchNetwork() {
   })
 }
 
-app.on('second-instance', () => showMain())
+// A file manager's Send to phone starts CalmOS again with the files: send them, leave the window be.
+app.on('second-instance', (_event, argv, workingDirectory) => {
+  if (!queueSendArgs(argv, workingDirectory)) showMain()
+})
 app.on('activate', () => showMain())
 app.on('before-quit', () => {
   quitting = true
@@ -1518,6 +1665,8 @@ void app.whenReady().then(async () => {
   const key = loadIdentity()
   if (key) local = { key, name: desktopName(), platform, version: app.getVersion(), features: desktopFeatures }
   else notes.keys = keyUnavailableReason()
+  if (local) local.features = () => nearby.features(desktopFeatures())
+  nearby.start(desktopFeatures)
   usage.tick()
   setInterval(() => usage.tick(), 60 * 60 * 1000)
   if (!key) usage.track({ event: 'error', kind: 'no_keyring' })
@@ -1537,6 +1686,18 @@ void app.whenReady().then(async () => {
   tracker.onSample = (front) => deep.check(front)
   tracker.start()
   deep.startExtensionServer()
+  startSendTo({
+    phone: (files) => {
+      const able = (l: PhoneLink | null) => !!l?.peer && (!files || l.live.features.includes('files'))
+      const link = [focused(), ...links.values()].find(able)
+      return link?.peer ? { name: link.phone.name, peer: link.peer } : null
+    },
+    transfers,
+    notice: (title, body) => showNotice(title, body),
+    used: (feature) => used(feature, 'menu'),
+  })
+  queueSendArgs(process.argv, process.cwd())
+  setSendMenus(settings.sendToMenus)
   startClipboardWatch()
   watchNetwork()
   setInterval(() => {
@@ -1550,7 +1711,7 @@ void app.whenReady().then(async () => {
   })
   if (startHidden) {
     if (process.platform === 'darwin') app.dock?.hide()
-  } else {
+  } else if (!launchedToSend()) {
     showMain()
   }
   changed()

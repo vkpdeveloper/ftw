@@ -94,10 +94,12 @@ object LinkPeers {
     fun remove(context: Context, fingerprint: String) {
         ensureLoaded(context)
         save(context, mutable.value.filterNot { it.fingerprint == fingerprint })
+        LinkPermissions.forget(context, fingerprint)
     }
 
     fun clear(context: Context) {
         save(context, emptyList())
+        LinkPermissions.clear(context)
         loaded = true
     }
 

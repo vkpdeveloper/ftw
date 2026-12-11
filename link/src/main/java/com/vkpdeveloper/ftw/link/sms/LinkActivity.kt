@@ -25,10 +25,12 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.vkpdeveloper.ftw.link.R
+import com.vkpdeveloper.ftw.link.calls.CallsLinkService
+import com.vkpdeveloper.ftw.link.calls.CallsStore
 import com.vkpdeveloper.ftw.link.files.FilesStore
 
 /**
- * Two switches: text messages and phone files on your computer, through ftw,
+ * Three switches: text messages, call history and phone files on your computer, through ftw,
  * and a way into ftw's Computers page to pair one. Drawn like ftw's settings:
  * a black page, rounded cards and ftw's switch.
  * ftw opens this with [EXTRA_ASK] = [ASK_FILES] on Android 10 and older,
@@ -37,13 +39,16 @@ import com.vkpdeveloper.ftw.link.files.FilesStore
 class LinkActivity : Activity() {
     private lateinit var toggle: PillSwitch
     private lateinit var files: PillSwitch
+    private lateinit var calls: PillSwitch
     private var askedOnce = false
+    private var askedCallsOnce = false
     private var askedFilesOnce = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         toggle = PillSwitch(this)
         files = PillSwitch(this)
+        calls = PillSwitch(this)
         val title = TextView(this).apply {
             text = "CalmOS Link"
             setTextColor(INK)
@@ -54,6 +59,9 @@ class LinkActivity : Activity() {
         val shares = card(
             row("Text messages on your computer", "Read and send texts from a paired computer", toggle) {
                 onToggle(!toggle.checked)
+            },
+            row("Call history on your computer", "See recent calls and call back from a paired computer", calls) {
+                onCallsToggle(!calls.checked)
             },
             row("Phone files on your computer", "Needs All files access", files) { askFiles() },
         )
@@ -153,7 +161,9 @@ class LinkActivity : Activity() {
         val granted = SmsStore.granted(this)
         toggle.checked = on && granted
         files.checked = FilesStore.granted(this)
+        calls.checked = CallsStore.ready(this)
         SmsLinkService.readyChanged(this)
+        CallsLinkService.readyChanged(this)
     }
 
     /** Either way the answer lives with Android: its All files access page, or the storage prompt. */
@@ -189,9 +199,27 @@ class LinkActivity : Activity() {
         requestPermissions(SmsStore.permissions, 1)
     }
 
+    /** Call history: its own switch and the call log permission, asked for only when turned on. */
+    private fun onCallsToggle(on: Boolean) {
+        CallsStore.setEnabled(this, on)
+        if (!on || CallsStore.granted(this)) return render()
+        val blocked = askedCallsOnce && CallsStore.permissions.any { !shouldShowRequestPermissionRationale(it) }
+        if (blocked) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            return
+        }
+        askedCallsOnce = true
+        requestPermissions(CallsStore.permissions, CALLS_REQUEST)
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != FILES_REQUEST && grantResults.any { it != PackageManager.PERMISSION_GRANTED }) SmsStore.setEnabled(this, false)
+        val refused = grantResults.any { it != PackageManager.PERMISSION_GRANTED }
+        when (requestCode) {
+            FILES_REQUEST -> Unit
+            CALLS_REQUEST -> if (refused) CallsStore.setEnabled(this, false)
+            else -> if (refused) SmsStore.setEnabled(this, false)
+        }
         render()
     }
 
@@ -201,6 +229,7 @@ class LinkActivity : Activity() {
         const val EXTRA_ASK = "ask"
         const val ASK_FILES = "files"
         private const val FILES_REQUEST = 2
+        private const val CALLS_REQUEST = 3
 
         /** ftw's DockHandoff.EXTRA_SETTINGS_PANE: ftw opens only the pages it allows from outside. */
         private const val EXTRA_SETTINGS_PANE = "com.vkpdeveloper.ftw.extra.SETTINGS_PANE"

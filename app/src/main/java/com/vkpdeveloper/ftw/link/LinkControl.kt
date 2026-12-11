@@ -28,6 +28,9 @@ import kotlin.math.min
 object LinkControl {
     const val FEATURE = "control"
 
+    /** Its row in Settings > Computers > (a computer). */
+    const val ACCESS = "control"
+
     val REQUESTS = setOf("control.gesture", "control.text", "control.key", "control.nav")
 
     private const val NOT_SHARING = "Show the phone's screen on this computer first"
@@ -42,6 +45,10 @@ object LinkControl {
 
     /** The switch is on, its disclosure was accepted, and Android runs the service. */
     fun available(context: Context): Boolean = switchedOn(context) && PhoneControlService.running != null
+
+    /** [available], and Settings > Computers > (that computer) lets [connection] control the phone. */
+    fun availableFor(context: Context, connection: LinkConnection): Boolean =
+        available(context) && LinkPermissions.allows(context, connection.fingerprint, REQUESTS.first())
 
     fun switchedOn(context: Context): Boolean {
         val prefs = Prefs(context)

@@ -306,6 +306,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_SCREEN_TIME, false)
         set(value) = prefs.edit { putBoolean(COMPANION_SCREEN_TIME, value).apply() }
 
+    /** Nearby: a Bluetooth beacon paired computers can sense. Off by default; change it through LinkProximity.setEnabled. */
+    var companionNearby: Boolean
+        get() = prefs.getBoolean(COMPANION_NEARBY, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_NEARBY, value).apply() }
+
     /** Copies made on the phone go to computers on their own. On by default, as before the switch existed. */
     var companionClipboard: Boolean
         get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
@@ -325,6 +330,11 @@ class Prefs(context: Context) {
     var companionFiles: Boolean
         get() = prefs.getBoolean(COMPANION_FILES, false)
         set(value) = prefs.edit { putBoolean(COMPANION_FILES, value).apply() }
+
+    /** Computers may ask for a photo, a scan or the live camera; each use still needs a tap on the phone. On by default. */
+    var companionCamera: Boolean
+        get() = prefs.getBoolean(COMPANION_CAMERA, true)
+        set(value) = prefs.edit { putBoolean(COMPANION_CAMERA, value).apply() }
 
     /** Home's next calendar event line. Mirrored to config.json as appearance.nextEvent. */
     var eventLineEnabled: Boolean
@@ -1236,10 +1246,12 @@ class Prefs(context: Context) {
         const val COMPANION_CALLS = "COMPANION_CALLS"
         const val COMPANION_PHOTOS = "COMPANION_PHOTOS"
         const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
+        const val COMPANION_NEARBY = "COMPANION_NEARBY"
         const val COMPANION_FILES = "COMPANION_FILES"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
         const val COMPANION_CONTROL = "COMPANION_CONTROL"
         const val COMPANION_CONTROL_CONSENT = "COMPANION_CONTROL_CONSENT"
+        const val COMPANION_CAMERA = "COMPANION_CAMERA"
 
         const val OPEN_COUNT_PREFIX = "open_count_"
         const val TIME_BUCKET_PREFIX = "tb_"

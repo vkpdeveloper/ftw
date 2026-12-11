@@ -2,8 +2,10 @@ import { ArrowUp02Icon, Cancel01Icon, SmartPhone01Icon } from '@hugeicons/core-f
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Banner, BannerDo } from '../../shared/bridge'
+import { quickReplies, type OpenWhere, type RichAction } from '../../shared/richnotif'
 import { calm, clock, usePush } from '../lib/calm'
 import { Icon, Pill, PillField, RoundButton, spring } from '../ui/kit'
+import { Conversation, leadPicture, NotifAvatar, NotifButtons, NotifPicture, NotifProgress } from '../ui/RichNotif'
 import calmIcon from '../../../resources/icon.png'
 
 /*
@@ -254,8 +256,53 @@ function Card({
     if (sent) onDrop()
   }
 
-  const showActions = !!phone && (hover || replying) && (phone.canReply || phone.actions.length > 0)
+  // From phones that send more: the sender's photo, the conversation, pictures and more ways to open it.
+  const rich = banner.rich
+  const notif = rich?.notif
+  const pictures = !!rich?.pictures
+  const lead = notif && pictures ? leadPicture(notif) : undefined
+  const replies = notif ? quickReplies(notif) : []
+  const more = !!notif && (!!notif.canOpen || !!rich?.counterpart || !!rich?.link || replies.length > 0)
+  const open = hover || replying
+  const showActions = !!phone && open && (phone.canReply || phone.actions.length > 0 || more || !!lead)
   const fresh = Date.now() - banner.time < 60_000
+  const title = (notif?.conversation?.group && notif.conversation.title) || banner.title
+
+  const quickReply = async (reply: string) => {
+    if (sending) return
+    setSending(true)
+    const sent = await calm.invoke('banner', banner.id, { type: 'reply', text: reply })
+    setSending(false)
+    if (sent) onDrop()
+  }
+  const act = (action: RichAction) => {
+    void calm.invoke('banner', banner.id, { type: 'action', actionId: action.id })
+    onDrop()
+  }
+  const openIt = (where: OpenWhere) => {
+    if (!rich) return
+    void calm.invoke('notifOpen', rich.phoneId, rich.notif.key, where)
+    onDrop()
+  }
+
+  const appIcon = banner.icon ? (
+    <img src={banner.icon} className="h-[38px] w-[38px] rounded-[10px]" alt="" />
+  ) : (
+    // The app icon has a margin and a black face, so it is cropped and outlined to show on the black card.
+    <div className="h-[38px] w-[38px] overflow-hidden rounded-[10px] ring-1 ring-surface-strong">
+      <img src={calmIcon} className="h-full w-full scale-[1.25]" alt="" />
+    </div>
+  )
+  const iconBlock = (
+    <div className="relative mt-0.5 shrink-0">
+      {appIcon}
+      {phone ? (
+        <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-ink text-bg ring-2 ring-bg liquid:ring-[rgb(30_30_33)]">
+          <Icon icon={SmartPhone01Icon} size={11} strokeWidth={2} />
+        </span>
+      ) : null}
+    </div>
+  )
   return (
     <div
       onMouseEnter={() => setHover(true)}
@@ -263,29 +310,29 @@ function Card({
       className="relative rounded-[22px] bg-bg shadow-[0_10px_30px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)] liquid:rounded-[24px] liquid:bg-[rgb(30_30_33/0.84)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_8px_24px_-8px_rgb(0_0_0/0.5)]"
     >
       <button className="flex w-full items-start gap-3 px-4 pb-3.5 pt-3.5 text-left" onClick={() => onDrop({ type: 'open' })}>
-        <div className="relative mt-0.5 shrink-0">
-          {banner.icon ? (
-            <img src={banner.icon} className="h-[38px] w-[38px] rounded-[10px]" alt="" />
-          ) : (
-            // The app icon has a margin and a black face, so it is cropped and outlined to show on the black card.
-            <div className="h-[38px] w-[38px] overflow-hidden rounded-[10px] ring-1 ring-surface-strong">
-              <img src={calmIcon} className="h-full w-full scale-[1.25]" alt="" />
-            </div>
-          )}
-          {phone ? (
-            <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-ink text-bg ring-2 ring-bg liquid:ring-[rgb(30_30_33)]">
-              <Icon icon={SmartPhone01Icon} size={11} strokeWidth={2} />
-            </span>
-          ) : null}
-        </div>
+        {notif && pictures ? (
+          <div className="mt-0.5">
+            <NotifAvatar phoneId={rich?.phoneId} notif={notif} size={38} appIcon={banner.icon ? <img src={banner.icon} className="h-full w-full" alt="" /> : null} fallback={iconBlock} />
+          </div>
+        ) : (
+          iconBlock
+        )}
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2 text-[12px] text-ink/50">
             <span className="min-w-0 flex-1 truncate">{phone ? `${phone.appName} · ${phone.name}` : 'CalmOS'}</span>
             <span className="shrink-0">{fresh ? 'now' : clock(banner.time)}</span>
           </div>
-          <div className="truncate text-[14.5px] font-semibold">{banner.title}</div>
-          {banner.body ? <div className="line-clamp-2 text-[13.5px] leading-snug text-ink/75">{banner.body}</div> : null}
+          <div className="truncate text-[14.5px] font-semibold">{title}</div>
+          {notif?.conversation && notif.messages?.length ? (
+            <div className="text-[13.5px] leading-snug text-ink/75">
+              <Conversation phoneId={rich?.phoneId} notif={notif} count={open ? 3 : 2} pictures={pictures} clamp={open ? 2 : 1} />
+            </div>
+          ) : banner.body ? (
+            <div className="line-clamp-2 text-[13.5px] leading-snug text-ink/75">{banner.body}</div>
+          ) : null}
+          {notif ? <NotifProgress notif={notif} /> : null}
         </div>
+        {lead && !open ? <NotifPicture phoneId={rich?.phoneId} notifKey={notif!.key} imageId={lead} className="mt-0.5 h-11 w-11 shrink-0 rounded-[10px]" /> : null}
       </button>
       <AnimatePresence initial={false}>
         {showActions ? (
@@ -298,14 +345,29 @@ function Card({
             className="overflow-hidden"
           >
             <div className="px-4 pb-3.5 pl-[66px]">
+              {lead && !replying ? (
+                <NotifPicture phoneId={rich?.phoneId} notifKey={notif!.key} imageId={lead} className="mb-3 max-h-[200px] w-full rounded-[14px]" />
+              ) : null}
               {replying ? (
                 <ReplyField
                   value={text}
                   onChange={setText}
                   sending={sending}
-                  placeholder={`Reply to ${banner.title}`}
+                  placeholder={`Reply to ${title}`}
                   onSend={() => void send()}
                   onCancel={() => onReplying(false)}
+                />
+              ) : notif ? (
+                <NotifButtons
+                  notif={notif}
+                  counterpart={rich?.counterpart ?? null}
+                  link={rich?.link ?? null}
+                  replies={replies}
+                  disabled={sending}
+                  onReply={() => onReplying(true)}
+                  onQuickReply={(reply) => void quickReply(reply)}
+                  onAction={act}
+                  onOpen={openIt}
                 />
               ) : (
                 <div className="flex flex-wrap gap-2">

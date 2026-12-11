@@ -52,6 +52,9 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         private set
     @Volatile var pairingCode: String? = null
         private set
+    /** Pairing by a scanned QR code: the person confirms on the computer, which says pair.ok first. */
+    @Volatile var byQr: Boolean = false
+        private set
     /** True once this computer is paired and the session (hello onwards) runs. */
     @Volatile var ready: Boolean = false
         private set
@@ -79,6 +82,8 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     private val sinks = ConcurrentHashMap<Int, IncomingStream>()
     private val outgoing = ConcurrentHashMap<Int, OutgoingStream>()
     private val loggedUnknown = ConcurrentHashMap.newKeySet<String>()
+    /** Streams whose announcement this computer may not get; their chunks are never sent. */
+    private val blockedStreams = ConcurrentHashMap.newKeySet<Int>()
 
     private class IncomingStream(val sink: LinkStreamSink) {
         var received = 0L
@@ -115,6 +120,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             .put("platform", "android")
             .put("pairing", Link.isPairingOpen())
             .put("pairingLeftMs", Link.pairingLeftMs())
+            .apply { LinkQrPairing.proof(context)?.let { put("qr", it) } }
         LinkWire.writeFrame(output, noise.writeMessage(hello.toString().toByteArray()))
         val third = JSONObject(String(noise.readMessage(LinkWire.readFrame(input)), Charsets.UTF_8))
         val rs = noise.remoteStatic ?: return false
@@ -132,6 +138,11 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             }
             "pair" -> {
                 if (!Link.isPairingOpen()) return false
+                // A scanned QR code pairs that computer alone, once the person confirms on it.
+                if (LinkQrPairing.active) {
+                    if (!LinkQrPairing.matches(rs) || !third.optBoolean("qr")) return false
+                    byQr = true
+                }
                 pairingCode = LinkWire.pairingCode(noise.handshakeHash)
                 if (!Link.offerPairing(this)) return false
             }
@@ -140,7 +151,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         return true
     }
 
-    /** The person tapped Pair on the phone. */
+    /** The person tapped Pair on the phone, or by QR clicked Pair on the computer. */
     fun acceptPairing() {
         val rs = remoteStatic ?: return
         LinkPeers.add(context, rs, peerName, platform)
@@ -191,11 +202,19 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     private fun onMessage(message: JSONObject) {
         val type = message.optString("t")
         if (!ready) {
-            // Before Pair is tapped the computer can only give up.
+            // Before pairing is done the computer can only give up, or, by QR, confirm.
             if (type == "pair.no") {
                 Link.onPairingCancelled(this)
                 close()
+            } else if (type == "pair.ok" && byQr) {
+                Link.computerConfirmed(this)
             }
+            return
+        }
+        // What this computer may not use is refused here, before any handler sees it.
+        if (!LinkPermissions.allows(context, fingerprint, type, message)) {
+            if (message.has("id")) replyError(message.optInt("id"), LinkPermissions.deniedError())
+            if (message.has("stream")) send(JSONObject().put("t", "stream.cancel").put("stream", message.optInt("stream")))
             return
         }
         // screen.stop also comes from the phone side when mirroring ends; only what the computer asks for counts.
@@ -252,7 +271,14 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
 
     /** Sends one JSON message; bigger than one frame is split with continuation frames. */
     fun send(message: JSONObject) {
-        val bytes = message.toString().toByteArray(Charsets.UTF_8)
+        val type = message.optString("t")
+        // Per-computer access: hold back what this computer may not use, and its stream with it.
+        if (ready && !LinkPermissions.allows(context, fingerprint, type, message)) {
+            if (message.has("stream")) blockedStreams += message.optInt("stream")
+            return
+        }
+        val out = if (ready && type == "hello") LinkPermissions.filterHello(context, fingerprint, message) else message
+        val bytes = out.toString().toByteArray(Charsets.UTF_8)
         synchronized(writeLock) {
             var at = 0
             while (bytes.size - at > MAX_PLAIN - 1) {
@@ -292,6 +318,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
      */
     fun sendChunk(stream: Int, bytes: ByteArray, offset: Int, length: Int, wait: Boolean = true): Boolean {
         val state = outgoing[stream] ?: return false
+        if (stream in blockedStreams) return false
         if (wait) {
             synchronized(state.lock) {
                 while (!closed && !state.cancelled && state.sent - state.acked > MAX_UNACKED) state.lock.wait(1_000)

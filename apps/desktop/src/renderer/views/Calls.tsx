@@ -1,8 +1,9 @@
 import { Call02Icon, CallEnd01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useState } from 'react'
-import { calm, request, RequestError, useContactSearch, useHasFeature, useSnapshot } from '../lib/calm'
+import { calm, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { callLine, callTitle, groupCalls, isMissed, type CallRow } from '../lib/callLog'
 import { shortDate } from '../lib/format'
-import { AwayNote, Empty, Group, Icon, Page, PillField, RoundButton, Rise, Row, SolidButton, useToast } from '../ui/kit'
+import { AwayNote, Empty, Group, Icon, Page, PillField, RoundButton, Rise, Row, Segmented, Skeleton, SolidButton, useToast } from '../ui/kit'
 
 export function Calls() {
   const phone = useSnapshot().phone
@@ -19,9 +20,10 @@ export function Calls() {
     else fail(new RequestError(outcome.code, outcome.msg))
   }
   const looksLikeNumber = /^[+\d][\d\s()-]{2,}$/.test(query.trim())
+  const hasLog = useHasFeature('calllog')
 
   if (!phone?.connected) return <Page title="Calls"><AwayNote /></Page>
-  if (!has) return <Page title="Calls"><Empty title="Calls are off on the phone" body="On your phone, open Settings > Computers > Calls." /></Page>
+  if (!has) return <Page title="Calls"><Empty title="Calls are off on the phone" body="On your phone, open Settings > Computers. Turn on Calls, then tap this computer and allow Calls and contacts." /></Page>
 
   const call = phone.call
   return (
@@ -51,7 +53,8 @@ export function Calls() {
           trailing={looksLikeNumber ? <RoundButton icon={Call02Icon} label="Call" size={38} active onClick={() => void dial(query.trim())} /> : null}
         />
       </div>
-      {contacts === null && phone.recentCalls.length ? (
+      {contacts === null && hasLog ? <History onDial={dial} /> : null}
+      {contacts === null && !hasLog && phone.recentCalls.length ? (
         <Group label="Recent">
           {phone.recentCalls.map((recent, index) => (
             <Rise key={recent.number} index={index}>
@@ -66,7 +69,10 @@ export function Calls() {
         </Group>
       ) : null}
       {contacts === null ? (
-        <div className="px-2 pt-6 text-[13.5px] text-ink/45">The call rings on your phone. Answer it there, or use a headset paired with the phone.</div>
+        <div className="px-2 pt-6 text-[13.5px] text-ink/45">
+          The call rings on your phone. Answer it there, or use a headset paired with the phone.
+          {hasLog ? null : ' To see all your calls here, turn on Call history in CalmOS Link on the phone.'}
+        </div>
       ) : denied ? (
         <Empty title="Contacts are not shared" body="Allow contacts for CalmOS on the phone to search them here." />
       ) : !contacts.length ? (
@@ -88,5 +94,67 @@ export function Calls() {
         </Group>
       )}
     </Page>
+  )
+}
+
+type Filter = 'all' | 'missed'
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'missed', label: 'Missed' },
+]
+
+/** The phone's call history from CalmOS Link. It asks again on its own when the phone says the log changed. */
+function History({ onDial }: { onDial: (number: string, name?: string) => Promise<void> }) {
+  const [calls] = useRequest('calllog.list', { limit: 200 })
+  const [filter, setFilter] = useState<Filter>('all')
+  if (calls.state === 'loading') return <div className="pt-4"><Skeleton count={6} /></div>
+  if (calls.state === 'error') {
+    const body = calls.code === 'denied' ? 'Allow call history for CalmOS Link on the phone.' : calls.message
+    return <Empty title="Could not load call history" body={body} />
+  }
+  const list = filter === 'missed' ? calls.data.calls.filter(isMissed) : calls.data.calls
+  const days = groupCalls(list)
+  return (
+    <>
+      <div className="w-[220px] px-1 pt-4">
+        <Segmented options={FILTERS} value={filter} onChange={setFilter} />
+      </div>
+      {!days.length ? <Empty title={filter === 'missed' ? 'No missed calls' : 'No calls yet'} /> : null}
+      {days.map((day) => (
+        <Group key={day.day} label={day.day}>
+          {day.rows.map((row, index) => (
+            <Rise key={row.key} index={index}>
+              <HistoryRow row={row} onDial={onDial} />
+            </Rise>
+          ))}
+        </Group>
+      ))}
+    </>
+  )
+}
+
+function HistoryRow({ row, onDial }: { row: CallRow; onDial: (number: string, name?: string) => Promise<void> }) {
+  const missed = isMissed(row)
+  const title = `${callTitle(row)}${row.count > 1 ? ` (${row.count})` : ''}`
+  const sub = `${callLine(row)} · ${new Date(row.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+  if (row.hidden) return <Row title={title} sub={sub} />
+  return (
+    <div className="flex min-h-[54px] w-full items-center gap-1 pr-3">
+      <button
+        onClick={() => void onDial(row.number, row.name)}
+        title={`Call ${callTitle(row)}`}
+        className="min-w-0 flex-1 px-[18px] py-2.5 text-left transition-colors hover:bg-ink/[0.04] active:bg-ink/[0.07]"
+      >
+        <div className={`truncate text-[15px] ${row.fresh ? 'font-semibold' : ''}`}>{title}</div>
+        <div className={`mt-0.5 truncate text-[12.5px] ${missed ? 'text-ink/70' : 'text-ink/45'}`}>{sub}</div>
+      </button>
+      <button
+        onClick={() => void calm.invoke('textBack', row.number, row.name)}
+        className="shrink-0 rounded-full px-2.5 py-1 text-[13px] text-ink/50 hover:text-ink"
+      >
+        Text
+      </button>
+      <Icon icon={Call02Icon} size={18} className="shrink-0 text-ink/50" />
+    </div>
   )
 }

@@ -57,6 +57,7 @@ window.addEventListener('focus', () => refreshShown())
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshShown())
 calm.onPush((event) => {
   if (event.type === 'sms') refreshShown(['sms.threads', 'sms.messages'], true)
+  if (event.type === 'calllog') refreshShown(['calllog.list'], true)
 })
 
 export function useSnapshot(): Snapshot {

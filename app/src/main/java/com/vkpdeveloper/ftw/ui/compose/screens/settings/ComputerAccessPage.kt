@@ -1,0 +1,90 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.settings
+
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.vkpdeveloper.ftw.link.LinkPeer
+import com.vkpdeveloper.ftw.link.LinkPermissions
+import com.vkpdeveloper.ftw.link.LinkQrCode
+import com.vkpdeveloper.ftw.link.LinkQrPairing
+import com.vkpdeveloper.ftw.link.LinkQrState
+
+/**
+ * Settings > Computers > (a computer): what that one computer may use. The
+ * switches on Computers still apply to every computer; these narrow it for
+ * one. Turning one off drops the computer for a moment, so it reconnects
+ * without anything it already showed from that feature.
+ */
+@Composable
+fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
+    val context = LocalContext.current
+    LinkPermissions.ensureLoaded(context)
+    val choices by LinkPermissions.choices.collectAsStateWithLifecycle()
+    val mine = choices[peer.fingerprint].orEmpty()
+
+    SettingsPage(title = peer.name, onBack = onBack) {
+        SettingsCard(label = "This computer can use") {
+            LinkPermissions.all.forEach { access ->
+                key(access.key) {
+                    SwitchRow(access.title, mine[access.key] ?: access.defaultOn) { on ->
+                        LinkPermissions.set(context, peer.fingerprint, access, on)
+                    }
+                }
+            }
+        }
+        SettingsNote("The switches on Computers still apply to every computer. Things this list doesn't name stay on.")
+    }
+}
+
+/**
+ * The QR part of Pair a computer: Scan QR code reads the code CalmOS shows
+ * on the computer, then waits for that computer to reach the phone.
+ */
+@Composable
+fun QrPairSection() {
+    val context = LocalContext.current
+    val state by LinkQrPairing.state.collectAsStateWithLifecycle()
+    var problem by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        LinkQrPairing.reset()
+        onDispose { }
+    }
+    when (val now = state) {
+        is LinkQrState.Waiting -> {
+            SettingsCard {
+                ValueRow("Pairing with", now.name)
+            }
+            SettingsNote("Keep CalmOS open on the computer. It finds this phone on the same Wi-Fi or Tailscale.")
+        }
+        else -> {
+            SettingsNote("Or scan the QR code CalmOS shows on your computer, under Settings > Add a phone.")
+            Spacer(Modifier.height(8.dp))
+            SolidButton("Scan QR code") {
+                problem = null
+                val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+                GmsBarcodeScanning.getClient(context, options).startScan()
+                    .addOnSuccessListener { barcode ->
+                        val code = LinkQrCode.parse(barcode.rawValue)
+                        if (code == null) problem = "That is not a CalmOS pairing code." else LinkQrPairing.start(code)
+                    }
+                    .addOnFailureListener {
+                        problem = "The scanner didn't open. It needs Google Play services, and the first time it may still be downloading. You can pick this phone on the computer instead."
+                    }
+            }
+            problem?.let { SettingsNote(it) }
+        }
+    }
+}
