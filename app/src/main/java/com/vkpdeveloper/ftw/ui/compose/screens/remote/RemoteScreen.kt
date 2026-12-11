@@ -105,9 +105,9 @@ fun RemoteScreen(model: RemoteModel, onBack: () -> Unit) {
 }
 
 private fun hint(model: RemoteModel): String? {
-    val computer = model.target?.platformLabel ?: "computer"
+    val computer = model.target?.name ?: "the computer"
     return when (model.mode) {
-        Mode.MEDIA -> if (model.takesVolumeKey(true)) "Volume buttons change the $computer's volume" else null
+        Mode.MEDIA -> if (model.takesVolumeKey(true)) "Volume buttons change $computer's volume" else null
         Mode.SLIDES -> if (model.takesVolumeKey(false)) "Volume down: next · Volume up: back" else null
     }
 }
@@ -298,7 +298,7 @@ private fun MediaPad(model: RemoteModel) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        HoldToLock(model.can(LinkRemote.LOCK), model.target?.platformLabel) { model.press(LinkRemote.LOCK) }
+        HoldToLock(model.can(LinkRemote.LOCK), model.target?.name) { model.press(LinkRemote.LOCK) }
     }
 }
 
@@ -364,7 +364,7 @@ private fun VolumeLine(model: RemoteModel) {
 
 /** Locking by accident would be rude, so the button fills while held and locks when full. */
 @Composable
-private fun HoldToLock(enabled: Boolean, platform: String?, onLock: () -> Unit) {
+private fun HoldToLock(enabled: Boolean, computer: String?, onLock: () -> Unit) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
@@ -373,7 +373,7 @@ private fun HoldToLock(enabled: Boolean, platform: String?, onLock: () -> Unit) 
     val ink = FtwTheme.colors.primary
     val label = when {
         hint -> "Keep holding to lock"
-        platform != null -> "Hold to lock the $platform"
+        computer != null -> "Hold to lock $computer"
         else -> "Hold to lock"
     }
     Box(
