@@ -1,5 +1,5 @@
 import { Call02Icon, CallEnd01Icon, Search01Icon } from '@hugeicons/core-free-icons'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { calm, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
 import { callLine, callTitle, groupCalls, isMissed, type CallRow } from '../lib/callLog'
 import { shortDate } from '../lib/format'
@@ -21,9 +21,19 @@ export function Calls() {
   }
   const looksLikeNumber = /^[+\d][\d\s()-]{2,}$/.test(query.trim())
   const hasLog = useHasFeature('calllog')
+  // Asked even while Call history is off: a build without it answers unsupported, so the page doesn't point at a switch that isn't there.
+  const [log, reloadLog] = useRequest('calllog.list', phone?.connected ? HISTORY : null)
+  useEffect(() => {
+    if (hasLog) reloadLog()
+  }, [hasLog, reloadLog])
+  const logShared = !(log.state === 'error' && log.code === 'unsupported')
 
   if (!phone?.connected) return <Page title="Calls"><AwayNote /></Page>
-  if (!has) return <Page title="Calls"><Empty title="Calls are off on the phone" body="On your phone, open Settings > Computers. Turn on Calls, then tap this computer and allow Calls and contacts." /></Page>
+  if (!has && hasLog) return <Page title="Calls"><History /></Page>
+  if (!has) {
+    const turnOn = logShared ? 'Turn on Calls or Call history' : 'Turn on Calls'
+    return <Page title="Calls"><Empty title="Calls are off on the phone" body={`On your phone, open Settings > Computers. ${turnOn}, then tap this computer and allow Calls and contacts.`} /></Page>
+  }
 
   const call = phone.call
   return (
@@ -71,7 +81,7 @@ export function Calls() {
       {contacts === null ? (
         <div className="px-2 pt-6 text-[13.5px] text-ink/45">
           The call rings on your phone. Answer it there, or use a headset paired with the phone.
-          {hasLog ? null : ' To see all your calls here, turn on Settings > Computers > Call history on the phone.'}
+          {hasLog || !logShared ? null : ' To see all your calls here, turn on Settings > Computers > Call history on the phone.'}
         </div>
       ) : denied ? (
         <Empty title="Contacts are not shared" body="Allow contacts for CalmOS on the phone to search them here." />
@@ -103,9 +113,14 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'missed', label: 'Missed' },
 ]
 
-/** The phone's call history (Settings > Computers > Call history on the phone). It asks again on its own when the phone says the log changed. */
-function History({ onDial }: { onDial: (number: string, name?: string) => Promise<void> }) {
-  const [calls] = useRequest('calllog.list', { limit: 200 })
+const HISTORY = { limit: 200 }
+
+/**
+ * The phone's call history (Settings > Computers > Call history on the phone). It asks again on its own when the phone says the log changed.
+ * Without [onDial] (Calls is off) the rows only show, since calling needs Calls.
+ */
+function History({ onDial }: { onDial?: (number: string, name?: string) => Promise<void> }) {
+  const [calls] = useRequest('calllog.list', HISTORY)
   const [filter, setFilter] = useState<Filter>('all')
   if (calls.state === 'loading') return <div className="pt-4"><Skeleton count={6} /></div>
   if (calls.state === 'error') {
@@ -133,11 +148,11 @@ function History({ onDial }: { onDial: (number: string, name?: string) => Promis
   )
 }
 
-function HistoryRow({ row, onDial }: { row: CallRow; onDial: (number: string, name?: string) => Promise<void> }) {
+function HistoryRow({ row, onDial }: { row: CallRow; onDial?: (number: string, name?: string) => Promise<void> }) {
   const missed = isMissed(row)
   const title = `${callTitle(row)}${row.count > 1 ? ` (${row.count})` : ''}`
   const sub = `${callLine(row)} · ${new Date(row.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-  if (row.hidden) return <Row title={title} sub={sub} />
+  if (row.hidden || !onDial) return <Row title={title} sub={sub} />
   return (
     <div className="flex min-h-[54px] w-full items-center gap-1 pr-3">
       <button
