@@ -71,7 +71,7 @@ internal class WebcamSession(
 
     /** Opens the camera and the encoder; [onReady] replies to the computer, before any chunk goes out. */
     fun begin(onReady: (LinkError?) -> Unit) {
-        handler.post {
+        val posted = handler.post {
             val ready = once(onReady)
             try {
                 val id = cameras[facing] ?: cameras.values.firstOrNull() ?: throw LinkError.unsupported("No camera found")
@@ -119,6 +119,8 @@ internal class WebcamSession(
                 stop(notify = false, reason = null)
             }
         }
+        // Stopped before it began: the computer still gets an answer.
+        if (!posted) onReady(LinkError.failed("The camera stopped"))
     }
 
     /** `camera.set`: another camera, or the torch on or off. Answers with the new state. */
@@ -481,6 +483,11 @@ class WebcamService : Service() {
         }
         LinkCamera.live = session
         LinkCamera.done(request)
+        // Taken back while this got ready (the Camera switch went off, or the computer stopped asking).
+        if (request.withdrawn) {
+            session.stop(notify = false, reason = null)
+            return START_NOT_STICKY
+        }
         session.begin { error ->
             if (error != null) {
                 request.connection.replyError(request.id, error)

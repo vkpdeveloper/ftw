@@ -76,6 +76,7 @@ object LinkWatchers {
         // CalmOS Link may have been installed since the session started.
         LinkSms.bind(app)
         if (LinkPhoneFiles.enabled(app)) LinkPhoneFiles.bind(app) else LinkPhoneFiles.unbind(app)
+        if (!LinkFeatures.camera(app)) LinkCamera.turnedOff(app)
         Link.featuresChanged()
         LinkLive.publish(app)
         LinkNotifications.retractTurnedOff(app)

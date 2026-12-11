@@ -283,7 +283,7 @@ Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-b
 
 ### `camera` (photos, scans and the live camera)
 
-Every use is confirmed on the phone: the camera app or document scanner opens there, or the phone asks before the live camera starts. The phone lists `camera` when it has any camera.
+Every use is confirmed on the phone: the camera app or document scanner opens there, or the phone asks before the live camera starts. The phone lists `camera` only while Settings > Computers > Camera is on (it is on by default) and the phone has any camera. While it is off, every `camera.*` request gets `err denied`. Turning it off withdraws a request the phone is still asking about (`err denied`), stops the live camera (`camera.stop` with a `reason`), and sends a new `hello` without `camera`.
 
 | t | From | Fields |
 |---|---|---|

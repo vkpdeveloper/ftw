@@ -29,6 +29,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -54,6 +55,8 @@ object LinkCamera {
     const val PHOTO = "photo"
     const val DOCUMENT = "document"
     const val LIVE = "live"
+    /** Why a computer is refused while Settings > Computers > Camera is off. */
+    const val OFF = "The camera is off in Settings > Computers"
 
     private const val TAG = "LinkCamera"
     private const val CHANNEL = "link_camera"
@@ -110,6 +113,8 @@ object LinkCamera {
     @Synchronized
     private fun ask(context: Context, request: Ask) {
         if (!available(context)) throw LinkError.unsupported("This phone has no camera")
+        // Checked here too, under the lock: the switch may go off while this request was on its way.
+        if (!Prefs(context).companionCamera) throw LinkError.denied(OFF)
         val waiting = pending
         if (waiting != null && !waiting.connection.closed && System.currentTimeMillis() - waiting.at < STALE_MS) {
             throw LinkError.busy("The phone is already asking about the camera")
@@ -141,6 +146,22 @@ object LinkCamera {
             cancelAsk(context)
         }
         live?.takeIf { it.connection === connection }?.stop(notify = false, reason = null)
+    }
+
+    /**
+     * Settings > Computers > Camera went off: a request still waiting is
+     * refused and the live camera stops, whichever computer asked.
+     */
+    @Synchronized
+    fun turnedOff(context: Context) {
+        pending?.let {
+            it.withdrawn = true
+            cancelAsk(context)
+            if (!it.connection.closed) it.connection.replyError(it.id, LinkError.denied(OFF))
+        }
+        pending = null
+        claimed = null
+        live?.stop(notify = true, reason = OFF)
     }
 
     /** Every computer went away, or the phone stops the companion. */

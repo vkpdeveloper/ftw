@@ -50,7 +50,7 @@ object LinkFeatures {
                 add("chats")
             }
             add("screen")
-            if (LinkCamera.available(context)) add(LinkCamera.FEATURE)
+            if (camera(context)) add(LinkCamera.FEATURE)
         }
     }
 
@@ -69,6 +69,8 @@ object LinkFeatures {
         val prefs = Prefs(context)
         return prefs.companionPhotos && PermissionStatus.isPhotosGranted(context)
     }
+
+    fun camera(context: Context): Boolean = Prefs(context).companionCamera && LinkCamera.available(context)
 
     fun screenTime(context: Context): Boolean {
         val prefs = Prefs(context)
