@@ -90,6 +90,12 @@ class RemoteTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        // The tile shows on the lock screen too: the remote can lock the
+        // computer and press keys on it, so it opens only once the phone is unlocked.
+        if (isLocked) unlockAndRun { openRemote() } else openRemote()
+    }
+
+    private fun openRemote() {
         val open = RemoteActivity.intent(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startActivityAndCollapse(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
