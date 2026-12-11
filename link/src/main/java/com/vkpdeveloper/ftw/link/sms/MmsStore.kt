@@ -270,8 +270,13 @@ object MmsStore {
             input.close()
             throw e
         }
+        // The reader may stop early (a part too big for it, a dropped computer); a broken
+        // pipe then ends this copy instead of crashing Link with an uncaught exception.
         Thread {
-            ParcelFileDescriptor.AutoCloseOutputStream(write).use { out -> input.use { it.copyTo(out) } }
+            runCatching {
+                ParcelFileDescriptor.AutoCloseOutputStream(write).use { out -> input.use { it.copyTo(out) } }
+            }
+            runCatching { input.close() }
         }.apply { name = "mms-part" }.start()
         return read
     }
