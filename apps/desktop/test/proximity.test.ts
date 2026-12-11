@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import type { NearbyRange } from '../src/shared/bridge'
 import { beaconToken, EPOCH_MS, matchesBeacon, NearTracker, nearOptions, parseBluez, parseScanLine } from '../src/main/proximity'
 
 const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i))
@@ -91,6 +92,9 @@ test('a phone seen again after a while has just arrived, for a quick dial', () =
 test('distance and grace choices', () => {
   expect(nearOptions(60, 'close')).toEqual({ graceMs: 60_000, minRssi: -65 })
   expect(nearOptions(7, 'any')).toEqual({ graceMs: 30_000, minRssi: null })
+  // Anything else, inherited names included, falls back to the same room.
+  expect(nearOptions(30, '__proto__' as NearbyRange)).toEqual({ graceMs: 30_000, minRssi: -80 })
+  expect(nearOptions(30, 'toString' as NearbyRange)).toEqual({ graceMs: 30_000, minRssi: -80 })
   const any = nearOptions(15, 'any')
   const t = new NearTracker()
   expect(t.reading(0, -99, any)).toBe(true)

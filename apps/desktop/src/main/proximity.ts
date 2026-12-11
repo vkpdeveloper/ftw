@@ -151,5 +151,6 @@ export class NearTracker {
 
 export function nearOptions(graceS: number, range: NearbyRange): NearOptions {
   const grace = (GRACE_CHOICES as readonly number[]).includes(graceS) ? graceS : 30
-  return { graceMs: grace * 1000, minRssi: range in RANGE_DBM ? RANGE_DBM[range] : RANGE_DBM.room }
+  // Own keys only: the setting comes from the renderer, and `'__proto__' in RANGE_DBM` is true.
+  return { graceMs: grace * 1000, minRssi: Object.hasOwn(RANGE_DBM, range) ? RANGE_DBM[range] : RANGE_DBM.room }
 }
