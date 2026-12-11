@@ -99,6 +99,8 @@ Newer phones add optional fields to every `notif.posted` (and `notif.list` item)
 | `notif.open` | desktop, request | `key` -> `ok`. Opens it on the phone as a tap in the shade would: the app's own target, else its conversation shortcut, else the app. One that clears when tapped is cleared, so `notif.removed` follows. `denied` while deep mode blocks the app. |
 | `notif.image` | desktop, request | `key`, `imageId` -> `data` (base64 PNG or JPEG, under 64 KB: pictures at most 720 px on the long side, photos 128 px). `not_found` once the notification changed or is gone. |
 
+Both requests answer `not_found` once the notification is gone from the shade or would no longer be forwarded (its app turned off, deep mode, Do Not Disturb hiding). A picture that points at a file is read only from the posting app's own content provider.
+
 An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>.p`), so a re-post names its pictures anew. Ask for them while the notification is the one you were told about. Notification pictures are private: the desktop keeps them in memory only, never on disk, and shows them only while its Pictures from notifications switch is on (on by default).
 
 The desktop also opens a notification on the computer itself, with no message: in the app's web or desktop app for a few well-known apps, on CalmOS's own Messages or Calls page for the phone's texts and dialer, or the first web link written in it.

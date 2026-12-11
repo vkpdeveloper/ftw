@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.link
 import android.app.ActivityOptions
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
@@ -20,6 +21,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.os.BundleCompat
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import org.json.JSONArray
@@ -56,12 +58,13 @@ object LinkRichNotifications {
     private var service = WeakReference<NotificationListenerService>(null)
 
     /**
-     * The notifications computers were last told about, by key, so a picture
-     * or an open asked for later finds the very one they saw. The oldest go
-     * first; a computer asking for one of those gets `not_found`.
+     * The keys computers were last told about, with when each was posted. The
+     * oldest go first; a computer asking for one of those gets `not_found`.
+     * Only the key and time are kept: holding the notifications themselves
+     * would keep every big picture they carry in memory.
      */
-    private val sent = object : LinkedHashMap<String, StatusBarNotification>(KEEP, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, StatusBarNotification>?) = size > KEEP
+    private val sent = object : LinkedHashMap<String, Long>(KEEP, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > KEEP
     }
 
     /** Adds the rich fields to [json], a `notif.posted` body. Anything that fails is left out, never the notification. */
@@ -74,7 +77,7 @@ object LinkRichNotifications {
     private fun addRich(context: Context, sbn: StatusBarNotification, json: JSONObject) {
         val n = sbn.notification ?: return
         val extras = n.extras ?: Bundle()
-        synchronized(sent) { sent[sbn.key] = sbn }
+        synchronized(sent) { sent[sbn.key] = sbn.postTime }
         val stamp = sbn.postTime
 
         json.put("canOpen", n.contentIntent != null || shortcutId(n) != null || launchable(context, sbn.packageName))
@@ -180,7 +183,7 @@ object LinkRichNotifications {
      * notification that goes away when tapped goes away here too.
      */
     fun open(context: Context, key: String) {
-        val sbn = remembered(key)
+        val sbn = remembered(context, key)
         val pkg = sbn.packageName
         if (DeepModeManager.isActive(context) && DeepModeManager.isBlockedApp(pkg)) throw LinkError.denied("Deep mode is on")
         val n = sbn.notification
@@ -223,27 +226,27 @@ object LinkRichNotifications {
 
     /** One picture named in `notif.posted`: JPEG (or PNG for small photos), base64, under 64 KB. */
     fun image(context: Context, key: String, imageId: String): JSONObject {
-        val sbn = remembered(key)
+        val sbn = remembered(context, key)
         val (stamp, part) = parseImageId(imageId) ?: throw LinkError.notFound("No such picture")
         if (stamp != sbn.postTime) throw LinkError.notFound("That notification changed")
         val n = sbn.notification
         val avatar = part == PART_AVATAR || part.endsWith(".$MESSAGE_AVATAR")
         val max = if (avatar) AVATAR_PX else PICTURE_PX
         val bitmap = when {
-            part == PART_PICTURE -> picture(context, n.extras ?: Bundle(), max)
-            part == PART_AVATAR -> largeIcon(n)?.let { draw(it.loadDrawable(context), max) }
-            else -> messagePart(context, n, part, max)
+            part == PART_PICTURE -> picture(context, sbn.packageName, n.extras ?: Bundle(), max)
+            part == PART_AVATAR -> largeIcon(n)?.let { iconBitmap(context, sbn.packageName, it, max) }
+            else -> messagePart(context, sbn.packageName, n, part, max)
         } ?: throw LinkError.notFound("The app did not share that picture")
         return JSONObject().put("data", Base64.encodeToString(encode(bitmap, preferPng = avatar), Base64.NO_WRAP))
     }
 
-    private fun messagePart(context: Context, n: Notification, part: String, max: Int): Bitmap? {
+    private fun messagePart(context: Context, pkg: String, n: Notification, part: String, max: Int): Bitmap? {
         val match = MESSAGE_PART.matchEntire(part) ?: return null
         val index = match.groupValues[1].toInt()
         val message = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)?.messages?.getOrNull(index) ?: return null
         return when (match.groupValues[2]) {
-            MESSAGE_AVATAR -> message.person?.icon?.loadDrawable(context)?.let { draw(it, max) }
-            else -> message.dataUri?.let { decode(context, it, max) }
+            MESSAGE_AVATAR -> message.person?.icon?.let { iconBitmap(context, pkg, it, max) }
+            else -> message.dataUri?.takeIf { ownedBy(context, it, pkg) }?.let { decode(context, it, max) }
         }
     }
 
@@ -251,22 +254,67 @@ object LinkRichNotifications {
         extras.containsKey(Notification.EXTRA_PICTURE) ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && extras.containsKey(Notification.EXTRA_PICTURE_ICON))
 
-    private fun picture(context: Context, extras: Bundle, max: Int): Bitmap? {
+    private fun picture(context: Context, pkg: String, extras: Bundle, max: Int): Bitmap? {
         BundleCompat.getParcelable(extras, Notification.EXTRA_PICTURE, Bitmap::class.java)?.let { return scale(it, max) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            BundleCompat.getParcelable(extras, Notification.EXTRA_PICTURE_ICON, Icon::class.java)?.let { return draw(it.loadDrawable(context), max) }
+            BundleCompat.getParcelable(extras, Notification.EXTRA_PICTURE_ICON, Icon::class.java)?.let { return iconBitmap(context, pkg, it, max) }
         }
         return null
     }
 
+    /**
+     * An icon the app put on its notification. One that points at a file is
+     * read only from the app's own provider and decoded at [max], never with
+     * this app's own wider access, and never whole into memory.
+     */
+    private fun iconBitmap(context: Context, pkg: String, icon: Icon, max: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val type = icon.type
+            if (type == Icon.TYPE_URI || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && type == Icon.TYPE_URI_ADAPTIVE_BITMAP)) {
+                return icon.uri.takeIf { ownedBy(context, it, pkg) }?.let { decode(context, it, max) }
+            }
+        }
+        return draw(icon.loadDrawable(context), max)
+    }
+
+    private fun iconBitmap(context: Context, pkg: String, icon: IconCompat, max: Int): Bitmap? {
+        val type = runCatching { icon.type }.getOrDefault(IconCompat.TYPE_UNKNOWN)
+        if (type == IconCompat.TYPE_URI || type == IconCompat.TYPE_URI_ADAPTIVE_BITMAP) {
+            return runCatching { icon.uri }.getOrNull()?.takeIf { ownedBy(context, it, pkg) }?.let { decode(context, it, max) }
+        }
+        return draw(icon.loadDrawable(context), max)
+    }
+
+    /**
+     * Whether [uri] is served by [pkg]'s own content provider. Anything else
+     * (file://, another app's provider, this app's own) would be read with
+     * this app's permissions on behalf of whatever app posted it.
+     */
+    @Suppress("DEPRECATION")
+    private fun ownedBy(context: Context, uri: Uri, pkg: String): Boolean {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+        val authority = uri.authority ?: return false
+        val provider = runCatching { context.packageManager.resolveContentProvider(authority, 0) }.getOrNull() ?: return false
+        return provider.packageName == pkg && pkg != context.packageName
+    }
+
     private fun largeIcon(n: Notification): Icon? = runCatching { n.getLargeIcon() }.getOrNull()
 
-    private fun remembered(key: String): StatusBarNotification =
-        synchronized(sent) { sent[key] } ?: throw LinkError.notFound("That notification is gone")
+    /**
+     * The notification behind [key] as it is now, only while computers were
+     * told about it and may still reach it: still in the shade, and its app
+     * neither turned off since nor held back by deep mode or Do Not Disturb.
+     */
+    private fun remembered(context: Context, key: String): StatusBarNotification {
+        val told = synchronized(sent) { sent.containsKey(key) }
+        return LinkNotifications.reachable(context, key)?.takeIf { told }
+            ?: throw LinkError.notFound("That notification is gone")
+    }
 
     private fun decode(context: Context, uri: Uri, max: Int): Bitmap? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= max || bounds.outHeight / (sample * 2) >= max) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
