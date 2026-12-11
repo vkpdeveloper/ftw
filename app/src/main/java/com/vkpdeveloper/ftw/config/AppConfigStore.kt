@@ -130,6 +130,9 @@ object AppConfigStore {
         Prefs.COMPANION_NEARBY,
         Prefs.COMPANION_CLIPBOARD,
         Prefs.COMPANION_CAMERA,
+        Prefs.COMPANION_FILES,
+        Prefs.COMPANION_TEXTS,
+        Prefs.COMPANION_CALL_LOG,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -535,6 +538,8 @@ object AppConfigStore {
             files = prefs.companionFiles,
             clipboard = prefs.companionClipboard,
             camera = prefs.companionCamera,
+            texts = prefs.companionTexts,
+            callLog = prefs.companionCallLog,
         ),
     )
 
@@ -691,6 +696,8 @@ object AppConfigStore {
             prefs.companionFiles = it.files
             prefs.companionClipboard = it.clipboard
             prefs.companionCamera = it.camera
+            prefs.companionTexts = it.texts
+            prefs.companionCallLog = it.callLog
             prefs.companionEnabled = it.enabled
             com.vkpdeveloper.ftw.link.Link.sync(context)
         }

@@ -37,7 +37,7 @@ fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
 
     SettingsPage(title = peer.name, onBack = onBack) {
         SettingsCard(label = "This computer can use") {
-            LinkPermissions.all.forEach { access ->
+            LinkPermissions.shown.forEach { access ->
                 key(access.key) {
                     SwitchRow(access.title, mine[access.key] ?: access.defaultOn) { on ->
                         LinkPermissions.set(context, peer.fingerprint, access, on)

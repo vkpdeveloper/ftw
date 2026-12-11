@@ -1,18 +1,15 @@
 package com.vkpdeveloper.ftw.link
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
-import android.os.IBinder
-import android.os.ParcelFileDescriptor
 import android.util.Log
-import com.vkpdeveloper.ftw.BuildConfig
-import com.vkpdeveloper.ftw.link.sms.IMmsLink
+import com.vkpdeveloper.ftw.link.phone.MmsPdu
+import com.vkpdeveloper.ftw.link.phone.MmsSender
+import com.vkpdeveloper.ftw.link.phone.MmsStore
+import com.vkpdeveloper.ftw.link.phone.SmsStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -25,82 +22,19 @@ import java.io.InputStream
 import java.security.MessageDigest
 
 /**
- * `mms`: picture and group texts through CalmOS Link. Reading them rides on
- * `sms.threads` and `sms.messages` (Link adds the MMS fields); this adds
- * their pictures (`sms.thumb`, `sms.part`) and sending (`mms.send`). The
- * phone shrinks pictures from the computer to fit the carrier's MMS limit.
+ * `mms`: picture and group texts. Reading them rides on `sms.threads` and
+ * `sms.messages` (the store adds the MMS fields); this adds their pictures
+ * (`sms.thumb`, `sms.part`) and sending (`mms.send`). The phone shrinks
+ * pictures from the computer to fit the carrier's MMS limit. Same switch
+ * and permissions as texts.
  */
 object LinkMms {
     private const val TAG = "LinkMms"
-    private const val ACTION = "com.vkpdeveloper.ftw.link.MMS"
     private const val MAX_FILES = 10
     private const val MAX_UPLOAD_BYTES = 25L * 1024 * 1024
     private const val MAX_PART_BYTES = 8 * 1024 * 1024
     /** Room for the MMS headers, the layout part and the words. */
     private const val OVERHEAD = 6 * 1024
-
-    @Volatile private var remote: IMmsLink? = null
-    @Volatile private var ready = false
-    private var connection: ServiceConnection? = null
-
-    fun ready(): Boolean = remote != null && ready
-
-    @Synchronized
-    fun bind(context: Context) {
-        if (connection != null) return
-        val appContext = context.applicationContext
-        if (!LinkSms.installed(appContext)) return
-        val next = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                val link = IMmsLink.Stub.asInterface(binder)
-                remote = link
-                ready = runCatching { link.ready() }.getOrDefault(false)
-                Link.featuresChanged()
-            }
-
-            override fun onServiceDisconnected(name: ComponentName) {
-                remote = null
-                ready = false
-                Link.featuresChanged()
-            }
-
-            override fun onBindingDied(name: ComponentName) {
-                unbind(appContext)
-                bind(appContext)
-            }
-        }
-        // An older Link has no MMS service: texts stay plain and there is no `mms` feature.
-        val intent = Intent(ACTION).setPackage(BuildConfig.LINK_PACKAGE)
-        val bound = runCatching { appContext.bindService(intent, next, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
-        if (bound) connection = next else runCatching { appContext.unbindService(next) }
-    }
-
-    @Synchronized
-    fun unbind(context: Context) {
-        val current = connection ?: return
-        connection = null
-        runCatching { context.applicationContext.unbindService(current) }
-        remote = null
-        ready = false
-    }
-
-    /** Link's texts switch is the MMS one too, so its change (seen by LinkSms) is re-read here. */
-    fun refreshReady() {
-        val now = runCatching { remote?.ready() }.getOrNull() ?: false
-        if (now != ready) {
-            ready = now
-            Link.featuresChanged()
-        }
-    }
-
-    private fun link(): IMmsLink =
-        remote ?: throw LinkError.unsupported("Update CalmOS Link on the phone for picture texts")
-
-    private fun parse(text: String): JSONObject {
-        val json = JSONObject(text)
-        json.optJSONObject("error")?.let { throw LinkError(it.optString("code", "failed"), it.optString("msg")) }
-        return json
-    }
 
     /** Contact names for a group thread's people (`names`, in `addresses` order) and an MMS sender (`name`). */
     fun withNames(context: Context, json: JSONObject) {
@@ -117,10 +51,11 @@ object LinkMms {
 
     private fun partId(text: String): Long = text.toLongOrNull()?.takeIf { it > 0 } ?: throw LinkError.notFound("That picture is gone")
 
-    private fun readPart(partId: Long): Pair<JSONObject, ByteArray> {
-        val info = parse(link().partInfo(partId))
-        val pipe = link().part(partId) ?: throw LinkError.notFound("That picture is gone")
-        val bytes = ParcelFileDescriptor.AutoCloseInputStream(pipe).use { readCapped(it, MAX_PART_BYTES) }
+    private fun readPart(context: Context, partId: Long): Pair<JSONObject, ByteArray> {
+        SmsStore.check(context)
+        val info = MmsStore.partInfo(context, partId) ?: throw LinkError.notFound("That picture is gone")
+        val input = MmsStore.openPart(context, partId) ?: throw LinkError.notFound("That picture is gone")
+        val bytes = input.use { readCapped(it, MAX_PART_BYTES) }
         return info to bytes
     }
 
@@ -137,8 +72,8 @@ object LinkMms {
     }
 
     /** `sms.thumb`: a picture from an MMS, as a small JPEG. */
-    fun thumb(partIdText: String): JSONObject {
-        val (info, bytes) = readPart(partId(partIdText))
+    fun thumb(context: Context, partIdText: String): JSONObject {
+        val (info, bytes) = readPart(context, partId(partIdText))
         if (!info.optString("mime").startsWith("image/")) throw LinkError.notFound("That is not a picture")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -153,8 +88,8 @@ object LinkMms {
     }
 
     /** `sms.part`: replies with the stream id, then streams the attachment as the phone stored it. */
-    fun part(connection: LinkConnection, requestId: Int, partIdText: String) {
-        val (info, bytes) = readPart(partId(partIdText))
+    fun part(context: Context, connection: LinkConnection, requestId: Int, partIdText: String) {
+        val (info, bytes) = readPart(context, partId(partIdText))
         val stream = connection.newStreamId()
         connection.openStream(stream)
         connection.reply(
@@ -203,37 +138,25 @@ object LinkMms {
         }
         Link.scope.launch {
             try {
+                SmsStore.check(app)
                 val list = message.optJSONArray("addresses")
                 val addresses = (0 until (list?.length() ?: 0)).map { list!!.optString(it).trim() }.filter { it.isNotEmpty() }.distinct()
                 if (addresses.isEmpty()) throw LinkError.failed("Add someone to send to")
                 val body = message.optString("body").trim()
                 if (body.isEmpty() && uploads.isEmpty()) throw LinkError.failed("Add words or a picture")
-                val link = link()
                 val arrived = withTimeout(5 * 60_000) { uploads.map { it.done }.awaitAll() }
                 uploads.forEachIndexed { i, upload -> if (!arrived[i]) throw LinkError.failed("${upload.name} didn't arrive. Try again.") }
-                val budget = runCatching { link.maxSize() }.getOrDefault(300 * 1024) - OVERHEAD - body.toByteArray().size
+                val budget = MmsSender.maxSize(app) - OVERHEAD - body.toByteArray().size
                 val parts = fit(uploads, budget)
-                val request = JSONObject().put("addresses", JSONArray(addresses)).put("body", body)
-                val specs = JSONArray()
-                parts.forEach { specs.put(JSONObject().put("mime", it.mime).put("name", it.name).put("size", it.bytes.size)) }
-                request.put("parts", specs)
-                val result = if (parts.isEmpty()) {
-                    link.send(request.toString(), null)
-                } else {
-                    val (read, write) = ParcelFileDescriptor.createPipe()
-                    val writer = Thread {
-                        runCatching {
-                            ParcelFileDescriptor.AutoCloseOutputStream(write).use { out -> parts.forEach { out.write(it.bytes) } }
-                        }
-                    }.apply { name = "mms-send" }
-                    writer.start()
-                    try {
-                        link.send(request.toString(), read)
-                    } finally {
-                        runCatching { read.close() }
-                    }
+                val attachments = parts.map { MmsPdu.Attachment(MmsPdu.safeMime(it.mime), it.name, it.bytes) }
+                try {
+                    MmsSender.send(app, addresses, body, attachments)
+                } catch (e: IllegalArgumentException) {
+                    throw LinkError.failed(e.message ?: "Could not send that")
+                } catch (e: Exception) {
+                    Log.w(TAG, "MMS send failed", e)
+                    throw LinkError.failed("The phone could not send that picture text")
                 }
-                parse(result)
                 connection.reply(id, JSONObject())
             } catch (e: LinkError) {
                 connection.replyError(id, e)

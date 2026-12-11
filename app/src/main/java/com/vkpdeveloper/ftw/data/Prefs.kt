@@ -316,10 +316,20 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
         set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
 
-    /** Phone files: a computer's file manager, through CalmOS Link's All files access. */
+    /** Phone files: a computer's file manager, through ftw's All files access. Full build only. */
     var companionFiles: Boolean
         get() = prefs.getBoolean(COMPANION_FILES, false)
         set(value) = prefs.edit { putBoolean(COMPANION_FILES, value).apply() }
+
+    /** Text messages, picture texts included, read and sent from computers. Full build only. */
+    var companionTexts: Boolean
+        get() = prefs.getBoolean(COMPANION_TEXTS, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_TEXTS, value).apply() }
+
+    /** The phone's call history on computers. Off by default. Full build only. */
+    var companionCallLog: Boolean
+        get() = prefs.getBoolean(COMPANION_CALL_LOG, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CALL_LOG, value).apply() }
 
     /** Computers may ask for a photo, a scan or the live camera; each use still needs a tap on the phone. On by default. */
     var companionCamera: Boolean
@@ -1238,6 +1248,8 @@ class Prefs(context: Context) {
         const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
         const val COMPANION_NEARBY = "COMPANION_NEARBY"
         const val COMPANION_FILES = "COMPANION_FILES"
+        const val COMPANION_TEXTS = "COMPANION_TEXTS"
+        const val COMPANION_CALL_LOG = "COMPANION_CALL_LOG"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
         const val COMPANION_CAMERA = "COMPANION_CAMERA"
 

@@ -1,151 +1,75 @@
 package com.vkpdeveloper.ftw.link
 
-import android.Manifest
-import android.app.AppOpsManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.IBinder
-import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.util.Log
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.link.files.IFilesLink
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
+import com.vkpdeveloper.ftw.link.phone.FilesStore
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
- * `files.*`: the phone's shared storage for a computer's file manager. All
- * files access lives in CalmOS Link, never in ftw, so a Play refusal only
- * stops Link. ftw binds Link's FilesLinkService (signature permission) while
- * a computer is connected and Phone files is on, and passes paths through;
- * Link checks every path stays inside shared storage.
+ * `files.*`: the phone's shared storage for a computer's file manager. ftw
+ * holds All files access itself in the full build, behind Settings >
+ * Computers > Phone files; the Play build leaves it out. Every path goes
+ * through [FilesStore.resolve], which keeps it inside shared storage.
  */
 object LinkPhoneFiles {
-    private const val ACTION = "com.vkpdeveloper.ftw.link.FILES"
-    /** Link's activity on Android 10 and older, where phone files is a prompt only Link can show. */
-    private const val LINK_ACTIVITY = "com.vkpdeveloper.ftw.link.sms.LinkActivity"
-    /** AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE, which the SDK keeps hidden. */
-    private const val OP_ALL_FILES = "android:manage_external_storage"
-
-    @Volatile private var remote: IFilesLink? = null
-    private var connection: ServiceConnection? = null
+    private const val TAG = "LinkPhoneFiles"
     private val senders = Executors.newCachedThreadPool()
 
+    /** Whether Android lets ftw use all files. */
+    fun granted(context: Context): Boolean = FilesStore.granted(context)
+
+    fun enabled(context: Context): Boolean = BuildConfig.PHONE_SYNC_FULL && Prefs(context).companionFiles && granted(context)
+
     /**
-     * Whether Android lets Link use all files. Read from outside Link so
-     * Settings can show it without binding: the app op on Android 11+, the
-     * storage permission before.
+     * Android's All files access page for ftw on 11+. Null on 10 and older,
+     * where phone files is the storage permissions, asked for at runtime.
      */
-    fun granted(context: Context): Boolean {
-        if (!LinkPackage.trusted(context)) return false
-        val pm = context.packageManager
-        val info = runCatching { pm.getApplicationInfo(BuildConfig.LINK_PACKAGE, 0) }.getOrNull() ?: return false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return pm.checkPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE, BuildConfig.LINK_PACKAGE) == PackageManager.PERMISSION_GRANTED
-        }
-        val mode = context.getSystemService(AppOpsManager::class.java)
-            .unsafeCheckOpNoThrow(OP_ALL_FILES, info.uid, BuildConfig.LINK_PACKAGE)
-        return when (mode) {
-            AppOpsManager.MODE_ALLOWED -> true
-            AppOpsManager.MODE_DEFAULT ->
-                pm.checkPermission(Manifest.permission.MANAGE_EXTERNAL_STORAGE, BuildConfig.LINK_PACKAGE) == PackageManager.PERMISSION_GRANTED
-            else -> false
-        }
-    }
-
-    fun enabled(context: Context): Boolean = Prefs(context).companionFiles && granted(context)
-
-    /** Link's All files access page, or Link itself to ask on Android 10 and older. */
-    fun grantIntent(): Intent =
+    fun grantIntent(context: Context): Intent? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", BuildConfig.LINK_PACKAGE, null))
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null))
         } else {
-            Intent().setComponent(ComponentName(BuildConfig.LINK_PACKAGE, LINK_ACTIVITY)).putExtra("ask", "files")
+            null
         }
 
-    @Synchronized
-    fun bind(context: Context) {
-        if (connection != null || !enabled(context)) return
-        val app = context.applicationContext
-        val next = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                remote = IFilesLink.Stub.asInterface(binder)
-            }
-
-            override fun onServiceDisconnected(name: ComponentName) {
-                remote = null
-            }
-
-            // An update replaces Link's package and ends this binding for good.
-            override fun onBindingDied(name: ComponentName) {
-                unbind(app)
-                bind(app)
-            }
-        }
-        val intent = Intent(ACTION).setPackage(BuildConfig.LINK_PACKAGE)
-        val bound = runCatching { app.bindService(intent, next, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
-        if (bound) connection = next else runCatching { app.unbindService(next) }
-    }
-
-    @Synchronized
-    fun unbind(context: Context) {
-        val current = connection ?: return
-        connection = null
-        remote = null
-        runCatching { context.applicationContext.unbindService(current) }
-    }
-
-    /** Bound Link, waiting a moment for a binding that is still on its way. */
-    private suspend fun link(context: Context): IFilesLink {
+    private fun check(context: Context) {
+        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This version of ftw can't share phone files")
         if (!enabled(context)) throw LinkError.denied("Phone files is off on the phone")
-        remote?.let { return it }
-        bind(context)
-        return withTimeoutOrNull(3_000) {
-            var found = remote
-            while (found == null) {
-                delay(50)
-                found = remote
-            }
-            found
-        } ?: throw LinkError.unsupported("Install CalmOS Link on the phone for phone files")
     }
 
-    /** Runs a Link call, turning its "<code>:<words>" failures into protocol errors. */
+    /** Runs a store call; failures that are not already protocol errors come back as plain words. */
     private inline fun <T> call(work: () -> T): T = try {
         work()
-    } catch (e: IllegalStateException) {
-        val text = e.message.orEmpty()
-        val code = text.substringBefore(':', "failed")
-        val msg = text.substringAfter(':', text).ifBlank { "Could not do that" }
-        throw LinkError(if (code in CODES) code else "failed", msg)
-    } catch (e: android.os.RemoteException) {
-        throw LinkError.failed("CalmOS Link stopped, try again")
+    } catch (e: LinkError) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "files call failed", e)
+        throw LinkError.failed(e.message ?: "Could not do that")
     }
 
-    private val CODES = setOf("denied", "not_found", "busy", "failed")
-
-    suspend fun roots(context: Context): JSONObject {
-        val link = link(context)
-        return JSONObject(call { link.roots() })
+    fun roots(context: Context): JSONObject {
+        check(context)
+        return JSONObject(call { FilesStore.rootsJson(context) })
     }
 
-    /** Every entry of a folder; Link hands them out a page at a time to stay under binder limits. */
-    suspend fun list(context: Context, path: String): JSONObject {
-        val link = link(context)
+    /** Every entry of a folder, gathered a page at a time. */
+    fun list(context: Context, path: String): JSONObject {
+        check(context)
         val entries = JSONArray()
         var resolved = path
         while (true) {
-            val page = JSONObject(call { link.list(path, entries.length()) })
+            val page = JSONObject(call { FilesStore.list(context, path, entries.length()) })
             resolved = page.optString("path", path)
             val items = page.optJSONArray("entries") ?: JSONArray()
             for (i in 0 until items.length()) entries.put(items.get(i))
@@ -154,32 +78,35 @@ object LinkPhoneFiles {
         return JSONObject().put("path", resolved).put("entries", entries)
     }
 
-    suspend fun stat(context: Context, path: String): JSONObject {
-        val link = link(context)
-        return JSONObject().put("entry", JSONObject(call { link.stat(path) }))
+    fun stat(context: Context, path: String): JSONObject {
+        check(context)
+        return JSONObject().put("entry", JSONObject(call { FilesStore.stat(context, path) }))
     }
 
-    suspend fun mkdir(context: Context, folder: String, name: String): JSONObject {
-        val link = link(context)
-        return JSONObject().put("entry", JSONObject(call { link.mkdir(folder, name) }))
+    fun mkdir(context: Context, folder: String, name: String): JSONObject {
+        check(context)
+        return JSONObject().put("entry", JSONObject(call { FilesStore.mkdir(context, folder, name) }))
     }
 
-    suspend fun rename(context: Context, path: String, name: String): JSONObject {
-        val link = link(context)
-        return JSONObject().put("entry", JSONObject(call { link.rename(path, name) }))
+    fun rename(context: Context, path: String, name: String): JSONObject {
+        check(context)
+        return JSONObject().put("entry", JSONObject(call { FilesStore.rename(context, path, name) }))
     }
 
-    suspend fun delete(context: Context, paths: List<String>): JSONObject {
-        val link = link(context)
-        return JSONObject().put("deleted", call { link.delete(paths.toTypedArray()) })
+    fun delete(context: Context, paths: List<String>): JSONObject {
+        check(context)
+        return JSONObject().put("deleted", call { FilesStore.delete(context, paths.toTypedArray()) })
     }
 
     /** Replies with the stream id, then streams the file. */
-    suspend fun get(context: Context, connection: LinkConnection, requestId: Int, path: String) {
-        val link = link(context)
-        val entry = JSONObject(call { link.stat(path) })
+    fun get(context: Context, connection: LinkConnection, requestId: Int, path: String) {
+        check(context)
+        val entry = JSONObject(call { FilesStore.stat(context, path) })
         if (entry.optBoolean("dir")) throw LinkError.failed("That is a folder")
-        val input = ParcelFileDescriptor.AutoCloseInputStream(call { link.openRead(path) })
+        val file = call { FilesStore.readable(context, path) }
+        val input = call {
+            runCatching { FileInputStream(file) }.getOrElse { throw LinkError.failed("Could not open ${file.name}") }
+        }
         val stream = connection.newStreamId()
         connection.openStream(stream)
         connection.reply(
@@ -206,19 +133,25 @@ object LinkPhoneFiles {
             connection.send(JSONObject().put("t", "stream.cancel").put("stream", stream))
             return null
         }
-        val link = remote
-        if (!enabled(context)) return refuse(LinkError.denied("Phone files is off on the phone"))
-        if (link == null) return refuse(LinkError.busy("Phone files is starting, try again"))
+        try {
+            check(context)
+        } catch (e: LinkError) {
+            return refuse(e)
+        }
         val created = try {
-            JSONObject(call { link.create(message.optString("path"), message.optString("name")) })
+            JSONObject(call { FilesStore.create(context, message.optString("path"), message.optString("name")) })
         } catch (e: LinkError) {
             return refuse(e)
         }
         val target = created.optString("path")
+        fun remove() = runCatching { FilesStore.delete(context, arrayOf(target)) }
         val output: OutputStream = try {
-            ParcelFileDescriptor.AutoCloseOutputStream(call { link.openWrite(target) }).buffered(256 * 1024)
+            val file = call { FilesStore.writable(context, target) }
+            call {
+                runCatching { FileOutputStream(file) }.getOrElse { throw LinkError.failed("Could not open ${file.name}") }
+            }.buffered(256 * 1024)
         } catch (e: LinkError) {
-            runCatching { link.delete(arrayOf(target)) }
+            remove()
             return refuse(e)
         }
         val digest = MessageDigest.getInstance("SHA-256")
@@ -231,18 +164,18 @@ object LinkPhoneFiles {
             override fun end(sha256: String?) {
                 val closed = runCatching { output.close() }.isSuccess
                 if (!closed || (sha256 != null && !sha256.equals(LinkWire.hex(digest.digest()), ignoreCase = true))) {
-                    runCatching { link.delete(arrayOf(target)) }
+                    remove()
                     connection.replyError(id, LinkError.failed("The file did not arrive whole"))
                     return
                 }
-                runCatching { link.written(target) }
-                val entry = runCatching { JSONObject(link.stat(target)) }.getOrDefault(created)
+                runCatching { FilesStore.scan(context, FilesStore.resolve(context, target)) }
+                val entry = runCatching { JSONObject(FilesStore.stat(context, target)) }.getOrDefault(created)
                 connection.reply(id, JSONObject().put("entry", entry))
             }
 
             override fun cancel() {
                 runCatching { output.close() }
-                runCatching { link.delete(arrayOf(target)) }
+                remove()
                 if (!connection.closed) connection.replyError(id, LinkError.failed("Stopped"))
             }
         }

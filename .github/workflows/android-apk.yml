@@ -2,7 +2,7 @@ name: FTW APK
 
 on:
   push:
-    # Only the Android apps (app/, link/) and the Gradle build feed the APK.
+    # Only the Android app (app/) and the Gradle build feed the APK.
     paths-ignore:
       - apps/**
       - server/**

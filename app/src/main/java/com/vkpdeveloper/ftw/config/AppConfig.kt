@@ -596,6 +596,10 @@ data class CompanionConfig(
     val files: Boolean = false,
     val clipboard: Boolean = true,
     val camera: Boolean = true,
+    /** Text messages and picture texts. Full build only. */
+    val texts: Boolean = false,
+    /** Call history. Full build only. */
+    val callLog: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -608,6 +612,8 @@ data class CompanionConfig(
         .put("files", files)
         .put("clipboard", clipboard)
         .put("camera", camera)
+        .put("texts", texts)
+        .put("callLog", callLog)
 
     companion object {
         fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
@@ -625,6 +631,8 @@ data class CompanionConfig(
             clipboard = json.optBoolean("clipboard", true),
             // Missing in configs from before the switch: the camera was always offered then.
             camera = json.optBoolean("camera", true),
+            texts = json.optBoolean("texts", false),
+            callLog = json.optBoolean("callLog", false),
         )
     }
 }

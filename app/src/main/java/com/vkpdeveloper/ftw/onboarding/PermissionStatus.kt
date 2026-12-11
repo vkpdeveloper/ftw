@@ -51,8 +51,12 @@ object PermissionStatus {
         PHONE_CALLS("phone_calls"),
         /** Computers: recent photos. Android 14+ can limit it to chosen photos. */
         PHOTOS("photos"),
-        /** Computers: phone files, through CalmOS Link's All files access. */
+        /** Computers: phone files. All files access on Android 11+, the storage permissions before. Full build only. */
         PHONE_FILES("phone_files"),
+        /** Computers: read and send text messages. Full build only. */
+        TEXTS("texts"),
+        /** Computers: call history. Full build only. */
+        CALL_LOG("call_log"),
     }
 
     fun isGranted(context: Context, prefs: Prefs, capability: Capability): Boolean = when (capability) {
@@ -80,6 +84,8 @@ object PermissionStatus {
             .all { isPermissionGranted(context, it) }
         Capability.PHOTOS -> isPhotosGranted(context)
         Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.granted(context)
+        Capability.TEXTS -> com.vkpdeveloper.ftw.link.phone.SmsStore.granted(context)
+        Capability.CALL_LOG -> com.vkpdeveloper.ftw.link.phone.CallsStore.granted(context)
     }
 
     fun isPhotosGranted(context: Context): Boolean = when {
@@ -159,11 +165,11 @@ object PermissionStatus {
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         Capability.DND_ACCESS ->
             Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-        Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.grantIntent()
+        Capability.PHONE_FILES -> com.vkpdeveloper.ftw.link.LinkPhoneFiles.grantIntent(context)
         Capability.DEFAULT_LAUNCHER, Capability.FINANCE_FOLDER,
         Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE,
         Capability.POST_NOTIFICATIONS, Capability.CALENDAR, Capability.MICROPHONE,
-        Capability.PHONE_CALLS, Capability.PHOTOS -> null
+        Capability.PHONE_CALLS, Capability.PHOTOS, Capability.TEXTS, Capability.CALL_LOG -> null
     }
 
     /**
@@ -195,6 +201,12 @@ object PermissionStatus {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS)
             else emptyArray()
+        // Android 11+ grants all files access on its own settings page instead.
+        Capability.PHONE_FILES ->
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) com.vkpdeveloper.ftw.link.phone.FilesStore.legacyPermissions
+            else emptyArray()
+        Capability.TEXTS -> com.vkpdeveloper.ftw.link.phone.SmsStore.permissions
+        Capability.CALL_LOG -> com.vkpdeveloper.ftw.link.phone.CallsStore.permissions
         else -> emptyArray()
     }
 
