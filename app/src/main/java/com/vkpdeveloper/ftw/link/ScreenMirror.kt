@@ -30,9 +30,10 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /**
- * `screen`: the phone's screen on the computer, view only. Android asks the
- * person on the phone for consent every session; there is no way to control
- * the phone from the computer.
+ * `screen`: the phone's screen on the computer. Android asks the person on
+ * the phone for consent every session. It is view only unless Control from
+ * computers is on ([LinkControl]); then the computer that started the share
+ * may also tap and type on the phone until the share ends.
  *
  * Video goes out as one stream of H.264 access units, each chunk led by an
  * 8-byte header (flags, then 7 bytes of presentation time in microseconds).
@@ -111,7 +112,7 @@ object ScreenMirror {
         runCatching { context.getSystemService(NotificationManager::class.java).notify(ASK_NOTIFICATION, notification) }
     }
 
-    internal fun notification(context: Context, to: String): android.app.Notification {
+    internal fun notification(context: Context, to: String, controlled: Boolean = false): android.app.Notification {
         ensureChannel(context)
         val stop = PendingIntent.getService(
             context,
@@ -121,7 +122,7 @@ object ScreenMirror {
         )
         return NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_computer_tile)
-            .setContentTitle("Showing your screen on $to")
+            .setContentTitle(if (controlled) "$to can see and control your screen" else "Showing your screen on $to")
             .setOngoing(true)
             .setSilent(true)
             .addAction(0, "Stop", stop)
@@ -150,7 +151,9 @@ object ScreenMirror {
                 override fun onStop() = stop(notify = true)
             }, Handler(Looper.getMainLooper()))
             val metrics = context.resources.displayMetrics
-            val (w, h) = fit(metrics.widthPixels, metrics.heightPixels, maxSize)
+            // The whole screen, bars included, so the mirror fills its frame and taps land where they look.
+            val (realW, realH) = PhoneControlService.realSize(context)
+            val (w, h) = fit(realW.takeIf { it > 0 } ?: metrics.widthPixels, realH.takeIf { it > 0 } ?: metrics.heightPixels, maxSize)
             width = w
             height = h
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
@@ -247,6 +250,7 @@ object ScreenMirror {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
             runCatching { projection.stop() }
+            LinkControl.onMirrorStopped(this)
             if (!connection.closed) {
                 connection.endStream(stream, null)
                 if (notify) connection.send(JSONObject().put("t", "screen.stop"))
@@ -318,9 +322,17 @@ class ScreenMirrorService : Service() {
             }
             ScreenMirror.running = session
             session.begin(waiting.maxSize)
+            val controlled = LinkControl.onMirrorStarted(applicationContext, session)
+            if (controlled) {
+                runCatching {
+                    getSystemService(android.app.NotificationManager::class.java)
+                        .notify(ScreenMirror.NOTIFICATION, ScreenMirror.notification(this, waiting.connection.peerName, controlled = true))
+                }
+            }
             waiting.connection.reply(
                 waiting.id,
-                JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc"),
+                JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
+                    .put("control", controlled),
             )
             session.run()
         } catch (e: Exception) {

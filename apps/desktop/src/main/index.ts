@@ -704,6 +704,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       mirrorStream = null
       push({ type: 'videoStop' }, mirrorWindow)
       return
+    case 'control.state':
+      push({ type: 'controlState', on: message.on === true }, mirrorWindow)
+      return
     default:
       if (typeof message.id === 'number') peer?.replyError(message.id, 'unsupported', 'Not on this computer')
       else peer?.logUnknown(message.t)

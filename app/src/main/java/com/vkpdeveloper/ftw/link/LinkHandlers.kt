@@ -149,6 +149,7 @@ object LinkHandlers {
             "screentime.days" -> LinkCalm.screenTime(context, m.optInt("days", 1))
 
             "screen.start" -> null.also { ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280)) }
+            in LinkControl.REQUESTS -> LinkControl.handle(context, connection, type, m)
             else -> throw LinkError.unsupported()
         }
     }
@@ -157,7 +158,7 @@ object LinkHandlers {
         if (!LinkFeatures.notifications(context)) throw LinkError.denied("Notifications are off in Settings > Computers")
     }
 
-    private val requests = setOf(
+    private val requests = LinkControl.REQUESTS + setOf(
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send",
         "call.answer", "call.decline", "call.dial", "contacts.search",

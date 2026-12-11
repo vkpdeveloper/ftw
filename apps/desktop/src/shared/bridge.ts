@@ -268,6 +268,7 @@ export type PushEvent =
   | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
+  | { type: 'controlState'; on: boolean }
   | { type: 'otp'; code: string; appName: string }
   | { type: 'sms' }
   | { type: 'banner'; banner: Banner }

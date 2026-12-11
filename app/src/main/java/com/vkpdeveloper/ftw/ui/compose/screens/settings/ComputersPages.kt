@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +74,12 @@ fun ComputersPage(
     LinkPeers.ensureLoaded(context)
     val peers by LinkPeers.peers.collectAsStateWithLifecycle()
     val state by Link.state.collectAsStateWithLifecycle()
+    var openControl by remember { mutableStateOf(false) }
+    if (openControl) {
+        BackHandler { openControl = false }
+        PhoneControlPage(prefs, onBack = { openControl = false })
+        return
+    }
 
     SettingsPage(title = "Computers", onBack = onBack) {
         SettingsCard {
@@ -131,6 +138,7 @@ fun ComputersPage(
                 write = { prefs.companionScreenTime = it },
             )
             TextMessagesRow()
+            NavRow("Control from computers", value = phoneControlValue(context)) { openControl = true }
         }
         SettingsNote("Deep mode, music, apps, lists and chats are always shared with paired computers.")
     }

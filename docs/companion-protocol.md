@@ -217,14 +217,26 @@ The phone keeps one assistant conversation per computer while it is connected, t
 
 The assistant runs on the phone with the phone's tools and login. The desktop never holds the person's AI credentials.
 
-### `screen` (mirror only, no control)
+### `screen` (the phone's screen; control is `control` below)
 
 | t | From | Fields |
 |---|---|---|
-| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. |
+| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. Newer phones add `control: true` when this computer may also control the phone through this share. |
 | `screen.stop` | both | | |
 
 Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
+
+### `control` (tap and type on the phone through the mirror)
+
+The phone lists `control` only while Settings > Computers > Control from computers is on (after its disclosure was accepted) and Android runs its accessibility service, `PhoneControlService`. That service listens to no accessibility events and cannot read the screen; it only replays input. A computer may control the phone only through a `screen` share it started, which the person allowed on the phone, and only until that share ends. While it can, the phone shows a pill on top of every app; tapping it ends control and sends `control.state` with `on: false`, and the share goes on view only. Anything else is `err denied`.
+
+| t | From | Fields |
+|---|---|---|
+| `control.gesture` | desktop, request | `path`: flat `[x, y, t, x, y, t, ...]`, x and y 0..1 of the mirrored frame, t ms since the press. One point or no movement is a press of the last `t` (a long press when long enough); movement is a swipe or drag, and a still hold of 350 ms or more before moving stays a hold, then a drag (one finger, Android 8+). A press that starts on the frame's black bars (the phone turned since the share began) is `err failed`. |
+| `control.text` | desktop, request | `text` (up to 4000 chars) typed into the focused field. Android 13+; older phones answer `err unsupported`. |
+| `control.key` | desktop, request | `key`: `backspace`, `delete`, `enter`, `tab`, `left`, `right`, `up`, `down`, `home`, `end`, `select_all`, `copy`, `cut`. Android 13+. |
+| `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `power`, `lock` (Android 9+), `volume_up`, `volume_down`. |
+| `control.state` | phone, event | `on: false` when the person stopped control on the phone. |
 
 ### `phonefiles` (needs CalmOS Link with All files access)
 
@@ -251,4 +263,4 @@ Play: All files access (`MANAGE_EXTERNAL_STORAGE`) lives only in CalmOS Link, so
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `control`.

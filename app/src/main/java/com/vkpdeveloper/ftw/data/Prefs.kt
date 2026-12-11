@@ -311,6 +311,16 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
         set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
 
+    /** Control from computers. Off until turned on, and only with [companionControlConsent]. Device state, not backed up. */
+    var companionControl: Boolean
+        get() = prefs.getBoolean(COMPANION_CONTROL, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CONTROL, value).apply() }
+
+    /** The person accepted Control from computers' disclosure on this phone. Device state, not backed up. */
+    var companionControlConsent: Boolean
+        get() = prefs.getBoolean(COMPANION_CONTROL_CONSENT, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CONTROL_CONSENT, value).apply() }
+
     /** Phone files: a computer's file manager, through CalmOS Link's All files access. */
     var companionFiles: Boolean
         get() = prefs.getBoolean(COMPANION_FILES, false)
@@ -1228,6 +1238,8 @@ class Prefs(context: Context) {
         const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
         const val COMPANION_FILES = "COMPANION_FILES"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
+        const val COMPANION_CONTROL = "COMPANION_CONTROL"
+        const val COMPANION_CONTROL_CONSENT = "COMPANION_CONTROL_CONSENT"
 
         const val OPEN_COUNT_PREFIX = "open_count_"
         const val TIME_BUCKET_PREFIX = "tb_"
