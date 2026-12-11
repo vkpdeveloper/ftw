@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.Link
@@ -41,7 +43,14 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
     var consent by remember { mutableStateOf(prefs.companionControlConsent) }
     var on by remember { mutableStateOf(prefs.companionControl) }
     var serviceOn by remember { mutableStateOf(PhoneControlService.enabledInSettings(context)) }
+    val connected by PhoneControlService.connected.collectAsStateWithLifecycle()
     val name = context.getString(R.string.app_name)
+
+    // Android connects the service a moment after its switch goes on, often after this page is back.
+    LaunchedEffect(connected) {
+        serviceOn = PhoneControlService.enabledInSettings(context)
+        on = prefs.companionControl
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         serviceOn = PhoneControlService.enabledInSettings(context)

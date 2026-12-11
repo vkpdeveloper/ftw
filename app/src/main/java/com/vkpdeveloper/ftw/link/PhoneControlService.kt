@@ -37,25 +37,34 @@ class PhoneControlService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        running = this
-        // Android can keep the service on after the switch went off (a restore, a second profile).
-        if (!LinkControl.switchedOn(this)) {
+        val prefs = com.vkpdeveloper.ftw.data.Prefs(this)
+        // Without the disclosure accepted in ftw, the service stays off (Google Play's rule):
+        // say why, so the switch flipping back in Android's settings isn't a mystery.
+        if (!prefs.companionControlConsent) {
+            android.util.Log.i(TAG, "Connected without consent; turning off")
+            val app = getString(com.vkpdeveloper.ftw.R.string.app_name)
+            val note = "Open $app > Settings > Computers > Control from computers and accept first, then turn this on."
+            android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
             runCatching { disableSelf() }
             return
         }
+        // Turning the service on in Android's settings is the person turning control on, even when
+        // ftw's own switch was off (turned off earlier, or the switch and Android's got out of step).
+        if (!prefs.companionControl) prefs.companionControl = true
+        setRunning(this)
         Link.featuresChanged()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         hideIndicator()
-        if (running === this) running = null
+        if (running === this) setRunning(null)
         LinkControl.onServiceGone()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         hideIndicator()
-        if (running === this) running = null
+        if (running === this) setRunning(null)
         super.onDestroy()
     }
 
@@ -205,6 +214,16 @@ class PhoneControlService : AccessibilityService() {
         @Volatile var running: PhoneControlService? = null
             private set
 
+        private val connectedFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+        /** Android runs the service now; settings pages follow this rather than reading it once. */
+        val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = connectedFlow
+
+        private fun setRunning(service: PhoneControlService?) {
+            running = service
+            connectedFlow.value = service != null
+        }
+
         /** The whole screen as it is turned now, bars included, in pixels; 0×0 when Android has no display. */
         @Suppress("DEPRECATION")
         fun realSize(context: Context): Pair<Int, Int> {
@@ -215,14 +234,29 @@ class PhoneControlService : AccessibilityService() {
             return size.x to size.y
         }
 
-        /** Whether Android lists this service as on, connected or not. */
+        /**
+         * Whether Android has this service on. Running is the surest sign; some phones' settings
+         * don't list it the way stock Android does, so Android's own list of enabled services and
+         * the raw setting are each enough too.
+         */
         fun enabledInSettings(context: Context): Boolean {
+            if (running != null) return true
+            val mine = android.content.ComponentName(context, PhoneControlService::class.java)
+            val manager = context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+            val listed = runCatching {
+                manager?.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    .orEmpty()
+                    .any { it.resolveInfo?.serviceInfo?.let { info -> info.packageName == mine.packageName && info.name == mine.className } == true }
+            }.getOrDefault(false)
+            if (listed) return true
             val enabled = android.provider.Settings.Secure.getString(
                 context.contentResolver,
                 android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
             ) ?: return false
-            val mine = android.content.ComponentName(context, PhoneControlService::class.java)
-            return enabled.split(':').mapNotNull(android.content.ComponentName::unflattenFromString).any { it == mine }
+            return enabled.split(':').any { entry ->
+                val name = android.content.ComponentName.unflattenFromString(entry.trim()) ?: return@any false
+                name.packageName == mine.packageName && name.className == mine.className
+            }
         }
     }
 }
