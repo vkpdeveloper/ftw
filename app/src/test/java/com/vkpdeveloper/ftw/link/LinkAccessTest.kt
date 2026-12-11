@@ -28,8 +28,14 @@ class LinkAccessTest {
         assertEquals("files", LinkPermissions.accessFor("file.offer", JSONObject())?.key)
         assertEquals("clipboard", LinkPermissions.accessFor("file.offer", JSONObject().put("clip", true))?.key)
         assertEquals("apps", LinkPermissions.accessFor("app.open")?.key)
+        assertEquals("messages", LinkPermissions.accessFor("mms.send")?.key)
+        assertEquals("messages", LinkPermissions.accessFor("sms.part")?.key)
+        assertEquals("calls", LinkPermissions.accessFor("calllog.list")?.key)
+        assertEquals("notifications", LinkPermissions.accessFor("notif.image")?.key)
+        assertEquals("camera", LinkPermissions.accessFor("camera.start")?.key)
+        assertEquals("nearby", LinkPermissions.accessFor("proximity.key")?.key)
         // The session, streams, icons and features newer than the list stay open.
-        listOf("hello", "ping", "ok", "stream.end", "app.icon", "pair.ok", "camera.start").forEach {
+        listOf("hello", "ping", "ok", "stream.end", "app.icon", "pair.ok", "remote.state").forEach {
             assertNull(it, LinkPermissions.accessFor(it))
         }
     }

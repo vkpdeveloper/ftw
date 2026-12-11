@@ -42,8 +42,8 @@ object LinkPermissions {
     val all: List<LinkAccess> = listOf(
         LinkAccess("notifications", "Notifications", setOf("notifications"), setOf("notif.", "live.state")),
         LinkAccess("codes", "Sign-in codes", setOf("otp"), setOf("otp")),
-        LinkAccess("messages", "Text messages", setOf("sms"), setOf("sms.")),
-        LinkAccess("calls", "Calls and contacts", setOf("calls"), setOf("call.", "contacts.")),
+        LinkAccess("messages", "Text messages", setOf("sms", LinkFeatures.MMS), setOf("sms.", "mms.")),
+        LinkAccess("calls", "Calls and contacts", setOf("calls", LinkFeatures.CALL_LOG), setOf("call.", "contacts.", "calllog.")),
         LinkAccess("clipboard", "Clipboard", setOf("clipboard", LinkClipboard.IMAGE_FEATURE), setOf("clip.")),
         LinkAccess("files", "Send files and links", setOf("files", "links"), setOf("file.offer", "link.open")),
         LinkAccess("photos", "Photos and videos", setOf("photos", LinkFeatures.VIDEOS), setOf("photos.")),
@@ -56,6 +56,8 @@ object LinkPermissions {
         LinkAccess("screentime", "Screen time", setOf("screentime"), setOf("screentime.")),
         LinkAccess("assistant", "Assistant and chats", setOf("assistant", "chats"), setOf("assistant.", "chats.")),
         LinkAccess("screen", "Phone screen", setOf("screen"), setOf("screen.")),
+        LinkAccess("camera", "Phone camera", setOf(LinkCamera.FEATURE), setOf("camera.")),
+        LinkAccess("nearby", "Nearby", setOf(LinkProximity.FEATURE), setOf("proximity.")),
     )
 
     /** Per computer fingerprint, the choices made so far: key -> on. */
