@@ -57,6 +57,8 @@ export class DesktopDeep {
       this.server = new WebSocketServer({
         host: '127.0.0.1',
         port: EXTENSION_PORT,
+        // Pings and Send to phone text (at most MAX_SEND_TEXT characters); ws's default allows 100 MiB.
+        maxPayload: 1 << 20,
         // Web pages can open localhost sockets too: only browser extensions with the key get in.
         verifyClient: ({ req, origin }, done) => {
           const token = new URL(req.url ?? '/', 'http://localhost').searchParams.get('token')
