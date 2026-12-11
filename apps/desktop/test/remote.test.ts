@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { available, firstMprisPlayer, missingWords, parseMacVolume, parsePactl, parseWpctl, plan, powershellArgs, type Tools } from '../src/main/remote'
+import type { Peer } from '../src/core/peer'
+import { available, firstMprisPlayer, handleRemote, MAX_REMOTE_IN_FLIGHT, missingWords, parseMacVolume, parsePactl, parseWpctl, plan, powershellArgs, type RemoteContext, type Tools } from '../src/main/remote'
 import { REMOTE_ACTIONS } from '../src/shared/protocol'
 
 const tools = (names: string[], wayland = false): Tools => ({ has: (name) => names.includes(name), wayland })
@@ -81,4 +82,37 @@ test('PowerShell scripts go encoded, never on a command line as text', () => {
   const args = powershellArgs("Write-Output 'hi'")
   expect(args.slice(0, 5)).toEqual(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand'])
   expect(Buffer.from(args[5], 'base64').toString('utf16le')).toBe("Write-Output 'hi'")
+})
+
+function fakePeer() {
+  const replies: { id: number; error?: string }[] = []
+  const peer = {
+    reply: (id: number) => replies.push({ id }),
+    replyError: (id: number, code: string) => replies.push({ id, error: code }),
+  } as unknown as Peer
+  return { peer, replies }
+}
+
+test('the switch off denies every request', async () => {
+  const { peer, replies } = fakePeer()
+  const context: RemoteContext = { os: 'linux', enabled: false, trusted: () => true, tools: tools(['loginctl']) }
+  await handleRemote(peer, { t: 'remote.control', id: 1, action: 'lock' }, context)
+  await handleRemote(peer, { t: 'remote.state', id: 2 }, context)
+  expect(replies).toEqual([
+    { id: 1, error: 'denied' },
+    { id: 2, error: 'denied' },
+  ])
+})
+
+test('a flood of requests is turned away instead of starting a process each', async () => {
+  const { peer, replies } = fakePeer()
+  // Reading the volume runs wpctl, so each request waits on a process (or its failure to start).
+  const context: RemoteContext = { os: 'linux', enabled: true, trusted: () => true, tools: tools(['wpctl']) }
+  const running = Array.from({ length: MAX_REMOTE_IN_FLIGHT + 2 }, (_, i) => handleRemote(peer, { t: 'remote.state', id: i + 1 }, context))
+  await Promise.all(running)
+  const busy = replies.filter((r) => r.error === 'failed')
+  expect(busy.map((r) => r.id).sort()).toEqual([MAX_REMOTE_IN_FLIGHT + 1, MAX_REMOTE_IN_FLIGHT + 2])
+  // Once they finish, the next one is answered.
+  await handleRemote(peer, { t: 'remote.state', id: 99 }, context)
+  expect(replies.at(-1)).toEqual({ id: 99 })
 })

@@ -410,6 +410,9 @@ export class RemoteError extends Error {
 
 const isAction = (value: unknown): value is RemoteAction => typeof value === 'string' && (REMOTE_ACTIONS as readonly string[]).includes(value)
 
+/** macOS: the system's Accessibility prompt is asked for once per run, however often the phone taps. */
+let accessPrompted = false
+
 /** Runs one action: the first way that works. Throws [RemoteError]. */
 export async function perform(context: RemoteContext, action: RemoteAction, level?: unknown): Promise<RemoteVolume> {
   const tools = context.tools ?? systemTools
@@ -427,7 +430,10 @@ export async function perform(context: RemoteContext, action: RemoteAction, leve
     }
   }
   if (needAccess) {
-    context.trusted(true)
+    if (!accessPrompted) {
+      accessPrompted = true
+      context.trusted(true)
+    }
     throw new RemoteError('denied', 'Allow CalmOS under Privacy & Security > Accessibility on the Mac, then try again')
   }
   throw new RemoteError('failed', 'The computer could not do that')
@@ -443,6 +449,14 @@ export async function lockComputer(context: RemoteContext): Promise<boolean> {
   }
 }
 
+/**
+ * Requests from the phone being worked on at once. Each starts a process, so
+ * a phone sending a flood cannot pile up hundreds of them; a person tapping
+ * never comes near this.
+ */
+export const MAX_REMOTE_IN_FLIGHT = 4
+let inFlight = 0
+
 /** Answers `remote.state` and `remote.control` from the phone. */
 export async function handleRemote(peer: Peer, message: Wire, context: RemoteContext) {
   if (typeof message.id !== 'number') return
@@ -451,6 +465,11 @@ export async function handleRemote(peer: Peer, message: Wire, context: RemoteCon
     peer.replyError(id, 'denied', 'Phone control is off on this computer')
     return
   }
+  if (inFlight >= MAX_REMOTE_IN_FLIGHT) {
+    peer.replyError(id, 'failed', 'The computer is busy, try again')
+    return
+  }
+  inFlight++
   const tools = context.tools ?? systemTools
   try {
     if (message.t === 'remote.state') {
@@ -462,6 +481,8 @@ export async function handleRemote(peer: Peer, message: Wire, context: RemoteCon
   } catch (error) {
     if (error instanceof RemoteError) peer.replyError(id, error.code, error.message)
     else peer.replyError(id, 'failed', 'The computer could not do that')
+  } finally {
+    inFlight--
   }
 }
 
