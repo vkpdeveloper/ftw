@@ -23,7 +23,7 @@ export function Calls() {
   const hasLog = useHasFeature('calllog')
 
   if (!phone?.connected) return <Page title="Calls"><AwayNote /></Page>
-  if (!has) return <Page title="Calls"><Empty title="Calls are off on the phone" body="On your phone, open Settings > Computers > Calls." /></Page>
+  if (!has) return <Page title="Calls"><Empty title="Calls are off on the phone" body="On your phone, open Settings > Computers. Turn on Calls, then tap this computer and allow Calls and contacts." /></Page>
 
   const call = phone.call
   return (
