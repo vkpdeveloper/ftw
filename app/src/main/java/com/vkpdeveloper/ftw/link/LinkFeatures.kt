@@ -40,6 +40,7 @@ object LinkFeatures {
             if (LinkPhoneFiles.enabled(context)) add("phonefiles")
             add("device")
             if (listener) add("media")
+            if (LinkProximity.listed(context)) add(LinkProximity.FEATURE)
             add("apps")
             add("deep")
             add("profiles")

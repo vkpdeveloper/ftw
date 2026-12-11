@@ -20,6 +20,10 @@ export const FEATURES = [
   'phonefiles',
   'device',
   'media',
+  /** Computer only: the phone may control it (docs/companion-protocol-remote.md). */
+  'remote',
+  /** Phone: its Nearby beacon is on. Computer: it can listen for one. */
+  'proximity',
   'apps',
   'deep',
   'profiles',
@@ -223,6 +227,29 @@ export interface LiveUpdate {
 
 export type MediaAction = 'play' | 'pause' | 'next' | 'prev' | 'volume_up' | 'volume_down'
 
+/** What a phone may ask a computer that lists `remote` to do (docs/companion-protocol-remote.md). */
+export const REMOTE_ACTIONS = [
+  'play_pause',
+  'next',
+  'prev',
+  'volume_up',
+  'volume_down',
+  'mute',
+  'volume_set',
+  'lock',
+  'slide_next',
+  'slide_prev',
+  'slides_start',
+  'slides_end',
+] as const
+export type RemoteAction = (typeof REMOTE_ACTIONS)[number]
+
+/** The computer's output volume, where it can read it. */
+export interface RemoteVolume {
+  volume?: number
+  muted?: boolean
+}
+
 export interface PhoneApp {
   pkg: string
   label: string
@@ -385,6 +412,7 @@ export interface Requests {
   'dnd.set': [{ on: boolean }, Empty]
   'find.ring': [{ on: boolean }, Empty]
   'media.control': [{ action: MediaAction }, Empty]
+  'proximity.key': [Empty, { key: string; epochMs: number }]
   'apps.list': [Empty, { apps: PhoneApp[] }]
   'app.open': [{ pkg: string; shortcutId?: string }, Empty]
   'app.shortcuts': [{ pkg: string }, { shortcuts: AppShortcut[] }]

@@ -35,6 +35,8 @@ import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnoti
 import { SeenNotifications } from './seen'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
+import { Nearby, remoteContext } from './nearby'
+import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
@@ -152,6 +154,12 @@ const deep = new DesktopDeep(
 )
 deep.onChange = () => changed()
 
+/** The phone remote and Nearby (docs/companion-protocol-remote.md). */
+const nearby = new Nearby(() => settings, () => links.values(), {
+  lock: () => lockComputer(remoteContext(true)),
+  changed: () => changed(),
+})
+
 // Dev runs send nothing unless pointed at a host on purpose (CALMOS_POSTHOG_HOST), so tests never reach the real project.
 const postHogHost = app.isPackaged ? POSTHOG_HOST : process.env.CALMOS_POSTHOG_HOST
 const usageSink = postHogHost ? postHogSink(POSTHOG_KEY, postHogHost) : null
@@ -194,6 +202,7 @@ function snapshot(): Snapshot {
     pairing,
     phone: link ? { ...link.live, sync: syncCache[link.phone.id] ?? {}, recentCalls: recentCalls[link.phone.id] ?? [] } : null,
     settings,
+    nearby: nearby.status(),
     transfers: transfers.list,
     notes,
     version: app.getVersion(),
@@ -677,6 +686,13 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       }
       return
     }
+    case 'remote.state':
+    case 'remote.control':
+      if (peer) void handleRemote(peer, message, remoteContext(settings.phoneRemote))
+      return
+    case 'proximity.changed':
+      nearby.keyChanged(link)
+      return
     case 'clip.set':
       if (typeof message.text === 'string') writeClipboard(message.text)
       used('clipboard_sync', 'phone')
@@ -1571,6 +1587,8 @@ void app.whenReady().then(async () => {
   const key = loadIdentity()
   if (key) local = { key, name: desktopName(), platform, version: app.getVersion(), features: desktopFeatures }
   else notes.keys = keyUnavailableReason()
+  if (local) local.features = () => nearby.features(desktopFeatures())
+  nearby.start(desktopFeatures)
   usage.tick()
   setInterval(() => usage.tick(), 60 * 60 * 1000)
   if (!key) usage.track({ event: 'error', kind: 'no_keyring' })

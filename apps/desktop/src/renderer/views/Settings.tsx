@@ -7,6 +7,7 @@ import { calm, timeAgo, useNow, useSnapshot } from '../lib/calm'
 import { bytesLabel, pathLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
 import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Segmented, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
+import { PhoneControl } from './PhoneControl'
 
 let addOnOpen = false
 /** The next time Settings opens, it opens on the Add a phone sheet. */
@@ -30,6 +31,7 @@ export function Settings() {
       <Phones snap={snap} onAdd={() => setAdding(true)} />
       <General snap={snap} />
       <DeepSection snap={snap} />
+      <PhoneControl snap={snap} />
       <CallAudio />
       <Cache />
       <Group label="About">

@@ -83,6 +83,7 @@ object Link {
         // The first start makes the key in the Keystore, which is slow for the main thread.
         if (Prefs(app).companionEnabled) scope.launch { start() } else stop()
         LinkWatchers.onSwitchesChanged(app)
+        LinkProximity.sync(app)
     }
 
     val readyConnections: List<LinkConnection> get() = connections.filter { it.ready && !it.closed }

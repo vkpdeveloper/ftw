@@ -37,12 +37,32 @@ export interface Settings {
   blockedApps: string[]
   blockedSites: string[]
   extensionToken: string
+  /** Let phone control this computer: lists `remote` in hello. */
+  phoneRemote: boolean
+  /** Lock when my phone walks away (docs/companion-protocol-remote.md). Off by default. */
+  nearbyLock: boolean
+  /** How long the phone must be away before the lock: 15, 30, 60 or 120 s. */
+  nearbyGraceS: number
+  nearbyRange: NearbyRange
   /** macOS: no Dock icon while only the tray is showing. */
   hideDockInBackground: boolean
   /** Anonymous usage stats; see main/analytics.ts. */
   shareUsage: boolean
   /** macOS only; other systems always draw Paper. */
   look: Look
+}
+
+/** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
+export type NearbyRange = 'close' | 'room' | 'any'
+
+/** Nearby on this computer, for Settings. */
+export interface NearbyStatus {
+  /** unsupported: cannot listen here. phone_off: no phone has Nearby on. blocked: Bluetooth off or not allowed. */
+  state: 'unsupported' | 'phone_off' | 'blocked' | 'listening'
+  reason?: string
+  /** A phone's beacon is near right now. */
+  near: boolean
+  phoneName?: string
 }
 
 export interface PhoneSummary {
@@ -119,6 +139,7 @@ export interface Snapshot {
   pairing: Pairing | null
   phone: LivePhone | null
   settings: Settings
+  nearby: NearbyStatus
   transfers: Transfer[]
   notes: {
     tray?: string
