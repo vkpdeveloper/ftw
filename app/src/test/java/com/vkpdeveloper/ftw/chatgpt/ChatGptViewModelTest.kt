@@ -375,15 +375,12 @@ class ChatGptViewModelTest {
         val chat = viewModel.historyState.value.items.single()
         viewModel.newChat()
 
-        // The title request runs in the background and can rename the chat after the list was read,
-        // so the page's title is checked against the list as it stands when the chat opens.
-        val title = viewModel.historyState.value.items.single { it.id == chat.id }.title
         viewModel.loadChat(chat.id)
         // Before any file is read the page has turned, titled, with a placeholder.
         assertFalse(viewModel.historyState.value.visible)
         assertTrue(viewModel.historyState.value.chatFromHistory)
         assertTrue(viewModel.uiState.value.loadingChat)
-        assertEquals(title.takeIf(String::isNotBlank), viewModel.uiState.value.chatTitle)
+        assertEquals(chat.title, viewModel.uiState.value.chatTitle)
 
         settleOn { !viewModel.uiState.value.loadingChat }
         assertEquals("Monday is gym.", viewModel.uiState.value.messages.last().text)
