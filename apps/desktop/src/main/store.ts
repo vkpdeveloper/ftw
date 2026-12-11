@@ -59,6 +59,7 @@ export const defaultSettings = (): Settings => ({
   hideDockInBackground: false,
   shareUsage: true,
   look: process.platform === 'darwin' ? 'liquid' : 'paper',
+  sendToMenus: true,
 })
 
 export const settingsStore = {
