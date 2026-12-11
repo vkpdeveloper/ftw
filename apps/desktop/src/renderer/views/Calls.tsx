@@ -71,7 +71,7 @@ export function Calls() {
       {contacts === null ? (
         <div className="px-2 pt-6 text-[13.5px] text-ink/45">
           The call rings on your phone. Answer it there, or use a headset paired with the phone.
-          {hasLog ? null : ' To see all your calls here, turn on Call history in CalmOS Link on the phone.'}
+          {hasLog ? null : ' To see all your calls here, turn on Settings > Computers > Call history on the phone.'}
         </div>
       ) : denied ? (
         <Empty title="Contacts are not shared" body="Allow contacts for CalmOS on the phone to search them here." />
@@ -103,13 +103,13 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'missed', label: 'Missed' },
 ]
 
-/** The phone's call history from CalmOS Link. It asks again on its own when the phone says the log changed. */
+/** The phone's call history (Settings > Computers > Call history on the phone). It asks again on its own when the phone says the log changed. */
 function History({ onDial }: { onDial: (number: string, name?: string) => Promise<void> }) {
   const [calls] = useRequest('calllog.list', { limit: 200 })
   const [filter, setFilter] = useState<Filter>('all')
   if (calls.state === 'loading') return <div className="pt-4"><Skeleton count={6} /></div>
   if (calls.state === 'error') {
-    const body = calls.code === 'denied' ? 'Allow call history for CalmOS Link on the phone.' : calls.message
+    const body = calls.code === 'denied' ? 'Turn on Call history in Settings > Computers on the phone.' : calls.message
     return <Empty title="Could not load call history" body={body} />
   }
   const list = filter === 'missed' ? calls.data.calls.filter(isMissed) : calls.data.calls
