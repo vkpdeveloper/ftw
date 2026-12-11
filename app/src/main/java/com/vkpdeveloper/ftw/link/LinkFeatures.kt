@@ -50,6 +50,7 @@ object LinkFeatures {
                 add("chats")
             }
             add("screen")
+            if (camera(context)) add(LinkCamera.FEATURE)
         }
     }
 
@@ -68,6 +69,8 @@ object LinkFeatures {
         val prefs = Prefs(context)
         return prefs.companionPhotos && PermissionStatus.isPhotosGranted(context)
     }
+
+    fun camera(context: Context): Boolean = Prefs(context).companionCamera && LinkCamera.available(context)
 
     fun screenTime(context: Context): Boolean {
         val prefs = Prefs(context)
@@ -91,6 +94,7 @@ object LinkFeatures {
         "assistant" -> Feature.COMPUTER_ASSISTANT
         "chats" -> Feature.COMPUTER_CHATS
         "screen" -> Feature.COMPUTER_SCREEN
+        "camera" -> if (type == "camera.capture" || type == "camera.start") Feature.COMPUTER_CAMERA else null
         "clip" -> Feature.COMPUTER_CLIPBOARD
         "link" -> Feature.COMPUTER_LINKS
         "file" -> Feature.COMPUTER_FILES

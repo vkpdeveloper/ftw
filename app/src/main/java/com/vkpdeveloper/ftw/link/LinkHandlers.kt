@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import android.util.Log
+import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -32,6 +33,10 @@ object LinkHandlers {
             }
             "screen.stop" -> {
                 ScreenMirror.stopFor(app, connection)
+                return true
+            }
+            "camera.stop" -> {
+                LinkCamera.stopFor(app, connection, liveOnly = true)
                 return true
             }
         }
@@ -161,12 +166,30 @@ object LinkHandlers {
             "screentime.days" -> LinkCalm.screenTime(context, m.optInt("days", 1))
 
             "screen.start" -> null.also { ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280)) }
+            "camera.capture" -> null.also {
+                requireCamera(context)
+                LinkCamera.capture(context, connection, id, m.optString("mode", LinkCamera.PHOTO))
+            }
+            "camera.start" -> null.also {
+                requireCamera(context)
+                LinkCamera.start(context, connection, id, m.optString("facing"), m.optInt("maxSize", 1280))
+            }
+            "camera.set" -> null.also {
+                requireCamera(context)
+                LinkCamera.set(connection, m) { state, error ->
+                    if (error != null) connection.replyError(id, error) else connection.reply(id, state ?: JSONObject())
+                }
+            }
             else -> throw LinkError.unsupported()
         }
     }
 
     private fun requireNotifications(context: Context) {
         if (!LinkFeatures.notifications(context)) throw LinkError.denied("Notifications are off in Settings > Computers")
+    }
+
+    private fun requireCamera(context: Context) {
+        if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
     }
 
     private val requests = LinkRichNotifications.REQUESTS + setOf(
@@ -182,5 +205,6 @@ object LinkHandlers {
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",
         "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
         "screen.start",
+        "camera.capture", "camera.start", "camera.set",
     )
 }

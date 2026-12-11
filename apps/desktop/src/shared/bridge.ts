@@ -2,6 +2,7 @@
 import type {
   Appearance,
   CallState,
+  CameraState,
   DeepState,
   DeviceStatus,
   Feature,
@@ -162,6 +163,24 @@ export interface CallAudioStatus {
   configured: boolean
 }
 
+/** Whether meeting apps can pick the phone camera here; see main/vcam.ts. */
+export interface VirtualCameraStatus {
+  supported: boolean
+  /** Ready to turn on now. */
+  ready: boolean
+  reason?: string
+  /** The loopback camera's name, as meeting apps list it. */
+  device?: string
+  /** A command for the person to run once, when the loopback camera is missing. */
+  setup?: string
+  checks: { label: string; ok: boolean; detail?: string }[]
+}
+
+/** A photo or scan from the phone camera, saved in Downloads. */
+export type CameraShotOutcome =
+  | { ok: true; name: string; path: string; copied: 'image' | 'file' | null }
+  | { ok: false; code: string; msg: string }
+
 /** A phone answer kept on disk from an earlier run; see main/cache.ts. */
 export interface CachedAnswer {
   phoneId: string
@@ -232,6 +251,15 @@ export interface Actions {
   /** Computer files and folders into [folder] on the phone. How many arrived. */
   filesUpload(folder: string, paths: string[]): Promise<number>
   openMirror(): Promise<void>
+  /** The phone camera window: a live picture, and the camera for meeting apps where the computer allows it. */
+  openCamera(): Promise<void>
+  /** Has the phone take a photo or scan a document, saves it in Downloads and copies it. */
+  cameraShot(mode: 'photo' | 'document'): Promise<CameraShotOutcome>
+  /** From the camera window: starts the live camera; its frames come as video pushes. */
+  cameraLive(params: RequestParams<'camera.start'>): Promise<RequestOutcome<'camera.start'>>
+  virtualCameraStatus(): Promise<VirtualCameraStatus>
+  /** Feeds the live camera to the loopback camera, or stops. The error says why it could not start. */
+  virtualCamera(on: boolean): Promise<{ on: boolean; error?: string }>
   openBar(): Promise<void>
   hideBar(): Promise<void>
   resizeBar(height: number): Promise<void>
@@ -279,6 +307,8 @@ export type PushEvent =
   | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
+  | { type: 'cameraState'; state: CameraState }
+  | { type: 'virtualCamera'; on: boolean; error?: string }
   | { type: 'otp'; code: string; appName: string }
   | { type: 'sms' }
   | { type: 'calllog' }
@@ -305,5 +335,5 @@ export interface CalmBridge {
   onState(listener: (snapshot: Snapshot) => void): () => void
   onPush(listener: (event: PushEvent) => void): () => void
   pathForFile(file: File): string
-  windowKind: 'main' | 'bar' | 'call' | 'mirror' | 'banner'
+  windowKind: 'main' | 'bar' | 'call' | 'mirror' | 'banner' | 'camera'
 }

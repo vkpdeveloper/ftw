@@ -24,6 +24,7 @@ import { calm, request, RequestError, useHasFeature, useNow, useSnapshot } from 
 import { bytesLabel, sendingLine } from '../lib/format'
 import { useNavigate } from '../lib/nav'
 import { openAddPhoneNext } from './Settings'
+import { CameraTiles } from './CameraTiles'
 import { AwayNote, Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Row, Segmented, SolidButton, softSpring, spring, useToast } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
@@ -325,6 +326,7 @@ function PhoneControls() {
                 </>
               ) : null}
               {hasScreen ? <Tile icon={SmartPhone01Icon} label="Show phone screen" tip="Show the phone screen here, the phone asks first" onClick={() => void calm.invoke('openMirror')} /> : null}
+              <CameraTiles Tile={Tile} />
             </div>
           </div>
         ) : null}

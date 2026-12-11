@@ -38,7 +38,7 @@ function keepLinksOutside(win: BrowserWindow) {
 }
 
 const PLACES_FILE = 'window.json'
-type Placed = 'main' | 'mirror'
+type Placed = 'main' | 'mirror' | 'camera'
 
 /** Where [name] was last left, if that screen is still connected. */
 function savedPlace(name: Placed): Rect | undefined {
@@ -173,6 +173,27 @@ export function createMirrorWindow(): BrowserWindow {
   })
   keepLinksOutside(win)
   rememberPlace(win, 'mirror')
+  win.once('ready-to-show', () => win.show())
+  load(win)
+  return win
+}
+
+/** The phone camera, landscape like the picture meeting apps get. */
+export function createCameraWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 800,
+    height: 520,
+    ...savedPlace('camera'),
+    minWidth: 360,
+    minHeight: 260,
+    title: 'Phone camera',
+    backgroundColor: '#000000',
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: webPreferences('camera'),
+  })
+  keepLinksOutside(win)
+  rememberPlace(win, 'camera')
   win.once('ready-to-show', () => win.show())
   load(win)
   return win

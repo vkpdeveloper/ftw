@@ -21,6 +21,7 @@ const screens: Record<CalmBridge['windowKind'], () => Promise<ComponentType>> = 
   call: () => import('./windows/CallPopup').then((m) => m.CallPopup),
   mirror: () => import('./windows/Mirror').then((m) => m.Mirror),
   banner: () => import('./windows/Banners').then((m) => m.Banners),
+  camera: () => import('./windows/PhoneCamera').then((m) => m.PhoneCamera),
 }
 if (calm.windowKind === 'bar' || calm.windowKind === 'call' || calm.windowKind === 'banner') document.body.classList.add('transparent')
 document.documentElement.dataset.os = navigator.userAgent.includes('Mac') ? 'mac' : 'other'

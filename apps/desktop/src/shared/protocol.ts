@@ -28,6 +28,8 @@ export const FEATURES = [
   'assistant',
   'chats',
   'screen',
+  /** Photos, document scans and the live camera; see camera.* below. */
+  'camera',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -320,6 +322,34 @@ export interface ScreenStarted {
   codec: 'avc'
 }
 
+/** The live phone camera as the computer shows it. */
+export interface CameraState {
+  /** Degrees to turn each frame clockwise so it stands upright. Changes when the phone turns. */
+  rotation: 0 | 90 | 180 | 270
+  facing: 'back' | 'front' | 'external'
+  torch: boolean
+  hasTorch: boolean
+  canSwitch: boolean
+}
+
+export interface CameraStarted extends CameraState {
+  stream: number
+  width: number
+  height: number
+  codec: 'avc'
+}
+
+/** A photo or scan taken on the phone; its bytes follow on [stream]. */
+export interface CameraShot {
+  stream: number
+  name: string
+  size: number
+  mime: string
+  mode: 'photo' | 'document'
+  /** Pages in a scan. */
+  pages?: number
+}
+
 type Empty = Record<string, never>
 
 /** Requests the desktop sends: [params, reply data]. */
@@ -376,6 +406,9 @@ export interface Requests {
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   'screen.start': [{ maxSize?: number }, ScreenStarted]
+  'camera.capture': [{ mode: 'photo' | 'document' }, CameraShot]
+  'camera.start': [{ facing?: 'back' | 'front'; maxSize?: number }, CameraStarted]
+  'camera.set': [{ facing?: 'back' | 'front'; torch?: boolean }, CameraState]
 }
 
 export type RequestType = keyof Requests
@@ -407,6 +440,9 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
+  'camera.state': CameraState
+  /** The live camera ended on the phone; [reason] in plain words when there is one. */
+  'camera.stop': { reason?: string }
   unpair: Empty
 }
 

@@ -245,6 +245,7 @@ object Link {
         mutable.update { state -> state.copy(connected = stillThere.associate { it.fingerprint to it.path }) }
         if (connection.ready) {
             ScreenMirror.stopFor(app, connection)
+            LinkCamera.stopFor(app, connection)
             LinkChats.onSessionEnded(connection.fingerprint)
             LinkWatchers.onSessionEnded(app, stillThere.isEmpty())
             LinkService.update(app)

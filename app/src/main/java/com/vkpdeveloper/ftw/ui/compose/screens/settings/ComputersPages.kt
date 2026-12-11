@@ -130,6 +130,17 @@ fun ComputersPage(
                 read = { prefs.companionScreenTime },
                 write = { prefs.companionScreenTime = it },
             )
+            var camera by remember { mutableStateOf(prefs.companionCamera) }
+            SwitchRow(
+                "Camera",
+                camera,
+                subtitle = "Let computers ask to use this phone's camera for photos, scans and as a webcam. You still tap on the phone each time.",
+            ) { on ->
+                prefs.companionCamera = on
+                camera = on
+                Link.sync(context)
+                Analytics.companionSetting(Analytics.CompanionSetting.CAMERA, on)
+            }
             TextMessagesRow()
         }
         SettingsNote("Deep mode, music, apps, lists and chats are always shared with paired computers.")
