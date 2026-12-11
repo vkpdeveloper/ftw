@@ -77,8 +77,15 @@ function freeFolderName(entries: PhoneEntry[]): string {
 export function Files() {
   const phone = useSnapshot().phone
   const has = useHasFeature('phonefiles')
-  const [roots] = useRequest('files.roots', has ? {} : null)
+  // Asked even while Phone files is off: a build without it answers unsupported, so the page doesn't point at a switch that isn't there.
+  const [roots, reload] = useRequest('files.roots', phone?.connected ? {} : null)
+  useEffect(() => {
+    if (has) reload()
+  }, [has, reload])
   if (!phone?.connected) return <Shell><AwayNote /></Shell>
+  if (roots.state === 'error' && roots.code === 'unsupported') {
+    return <Shell><Empty title="This phone does not share files" body="This version of ftw on the phone leaves phone files out. The full version shares them once you turn on Settings > Computers > Phone files." /></Shell>
+  }
   if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="On your phone, open Settings > Computers > Phone files." /></Shell>
   if (roots.state === 'error') return <Shell><Empty title={roots.code === 'denied' ? 'Turn on Phone files on your phone' : 'Could not open phone files'} body={roots.message} /></Shell>
   if (roots.state === 'loading') return <Shell><Skeleton count={8} /></Shell>

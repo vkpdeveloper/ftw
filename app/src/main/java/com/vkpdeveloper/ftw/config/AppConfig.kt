@@ -600,6 +600,10 @@ data class CompanionConfig(
     /** Computers still show what Do Not Disturb silences; only while [dndSync] is off. */
     val notifyDuringDnd: Boolean = false,
     val camera: Boolean = true,
+    /** Text messages and picture texts. Full build only. */
+    val texts: Boolean = false,
+    /** Call history. Full build only. */
+    val callLog: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -614,6 +618,8 @@ data class CompanionConfig(
         .put("dndSync", dndSync)
         .put("notifyDuringDnd", notifyDuringDnd)
         .put("camera", camera)
+        .put("texts", texts)
+        .put("callLog", callLog)
 
     companion object {
         fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
@@ -634,6 +640,8 @@ data class CompanionConfig(
             notifyDuringDnd = json.optBoolean("notifyDuringDnd", false),
             // Missing in configs from before the switch: the camera was always offered then.
             camera = json.optBoolean("camera", true),
+            texts = json.optBoolean("texts", false),
+            callLog = json.optBoolean("callLog", false),
         )
     }
 }

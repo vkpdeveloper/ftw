@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The full build (what GitHub releases ship): everything the Play build
+    leaves out for paired computers. Sending texts and picture texts, call
+    history, and phone files through All files access. Reading texts
+    (READ_SMS, RECEIVE_SMS) is in the main manifest for the money log.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Phone files. Android 11+: All files access, granted on its own
+         settings page. Android 10 and older: the storage permissions
+         (READ_EXTERNAL_STORAGE is in the main manifest), with legacy storage
+         so Android 10 allows plain file paths. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
+    <application android:requestLegacyExternalStorage="true">
+        <!-- Android's MMS service says how a picture text went. -->
+        <receiver
+            android:name="com.vkpdeveloper.ftw.link.phone.MmsSentReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

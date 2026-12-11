@@ -83,30 +83,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
-    <!-- Computers: text messages go through the CalmOS Link app, which holds
-         the SMS permissions. Only apps with ftw's signature may use its bridge;
-         both apps define the permission so either can be installed first. -->
-    <permission
-        android:name="${linkPackage}.permission.SMS_BRIDGE"
-        android:label="Read and send text messages through CalmOS Link"
-        android:protectionLevel="signature" />
-    <uses-permission android:name="${linkPackage}.permission.SMS_BRIDGE" />
-    <!-- Computers: call history goes through CalmOS Link too, which holds the
-         call log permission, behind its own signature permission. -->
-    <permission
-        android:name="${linkPackage}.permission.CALLS_BRIDGE"
-        android:label="Read call history through CalmOS Link"
-        android:protectionLevel="signature" />
-    <uses-permission android:name="${linkPackage}.permission.CALLS_BRIDGE" />
-    <!-- Computers: phone files go through CalmOS Link, which holds All files
-         access, behind the same kind of signature permission. -->
-    <permission
-        android:name="${linkPackage}.permission.FILES_BRIDGE"
-        android:label="Browse and change files through CalmOS Link"
-        android:protectionLevel="signature" />
-    <uses-permission android:name="${linkPackage}.permission.FILES_BRIDGE" />
+    <!-- Computers: sending texts, picture texts, call history and phone
+         files (SEND_SMS, READ_CALL_LOG, All files access) are declared in
+         src/full/AndroidManifest.xml, so the Play build never asks for them. -->
     <queries>
-        <package android:name="${linkPackage}" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

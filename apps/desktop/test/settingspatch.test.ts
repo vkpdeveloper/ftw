@@ -52,3 +52,8 @@ test('prototype keys never get through', () => {
   expect(Object.keys(clean)).toEqual([])
   expect(({} as Record<string, unknown>).shareUsage).toBeUndefined()
 })
+
+test('Nearby range and wait only take their listed values', () => {
+  expect(cleanSettingsPatch({ nearbyRange: 'any', nearbyGraceS: 60 }, defaults)).toEqual({ nearbyRange: 'any', nearbyGraceS: 60 })
+  expect(cleanSettingsPatch({ nearbyRange: 'far', nearbyGraceS: 1 }, defaults)).toEqual({})
+})

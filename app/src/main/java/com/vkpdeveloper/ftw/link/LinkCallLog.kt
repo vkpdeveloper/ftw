@@ -1,89 +1,58 @@
 package com.vkpdeveloper.ftw.link
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
-import android.os.IBinder
-import com.vkpdeveloper.ftw.BuildConfig
-import com.vkpdeveloper.ftw.link.calls.ICallsLink
-import com.vkpdeveloper.ftw.link.calls.ICallsListener
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.CallLog
+import com.vkpdeveloper.ftw.link.phone.CallsStore
 import org.json.JSONObject
 
 /**
- * `calllog`: the phone's call history. The call log permission lives in
- * CalmOS Link, like the SMS ones, so the launcher never holds it. Play allows
- * it there for syncing calls to the owner's own computer. The launcher binds
- * Link's calls service while a computer is connected, adds contact names
- * Link has no access to, and tells the computer when the history changes.
+ * `calllog`: the phone's call history, read by ftw itself (full build
+ * only, behind Settings > Computers > Call history, off by default). Adds
+ * contact names where the call log has none, and tells computers when the
+ * history changes while one is connected.
  */
 object LinkCallLog {
-    private const val ACTION = "com.vkpdeveloper.ftw.link.CALLS"
+    private val handler = Handler(Looper.getMainLooper())
+    private var observer: ContentObserver? = null
+    private val tell = Runnable { Link.broadcast(JSONObject().put("t", "calllog.changed")) }
 
-    @Volatile private var remote: ICallsLink? = null
-    @Volatile private var ready = false
-    private var connection: ServiceConnection? = null
+    /** True while the Call history switch is on and Android granted the call log. */
+    fun ready(context: Context): Boolean = CallsStore.ready(context)
 
-    private val listener = object : ICallsListener.Stub() {
-        override fun onChanged() {
-            Link.broadcast(JSONObject().put("t", "calllog.changed"))
-        }
-
-        override fun onReadyChanged(now: Boolean) {
-            if (now == ready) return
-            ready = now
-            Link.featuresChanged()
-        }
-    }
-
-    fun ready(): Boolean = remote != null && ready
-
+    /** Watches the call log while a computer is connected and call history is on; stops otherwise. */
     @Synchronized
-    fun bind(context: Context) {
-        if (connection != null) return
-        val appContext = context.applicationContext
-        if (!LinkSms.installed(appContext)) return
-        val next = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                val link = ICallsLink.Stub.asInterface(binder)
-                remote = link
-                runCatching { link.listen(listener) }
-                ready = runCatching { link.ready() }.getOrDefault(false)
-                Link.featuresChanged()
-            }
-
-            override fun onServiceDisconnected(name: ComponentName) {
-                remote = null
-                ready = false
-                Link.featuresChanged()
-            }
-
-            override fun onBindingDied(name: ComponentName) {
-                unbind(appContext)
-                bind(appContext)
+    fun sync(context: Context) {
+        val app = context.applicationContext
+        if (!Link.hasReady || !ready(app)) return stop(app)
+        if (observer != null) return
+        val next = object : ContentObserver(handler) {
+            // A call writes several rows and updates at once; one nudge is enough.
+            override fun onChange(selfChange: Boolean) {
+                handler.removeCallbacks(tell)
+                handler.postDelayed(tell, 1_000)
             }
         }
-        val intent = Intent(ACTION).setPackage(BuildConfig.LINK_PACKAGE)
-        // An older Link has no calls service: no binding, and no `calllog` feature.
-        val bound = runCatching { appContext.bindService(intent, next, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
-        if (bound) connection = next else runCatching { appContext.unbindService(next) }
+        val registered = runCatching {
+            app.contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, next)
+        }.isSuccess
+        if (registered) observer = next
     }
 
     @Synchronized
-    fun unbind(context: Context) {
-        val current = connection ?: return
-        connection = null
-        runCatching { remote?.unlisten(listener) }
-        runCatching { context.applicationContext.unbindService(current) }
-        remote = null
-        ready = false
+    fun stop(context: Context) {
+        val current = observer ?: return
+        observer = null
+        handler.removeCallbacks(tell)
+        runCatching { context.applicationContext.contentResolver.unregisterContentObserver(current) }
     }
 
-    /** `calllog.list`: newest first, with contact names where Link's cached name is missing. */
+    /** `calllog.list`: newest first, with contact names where the call log's cached name is missing. */
     fun list(context: Context, before: Long, limit: Int): JSONObject {
-        val link = remote ?: throw LinkError.unsupported("Update CalmOS Link on the phone for call history")
-        val result = JSONObject(link.history(before, limit))
-        result.optJSONObject("error")?.let { throw LinkError(it.optString("code", "failed"), it.optString("msg")) }
+        CallsStore.check(context)
+        val result = CallsStore.history(context, before, limit.coerceIn(1, 500))
         val calls = result.optJSONArray("calls")
         if (calls != null) {
             for (i in 0 until calls.length()) {

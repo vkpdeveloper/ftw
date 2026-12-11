@@ -36,6 +36,7 @@ internal object FeatureSnapshot {
         "daily_tip", "hide_amounts", "double_tap_lock", "backup_daily", "custom_folder",
         "companion_on", "paired_computers", "companion_notifications", "companion_calls",
         "companion_photos", "companion_phone_files", "companion_screen_time", "companion_camera",
+        "companion_texts", "companion_call_log",
     ) + PermissionStatus.Capability.entries.map { "granted_${it.key}" }
 
     fun collect(context: Context): Map<String, Any> {
@@ -94,6 +95,8 @@ internal object FeatureSnapshot {
             "companion_phone_files" to prefs.companionFiles,
             "companion_screen_time" to prefs.companionScreenTime,
             "companion_camera" to prefs.companionCamera,
+            "companion_texts" to prefs.companionTexts,
+            "companion_call_log" to prefs.companionCallLog,
         ) + granted
     }
 }

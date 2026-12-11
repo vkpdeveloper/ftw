@@ -51,9 +51,25 @@ android {
         // project key that is meant to ship inside apps; it cannot read data.
         buildConfigField "String", "POSTHOG_PROJECT_KEY", "\"phc_znSpaWKL6qC7Y4oSRyHw5eyBBfef4G2a7h9bEiMC8mo7\""
         buildConfigField "String", "POSTHOG_HOST", "\"https://us.i.posthog.com\""
-        // CalmOS Link (the :link app) holds the SMS permissions for Computers.
-        buildConfigField "String", "LINK_PACKAGE", "\"com.vkpdeveloper.ftw.link\""
-        manifestPlaceholders = [linkPackage: "com.vkpdeveloper.ftw.link"]
+    }
+
+    // Two builds of the same app (same applicationId, same signing):
+    //  - full: everything; what GitHub releases ship.
+    //  - play: for Google Play. Leaves out what paired computers would use
+    //    SEND_SMS, READ_CALL_LOG or All files access for (sending texts and
+    //    picture texts, call history, phone files), so it never declares them.
+    // Shared code checks BuildConfig.PHONE_SYNC_FULL; src/full/AndroidManifest.xml
+    // holds those permissions.
+    flavorDimensions "distribution"
+    productFlavors {
+        full {
+            dimension "distribution"
+            buildConfigField "boolean", "PHONE_SYNC_FULL", "true"
+        }
+        play {
+            dimension "distribution"
+            buildConfigField "boolean", "PHONE_SYNC_FULL", "false"
+        }
     }
 
     buildTypes {
@@ -68,8 +84,6 @@ android {
             debuggable true
             minifyEnabled false
             applicationIdSuffix ".debug"
-            buildConfigField "String", "LINK_PACKAGE", "\"com.vkpdeveloper.ftw.link.debug\""
-            manifestPlaceholders = [linkPackage: "com.vkpdeveloper.ftw.link.debug"]
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -77,11 +91,6 @@ android {
         viewBinding = true
         buildConfig = true
         compose = true
-        aidl = true
-    }
-    // The SMS bridge's interface lives with CalmOS Link; both apps compile it.
-    sourceSets {
-        main.aidl.srcDirs += '../link/src/main/aidl'
     }
     lint {
         disable "MissingTranslation", "NullSafeMutableLiveData"

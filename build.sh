@@ -5,10 +5,10 @@ set -euo pipefail
 SCRIPT_DIR="${0:A:h}"
 cd "$SCRIPT_DIR"
 
-APK_PATH="${APK_PATH:-$SCRIPT_DIR/app/build/outputs/apk/release/app-release.apk}"
+APK_PATH="${APK_PATH:-$SCRIPT_DIR/app/build/outputs/apk/full/release/app-full-release.apk}"
 
-echo "Building release APK..."
-./gradlew assembleRelease
+echo "Building release APK (full flavor)..."
+./gradlew :app:assembleFullRelease
 
 if [[ ! -f "$APK_PATH" ]]; then
   echo "Release APK not found at: $APK_PATH" >&2

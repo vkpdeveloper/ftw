@@ -132,6 +132,9 @@ object AppConfigStore {
         Prefs.COMPANION_DND_SYNC,
         Prefs.COMPANION_NOTIFY_DURING_DND,
         Prefs.COMPANION_CAMERA,
+        Prefs.COMPANION_FILES,
+        Prefs.COMPANION_TEXTS,
+        Prefs.COMPANION_CALL_LOG,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -539,6 +542,8 @@ object AppConfigStore {
             dndSync = prefs.companionDndSync,
             notifyDuringDnd = prefs.companionNotifyDuringDnd,
             camera = prefs.companionCamera,
+            texts = prefs.companionTexts,
+            callLog = prefs.companionCallLog,
         ),
     )
 
@@ -697,6 +702,8 @@ object AppConfigStore {
             prefs.companionDndSync = it.dndSync
             prefs.companionNotifyDuringDnd = it.notifyDuringDnd
             prefs.companionCamera = it.camera
+            prefs.companionTexts = it.texts
+            prefs.companionCallLog = it.callLog
             prefs.companionEnabled = it.enabled
             com.vkpdeveloper.ftw.link.Link.sync(context)
         }

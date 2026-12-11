@@ -81,7 +81,7 @@ Enable **Assistant over apps** at the top of AI settings after connecting ChatGP
 - Recording stops when the capsule loses focus. The idle marker does not listen or call AI. Android and protected screens can hide overlays.
 - Disable the marker in AI settings or its ongoing notification. The enabled state and position mirror to `<root>/config.json`.
 
-The marker uses Android's `specialUse` foreground service type. Play distribution requires declaring this use in Play Console. Test cross-app interaction on an isolated emulator with `./gradlew :app:connectedDebugAndroidTest`.
+The marker uses Android's `specialUse` foreground service type. Play distribution requires declaring this use in Play Console. Test cross-app interaction on an isolated emulator with `./gradlew :app:connectedFullDebugAndroidTest`.
 
 ### Other
 
@@ -151,10 +151,19 @@ git clone https://github.com/vkpdeveloper/ftw.git
 cd ftw
 ```
 
+### Two builds: `full` and `play`
+
+The app has two product flavors. Both use the same package id.
+
+- **`full`** is the build we release on GitHub. With the companion app on your computer it can read and send your texts (picture and group texts included), show your call history and browse your phone's files. These need `SEND_SMS`, `READ_CALL_LOG` and All files access, each turned on by its own switch in **Settings → Computers**.
+- **`play`** is for Google Play. It leaves out texts, call history and phone files entirely, so its manifest never declares `SEND_SMS`, `RECEIVE_MMS`, `READ_CALL_LOG`, `MANAGE_EXTERNAL_STORAGE` or `WRITE_EXTERNAL_STORAGE`. The code is shared and gated by `BuildConfig.PHONE_SYNC_FULL`.
+
+Gradle tasks carry the flavor name: `assembleFullDebug`, `installFullRelease`, `assemblePlayRelease`, and so on. APKs land in `app/build/outputs/apk/<flavor>/<type>/app-<flavor>-<type>.apk`.
+
 ### Debug build (fastest, with developer logs)
 
 ```bash
-./gradlew :app:installDebug
+./gradlew :app:installFullDebug
 ```
 
 This builds and installs the debug APK on the first connected device. Package id is `com.vkpdeveloper.ftw.debug` so it can coexist with a release build.
@@ -182,7 +191,7 @@ Then build and install:
 ./build.sh
 ```
 
-`build.sh` runs `assembleRelease`, finds the first connected device whose model matches `$ADB_MODEL` (default `A063`, the Nothing Phone identifier), and runs `adb install` on it. Override the model:
+`build.sh` runs `:app:assembleFullRelease`, finds the first connected device whose model matches `$ADB_MODEL` (default `A063`, the Nothing Phone identifier), and runs `adb install` on it. Override the model:
 
 ```bash
 ADB_MODEL=Pixel_7 ./build.sh
@@ -191,10 +200,10 @@ ADB_MODEL=Pixel_7 ./build.sh
 Or just use Gradle directly to install on whichever device is connected:
 
 ```bash
-./gradlew :app:installRelease
+./gradlew :app:installFullRelease
 ```
 
-The release APK lands at `app/build/outputs/apk/release/app-release.apk` if you want to sideload it elsewhere.
+The release APK lands at `app/build/outputs/apk/full/release/app-full-release.apk` if you want to sideload it elsewhere. For the Play build, use `./gradlew :app:assemblePlayRelease` (or `bundlePlayRelease` for an app bundle).
 
 ### Automated APKs and tagged releases
 
@@ -224,7 +233,7 @@ adb shell cmd role add-role-holder android.app.role.HOME com.vkpdeveloper.ftw
 Use lint as the default verification step before opening a PR:
 
 ```bash
-./gradlew :app:lintDebug
+./gradlew :app:lintFullDebug
 ```
 
 ---
@@ -252,6 +261,9 @@ FTW requests these on first run; granting them is optional but unlocks features:
 | `BIND_ACCESSIBILITY_SERVICE` | double-tap-to-lock + global gestures (screenshot, recents, etc.) on Android 9+ |
 | `BIND_DEVICE_ADMIN` | double-tap-to-lock fallback on pre-Android-9 devices |
 | Health Connect (steps) | today's steps in the glance bar |
+| `SEND_SMS` (full build only) | send texts and picture texts from your computer (Settings → Computers → Text messages) |
+| `READ_CALL_LOG` (full build only) | show recent calls on your computer (Settings → Computers → Call history, off by default) |
+| All files access (full build only) | browse and add phone files from your computer (Settings → Computers → Phone files) |
 
 ---
 

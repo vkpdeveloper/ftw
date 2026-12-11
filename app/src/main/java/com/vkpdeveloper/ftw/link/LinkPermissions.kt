@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import androidx.core.content.edit
+import com.vkpdeveloper.ftw.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -20,6 +21,8 @@ data class LinkAccess(
     val types: Set<String>,
     /** What a computer gets before anyone chooses. On keeps what pairing gave before this existed. */
     val defaultOn: Boolean = true,
+    /** Only the full build has it, so the Play build doesn't list it. */
+    val fullOnly: Boolean = false,
 ) {
     fun covers(type: String): Boolean = types.any { if (it.endsWith(".")) type.startsWith(it) else type == it }
 }
@@ -42,12 +45,12 @@ object LinkPermissions {
     val all: List<LinkAccess> = listOf(
         LinkAccess("notifications", "Notifications", setOf("notifications"), setOf("notif.", "live.state")),
         LinkAccess("codes", "Sign-in codes", setOf("otp"), setOf("otp")),
-        LinkAccess("messages", "Text messages", setOf("sms", LinkFeatures.MMS), setOf("sms.", "mms.")),
+        LinkAccess("messages", "Text messages", setOf("sms", LinkFeatures.MMS), setOf("sms.", "mms."), fullOnly = true),
         LinkAccess("calls", "Calls and contacts", setOf("calls", LinkFeatures.CALL_LOG), setOf("call.", "contacts.", "calllog.")),
         LinkAccess("clipboard", "Clipboard", setOf("clipboard", LinkClipboard.IMAGE_FEATURE), setOf("clip.")),
         LinkAccess("files", "Send files and links", setOf("files", "links"), setOf("file.offer", "link.open")),
         LinkAccess("photos", "Photos and videos", setOf("photos", LinkFeatures.VIDEOS), setOf("photos.")),
-        LinkAccess("phonefiles", "Phone files", setOf("phonefiles"), setOf("files.")),
+        LinkAccess("phonefiles", "Phone files", setOf("phonefiles"), setOf("files."), fullOnly = true),
         LinkAccess("device", "Battery, ringer and Find my phone", setOf("device"), setOf("device.", "ringer.", "dnd.", "find.")),
         LinkAccess("media", "Music", setOf("media"), setOf("media.")),
         LinkAccess("apps", "Open apps", setOf("apps"), setOf("apps.", "app.open", "app.shortcuts")),
@@ -60,6 +63,9 @@ object LinkPermissions {
         LinkAccess("camera", "Phone camera", setOf(LinkCamera.FEATURE), setOf("camera.")),
         LinkAccess("nearby", "Nearby", setOf(LinkProximity.FEATURE), setOf("proximity.")),
     )
+
+    /** What a computer's own page lists: everything this build can share. */
+    val shown: List<LinkAccess> get() = if (BuildConfig.PHONE_SYNC_FULL) all else all.filterNot { it.fullOnly }
 
     /** Per computer fingerprint, the choices made so far: key -> on. */
     private val mutable = MutableStateFlow<Map<String, Map<String, Boolean>>>(emptyMap())

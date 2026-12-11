@@ -105,7 +105,7 @@ object LinkHandlers {
             "sms.threads" -> LinkSms.threads(context, m.optInt("limit", 50).coerceIn(1, 200))
             "sms.messages" -> LinkSms.messages(context, m.optLong("threadId"), m.optLong("before", 0), m.optInt("limit", 50).coerceIn(1, 200))
             "sms.send" -> {
-                LinkSms.send(m.optString("address"), m.optString("body"))
+                LinkSms.send(context, m.optString("address"), m.optString("body"))
                 ok
             }
 
@@ -114,8 +114,8 @@ object LinkHandlers {
             "call.dial" -> ok.also { LinkCalls.dial(context, m.optString("number")) }
             "contacts.search" -> LinkCalls.searchContacts(context, m.optString("q"))
             "calllog.list" -> LinkCallLog.list(context, m.optLong("before", 0), m.optInt("limit", 100).coerceIn(1, 500))
-            "sms.thumb" -> LinkMms.thumb(m.optString("partId"))
-            "sms.part" -> null.also { LinkMms.part(connection, id, m.optString("partId")) }
+            "sms.thumb" -> LinkMms.thumb(context, m.optString("partId"))
+            "sms.part" -> null.also { LinkMms.part(context, connection, id, m.optString("partId")) }
 
             "photos.recent" -> LinkFiles.recent(
                 context,

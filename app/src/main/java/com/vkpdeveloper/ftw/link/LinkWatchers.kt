@@ -61,8 +61,8 @@ object LinkWatchers {
         LinkMedia.stop()
         LinkLive.reset()
         LinkCalls.stop(app)
-        LinkSms.unbind(app)
-        LinkPhoneFiles.unbind(app)
+        LinkSms.stop(app)
+        LinkCallLog.stop(app)
         ScreenMirror.stop(app)
         LinkCamera.stop(app)
         LinkScreenshots.stop(app)
@@ -73,9 +73,8 @@ object LinkWatchers {
         val app = context.applicationContext
         if (!Link.hasReady) return
         if (LinkFeatures.calls(app)) LinkCalls.start(app) else LinkCalls.stop(app)
-        // CalmOS Link may have been installed since the session started.
-        LinkSms.bind(app)
-        if (LinkPhoneFiles.enabled(app)) LinkPhoneFiles.bind(app) else LinkPhoneFiles.unbind(app)
+        LinkSms.sync(app)
+        LinkCallLog.sync(app)
         if (!LinkFeatures.camera(app)) LinkCamera.turnedOff(app)
         Link.featuresChanged()
         LinkLive.publish(app)
@@ -87,8 +86,8 @@ object LinkWatchers {
         LinkDevice.start(app)
         LinkMedia.start(app)
         LinkCalls.start(app)
-        LinkSms.bind(app)
-        LinkPhoneFiles.bind(app)
+        LinkSms.sync(app)
+        LinkCallLog.sync(app)
         LinkScreenshots.start(app)
         val scope = Link.scope
         jobs = listOf(

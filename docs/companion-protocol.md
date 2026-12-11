@@ -62,7 +62,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 
 | t | From | Fields | Notes |
 |---|---|---|---|
-| `hello` | both | `v:1`, `app` (version string), `features: string[]`, `usage?` (phone only, below) | First message after the handshake. `features` lists what this side can do right now, using the group names below (e.g. `"sms"` only if the CalmOS Link app is installed and allowed). The phone sends it again whenever a feature or its Share anonymous usage switch changes. |
+| `hello` | both | `v:1`, `app` (version string), `features: string[]`, `usage?` (phone only, below) | First message after the handshake. `features` lists what this side can do right now, using the group names below (e.g. `"sms"` only while Settings > Computers > Text messages is on and Android allows it). The phone sends it again whenever a feature or its Share anonymous usage switch changes. |
 | `ping` / `pong` | both | | Ping every 20 s. Drop the connection after 60 s with nothing received. |
 | `unpair` | both | | The other side forgets this device and closes. |
 | `appearance` | phone | `theme: "dark"\|"light"`, `ink: "#RRGGBB"`, `font: string` | Sent after hello and on change. The desktop matches the phone's look. `font` is the launcher font's id (`FtwFont.id`, such as `geist`, `figtree`, `jetbrains_mono`, `system`), never its display name. |
@@ -125,7 +125,9 @@ The desktop also opens a notification on the computer itself, with no message: i
 
 The desktop copies it to the clipboard and shows it. It clears the clipboard after 60 s if the clipboard still holds the code.
 
-### `sms` (needs the CalmOS Link app on the phone)
+### `sms` (ftw's full build, Settings > Computers > Text messages)
+
+ftw reads texts from Android's SMS store and sends them through `SmsManager` itself, with `READ_SMS`, `RECEIVE_SMS` and `SEND_SMS`. Only the `full` build declares `SEND_SMS`; the `play` build never lists `sms` or `mms` and answers `sms.*` and `mms.send` with `unsupported`. With the switch off or a permission missing, requests answer `denied`.
 
 | t | From | Fields |
 |---|---|---|
@@ -134,14 +136,14 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `sms.send` | desktop, request | `address`, `body` |
 | `sms.new` | phone | `message` (same shape as above) |
 
-#### Picture and group texts (`mms`, needs CalmOS Link with its MMS service)
+#### Picture and group texts (`mms`, listed with `sms`)
 
-The phone lists `mms` while Link's Text messages switch is on and Link is new enough to have its MMS service. Reading needs nothing new on the wire: `sms.threads`, `sms.messages` and `sms.new` carry MMS too, with these fields added. A computer that does not know them still sees each MMS's words as `body`.
+The phone lists `mms` whenever it lists `sms` (a phone that lists `sms` without `mms` runs an older ftw). Reading needs nothing new on the wire: `sms.threads`, `sms.messages` and `sms.new` carry MMS too, with these fields added. A computer that does not know them still sees each MMS's words as `body`.
 
 - Thread: `addresses?: string[]` and `names?: string[]` (contact names in the same order, `""` when unknown) list everyone in a group thread, with `group: true`. `address` stays the first of them. `snippet` for a thread whose newest message is an MMS is its words, else `Photo`, `Video`, `Audio`, `Contact`, `Attachment` or `Picture message`.
 - Message: `id` starts `mms:`; `mms: true`; `parts?: [{partId, mime, name?}]` for its pictures and other attachments (never its words or layout); `recipients?: string[]` on a group MMS; `name?` (the sender's contact name); `waiting: true` with an empty `body` for one the phone's texting app has not downloaded yet. On a received MMS, `address` is the sender; on a sent one, the first recipient.
 
-Link is not the phone's texting app, so it never downloads an MMS itself: it reads what the texting app stored, and reports a received MMS as `sms.new` once that app has downloaded it. RCS chats are not in Android's message store and have no public API, so they never show; replying to an RCS notification still works through `notif.reply`.
+ftw is not the phone's texting app, so it never downloads an MMS itself: it reads what the texting app stored, and reports a received MMS as `sms.new` once that app has downloaded it. RCS chats are not in Android's message store and have no public API, so they never show; replying to an RCS notification still works through `notif.reply`.
 
 | t | From | Fields |
 |---|---|---|
@@ -149,7 +151,7 @@ Link is not the phone's texting app, so it never downloads an MMS itself: it rea
 | `sms.part` | desktop, request | `partId` -> `stream`, `name`, `size`, `mime`, then the attachment's bytes on `stream`, as the phone stored them |
 | `mms.send` | desktop, request | `addresses: string[]` (one or more, at most 20), `body?`, `attachments?: [{stream, name, size, mime}]` -> `{}` once Android has the message to send. The desktop streams each attachment right after the request, as with `chats.send`. The phone shrinks pictures to JPEGs that fit the carrier's MMS limit (Android's carrier config, 300 KB when it does not say) and refuses anything else that does not fit. At most 10 attachments. A plain text to one person still goes as `sms.send`. |
 
-Android stores a sent MMS itself because Link is not the default texting app, the same as a sent SMS, so it shows up in `sms.messages` once the carrier takes it.
+Android stores a sent MMS itself because ftw is not the default texting app, the same as a sent SMS, so it shows up in `sms.messages` once the carrier takes it.
 
 ### `calls`
 
@@ -160,9 +162,9 @@ Android stores a sent MMS itself because Link is not the default texting app, th
 | `call.dial` | desktop, request | `number` |
 | `contacts.search` | desktop, request | `q` -> `contacts: [{name, numbers: string[]}]` |
 
-#### Call history (`calllog`, needs CalmOS Link with Call history on)
+#### Call history (`calllog`, ftw's full build, Settings > Computers > Call history)
 
-The phone lists `calllog` while Link's Call history switch is on and Android lets Link read the call log. The call log permission lives only in Link, as the SMS ones do; Play allows it there for syncing calls to the owner's devices. The launcher never holds it.
+The phone lists `calllog` while Settings > Computers > Call history is on (off until turned on) and Android lets ftw read the call log (`READ_CALL_LOG`). Only the `full` build declares that permission; the `play` build never lists `calllog` and answers `calllog.list` with `unsupported`.
 
 | t | From | Fields |
 |---|---|---|
@@ -327,11 +329,11 @@ Every use is confirmed on the phone: the camera app or document scanner opens th
 
 The phone remote (`remote`) and nearby detection (`proximity`) are in [companion-protocol-remote.md](companion-protocol-remote.md).
 
-### `phonefiles` (needs CalmOS Link with All files access)
+### `phonefiles` (ftw's full build, Settings > Computers > Phone files)
 
-A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS Link manage all files. ftw never holds that access: it passes each call to Link's `FilesLinkService` (signature permission `com.vkpdeveloper.ftw.link.permission.FILES_BRIDGE`, so only apps signed with our key can bind it).
+A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets ftw manage all files: All files access (`MANAGE_EXTERNAL_STORAGE`) on Android 11 and newer, the storage permissions on 10 and older. Only the `full` build declares these; the `play` build never lists `phonefiles` and answers `files.*` with `unsupported`.
 
-Paths are absolute phone paths. Link resolves each one to its canonical form and refuses (`denied`) anything outside a shared storage root (`/storage/emulated/0`, SD cards), so `..`, symlinks out and `/data` all fail. Names in `name` are one segment: no `/`, `.`, `..`, NUL or more than 255 bytes. Hidden files are listed; the desktop hides names that start with a dot.
+Paths are absolute phone paths. The phone resolves each one to its canonical form and refuses (`denied`) anything outside a shared storage root (`/storage/emulated/0`, SD cards), so `..`, symlinks out and `/data` all fail. Names in `name` are one segment: no `/`, `.`, `..`, NUL or more than 255 bytes. Hidden files are listed; the desktop hides names that start with a dot.
 
 `entry` is `{name, path, dir, size, modified, mime?}` (`modified` in ms, `size` 0 for folders).
 
@@ -346,9 +348,15 @@ Paths are absolute phone paths. Link resolves each one to its canonical form and
 | `files.rename` | desktop, request | `path`, `name` (new name, same folder) -> `entry`. `busy` if the name is taken. |
 | `files.delete` | desktop, request | `paths: string[]` -> `deleted`. Folders go with everything in them. Every path is checked before anything is deleted; roots are refused. |
 
-Errors: `denied` (Phone files off, access not granted, or a path outside shared storage), `not_found`, `busy`, `failed`, `unsupported` (Link missing).
+Errors: `denied` (Phone files off, access not granted, or a path outside shared storage), `not_found`, `busy`, `failed`, `unsupported` (the `play` build).
 
-Play: All files access (`MANAGE_EXTERNAL_STORAGE`) lives only in CalmOS Link, so a refusal never blocks ftw. Publishing Link with it needs the Permissions Declaration Form in Play Console (App content > Sensitive app permissions). Pick the "File management" permitted use. Say that Link lets the owner browse, download, add, rename and delete files across the phone's shared storage from their own paired computer. Also say why the Storage Access Framework and MediaStore are not enough: the computer works on whole folders, chosen remotely, so no file picker can be shown on the phone. Link's store listing and description must say this plainly too, and a short video should show a computer doing it. Risk: Play approves this for apps whose core purpose is file management. Link's other job is texts, and Play restated its minimum scope rules on 2026-10-29, so a refusal is likely. If Play refuses, ship Link without the permission (Phone files stays off) or offer the files build outside Play.
+Play: see [Google Play and the two builds](#google-play-and-the-two-builds) below.
+
+## Google Play and the two builds
+
+ftw has two builds with the same package id. `full` (what GitHub releases ship) holds everything above itself: reading and sending texts and picture texts, call history and phone files, each behind its own switch in Settings > Computers. `play` leaves out sending texts and MMS, call history and phone files, so its manifest never declares `SEND_SMS`, `RECEIVE_MMS`, `READ_CALL_LOG`, `MANAGE_EXTERNAL_STORAGE` or `WRITE_EXTERNAL_STORAGE`. It never lists `sms`, `mms`, `calllog` or `phonefiles`, hides their switches and their rows on a computer's access page, and answers their requests with `unsupported`. `READ_SMS` and `RECEIVE_SMS` stay in both builds for the money log and sign-in codes (`otp`).
+
+Why `play` exists: publishing `full` on Play would need the SMS and Call Log Permissions Declaration, whose cross-device sync exception requires that syncing be the app's core purpose, which a launcher is unlikely to pass. It would also need the All files access declaration, which Play approves for apps whose core purpose is file management, so that is unlikely too.
 
 ## Feature group names for `hello.features`
 

@@ -69,8 +69,8 @@ export function Messages() {
     return (
       <Shell>
         <Empty
-          title="Texts need the CalmOS Link app"
-          body="Android only lets a texting app read and send SMS. Install CalmOS Link on the phone, then come back here."
+          title="This phone does not share texts"
+          body="This version of ftw on the phone leaves texts out. The full version shares them once you turn on Settings > Computers > Text messages."
         />
       </Shell>
     )
@@ -217,7 +217,7 @@ function Conversation({
     // One person and only words go as a plain SMS; a group or a picture goes as MMS.
     const mms = to.length > 1 || paths.length > 0
     if (mms && !hasMms) {
-      toast('Group and picture texts need a newer CalmOS Link on the phone')
+      toast('Group and picture texts need a newer ftw on the phone')
       return
     }
     setSending(true)
@@ -236,7 +236,7 @@ function Conversation({
     } catch (error) {
       toast(
         error instanceof RequestError && error.code === 'unsupported'
-          ? 'Sending texts needs the CalmOS Link app on the phone'
+          ? 'This version of ftw on the phone cannot send texts'
           : error instanceof RequestError
             ? error.message
             : 'The phone did not respond',

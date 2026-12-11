@@ -22,6 +22,10 @@
 | Async Operations | Kotlin Coroutines |
 | Build System | Gradle (Kotlin DSL) |
 
+### Build flavors
+
+`:app` has two product flavors with the same package id. `full` is the released build and can share texts, call history and phone files with the computer companion. `play` leaves those out for Google Play: its manifest (`app/src/play/AndroidManifest.xml`) removes `SEND_SMS`, `RECEIVE_MMS`, `READ_CALL_LOG`, `MANAGE_EXTERNAL_STORAGE` and `WRITE_EXTERNAL_STORAGE`, and shared code checks `BuildConfig.PHONE_SYNC_FULL`. Permissions only `full` needs go in `app/src/full/AndroidManifest.xml`. Gradle tasks carry the flavor, e.g. `:app:testFullDebugUnitTest`, `:app:lintFullDebug`, `:app:compilePlayDebugKotlin`.
+
 ---
 
 ## Design Philosophy & Rules

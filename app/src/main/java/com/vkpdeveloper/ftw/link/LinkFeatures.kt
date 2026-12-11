@@ -16,7 +16,7 @@ object LinkFeatures {
     /** Videos in photos.recent. Sent only to a computer whose hello lists it, so older ones never see one. */
     const val VIDEOS = "videos"
 
-    /** Picture and group texts, and call history: both need a CalmOS Link new enough to have them. */
+    /** Picture and group texts, and call history: full build only, like `sms` and `phonefiles`. */
     const val MMS = "mms"
     const val CALL_LOG = "calllog"
 
@@ -27,10 +27,12 @@ object LinkFeatures {
         return buildList {
             if (notifications(context)) add("notifications")
             if (listener || PermissionStatus.isSmsGranted(context)) add("otp")
-            if (LinkSms.ready(context)) add("sms")
-            if (LinkSms.ready(context) && LinkMms.ready()) add(MMS)
+            if (LinkSms.ready(context)) {
+                add("sms")
+                add(MMS)
+            }
             if (calls(context)) add("calls")
-            if (LinkCallLog.ready()) add(CALL_LOG)
+            if (LinkCallLog.ready(context)) add(CALL_LOG)
             if (prefs.companionClipboard) add("clipboard")
             add(LinkClipboard.IMAGE_FEATURE)
             add("files")

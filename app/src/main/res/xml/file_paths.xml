@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="camera" path="camera/" />
+    <!-- Picture texts waiting for Android's MMS service to send them (full build). -->
+    <cache-path name="mms" path="mms/" />
     <files-path name="chat" path="chat_attachments/" />
     <!-- Copied images in clipboard history, so other apps can paste them. -->
     <files-path name="clipboard" path="clipboard/" />

@@ -1,7 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import android.content.Intent
-import android.net.Uri
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,7 +42,6 @@ import com.vkpdeveloper.ftw.link.LinkPeer
 import com.vkpdeveloper.ftw.link.LinkPeers
 import com.vkpdeveloper.ftw.link.LinkQrPairing
 import com.vkpdeveloper.ftw.link.LinkQrState
-import com.vkpdeveloper.ftw.link.LinkSms
 import com.vkpdeveloper.ftw.link.LinkWire
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
@@ -138,6 +135,7 @@ fun ComputersPage(
                 read = { prefs.companionCalls },
                 write = { prefs.companionCalls = it },
             )
+            TextsAndCallHistoryRows(prefs, onEnable)
             PhotosRow(prefs, onEnable)
             PhoneFilesRow(prefs, onEnable)
             FeatureSwitch(
@@ -160,10 +158,10 @@ fun ComputersPage(
                 Link.sync(context)
                 Analytics.companionSetting(Analytics.CompanionSetting.CAMERA, on)
             }
-            TextMessagesRow()
             NavRow("Control from computers", value = phoneControlValue(context)) { openControl = true }
         }
         SettingsNote("Deep mode, music, apps, lists and chats are always on here. Tap a computer to choose what it can use.")
+        OldLinkNote()
     }
 }
 
@@ -374,53 +372,63 @@ private fun PhotosRow(prefs: Prefs, onEnable: EnableCapability) {
     }
 }
 
-/** Phone files: All files access belongs to CalmOS Link, so this needs Link and its grant. */
+/** Phone files: ftw's own All files access. The Play build leaves it out. */
 @Composable
 private fun PhoneFilesRow(prefs: Prefs, onEnable: EnableCapability) {
-    val context = LocalContext.current
-    var installed by remember { mutableStateOf(LinkSms.installed(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = LinkSms.installed(context) }
-    if (!installed) {
-        GetLinkRow("Phone files")
-        return
-    }
+    if (!BuildConfig.PHONE_SYNC_FULL) return
     FeatureSwitch(
         title = "Phone files",
         setting = Analytics.CompanionSetting.PHONE_FILES,
         capability = Capability.PHONE_FILES,
-        why = "To browse, download and add files on your phone from your computer. CalmOS Link holds this access, not CalmOS.",
+        why = "To browse, download and add files on your phone from your computer.",
         onEnable = onEnable,
         read = { prefs.companionFiles },
         write = { prefs.companionFiles = it },
     )
 }
 
-/** Texts and call history live in the separate CalmOS Link app, which holds the SMS and call log permissions. */
+/**
+ * Text messages (picture texts too) and call history, each with its own
+ * switch and Android permissions. Call history stays off until turned on.
+ * The Play build leaves both out.
+ */
 @Composable
-private fun TextMessagesRow() {
-    val context = LocalContext.current
-    var installed by remember { mutableStateOf(LinkSms.installed(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = LinkSms.installed(context) }
-    if (installed) {
-        NavRow("Texts and call history", value = "CalmOS Link") {
-            context.packageManager.getLaunchIntentForPackage(BuildConfig.LINK_PACKAGE)?.let(context::startActivity)
-        }
-    } else {
-        GetLinkRow("Texts and call history")
-    }
+private fun TextsAndCallHistoryRows(prefs: Prefs, onEnable: EnableCapability) {
+    if (!BuildConfig.PHONE_SYNC_FULL) return
+    FeatureSwitch(
+        title = "Call history",
+        setting = Analytics.CompanionSetting.CALL_LOG,
+        capability = Capability.CALL_LOG,
+        why = "To see your recent calls on your computer and call back from there.",
+        onEnable = onEnable,
+        read = { prefs.companionCallLog },
+        write = { prefs.companionCallLog = it },
+    )
+    FeatureSwitch(
+        title = "Text messages",
+        setting = Analytics.CompanionSetting.TEXTS,
+        capability = Capability.TEXTS,
+        why = "To read and send your texts, picture and group texts included, from your computer.",
+        onEnable = onEnable,
+        read = { prefs.companionTexts },
+        write = { prefs.companionTexts = it },
+    )
 }
 
-/** A feature that lives in CalmOS Link: opens Link's store page to install it. */
+/** Texts, call history and phone files used to need the separate CalmOS Link app; ftw does them itself now. */
 @Composable
-private fun GetLinkRow(title: String) {
+private fun OldLinkNote() {
+    if (!BuildConfig.PHONE_SYNC_FULL) return
     val context = LocalContext.current
-    NavRow(title, value = "Get CalmOS Link") {
-        // The release id, also from debug builds: only the release is in the store.
-        val id = BuildConfig.LINK_PACKAGE.removeSuffix(".debug")
-        val page = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$id"))
-        runCatching { context.startActivity(page) }
-    }
+    var installed by remember { mutableStateOf(oldLinkInstalled(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = oldLinkInstalled(context) }
+    if (installed) SettingsNote("ftw shares texts, call history and phone files itself now, so you can uninstall the CalmOS Link app.")
 }
+
+private val OLD_LINK_PACKAGES = listOf("com.vkpdeveloper.ftw.link", "com.vkpdeveloper.ftw.link.debug")
+
+private fun oldLinkInstalled(context: android.content.Context): Boolean =
+    OLD_LINK_PACKAGES.any { runCatching { context.packageManager.getPackageInfo(it, 0) }.isSuccess }
 
 /**
  * Pair a computer: open for two minutes while this page shows. A computer
