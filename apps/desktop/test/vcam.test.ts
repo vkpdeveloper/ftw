@@ -14,9 +14,10 @@ function fakeSys() {
     mkdirSync(real, { recursive: true })
     writeFileSync(join(real, 'name'), `${name}\n`)
     mkdirSync(join(root, 'class'), { recursive: true })
-    symlinkSync(real, join(root, 'class', entry))
+    // A junction on Windows needs no admin rights; Linux ignores the type.
+    symlinkSync(real, join(root, 'class', entry), 'junction')
   }
-  add('video0', 'pci0000:00/usb1', 'Integrated Camera')
+  add('video0', 'pci0000/usb1', 'Integrated Camera')
   add('video12', 'virtual', 'Other loopback')
   add('video10', 'virtual', LOOPBACK_LABEL)
   return join(root, 'class')

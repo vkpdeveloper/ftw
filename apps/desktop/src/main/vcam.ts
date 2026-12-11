@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { accessSync, constants, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import type { VirtualCameraStatus } from '../shared/bridge'
 import { parameterSets, type AccessUnit } from '../shared/video'
 
@@ -33,14 +33,14 @@ export function findLoopbacks(root = SYS, dev = '/dev'): LoopbackDevice[] {
     } catch {
       continue
     }
-    if (!real.includes('/virtual/')) continue
+    if (!real.replace(/\\/g, '/').includes('/virtual/')) continue
     let name = ''
     try {
       name = readFileSync(join(root, entry, 'name'), 'utf8').trim()
     } catch {
       // A device without a name is still usable.
     }
-    found.push({ path: join(dev, entry), name })
+    found.push({ path: posix.join(dev, entry), name })
   }
   return found
 }
