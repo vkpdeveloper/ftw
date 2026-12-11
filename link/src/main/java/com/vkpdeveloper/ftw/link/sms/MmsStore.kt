@@ -264,7 +264,12 @@ object MmsStore {
     fun part(context: Context, partId: Long): ParcelFileDescriptor? {
         partInfo(context, partId) ?: return null
         val input = context.contentResolver.openInputStream(Uri.withAppendedPath(PART, partId.toString())) ?: return null
-        val (read, write) = ParcelFileDescriptor.createPipe()
+        val (read, write) = try {
+            ParcelFileDescriptor.createPipe()
+        } catch (e: Exception) {
+            input.close()
+            throw e
+        }
         Thread {
             ParcelFileDescriptor.AutoCloseOutputStream(write).use { out -> input.use { it.copyTo(out) } }
         }.apply { name = "mms-part" }.start()

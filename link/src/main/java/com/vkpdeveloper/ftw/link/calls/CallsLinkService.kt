@@ -54,7 +54,8 @@ class CallsLinkService : Service() {
         fun readyChanged(context: Context) {
             val ready = CallsStore.ready(context)
             each { it.onReadyChanged(ready) }
-            if (ready && listeners.registeredCallbackCount > 0) watch(context.applicationContext)
+            if (!ready) unwatch(context.applicationContext)
+            else if (listeners.registeredCallbackCount > 0) watch(context.applicationContext)
         }
 
         @Synchronized

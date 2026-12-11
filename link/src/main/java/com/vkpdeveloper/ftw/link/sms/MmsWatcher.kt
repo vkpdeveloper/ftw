@@ -33,7 +33,10 @@ object MmsWatcher {
         }
         handler.post {
             lastId = runCatching { MmsStore.lastId(appContext) }.getOrDefault(0L)
-            runCatching { appContext.contentResolver.registerContentObserver(Uri.parse("content://mms"), true, next) }
+            // A stop before this ran leaves nothing to register.
+            synchronized(this) {
+                if (observer === next) runCatching { appContext.contentResolver.registerContentObserver(Uri.parse("content://mms"), true, next) }
+            }
         }
         observer = next
     }
