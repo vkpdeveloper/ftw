@@ -108,7 +108,7 @@ Newer phones add optional fields to every `notif.posted` (and `notif.list` item)
 
 | t | From | Fields |
 |---|---|---|
-| `notif.open` | desktop, request | `key` -> `ok`. Opens it on the phone as a tap in the shade would: the app's own target, else its conversation shortcut, else the app. One that clears when tapped is cleared, so `notif.removed` follows. `denied` while deep mode blocks the app. |
+| `notif.open` | desktop, request | `key` -> `ok`. Opens it on the phone as a tap in the shade would: the app's own target, else its conversation shortcut, else the app. When Android won't let the phone open it from the background, the phone shows a "Tap to open" notification instead. One that clears when tapped is cleared, so `notif.removed` follows. `denied` while deep mode blocks the app. |
 | `notif.image` | desktop, request | `key`, `imageId` -> `data` (base64 PNG or JPEG, under 64 KB: pictures at most 720 px on the long side, photos 128 px). `not_found` once the notification changed or is gone. |
 
 Both requests answer `not_found` once the notification is gone from the shade or would no longer be forwarded (its app turned off, deep mode, Do Not Disturb hiding). A picture that points at a file is read only from the posting app's own content provider.
