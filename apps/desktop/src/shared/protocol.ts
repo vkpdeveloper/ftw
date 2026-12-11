@@ -5,7 +5,11 @@ export const FEATURES = [
   'notifications',
   'otp',
   'sms',
+  /** Picture and group texts (MMS) in sms.*, and mms.send. Needs CalmOS Link with its MMS service. */
+  'mms',
   'calls',
+  /** Full call history from CalmOS Link (calllog.list). Off until turned on in Link. */
+  'calllog',
   'clipboard',
   'clipimage',
   'files',
@@ -68,6 +72,10 @@ export interface SmsThread {
   snippet: string
   time: number
   unread: boolean
+  /** Everyone in a group thread (`mms`), with their contact names in `names` ("" when unknown). */
+  addresses?: string[]
+  names?: string[]
+  group?: boolean
 }
 
 export interface SmsMessage {
@@ -77,6 +85,48 @@ export interface SmsMessage {
   body: string
   time: number
   out: boolean
+  /** The fields below come only with `mms`. */
+  mms?: boolean
+  /** Pictures and other attachments, never the words. */
+  parts?: MmsPart[]
+  /** Everyone a group MMS went to. */
+  recipients?: string[]
+  /** The sender's contact name. */
+  name?: string
+  /** Not downloaded by the phone's texting app yet. */
+  waiting?: boolean
+}
+
+export interface MmsPart {
+  partId: string
+  mime: string
+  name?: string
+}
+
+export type CallLogType = 'in' | 'out' | 'missed' | 'rejected' | 'blocked' | 'voicemail'
+
+/** One call from the phone's call history (`calllog`). */
+export interface CallLogEntry {
+  callId: string
+  number: string
+  name?: string
+  type: CallLogType
+  time: number
+  /** In ms. */
+  duration: number
+  /** A missed call nobody has looked at yet. */
+  new?: boolean
+  /** A private or unknown number; `number` is empty. */
+  hidden?: boolean
+  video?: boolean
+}
+
+/** An attachment for mms.send, streamed after the request. */
+export interface MmsUpload {
+  stream: number
+  name: string
+  size: number
+  mime: string
 }
 
 export interface CallState {
@@ -281,10 +331,14 @@ export interface Requests {
   'sms.threads': [{ limit?: number }, { threads: SmsThread[] }]
   'sms.messages': [{ threadId: string; before?: number; limit?: number }, { messages: SmsMessage[] }]
   'sms.send': [{ address: string; body: string }, Empty]
+  'sms.thumb': [{ partId: string }, { data: string; w: number; h: number }]
+  'sms.part': [{ partId: string }, { stream: number; size: number; mime: string; name: string }]
+  'mms.send': [{ addresses: string[]; body?: string; attachments?: MmsUpload[] }, Empty]
   'call.answer': [Empty, Empty]
   'call.decline': [Empty, Empty]
   'call.dial': [{ number: string }, Empty]
   'contacts.search': [{ q: string }, { contacts: Contact[] }]
+  'calllog.list': [{ before?: number; limit?: number }, { calls: CallLogEntry[] }]
   'photos.recent': [{ limit?: number; before?: number }, { photos: Photo[] }]
   'photos.thumb': [{ photoId: string }, { data: string }]
   'photos.get': [{ photoId: string; offset?: number; length?: number }, MediaPart]
@@ -336,6 +390,8 @@ export interface PhoneEvents {
   'notif.removed': { key: string }
   otp: Otp
   'sms.new': { message: SmsMessage }
+  /** The call history changed; ask calllog.list again. */
+  'calllog.changed': Empty
   'call.state': CallState
   'clip.set': { text: string }
   'file.offer': FileOffer

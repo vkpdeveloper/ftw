@@ -46,6 +46,7 @@ object LinkHandlers {
             "chats.list" -> return true.also { LinkChats.list(app, connection, id) }
             "chats.get" -> return true.also { LinkChats.get(app, connection, id, message.optString("chatId")) }
             "chats.send" -> return true.also { LinkChats.send(app, connection, id, message) }
+            "mms.send" -> return true.also { LinkMms.send(app, connection, id, message) }
         }
         Link.scope.launch {
             try {
@@ -94,6 +95,9 @@ object LinkHandlers {
             "call.decline" -> ok.also { LinkCalls.decline(context) }
             "call.dial" -> ok.also { LinkCalls.dial(context, m.optString("number")) }
             "contacts.search" -> LinkCalls.searchContacts(context, m.optString("q"))
+            "calllog.list" -> LinkCallLog.list(context, m.optLong("before", 0), m.optInt("limit", 100).coerceIn(1, 500))
+            "sms.thumb" -> LinkMms.thumb(m.optString("partId"))
+            "sms.part" -> null.also { LinkMms.part(connection, id, m.optString("partId")) }
 
             "photos.recent" -> LinkFiles.recent(
                 context,
@@ -161,6 +165,7 @@ object LinkHandlers {
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send",
         "call.answer", "call.decline", "call.dial", "contacts.search",
+        "calllog.list", "sms.thumb", "sms.part", "mms.send",
         "photos.recent", "photos.thumb", "photos.get",
         "files.roots", "files.list", "files.stat", "files.get", "files.mkdir", "files.rename", "files.delete",
         "device.status", "ringer.set", "dnd.set", "find.ring", "media.control",

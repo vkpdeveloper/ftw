@@ -43,6 +43,7 @@ import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
+import { isOpenablePart, isPartId, partFileName } from './textparts'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { SEGMENT, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
@@ -59,6 +60,7 @@ import {
   type ChatUpload,
   type FileOffer,
   type MediaPart,
+  type MmsUpload,
   type Notif,
   type Otp,
   type Platform,
@@ -700,6 +702,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'sms.new':
       push({ type: 'sms' })
       return
+    case 'calllog.changed':
+      push({ type: 'calllog' })
+      return
     case 'screen.stop':
       mirrorStream = null
       push({ type: 'videoStop' }, mirrorWindow)
@@ -763,6 +768,7 @@ const REQUEST_FEATURES: Partial<Record<RequestType, UsageFeature>> = {
   'notif.reply': 'notif_reply',
   'notif.action': 'notif_action',
   'sms.send': 'sms_send',
+  'mms.send': 'sms_send',
   'call.dial': 'call_dial',
   'call.answer': 'call_answer',
   'call.decline': 'call_decline',
@@ -797,7 +803,7 @@ function pairFailReason(message: string): PairFailReason {
 const DRAG_WAIT_MS = 1500
 
 const requestTimeout = (t: string) =>
-  t === 'assistant.ask' || t === 'chats.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
+  t === 'assistant.ask' || t === 'chats.send' || t === 'mms.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
 
 /** The item fetched to disk from the focused phone, or null when it is away or the fetch failed. */
 async function fetchItem(item: PhoneItem): Promise<string | null> {
@@ -1218,6 +1224,46 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       if (!offer.ok) return false
       mkdirSync(dir, { recursive: true })
       if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
+    }
+    return (await shell.openPath(target)) === ''
+  },
+  async mmsSend({ addresses, body, paths }) {
+    const peer = focused()?.peer
+    if (!peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+    let files: (MmsUpload & { path: string })[]
+    try {
+      files = paths.map((path) => ({
+        path,
+        stream: peer.allocStream(),
+        name: basename(path),
+        size: statSync(path).size,
+        mime: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream',
+      }))
+    } catch {
+      return { ok: false, code: 'failed', msg: "Couldn't open one of the files" }
+    }
+    // The request goes out first; the phone takes the streams it names.
+    const params = { addresses, ...(body ? { body } : {}), ...(files.length ? { attachments: files.map(({ path: _path, ...upload }) => upload) } : {}) }
+    const reply = requestFor(event, 'mms.send', params)
+    for (const file of files) void peer.sendStream(file.stream, createReadStream(file.path, { highWaterMark: 240_000 })).catch(() => false)
+    return reply
+  },
+  async smsOpenPart(partId, name) {
+    if (!isPartId(partId)) return false
+    const peer = focused()?.peer
+    const dir = join(app.getPath('temp'), 'CalmOS texts', partId)
+    const target = join(dir, partFileName(name, partId))
+    if (!existsSync(target)) {
+      if (!peer) return false
+      const offer = await requestFor(event, 'sms.part', { partId })
+      if (!offer.ok) return false
+      mkdirSync(dir, { recursive: true })
+      if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
+    }
+    // A stranger can name what they text: only pictures, sound, video and a few plain kinds open; the rest shows in its folder.
+    if (!isOpenablePart(target)) {
+      shell.showItemInFolder(target)
+      return true
     }
     return (await shell.openPath(target)) === ''
   },

@@ -1,13 +1,17 @@
-import { ArrowUp02Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-free-icons'
+import { ArrowUp02Icon, Cancel01Icon, File01Icon, Image01Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { SmsThread } from '../../shared/protocol'
-import { clock, request, RequestError, useContactSearch, useRequest, useSnapshot } from '../lib/calm'
+import type { MmsPart, SmsThread } from '../../shared/protocol'
+import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
 import { threadMarks } from '../lib/format'
-import { AwayNote, Empty, Group, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
+import { MAX_ATTACHMENTS, sameNumber, senderOf, splitAddresses, threadPeople, threadTitle } from '../lib/texts'
+import { AwayNote, Empty, Group, Icon, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
 
-/** [compose]: opened by Text back, so the number is set and the text field takes focus. */
-type Open = { threadId: string | null; address: string; name?: string; compose?: boolean }
+/**
+ * [compose]: opened by Text back, so the number is set and the text field takes focus.
+ * [addresses] and [names]: everyone in a group thread, from the phone's thread list.
+ */
+type Open = { threadId: string | null; address: string; name?: string; compose?: boolean; addresses?: string[]; names?: string[]; group?: boolean }
 
 /** A number Text back wants open. Messages takes it once its threads load, mounted already or not. */
 let textTo: { address: string; name?: string } | null = null
@@ -25,19 +29,19 @@ export function textBack(address: string, name?: string) {
 const FOLLOW_UPS_MS = [0, 1500, 4000, 10000]
 const followUp = (reload: () => void) => FOLLOW_UPS_MS.forEach((ms) => setTimeout(reload, ms))
 
-/** Phones format the same number many ways (+91 98000 00011, 9800000011), so compare the last 10 digits. */
-const sameNumber = (a: string, b: string) => a.replace(/\D/g, '').slice(-10) === b.replace(/\D/g, '').slice(-10)
-
 export function Messages() {
   const phone = useSnapshot().phone
   const [threads, reload] = useRequest('sms.threads', { limit: 60 })
   const [open, setOpen] = useState<Open | null>(null)
   const [query, setQuery] = useState('')
   // The first text to a new number creates its thread on the phone; open it once the list has it.
-  const [sentTo, setSentTo] = useState<string | null>(null)
+  const [sentTo, setSentTo] = useState<string[] | null>(null)
   useEffect(() => {
     if (!sentTo || threads.state !== 'ready') return
-    const thread = threads.data.threads.find((t) => sameNumber(t.address, sentTo))
+    const thread = threads.data.threads.find((t) => {
+      const people = t.addresses?.length ? t.addresses : [t.address]
+      return people.length === sentTo.length && sentTo.every((to) => people.some((p) => sameNumber(p, to)))
+    })
     if (!thread) return
     setOpen(thread)
     setSentTo(null)
@@ -75,12 +79,15 @@ export function Messages() {
 
   const list = threads.state === 'ready' ? threads.data.threads : []
   const q = query.trim().toLowerCase()
-  const shown = q ? list.filter((t) => `${t.name ?? ''} ${t.address} ${t.snippet}`.toLowerCase().includes(q)) : list
+  const shown = q
+    ? list.filter((t) => `${threadPeople(t).join(' ')} ${(t.addresses ?? [t.address]).join(' ')} ${t.snippet}`.toLowerCase().includes(q))
+    : list
   // A picked contact opens their existing conversation when there is one.
-  const pick = (name: string, number: string) => setOpen(list.find((t) => sameNumber(t.address, number)) ?? { threadId: null, address: number, name })
-  const sent = (address: string) => {
+  const pick = (name: string, number: string) =>
+    setOpen(list.find((t) => !t.group && sameNumber(t.address, number)) ?? { threadId: null, address: number, name })
+  const sent = (addresses: string[]) => {
     followUp(reload)
-    if (!open?.threadId) setSentTo(address)
+    if (!open?.threadId) setSentTo(addresses)
   }
 
   return (
@@ -142,7 +149,7 @@ function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boo
     >
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <span className={`truncate text-[14.5px] ${thread.unread ? 'font-semibold' : ''}`}>{thread.name || thread.address}</span>
+          <span className={`truncate text-[14.5px] ${thread.unread ? 'font-semibold' : ''}`}>{threadTitle(thread)}</span>
           <span className="ml-auto shrink-0 text-[12px] text-ink/40">{clock(thread.time)}</span>
         </div>
         <div className={`truncate text-[13px] ${thread.unread ? 'text-ink/80' : 'text-ink/45'}`}>{thread.snippet}</div>
@@ -159,23 +166,44 @@ function Conversation({
 }: {
   open: Open
   onBack: () => void
-  onSent: (address: string) => void
+  onSent: (addresses: string[]) => void
   onPick: (name: string, number: string) => void
 }) {
   const toast = useToast()
+  const hasMms = useHasFeature('mms')
   const [address, setAddress] = useState(open.address)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  // Pictures from this computer for the next text, as paths.
+  const [attached, setAttached] = useState<string[]>([])
+  const fileInput = useRef<HTMLInputElement>(null)
   // Sent texts the phone has not stored yet, shown faded until it has.
-  const [outbox, setOutbox] = useState<{ id: string; body: string; time: number }[]>([])
+  const [outbox, setOutbox] = useState<{ id: string; body: string; time: number; pictures: number }[]>([])
   const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null)
   const end = useRef<HTMLDivElement>(null)
   const choosing = !open.threadId && !open.name && !open.compose
-  const { contacts, denied } = useContactSearch(address, choosing)
+  // Several numbers, split by commas, start a group text; contacts search the one being typed.
+  const typed = address.slice(address.lastIndexOf(',') + 1).replace(/^.*;/, '')
+  const { contacts, denied } = useContactSearch(typed, choosing)
+  const group = (open.addresses?.length ?? 0) > 1
   const stored = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
   const waiting = outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000))
-  const list = [...stored.map((m) => ({ ...m, pending: false })), ...waiting.map((o) => ({ ...o, out: true, pending: true }))]
+  const list = [
+    ...stored.map((m) => ({ ...m, pending: false })),
+    ...waiting.map((o) => ({ ...o, out: true, pending: true, address: '', name: undefined, parts: undefined, mms: false, waiting: false })),
+  ]
   const marks = threadMarks(list)
+  const choose = (name: string, number: string) => {
+    // With a number typed already, a picked contact joins the group instead of opening their thread.
+    const before = address.slice(0, Math.max(address.lastIndexOf(','), address.lastIndexOf(';')) + 1)
+    if (before.trim()) setAddress(`${before} ${number}, `)
+    else onPick(name, number)
+  }
+  const attach = (paths: string[]) => {
+    const all = [...attached, ...paths.filter((p) => p && !attached.includes(p))]
+    if (all.length > MAX_ATTACHMENTS) toast(`A picture text can carry ${MAX_ATTACHMENTS} files at most`)
+    setAttached(all.slice(0, MAX_ATTACHMENTS))
+  }
 
   useLayoutEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
@@ -183,13 +211,26 @@ function Conversation({
 
   const send = async () => {
     const body = text.trim()
-    const to = address.trim()
-    if (!body || !to) return
+    const to = group ? open.addresses! : choosing ? splitAddresses(address) : [address.trim()].filter(Boolean)
+    const paths = attached
+    if ((!body && !paths.length) || !to.length) return
+    // One person and only words go as a plain SMS; a group or a picture goes as MMS.
+    const mms = to.length > 1 || paths.length > 0
+    if (mms && !hasMms) {
+      toast('Group and picture texts need a newer CalmOS Link on the phone')
+      return
+    }
     setSending(true)
     try {
-      await request('sms.send', { address: to, body })
+      if (mms) {
+        const outcome = await calm.invoke('mmsSend', { addresses: to, body, paths })
+        if (!outcome.ok) throw new RequestError(outcome.code, outcome.msg)
+      } else {
+        await request('sms.send', { address: to[0], body })
+      }
       setText('')
-      setOutbox((o) => [...o, { id: crypto.randomUUID(), body, time: Date.now() }])
+      setAttached([])
+      setOutbox((o) => [...o, { id: crypto.randomUUID(), body, time: Date.now(), pictures: paths.length }])
       followUp(reload)
       onSent(to)
     } catch (error) {
@@ -213,15 +254,19 @@ function Conversation({
         </button>
         {!choosing ? (
           <div className="min-w-0">
-            <div className="truncate text-[17px]">{open.name || open.address}</div>
-            {open.name ? <div className="truncate text-[12.5px] text-ink/45">{open.address}</div> : null}
+            <div className="truncate text-[17px]">{threadTitle(open)}</div>
+            {group ? (
+              <div className="truncate text-[12.5px] text-ink/45">{open.addresses!.length} people</div>
+            ) : open.name ? (
+              <div className="truncate text-[12.5px] text-ink/45">{open.address}</div>
+            ) : null}
           </div>
         ) : (
           <input
             autoFocus
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            placeholder="Name or phone number"
+            placeholder={hasMms ? 'Names or numbers, split by commas' : 'Name or phone number'}
             className="selectable h-10 min-w-0 flex-1 rounded-full bg-surface px-4 text-[14.5px] outline-none focus:bg-surface-strong liquid:glass liquid:focus:bg-surface-strong"
           />
         )}
@@ -235,7 +280,7 @@ function Conversation({
           <Group>
             {contacts.flatMap((contact) =>
               contact.numbers.map((number) => (
-                <Row key={`${contact.name}-${number}`} title={contact.name} sub={number} onClick={() => onPick(contact.name, number)} />
+                <Row key={`${contact.name}-${number}`} title={contact.name} sub={number} onClick={() => choose(contact.name, number)} />
               )),
             )}
           </Group>
@@ -250,13 +295,30 @@ function Conversation({
               transition={softSpring}
             >
               {marks[i].day ? <div className="pb-2 pt-3 text-center text-[12.5px] text-ink/45">{marks[i].day}</div> : null}
-              <div className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}>
-                <div
-                  className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong liquid:glass-rim'} ${m.pending ? 'opacity-50' : ''}`}
-                >
-                  {m.body}
+              {group && !m.out && (marks[i].day || list[i - 1]?.out !== false || list[i - 1]?.address !== m.address) ? (
+                <div className="px-3 pt-1 text-[12px] text-ink/45">{senderOf(m)}</div>
+              ) : null}
+              {m.parts?.length ? (
+                <div className={`flex flex-col gap-1 py-[3px] ${m.out ? 'items-end' : 'items-start'}`}>
+                  {m.parts.map((part) => (
+                    <Attachment key={part.partId} part={part} />
+                  ))}
                 </div>
-              </div>
+              ) : null}
+              {'pictures' in m && m.pictures ? (
+                <div className="flex justify-end py-[3px] text-[13px] text-ink/45">
+                  {m.pictures === 1 ? '1 picture' : `${m.pictures} pictures`}
+                </div>
+              ) : null}
+              {m.body || m.waiting ? (
+                <div className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}>
+                  <div
+                    className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong liquid:glass-rim'} ${m.pending ? 'opacity-50' : ''}`}
+                  >
+                    {m.body || <span className="italic opacity-70">Picture message. Open it in the phone's texting app to download it.</span>}
+                  </div>
+                </div>
+              ) : null}
               {m.pending ? (
                 <div className="px-2 pb-2 text-right text-[12px] text-ink/40">Sending</div>
               ) : marks[i].time ? (
@@ -281,11 +343,78 @@ function Conversation({
             onSubmit={() => void send()}
             disabled={sending}
             autoFocus={open.compose}
-            placeholder="Text message"
-            trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void send()} />}
+            placeholder={attached.length ? 'Add a message' : 'Text message'}
+            trailing={
+              <>
+                {hasMms ? (
+                  <>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        attach([...(e.target.files ?? [])].map((f) => calm.pathForFile(f)))
+                        e.target.value = ''
+                      }}
+                    />
+                    <RoundButton icon={Image01Icon} label="Add pictures" size={38} disabled={sending} onClick={() => fileInput.current?.click()} />
+                  </>
+                ) : null}
+                <RoundButton
+                  icon={ArrowUp02Icon}
+                  label="Send"
+                  size={38}
+                  active={!!text.trim() || attached.length > 0}
+                  disabled={sending}
+                  onClick={() => void send()}
+                />
+              </>
+            }
           />
+          {attached.length ? (
+            <div className="flex flex-wrap gap-1.5 px-3 pt-2">
+              {attached.map((path) => (
+                <span key={path} className="flex max-w-[220px] items-center gap-1 rounded-full bg-surface px-2.5 py-1 text-[12.5px] liquid:glass">
+                  <span className="truncate">{path.split(/[\\/]/).pop()}</span>
+                  <button aria-label="Remove" onClick={() => setAttached((a) => a.filter((p) => p !== path))} className="text-ink/50 hover:text-ink">
+                    <Icon icon={Cancel01Icon} size={14} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
+  )
+}
+
+/** A picture in a text shows as a small preview; anything else as its name. Either opens on this computer. */
+function Attachment({ part }: { part: MmsPart }) {
+  const toast = useToast()
+  const picture = part.mime.startsWith('image/')
+  const [thumb] = useRequest('sms.thumb', picture ? { partId: part.partId } : null)
+  const name = part.name || (picture ? `picture.${part.mime.split('/')[1] || 'jpg'}` : 'attachment')
+  const openIt = () =>
+    void calm.invoke('smsOpenPart', part.partId, name).then((ok) => {
+      if (!ok) toast('Could not open it from the phone')
+    })
+  if (picture && thumb.state === 'ready') {
+    const { data, w, h } = thumb.data
+    const width = Math.min(240, w || 240)
+    return (
+      <button onClick={openIt} title="Open" className="overflow-hidden rounded-[16px]">
+        <img src={`data:image/jpeg;base64,${data}`} alt="" style={{ width, aspectRatio: w && h ? `${w} / ${h}` : undefined }} className="block object-cover" />
+      </button>
+    )
+  }
+  if (picture && thumb.state === 'loading') return <div className="h-[160px] w-[200px] animate-pulse rounded-[16px] bg-ink/[0.07]" />
+  return (
+    <button onClick={openIt} className="flex max-w-[260px] items-center gap-2 rounded-[16px] bg-surface-strong px-3 py-2 text-[13.5px] liquid:glass-rim">
+      <Icon icon={picture ? Image01Icon : File01Icon} size={18} className="shrink-0 text-ink/60" />
+      <span className="truncate">{name}</span>
+    </button>
   )
 }

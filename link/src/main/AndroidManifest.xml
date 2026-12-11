@@ -19,9 +19,17 @@
         android:label="Browse and change files through CalmOS Link"
         android:protectionLevel="signature" />
 
+    <!-- Call history: lets the launcher show recent calls on a paired computer
+         without holding the call log itself. Same signature rule. -->
+    <permission
+        android:name="${applicationId}.permission.CALLS_BRIDGE"
+        android:label="Read call history through CalmOS Link"
+        android:protectionLevel="signature" />
+
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- Phone files. Android 11+: All files access, granted on its own
          settings page. Android 10 and older: the storage permissions, with
          legacy storage so Android 10 allows plain file paths. -->
@@ -65,6 +73,39 @@
                 <action android:name="com.vkpdeveloper.ftw.link.SMS" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".sms.MmsLinkService"
+            android:exported="true"
+            android:permission="${applicationId}.permission.SMS_BRIDGE">
+            <intent-filter>
+                <action android:name="com.vkpdeveloper.ftw.link.MMS" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".calls.CallsLinkService"
+            android:exported="true"
+            android:permission="${applicationId}.permission.CALLS_BRIDGE">
+            <intent-filter>
+                <action android:name="com.vkpdeveloper.ftw.link.CALLS" />
+            </intent-filter>
+        </service>
+
+        <!-- Hands a picture text's PDU to Android's MMS service. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.mms"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/mms_paths" />
+        </provider>
+
+        <receiver
+            android:name=".sms.MmsSentReceiver"
+            android:exported="false" />
 
         <service
             android:name=".files.FilesLinkService"

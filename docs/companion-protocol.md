@@ -95,6 +95,23 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `sms.send` | desktop, request | `address`, `body` |
 | `sms.new` | phone | `message` (same shape as above) |
 
+#### Picture and group texts (`mms`, needs CalmOS Link with its MMS service)
+
+The phone lists `mms` while Link's Text messages switch is on and Link is new enough to have its MMS service. Reading needs nothing new on the wire: `sms.threads`, `sms.messages` and `sms.new` carry MMS too, with these fields added. A computer that does not know them still sees each MMS's words as `body`.
+
+- Thread: `addresses?: string[]` and `names?: string[]` (contact names in the same order, `""` when unknown) list everyone in a group thread, with `group: true`. `address` stays the first of them. `snippet` for a thread whose newest message is an MMS is its words, else `Photo`, `Video`, `Audio`, `Contact`, `Attachment` or `Picture message`.
+- Message: `id` starts `mms:`; `mms: true`; `parts?: [{partId, mime, name?}]` for its pictures and other attachments (never its words or layout); `recipients?: string[]` on a group MMS; `name?` (the sender's contact name); `waiting: true` with an empty `body` for one the phone's texting app has not downloaded yet. On a received MMS, `address` is the sender; on a sent one, the first recipient.
+
+Link is not the phone's texting app, so it never downloads an MMS itself: it reads what the texting app stored, and reports a received MMS as `sms.new` once that app has downloaded it. RCS chats are not in Android's message store and have no public API, so they never show; replying to an RCS notification still works through `notif.reply`.
+
+| t | From | Fields |
+|---|---|---|
+| `sms.thumb` | desktop, request | `partId` -> `data` (JPEG base64, 400 px long side), `w`, `h` (the picture's own size). `not_found` for an attachment that is not a picture. |
+| `sms.part` | desktop, request | `partId` -> `stream`, `name`, `size`, `mime`, then the attachment's bytes on `stream`, as the phone stored them |
+| `mms.send` | desktop, request | `addresses: string[]` (one or more, at most 20), `body?`, `attachments?: [{stream, name, size, mime}]` -> `{}` once Android has the message to send. The desktop streams each attachment right after the request, as with `chats.send`. The phone shrinks pictures to JPEGs that fit the carrier's MMS limit (Android's carrier config, 300 KB when it does not say) and refuses anything else that does not fit. At most 10 attachments. A plain text to one person still goes as `sms.send`. |
+
+Android stores a sent MMS itself because Link is not the default texting app, the same as a sent SMS, so it shows up in `sms.messages` once the carrier takes it.
+
 ### `calls`
 
 | t | From | Fields |
@@ -103,6 +120,17 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `call.answer` / `call.decline` | desktop, request | |
 | `call.dial` | desktop, request | `number` |
 | `contacts.search` | desktop, request | `q` -> `contacts: [{name, numbers: string[]}]` |
+
+#### Call history (`calllog`, needs CalmOS Link with Call history on)
+
+The phone lists `calllog` while Link's Call history switch is on and Android lets Link read the call log. The call log permission lives only in Link, as the SMS ones do; Play allows it there for syncing calls to the owner's devices. The launcher never holds it.
+
+| t | From | Fields |
+|---|---|---|
+| `calllog.list` | desktop, request | `before?` (a `time`), `limit?` (default 100, at most 500) -> `calls: [{callId, number, name?, type, time, duration, new?, hidden?, video?}]`, newest first |
+| `calllog.changed` | phone | | The call log changed (a call ended, one was deleted). The desktop asks again. |
+
+`type` is `in`, `out`, `missed`, `rejected`, `blocked` or `voicemail` (a call answered on another device counts as `in`). `duration` is in ms. `new` marks a missed call nobody has looked at yet. `hidden` marks a private or unknown number, whose `number` is empty. `name` is the phone's cached contact name, else the launcher's own contact lookup. Calling back is `call.dial` and needs the `calls` feature.
 
 ### `clipboard`, `files`, `links`, `photos`
 

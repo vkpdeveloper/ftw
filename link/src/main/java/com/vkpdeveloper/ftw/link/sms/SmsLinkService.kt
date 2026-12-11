@@ -39,10 +39,12 @@ class SmsLinkService : Service() {
 
         override fun listen(listener: ISmsListener) {
             listeners.register(listener)
+            MmsWatcher.start(this@SmsLinkService)
         }
 
         override fun unlisten(listener: ISmsListener) {
             listeners.unregister(listener)
+            if (listeners.registeredCallbackCount == 0) MmsWatcher.stop(this@SmsLinkService)
         }
     }
 
@@ -63,6 +65,7 @@ class SmsLinkService : Service() {
         fun readyChanged(context: Context) {
             val ready = SmsStore.ready(context)
             each { it.onReadyChanged(ready) }
+            if (!ready) MmsWatcher.stop(context) else if (listeners.registeredCallbackCount > 0) MmsWatcher.start(context)
         }
 
         @Synchronized
