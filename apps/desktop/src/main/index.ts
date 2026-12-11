@@ -133,6 +133,8 @@ let barWindow: BrowserWindow | null = null
 let callWindow: BrowserWindow | null = null
 let mirrorWindow: BrowserWindow | null = null
 let mirrorStream: number | null = null
+/** The phone session whose screen the mirror window shows; control.* goes only there. */
+let mirrorPeer: Peer | null = null
 let tray: Tray | null = null
 let quitting = false
 let updates: ReturnType<typeof startUpdates> = null
@@ -702,10 +704,11 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'screen.stop':
       mirrorStream = null
+      mirrorPeer = null
       push({ type: 'videoStop' }, mirrorWindow)
       return
     case 'control.state':
-      push({ type: 'controlState', on: message.on === true }, mirrorWindow)
+      if (!mirrorPeer || link.peer === mirrorPeer) push({ type: 'controlState', on: message.on === true }, mirrorWindow)
       return
     default:
       if (typeof message.id === 'number') peer?.replyError(message.id, 'unsupported', 'Not on this computer')
@@ -925,6 +928,7 @@ async function requestFor<K extends RequestType>(
   params: RequestParams<K>,
   tag?: string,
 ): Promise<RequestOutcome<K>> {
+  if (t.startsWith('control.')) return controlRequest(event, t, params)
   const link = focused()
   const peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
@@ -940,6 +944,7 @@ async function requestFor<K extends RequestType>(
     if (t === 'screen.start' && typeof data.stream === 'number') {
       const win = sendFromWindow(event)
       mirrorStream = data.stream
+      mirrorPeer = peer
       peer.acceptStream(data.stream, {
         data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
         end: () => push({ type: 'videoStop' }, win),
@@ -952,6 +957,26 @@ async function requestFor<K extends RequestType>(
       writeJson('sync-cache.json', syncCache)
       changed()
     }
+    return { ok: true, data: data as never }
+  } catch (error) {
+    const code = error instanceof PeerError ? error.code : 'failed'
+    usage.track({ event: 'error', kind: 'request_failed', code, request: t })
+    if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
+    return { ok: false, code: 'failed', msg: 'Something went wrong' }
+  }
+}
+
+/**
+ * Input for the phone, only from the mirror window and only to the phone
+ * whose screen it shows, never to whichever phone was seen last.
+ */
+async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, t: K, params: RequestParams<K>): Promise<RequestOutcome<K>> {
+  const peer = mirrorPeer
+  const win = sendFromWindow(event)
+  if (!peer || !win || win !== mirrorWindow) return { ok: false, code: 'denied', msg: "Show the phone's screen here first" }
+  try {
+    const reply = await peer.request(t, params, { timeoutMs: requestTimeout(t) })
+    const { t: _t, re: _re, ...data } = reply
     return { ok: true, data: data as never }
   } catch (error) {
     const code = error instanceof PeerError ? error.code : 'failed'
@@ -1231,10 +1256,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     mirrorWindow = createMirrorWindow()
     mirrorWindow.on('closed', () => {
-      const peer = focused()?.peer
+      // The phone that shares, so its share and control end with the window.
+      const peer = mirrorPeer ?? focused()?.peer
       if (mirrorStream !== null) peer?.cancelIncoming(mirrorStream)
       peer?.send({ t: 'screen.stop' })
       mirrorStream = null
+      mirrorPeer = null
       mirrorWindow = null
     })
   },

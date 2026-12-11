@@ -291,7 +291,7 @@ export type ControlKey =
   | 'cut'
 
 /** A phone button or system action. */
-export type ControlNav = 'back' | 'home' | 'recents' | 'notifications' | 'quick_settings' | 'power' | 'lock' | 'volume_up' | 'volume_down'
+export type ControlNav = 'back' | 'home' | 'recents' | 'notifications' | 'quick_settings' | 'lock' | 'volume_up' | 'volume_down'
 
 type Empty = Record<string, never>
 
