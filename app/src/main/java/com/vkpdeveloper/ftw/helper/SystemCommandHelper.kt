@@ -48,6 +48,7 @@ object SystemCommandHelper {
     const val ID_BT_PANEL = "bluetooth_panel"
     const val ID_INTERNET_PANEL = "internet_panel"
     const val ID_VOLUME_PANEL = "volume_panel"
+    const val ID_COMPUTER_REMOTE = "computer_remote"
     const val ID_DEEP_MODE_ON = "deep_mode_on"
     const val ID_DEEP_MODE_OFF = "deep_mode_off"
 
@@ -97,6 +98,9 @@ object SystemCommandHelper {
             available = { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }),
         Spec(ID_VOLUME_PANEL, "Volume", "Show volume controls",
             listOf("volume", "audio", "sound")),
+        Spec(ID_COMPUTER_REMOTE, "Computer remote", "Media, volume, slides and lock on your computer",
+            listOf("remote", "computer remote", "slides", "presentation", "clicker", "mac", "pc", "laptop"),
+            available = { com.vkpdeveloper.ftw.data.Prefs(it).companionEnabled }),
         Spec(ID_DEEP_MODE_ON, "Enable deep mode", "Do Not Disturb on, social apps blocked",
             listOf("deep mode", "deep work", "focus", "enable deep mode", "deep mode on"),
             available = { !DeepModeManager.isActive(it) }),
@@ -162,6 +166,7 @@ object SystemCommandHelper {
             ID_BT_PANEL -> openPanel(context, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             ID_INTERNET_PANEL -> openPanel(context, Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             ID_VOLUME_PANEL -> openPanel(context, panelOrSettings(Settings.Panel.ACTION_VOLUME, Settings.ACTION_SOUND_SETTINGS))
+            ID_COMPUTER_REMOTE -> com.vkpdeveloper.ftw.link.RemoteActivity.open(context)
             ID_DEEP_MODE_ON -> true // handled by caller to show the start sheet
             ID_DEEP_MODE_OFF -> true // handled by caller to show description dialog
             else -> false

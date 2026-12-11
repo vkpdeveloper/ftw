@@ -92,6 +92,7 @@ fun ComputersPage(
             }
             AddRow("Pair a computer", onPair)
         }
+        ThisPhoneCard(prefs)
         SettingsCard(label = "Your computer can use") {
             var clipboard by remember { mutableStateOf(prefs.companionClipboard) }
             SwitchRow("Clipboard", clipboard) { on ->

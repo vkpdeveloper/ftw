@@ -591,6 +591,8 @@ data class CompanionConfig(
     val calls: Boolean = false,
     val photos: Boolean = false,
     val screenTime: Boolean = false,
+    /** Nearby: the Bluetooth beacon for paired computers. */
+    val nearby: Boolean = false,
     val files: Boolean = false,
     val clipboard: Boolean = true,
     val camera: Boolean = true,
@@ -602,6 +604,7 @@ data class CompanionConfig(
         .put("calls", calls)
         .put("photos", photos)
         .put("screenTime", screenTime)
+        .put("nearby", nearby)
         .put("files", files)
         .put("clipboard", clipboard)
         .put("camera", camera)
@@ -616,6 +619,7 @@ data class CompanionConfig(
             calls = json.optBoolean("calls", false),
             photos = json.optBoolean("photos", false),
             screenTime = json.optBoolean("screenTime", false),
+            nearby = json.optBoolean("nearby", false),
             files = json.optBoolean("files", false),
             // Missing in configs from before the switch: copies were always shared then.
             clipboard = json.optBoolean("clipboard", true),

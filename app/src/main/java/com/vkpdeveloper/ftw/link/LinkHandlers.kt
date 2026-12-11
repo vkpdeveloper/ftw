@@ -19,6 +19,11 @@ object LinkHandlers {
         val app = context.applicationContext
         // Events
         when (type) {
+            // Answers to the phone's own requests (the remote's).
+            "ok", "err" -> {
+                LinkRequests.onReply(connection, message)
+                return true
+            }
             "notif.dismiss" -> {
                 if (LinkFeatures.notifications(app)) LinkNotifications.dismiss(message.optString("key"))
                 return true
@@ -141,6 +146,7 @@ object LinkHandlers {
             "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
             "find.ring" -> ok.also { LinkDevice.ring(context, m.optBoolean("on"), connection.peerName) }
             "media.control" -> ok.also { LinkMedia.control(context, m.optString("action")) }
+            "proximity.key" -> LinkProximity.keyReply(context)
             "apps.list" -> LinkApps.list(context)
             "app.open" -> ok.also { LinkApps.open(context, m.optString("pkg"), m.optString("shortcutId").ifBlank { null }) }
             "app.shortcuts" -> LinkApps.shortcuts(context, m.optString("pkg"))
@@ -200,6 +206,7 @@ object LinkHandlers {
         "photos.recent", "photos.thumb", "photos.get",
         "files.roots", "files.list", "files.stat", "files.get", "files.mkdir", "files.rename", "files.delete",
         "device.status", "ringer.set", "dnd.set", "find.ring", "media.control",
+        "proximity.key",
         "apps.list", "app.open", "app.shortcuts",
         "deep.state", "deep.start", "deep.end", "profile.set",
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",

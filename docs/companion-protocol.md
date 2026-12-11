@@ -293,6 +293,8 @@ Every use is confirmed on the phone: the camera app or document scanner opens th
 | `camera.state` | phone, event | The camera state: `rotation` (clockwise degrees that turn the picture upright, 0/90/180/270, follows how the phone is held), `facing`, `torch`, `hasTorch`, `canSwitch`. Frames are not rotated on the phone; the desktop turns them, and mirrors the front camera in its own preview only. |
 | `camera.stop` | both | `reason?` from the phone. From the desktop it stops the live camera, or withdraws a `camera.start` the phone is still asking about; a photo or scan it waits for is left alone. |
 
+The phone remote (`remote`) and nearby detection (`proximity`) are in [companion-protocol-remote.md](companion-protocol-remote.md).
+
 ### `phonefiles` (needs CalmOS Link with All files access)
 
 A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS Link manage all files. ftw never holds that access: it passes each call to Link's `FilesLinkService` (signature permission `com.vkpdeveloper.ftw.link.permission.FILES_BRIDGE`, so only apps signed with our key can bind it).
