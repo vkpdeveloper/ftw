@@ -24,7 +24,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Readable } from 'node:stream'
-import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
+import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
 import { PairingAttempt, PhoneLink, type Local } from './link'
@@ -42,6 +42,8 @@ import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
+import { cleanSettingsPatch } from './settingspatch'
+import { safeToOpen } from './safeopen'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { downloadEntries, uploadPaths } from './phonefiles'
@@ -1049,7 +1051,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     await discovery.refresh()
     changed()
   },
-  async setSettings(patch) {
+  async setSettings(raw) {
+    const patch = cleanSettingsPatch(raw, defaultSettings())
     const before = settings
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
@@ -1219,6 +1222,11 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       if (!offer.ok) return false
       mkdirSync(dir, { recursive: true })
       if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
+    }
+    // Only types that cannot run code open directly; anything else shows in its folder.
+    if (!safeToOpen(target)) {
+      shell.showItemInFolder(target)
+      return true
     }
     return (await shell.openPath(target)) === ''
   },
