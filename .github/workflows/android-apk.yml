@@ -65,13 +65,18 @@ jobs:
           restore-keys: ftw-${{ github.job }}-
 
       - name: Run unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+        run: ./gradlew --no-daemon :app:testFullDebugUnitTest
+
+      # The Play build leaves out texts, call history and phone files behind
+      # BuildConfig.PHONE_SYNC_FULL. Compiling it keeps that path from rotting.
+      - name: Compile the Play build
+        run: ./gradlew --no-daemon :app:compilePlayDebugKotlin
 
       # Branch APK builds start from this cache. Building the debug APK here
       # caches the dexed libraries too, which otherwise cost every branch ~2 min.
       - name: Warm the branch APK cache
         if: env.SAVE_BUILD_STATE == 'true'
-        run: ./gradlew --no-daemon :app:assembleDebug
+        run: ./gradlew --no-daemon :app:assembleFullDebug
 
       - name: Save build state
         if: env.SAVE_BUILD_STATE == 'true'
@@ -112,7 +117,7 @@ jobs:
       # Advisory only: lint findings never block the APK or a release.
       - name: Run Android lint
         continue-on-error: true
-        run: ./gradlew --no-daemon :app:lintDebug
+        run: ./gradlew --no-daemon :app:lintFullDebug
 
       - name: Save build state
         if: env.SAVE_BUILD_STATE == 'true'
@@ -273,11 +278,11 @@ jobs:
           set -euo pipefail
 
           if [[ "$IS_RELEASE" == "true" ]]; then
-            ./gradlew --no-daemon :app:assembleRelease \
+            ./gradlew --no-daemon :app:assembleFullRelease \
               -PftwVersionName="$VERSION_NAME" \
               -PftwVersionCode="$VERSION_CODE"
           else
-            ./gradlew --no-daemon :app:assembleDebug
+            ./gradlew --no-daemon :app:assembleFullDebug
           fi
 
       - name: Package APK
@@ -299,10 +304,10 @@ jobs:
           fi
 
           if [[ "$IS_RELEASE" == "true" ]]; then
-            source_apk="app/build/outputs/apk/release/app-release.apk"
+            source_apk="app/build/outputs/apk/full/release/app-full-release.apk"
             build_type="release"
           else
-            source_apk="app/build/outputs/apk/debug/app-debug.apk"
+            source_apk="app/build/outputs/apk/full/debug/app-full-debug.apk"
             build_type="debug"
           fi
 

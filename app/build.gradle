@@ -56,6 +56,25 @@ android {
         manifestPlaceholders = [linkPackage: "com.vkpdeveloper.ftw.link"]
     }
 
+    // Two builds of the same app (same applicationId, same signing):
+    //  - full: everything; what GitHub releases ship.
+    //  - play: for Google Play. Leaves out what paired computers would use
+    //    SEND_SMS, READ_CALL_LOG or All files access for (sending texts and
+    //    picture texts, call history, phone files), so it never declares them.
+    // Shared code checks BuildConfig.PHONE_SYNC_FULL; src/full/AndroidManifest.xml
+    // holds those permissions.
+    flavorDimensions "distribution"
+    productFlavors {
+        full {
+            dimension "distribution"
+            buildConfigField "boolean", "PHONE_SYNC_FULL", "true"
+        }
+        play {
+            dimension "distribution"
+            buildConfigField "boolean", "PHONE_SYNC_FULL", "false"
+        }
+    }
+
     buildTypes {
         release {
             signingConfig signingConfigs.release
