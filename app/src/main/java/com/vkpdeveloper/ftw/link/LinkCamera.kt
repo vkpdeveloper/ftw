@@ -107,6 +107,7 @@ object LinkCamera {
         session.change(facing, torch, done)
     }
 
+    @Synchronized
     private fun ask(context: Context, request: Ask) {
         if (!available(context)) throw LinkError.unsupported("This phone has no camera")
         val waiting = pending
@@ -114,6 +115,8 @@ object LinkCamera {
             throw LinkError.busy("The phone is already asking about the camera")
         }
         if (live != null) throw LinkError.busy("The camera is already on for a computer")
+        // A screen still open for the old request must not answer it, or send it a photo, later.
+        waiting?.withdrawn = true
         waiting?.let { if (!it.connection.closed) it.connection.replyError(it.id, LinkError.failed("Replaced by a newer request")) }
         val app = context.applicationContext
         pending = request
@@ -128,6 +131,7 @@ object LinkCamera {
      * waiting. [liveOnly], for the computer's `camera.stop`, leaves a photo or
      * scan it is still waiting for alone.
      */
+    @Synchronized
     fun stopFor(context: Context, connection: LinkConnection, liveOnly: Boolean = false) {
         val waiting = pending
         if (waiting?.connection === connection && (!liveOnly || waiting.mode == LIVE)) {
@@ -140,8 +144,12 @@ object LinkCamera {
     }
 
     /** Every computer went away, or the phone stops the companion. */
+    @Synchronized
     fun stop(context: Context) {
-        pending?.let { it.connection.replyError(it.id, LinkError.failed("Stopped")) }
+        pending?.let {
+            it.withdrawn = true
+            it.connection.replyError(it.id, LinkError.failed("Stopped"))
+        }
         pending = null
         claimed = null
         cancelAsk(context)
@@ -149,12 +157,15 @@ object LinkCamera {
     }
 
     /** [ask] is answered: it no longer blocks new requests. */
+    @Synchronized
     internal fun done(ask: Ask) {
         if (pending === ask) pending = null
         if (claimed === ask) claimed = null
     }
 
     internal fun fail(context: Context, ask: Ask?, error: LinkError) {
+        // Already answered or taken back; the notification up now may be a newer request's.
+        if (ask?.withdrawn == true) return
         cancelAsk(context)
         ask?.let { done(it) }
         if (ask == null || ask.connection.closed) return
@@ -167,6 +178,11 @@ object LinkCamera {
      * never needs its EXIF orientation.
      */
     internal fun delivered(context: Context, ask: Ask, uri: Uri, name: String, mime: String, pages: Int, temp: File?) {
+        if (ask.withdrawn) {
+            // Nobody waits for it any more: it never leaves the phone.
+            temp?.delete()
+            return
+        }
         cancelAsk(context)
         done(ask)
         val app = context.applicationContext
@@ -339,7 +355,13 @@ class LinkCameraActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) {
             // Back from the camera app after Android recreated this screen; the result follows.
-            ask = LinkCamera.pending
+            // Only the request this screen was opened for: a newer one may be another computer's.
+            ask = LinkCamera.pending?.takeIf {
+                !it.withdrawn &&
+                    it.id == savedInstanceState.getInt(KEY_ASK_ID, -1) &&
+                    it.mode == savedInstanceState.getString(KEY_ASK_MODE) &&
+                    it.connection.fingerprint == savedInstanceState.getString(KEY_ASK_FROM)
+            }
             photo = savedInstanceState.getString(KEY_PHOTO)?.let(::File)
             return
         }
@@ -362,6 +384,11 @@ class LinkCameraActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         photo?.let { outState.putString(KEY_PHOTO, it.absolutePath) }
+        ask?.let {
+            outState.putInt(KEY_ASK_ID, it.id)
+            outState.putString(KEY_ASK_MODE, it.mode)
+            outState.putString(KEY_ASK_FROM, it.connection.fingerprint)
+        }
     }
 
     private fun proceed() {
@@ -410,6 +437,10 @@ class LinkCameraActivity : ComponentActivity() {
     private fun startLive(request: LinkCamera.Ask) {
         ask = null
         if (request.withdrawn) return finish()
+        if (LinkCamera.live != null) {
+            LinkCamera.fail(this, request, LinkError.busy("The camera is already on for a computer"))
+            return finish()
+        }
         WebcamService.waiting = request
         // This screen is in front, so Android lets the camera service start. It
         // stays open until the service is in the foreground, then closes.
@@ -438,5 +469,8 @@ class LinkCameraActivity : ComponentActivity() {
 
     private companion object {
         const val KEY_PHOTO = "photo"
+        const val KEY_ASK_ID = "askId"
+        const val KEY_ASK_MODE = "askMode"
+        const val KEY_ASK_FROM = "askFrom"
     }
 }

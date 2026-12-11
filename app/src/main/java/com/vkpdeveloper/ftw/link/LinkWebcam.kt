@@ -450,6 +450,15 @@ class WebcamService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        LinkCamera.live?.let { running ->
+            // One live camera at a time; a second Start must not orphan the first session. Android
+            // still wants startForeground after startForegroundService, so the running one's notice stays.
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0
+            runCatching { ServiceCompat.startForeground(this, LinkCamera.LIVE_NOTIFICATION, LinkCamera.liveNotification(this, running.connection.peerName), type) }
+            LinkCamera.fail(this, request, LinkError.busy("The camera is already on for a computer"))
+            settle()
+            return START_NOT_STICKY
+        }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0
         try {
             ServiceCompat.startForeground(this, LinkCamera.LIVE_NOTIFICATION, LinkCamera.liveNotification(this, request.connection.peerName), type)
