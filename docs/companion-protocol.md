@@ -67,7 +67,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 
 | t | From | Fields |
 |---|---|---|
-| `notif.posted` | phone | `key`, `pkg`, `appName`, `title`, `text`, `time`, `canReply`, `actions: [{id, title}]`, `messages?: [{sender, text, time}]` (MessagingStyle history), `silent: bool` |
+| `notif.posted` | phone | `key`, `pkg`, `appName`, `title`, `text`, `time`, `canReply`, `actions: [{id, title}]`, `messages?: [{sender, text, time}]` (MessagingStyle history), `silent: bool`, `dndSilenced?: bool` (the phone's Do Not Disturb is on and did not let it through; older phones never send it) |
 | `notif.removed` | phone | `key` |
 | `notif.list` | desktop, request | reply `items: notif.posted[]` |
 | `notif.dismiss` | desktop | `key` |
@@ -76,7 +76,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 | `app.icon` | desktop, request | `pkg` -> reply `data` (PNG base64, 96 px) |
 | `live.state` | phone | `items: [{key, pkg, appName, title, status, trip: bool, percent?}]`, the whole list on connect and on every change, in the phone's order. Live notifications (a ride, an order, an upload) as home's line shows them; `trip` marks rides and deliveries, `percent` is 0-100 for a progress bar with an end. An older phone never sends it. |
 
-The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`).
+The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. The one exception is Show during Do Not Disturb (see `device` below): while it applies, what the phone hides with its own hiding still goes to computers, and a snooze that hides it sends no `notif.removed`. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`).
 
 ### `otp`
 
@@ -154,7 +154,7 @@ list `clipboard`, so older computers see no change.
 
 | t | From | Fields |
 |---|---|---|
-| `device.status` | phone (event and request reply) | `battery`, `charging`, `ringer: "normal"\|"vibrate"\|"silent"`, `dnd: bool` |
+| `device.status` | phone (event and request reply) | `battery`, `charging`, `ringer: "normal"\|"vibrate"\|"silent"`, `dnd: bool`, `dndSync?: bool`, `dndShow?: bool` |
 | `ringer.set` | desktop, request | `mode` |
 | `dnd.set` | desktop, request | `on` |
 | `find.ring` | desktop, request | `on` | Loud on the alarm stream even on silent, until `on:false` or touched on the phone. |
@@ -163,6 +163,14 @@ list `clipboard`, so older computers see no change.
 | `apps.list` | desktop, request | -> `apps: [{pkg, label}]` |
 | `app.open` | desktop, request | `pkg`, `shortcutId?` |
 | `app.shortcuts` | desktop, request | `pkg` -> `shortcuts: [{id, label}]` |
+
+What a computer does while the phone is on Do Not Disturb comes from two switches on the phone, Settings > Computers > Notifications, sent in `device.status` and sent again when either changes:
+
+- `dndSync` (Sync Do Not Disturb, on by default): the computer goes on Do Not Disturb too. It shows no banners for anything from the phone, still lists it all, and may say it is quiet because of the phone. A phone without the field (older builds) means on, which is what computers always did.
+- `dndShow` (Show during Do Not Disturb, off by default, only ever true while `dndSync` is false): the phone also sends what its DND hiding takes off the phone, and the computer shows banners for everything as usual.
+- With both false, the computer is not quiet itself, but holds back banners for notifications marked `dndSilenced`; what DND lets through (a starred contact, an allowed app) still gets one.
+
+The sync is one way: the computer's own pause never changes the phone. `dnd.set` still turns the phone's Do Not Disturb on and off.
 
 ### `calm`: deep mode, profiles, sync, screen time
 
