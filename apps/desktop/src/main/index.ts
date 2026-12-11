@@ -43,6 +43,7 @@ import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
+import { isOpenablePart, isPartId, partFileName } from './textparts'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { SEGMENT, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
@@ -1248,15 +1249,21 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return reply
   },
   async smsOpenPart(partId, name) {
+    if (!isPartId(partId)) return false
     const peer = focused()?.peer
-    const dir = join(app.getPath('temp'), 'CalmOS texts', partId.replace(/[^A-Za-z0-9.-]/g, '_'))
-    const target = join(dir, basename(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || partId)
+    const dir = join(app.getPath('temp'), 'CalmOS texts', partId)
+    const target = join(dir, partFileName(name, partId))
     if (!existsSync(target)) {
       if (!peer) return false
       const offer = await requestFor(event, 'sms.part', { partId })
       if (!offer.ok) return false
       mkdirSync(dir, { recursive: true })
       if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
+    }
+    // A stranger can name what they text: only pictures, sound, video and a few plain kinds open; the rest shows in its folder.
+    if (!isOpenablePart(target)) {
+      shell.showItemInFolder(target)
+      return true
     }
     return (await shell.openPath(target)) === ''
   },
