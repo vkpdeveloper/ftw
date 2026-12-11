@@ -311,6 +311,24 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
         set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
 
+    /**
+     * Settings > Computers > Notifications > Sync Do Not Disturb: computers go
+     * quiet while the phone is on Do Not Disturb. On by default, as computers
+     * always did before the switch existed.
+     */
+    var companionDndSync: Boolean
+        get() = prefs.getBoolean(COMPANION_DND_SYNC, true)
+        set(value) = prefs.edit { putBoolean(COMPANION_DND_SYNC, value).apply() }
+
+    /**
+     * Settings > Computers > Notifications > Show during Do Not Disturb:
+     * computers still show what Do Not Disturb silences on the phone. Only
+     * counts while [companionDndSync] is off.
+     */
+    var companionNotifyDuringDnd: Boolean
+        get() = prefs.getBoolean(COMPANION_NOTIFY_DURING_DND, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_NOTIFY_DURING_DND, value).apply() }
+
     /** Phone files: a computer's file manager, through CalmOS Link's All files access. */
     var companionFiles: Boolean
         get() = prefs.getBoolean(COMPANION_FILES, false)
@@ -1228,6 +1246,8 @@ class Prefs(context: Context) {
         const val COMPANION_SCREEN_TIME = "COMPANION_SCREEN_TIME"
         const val COMPANION_FILES = "COMPANION_FILES"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
+        const val COMPANION_DND_SYNC = "COMPANION_DND_SYNC"
+        const val COMPANION_NOTIFY_DURING_DND = "COMPANION_NOTIFY_DURING_DND"
 
         const val OPEN_COUNT_PREFIX = "open_count_"
         const val TIME_BUCKET_PREFIX = "tb_"

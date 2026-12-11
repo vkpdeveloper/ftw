@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.homeline.LiveLines
+import com.vkpdeveloper.ftw.notifications.NotificationHider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -34,6 +36,10 @@ import java.util.concurrent.ConcurrentHashMap
  * apps turned off in Settings > Computers > Notifications always do.
  * Ongoing, live and media notifications never go this way (live ones have
  * [LinkLive], media has `media.*`).
+ *
+ * The one exception is Show during Do Not Disturb ([LinkDnd]): while it
+ * applies, what FTW hides on the phone still goes to computers, and stays
+ * there while it is hidden.
  */
 object LinkNotifications {
     private const val SETTLE_MS = 400L
@@ -42,6 +48,11 @@ object LinkNotifications {
     private var listener = WeakReference<NotificationListenerService>(null)
     /** Keys sent to computers with their app, so removals are only sent for those. */
     private val forwarded = ConcurrentHashMap<String, String>()
+    /**
+     * Keys FTW hid on the phone that computers still show, for Show during
+     * Do Not Disturb. Only an end that is not FTW's own snooze takes them off.
+     */
+    private val shownWhileHidden: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val labels = ConcurrentHashMap<String, String>()
 
     fun onConnected(service: NotificationListenerService) {
@@ -55,38 +66,80 @@ object LinkNotifications {
         if (!forwardable(service, sbn)) return
         val key = sbn.key
         handler.postDelayed({
-            val live = active(service).firstOrNull { it.key == key } ?: return@postDelayed
+            val showing = active(service).firstOrNull { it.key == key }
+            if (showing != null) shownWhileHidden -= key
+            val live = showing ?: sbn.takeIf { key in shownWhileHidden } ?: return@postDelayed
             forwarded[key] = live.packageName
             Link.broadcast(toJson(service, live).put("t", "notif.posted"))
         }, SETTLE_MS)
     }
 
-    fun onRemoved(sbn: StatusBarNotification) {
+    /**
+     * [reason] is the listener's `REASON_*`, or 0 before Android 8, which
+     * gives none. A snooze FTW made for Do Not Disturb hiding leaves the
+     * notification on computers while Show during Do Not Disturb applies.
+     */
+    fun onRemoved(context: Context, sbn: StatusBarNotification, reason: Int = 0) {
         LinkCalls.onNotificationRemoved(sbn)
-        if (forwarded.remove(sbn.key) == null) return
-        Link.broadcast(JSONObject().put("t", "notif.removed").put("key", sbn.key))
+        val key = sbn.key
+        if (reason == NotificationListenerService.REASON_SNOOZED && keepsWhileHidden(context, sbn)) {
+            shownWhileHidden += key
+            return
+        }
+        shownWhileHidden -= key
+        if (forwarded.remove(key) == null) return
+        Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
+    }
+
+    private fun keepsWhileHidden(context: Context, sbn: StatusBarNotification): Boolean {
+        if (!NotificationHider.isHidden(context, sbn.key)) return false
+        // When Do Not Disturb ends, FTW brings hidden ones back with one more
+        // short snooze; computers keep them through it instead of blinking.
+        if (sbn.key in shownWhileHidden) return true
+        return Link.hasReady && LinkFeatures.notifications(context) && LinkDnd.showsThrough(context) && forwardable(context, sbn)
     }
 
     fun list(context: Context): JSONObject {
         val service = requireListener()
         val items = JSONArray()
-        active(service).filter { forwardable(context, it) }.forEach {
+        (active(service) + hiddenForComputers(service)).filter { forwardable(context, it) }.forEach {
             forwarded[it.key] = it.packageName
             items.put(toJson(context, it))
         }
         return JSONObject().put("items", items)
     }
 
-    /** Takes back what computers already show from apps that were just turned off. */
+    /**
+     * What FTW hides on the phone right now that computers still get, for
+     * Show during Do Not Disturb. Empty when it does not apply.
+     */
+    private fun hiddenForComputers(service: NotificationListenerService): List<StatusBarNotification> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList()
+        if (!LinkDnd.showsThrough(service)) return emptyList()
+        val snoozed = runCatching { service.snoozedNotifications?.toList() }.getOrNull().orEmpty()
+        return snoozed.filter { NotificationHider.isHidden(service, it.key) }.onEach { shownWhileHidden += it.key }
+    }
+
+    /**
+     * Takes back what computers already show from apps that were just turned
+     * off, and what is hidden on the phone once Show during Do Not Disturb no
+     * longer applies.
+     */
     fun retractTurnedOff(context: Context) {
         val off = Prefs(context).companionNotificationsOff
-        forwarded.filterValues { it in off }.keys.forEach { key ->
+        val hidden = if (LinkDnd.showsThrough(context)) emptySet<String>() else shownWhileHidden.toSet()
+        shownWhileHidden -= hidden
+        forwarded.filter { (key, pkg) -> pkg in off || key in hidden }.keys.forEach { key ->
             if (forwarded.remove(key) != null) Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
         }
     }
 
     fun dismiss(key: String) {
         listener.get()?.let { runCatching { it.cancelNotification(key) } }
+        // Android may not report clearing one that is snoozed, so computers hear it from here.
+        if (shownWhileHidden.remove(key) && forwarded.remove(key) != null) {
+            Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
+        }
     }
 
     fun reply(key: String, text: String) {
@@ -128,8 +181,12 @@ object LinkNotifications {
     private fun active(service: NotificationListenerService): List<StatusBarNotification> =
         runCatching { service.activeNotifications.toList() }.getOrDefault(emptyList())
 
-    private fun find(key: String): StatusBarNotification =
-        active(requireListener()).firstOrNull { it.key == key } ?: throw LinkError.notFound("That notification is gone")
+    private fun find(key: String): StatusBarNotification {
+        val service = requireListener()
+        return active(service).firstOrNull { it.key == key }
+            ?: hiddenForComputers(service).firstOrNull { it.key == key }
+            ?: throw LinkError.notFound("That notification is gone")
+    }
 
     private fun forwardable(context: Context, sbn: StatusBarNotification): Boolean {
         val n = sbn.notification ?: return false
@@ -169,6 +226,7 @@ object LinkNotifications {
             .put("canReply", canReply)
             .put("actions", actions)
             .put("silent", silent(sbn))
+            .put("dndSilenced", dndSilenced(context, sbn))
             .apply {
                 if (messages.isNotEmpty()) {
                     put("messages", JSONArray().apply {
@@ -186,10 +244,22 @@ object LinkNotifications {
     }
 
     private fun silent(sbn: StatusBarNotification): Boolean {
-        val service = listener.get() ?: return false
+        val ranking = ranking(sbn) ?: return false
+        return ranking.importance < NotificationManager.IMPORTANCE_DEFAULT
+    }
+
+    /** Do Not Disturb is on and did not let this one through. Without a ranking there is no telling, so false. */
+    private fun dndSilenced(context: Context, sbn: StatusBarNotification): Boolean {
+        if (!LinkDnd.dndOn(context)) return false
+        val ranking = ranking(sbn) ?: return false
+        return !ranking.matchesInterruptionFilter()
+    }
+
+    private fun ranking(sbn: StatusBarNotification): NotificationListenerService.Ranking? {
+        val service = listener.get() ?: return null
         val ranking = NotificationListenerService.Ranking()
         val found = runCatching { service.currentRanking.getRanking(sbn.key, ranking) }.getOrDefault(false)
-        return found && ranking.importance < NotificationManager.IMPORTANCE_DEFAULT
+        return ranking.takeIf { found }
     }
 
     fun label(context: Context, pkg: String): String = labels.getOrPut(pkg) {

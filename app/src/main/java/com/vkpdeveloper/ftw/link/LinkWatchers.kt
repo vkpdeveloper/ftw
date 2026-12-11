@@ -78,6 +78,7 @@ object LinkWatchers {
         Link.featuresChanged()
         LinkLive.publish(app)
         LinkNotifications.retractTurnedOff(app)
+        LinkDevice.refresh(app)
     }
 
     private fun start(app: Context) {

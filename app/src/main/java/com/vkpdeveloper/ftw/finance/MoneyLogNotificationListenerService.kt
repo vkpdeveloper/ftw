@@ -44,11 +44,20 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         hider.onRankingChanged()
     }
 
+    /** Android 8+ calls only this one, with why it went; computers need to know a snooze from a dismissal. */
+    override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
+        removed(sbn ?: return, reason)
+    }
+
+    /** Before Android 8 removals come without a reason. */
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        val notification = sbn ?: return
+        removed(sbn ?: return, 0)
+    }
+
+    private fun removed(notification: StatusBarNotification, reason: Int) {
         NotifiedApps.onRemoved(notification)
         LiveLines.onRemoved(notification)
-        com.vkpdeveloper.ftw.link.LinkNotifications.onRemoved(notification)
+        com.vkpdeveloper.ftw.link.LinkNotifications.onRemoved(this, notification, reason)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {

@@ -53,6 +53,8 @@ export interface Notif {
   actions: { id: string; title: string }[]
   messages?: { sender: string; text: string; time: number }[]
   silent: boolean
+  /** The phone's Do not disturb is on and did not let this one through. Older phones never send it. */
+  dndSilenced?: boolean
 }
 
 export interface Otp {
@@ -143,6 +145,13 @@ export interface DeviceStatus {
   charging: boolean
   ringer: Ringer
   dnd: boolean
+  /**
+   * The phone's Sync Do not disturb: this computer goes quiet while the phone
+   * is on Do not disturb. Absent from older phones, which always meant on.
+   */
+  dndSync?: boolean
+  /** The phone's Show during Do not disturb, only ever true while [dndSync] is off. */
+  dndShow?: boolean
 }
 
 export interface MediaState {

@@ -593,6 +593,10 @@ data class CompanionConfig(
     val screenTime: Boolean = false,
     val files: Boolean = false,
     val clipboard: Boolean = true,
+    /** Computers go quiet while the phone is on Do Not Disturb. */
+    val dndSync: Boolean = true,
+    /** Computers still show what Do Not Disturb silences; only while [dndSync] is off. */
+    val notifyDuringDnd: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -603,6 +607,8 @@ data class CompanionConfig(
         .put("screenTime", screenTime)
         .put("files", files)
         .put("clipboard", clipboard)
+        .put("dndSync", dndSync)
+        .put("notifyDuringDnd", notifyDuringDnd)
 
     companion object {
         fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
@@ -617,6 +623,9 @@ data class CompanionConfig(
             files = json.optBoolean("files", false),
             // Missing in configs from before the switch: copies were always shared then.
             clipboard = json.optBoolean("clipboard", true),
+            // Missing in configs from before the switches: computers always went quiet then.
+            dndSync = json.optBoolean("dndSync", true),
+            notifyDuringDnd = json.optBoolean("notifyDuringDnd", false),
         )
     }
 }
