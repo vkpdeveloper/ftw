@@ -65,7 +65,11 @@ object OfferFilter {
         val hold = !entry.held
         OfferCorrections.add(Prefs(context), OfferClassifier.correctionFor(entry.notice, hold))
         OffersToday.setHeld(context, entry.key, hold)
-        if (hold) listener.get()?.let { runCatching { it.cancelNotification(entry.key) } }
+        if (hold) {
+            listener.get()?.let { runCatching { it.cancelNotification(entry.key) } }
+            // One FTW hides on the phone may still show on computers (Show during Do Not Disturb).
+            com.vkpdeveloper.ftw.link.LinkNotifications.onCancelledWhileHidden(entry.key)
+        }
     }
 
     /** Opens the notification's own target, if FTW still has it. */

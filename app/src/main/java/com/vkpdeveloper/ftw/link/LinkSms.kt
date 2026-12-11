@@ -49,7 +49,8 @@ object LinkSms {
     @Volatile private var app: Context? = null
 
     fun installed(context: Context): Boolean =
-        runCatching { context.packageManager.getPackageInfo(BuildConfig.LINK_PACKAGE, 0) }.isSuccess
+        runCatching { context.packageManager.getPackageInfo(BuildConfig.LINK_PACKAGE, 0) }.isSuccess &&
+            LinkPackage.trusted(context)
 
     fun ready(context: Context): Boolean = remote != null && ready
 

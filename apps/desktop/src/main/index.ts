@@ -24,7 +24,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Readable } from 'node:stream'
-import { readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
+import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery } from './discovery'
 import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
@@ -35,6 +35,7 @@ import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSend
 import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { SeenNotifications } from './seen'
+import { heldByPhoneDnd, quietWithPhone } from './dnd'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
 import { Nearby, remoteContext } from './nearby'
@@ -47,6 +48,9 @@ import { startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
+import { fromOwnWindow } from './ipcguard'
+import { cleanSettingsPatch } from './settingspatch'
+import { safeToOpen } from './safeopen'
 import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
@@ -411,8 +415,9 @@ function closeShown(key: string) {
 
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
-  // The phone's Do not disturb and a pause from the tray quiet this computer; the Notifications page still lists them.
-  if (link.live.device?.dnd || Date.now() < bannersPausedUntil) return
+  // The phone's Do not disturb, as its Computers settings say, and a pause from the tray quiet this computer;
+  // the Notifications page still lists them.
+  if (heldByPhoneDnd(link.live.device, notif) || Date.now() < bannersPausedUntil) return
   // Marked only once it is announced, so one first seen while quiet still gets its banner on a re-post later.
   // Deep mode counts as announced: its end notice reports what came in, and re-posts must not inflate that count.
   if (!seenNotifications.first(link.phone.id, notif)) return
@@ -1159,7 +1164,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     await discovery.refresh()
     changed()
   },
-  async setSettings(patch) {
+  async setSettings(raw) {
+    const patch = cleanSettingsPatch(raw, defaultSettings())
     const before = settings
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
@@ -1331,6 +1337,11 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       mkdirSync(dir, { recursive: true })
       if (!(await receiveTo(peer, { ...offer.data, name }, target, () => {}))) return false
     }
+    // Only types that cannot run code open directly; anything else shows in its folder.
+    if (!safeToOpen(target)) {
+      shell.showItemInFolder(target)
+      return true
+    }
     return (await shell.openPath(target)) === ''
   },
   async mmsSend({ addresses, body, paths }) {
@@ -1493,12 +1504,15 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
 })
 
-ipcMain.handle('action', (event, name: keyof Actions, args: unknown[]) => {
-  const handler = actions(event)[name] as (...a: unknown[]) => Promise<unknown>
-  return handler(...args)
+ipcMain.handle('action', (event, name: unknown, args: unknown) => {
+  if (!fromOwnWindow(event)) throw new Error('Not allowed from this page')
+  const all = actions(event)
+  if (typeof name !== 'string' || !Object.hasOwn(all, name)) throw new Error(`Unknown action ${String(name)}`)
+  const handler = all[name as keyof Actions] as (...a: unknown[]) => Promise<unknown>
+  return handler(...(Array.isArray(args) ? args : []))
 })
 ipcMain.on('snapshot', (event) => {
-  event.returnValue = snapshot()
+  event.returnValue = fromOwnWindow(event) ? snapshot() : null
 })
 
 // ---- tray ----------------------------------------------------------------
@@ -1527,6 +1541,7 @@ function updateTray(snap: Snapshot) {
   const now = Date.now()
   const code = phone?.otp && now - phone.otp.time < CODE_FRESH_MS ? phone.otp.code : null
   const paused = now < bannersPausedUntil
+  const phoneQuiet = !!phone?.connected && quietWithPhone(phone.device)
   const canDeep = !!phone?.connected && phone.features.includes('deep') && !phone.deep?.active
   // The code and the pause run out on their own; rebuild the menu when they do.
   clearTimeout(trayRefresh)
@@ -1537,7 +1552,7 @@ function updateTray(snap: Snapshot) {
     : phone.connected
       ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
       : `${phone.name} is away`
-  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused, updateReady])
+  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused, phoneQuiet, updateReady])
   if (key === lastTrayKey) return
   lastTrayKey = key
   tray.setToolTip(`CalmOS: ${status}`)
@@ -1545,6 +1560,7 @@ function updateTray(snap: Snapshot) {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: status, enabled: false },
+      ...(phoneQuiet ? [{ label: 'Do not disturb, with your phone', enabled: false }] : []),
       { type: 'separator' },
       { label: 'Open CalmOS', click: () => showMain() },
       {
