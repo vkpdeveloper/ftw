@@ -34,6 +34,10 @@ object LinkHandlers {
                 ScreenMirror.stopFor(app, connection)
                 return true
             }
+            "camera.stop" -> {
+                LinkCamera.stopFor(app, connection, liveOnly = true)
+                return true
+            }
         }
         val id = if (message.has("id")) message.optInt("id") else return type in requests
         if (type !in requests) {
@@ -161,6 +165,13 @@ object LinkHandlers {
             "screentime.days" -> LinkCalm.screenTime(context, m.optInt("days", 1))
 
             "screen.start" -> null.also { ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280)) }
+            "camera.capture" -> null.also { LinkCamera.capture(context, connection, id, m.optString("mode", LinkCamera.PHOTO)) }
+            "camera.start" -> null.also { LinkCamera.start(context, connection, id, m.optString("facing"), m.optInt("maxSize", 1280)) }
+            "camera.set" -> null.also {
+                LinkCamera.set(connection, m) { state, error ->
+                    if (error != null) connection.replyError(id, error) else connection.reply(id, state ?: JSONObject())
+                }
+            }
             else -> throw LinkError.unsupported()
         }
     }
@@ -182,5 +193,6 @@ object LinkHandlers {
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",
         "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
         "screen.start",
+        "camera.capture", "camera.start", "camera.set",
     )
 }

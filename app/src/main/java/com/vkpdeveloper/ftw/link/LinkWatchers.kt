@@ -64,6 +64,7 @@ object LinkWatchers {
         LinkSms.unbind(app)
         LinkPhoneFiles.unbind(app)
         ScreenMirror.stop(app)
+        LinkCamera.stop(app)
         LinkScreenshots.stop(app)
     }
 

@@ -50,6 +50,7 @@ object LinkFeatures {
                 add("chats")
             }
             add("screen")
+            if (LinkCamera.available(context)) add(LinkCamera.FEATURE)
         }
     }
 
@@ -91,6 +92,7 @@ object LinkFeatures {
         "assistant" -> Feature.COMPUTER_ASSISTANT
         "chats" -> Feature.COMPUTER_CHATS
         "screen" -> Feature.COMPUTER_SCREEN
+        "camera" -> if (type == "camera.capture" || type == "camera.start") Feature.COMPUTER_CAMERA else null
         "clip" -> Feature.COMPUTER_CLIPBOARD
         "link" -> Feature.COMPUTER_LINKS
         "file" -> Feature.COMPUTER_FILES
