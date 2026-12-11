@@ -117,9 +117,11 @@ const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"')\]]+/i
 
 /** The first web link written in the notification, cleaned of trailing punctuation. Null when there is none. */
 export function linkIn(notif: Pick<RichNotif, 'title' | 'text' | 'messages'>): string | null {
-  const texts = [notif.text, notif.title, ...(notif.messages ?? []).map((m) => m.text).reverse()]
+  const messages = Array.isArray(notif.messages) ? notif.messages : []
+  const texts = [notif.text, notif.title, ...messages.map((m) => m?.text).reverse()]
   for (const text of texts) {
-    const found = text?.match(URL_IN_TEXT)?.[0]?.replace(/[.,;:!?]+$/, '')
+    if (typeof text !== 'string') continue
+    const found = text.match(URL_IN_TEXT)?.[0]?.replace(/[.,;:!?]+$/, '')
     if (!found) continue
     try {
       const url = new URL(found)
@@ -129,6 +131,21 @@ export function linkIn(notif: Pick<RichNotif, 'title' | 'text' | 'messages'>): s
     }
   }
   return null
+}
+
+/** 64 KB of bytes as base64. */
+const MAX_IMAGE_BASE64 = Math.ceil((64 * 1024) / 3) * 4
+
+/**
+ * The phone's `data` as a data URL, only when it is plain base64 of a PNG or
+ * JPEG within the protocol's 64 KB. Anything else (another type such as SVG,
+ * stray characters, an oversized blob) is no picture.
+ */
+export function imageDataUrl(data: unknown): string | null {
+  if (typeof data !== 'string' || !data || data.length > MAX_IMAGE_BASE64) return null
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null
+  const type = data.startsWith('iVBORw0KGgo') ? 'image/png' : data.startsWith('/9j/') ? 'image/jpeg' : null
+  return type ? `data:${type};base64,${data}` : null
 }
 
 /** A link's site for a button label, without `www.`. */
@@ -141,7 +158,8 @@ export const siteOf = (url: string) => {
 }
 
 /** The answers a quick reply chip may send: the phone's own, never more than three. */
-export const quickReplies = (notif: RichNotif) => (notif.canReply ? (notif.replies ?? []).filter((r) => r.trim()).slice(0, 3) : [])
+export const quickReplies = (notif: RichNotif) =>
+  notif.canReply && Array.isArray(notif.replies) ? notif.replies.filter((r) => typeof r === 'string' && r.trim()).slice(0, 3) : []
 
 /** What a banner for a phone notification carries beyond its title and text. */
 export interface RichBanner {

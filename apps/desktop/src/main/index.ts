@@ -31,7 +31,7 @@ import { PairingAttempt, PhoneLink, type Local } from './link'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
 import { Banners } from './banners'
-import { notifImage, openNotif, richBanner } from './richnotif'
+import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { SeenNotifications } from './seen'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
@@ -753,6 +753,7 @@ function removePhone(id: string) {
   delete syncCache[id]
   writeJson('sync-cache.json', syncCache)
   diskCache.dropPhone(id)
+  forgetNotifImages(id)
   delete recentCalls[id]
   writeJson('calls.json', recentCalls)
   usage.phoneForgotten(id)
@@ -1303,12 +1304,14 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     showNotice('Test notification', 'Notifications from your phone show like this.', showNotifications)
   },
   async notifImage(phoneId, key, imageId) {
+    // The Pictures from notifications switch holds here too, whatever a window asks.
+    if (settings.notifPictures === false) return null
     const link = links.get(phoneId)
     return link ? notifImage(link, key, imageId) : null
   },
   async notifOpen(phoneId, key, where) {
     const link = links.get(phoneId)
-    if (!link) return false
+    if (!link || (where !== 'phone' && where !== 'app' && where !== 'link')) return false
     used(where === 'phone' ? 'notif_open_phone' : 'notif_open_here', sourceOf(event))
     return openNotif(link, key, where, (view) => {
       if (process.platform === 'darwin') app.focus({ steal: true })

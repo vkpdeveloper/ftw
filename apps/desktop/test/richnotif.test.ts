@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { Notif } from '../src/shared/protocol'
-import { counterpartOf, groupByApp, linkIn, quickReplies, rich, siteOf } from '../src/shared/richnotif'
+import { counterpartOf, groupByApp, imageDataUrl, linkIn, quickReplies, rich, siteOf } from '../src/shared/richnotif'
 
 const notif = (fields: Partial<Notif> & Record<string, unknown> = {}): Notif =>
   ({
@@ -40,6 +40,22 @@ describe('rich notifications', () => {
     expect(quickReplies(rich(notif({ replies: ['Yes', 'No', ' ', 'Maybe', 'Later'] })))).toEqual(['Yes', 'No', 'Maybe'])
     expect(quickReplies(rich(notif({ canReply: false, replies: ['Yes'] })))).toEqual([])
     expect(quickReplies(rich(notif()))).toEqual([])
+  })
+
+  test('pictures from the phone are PNG or JPEG base64 within 64 KB, nothing else', () => {
+    expect(imageDataUrl('iVBORw0KGgoAAAA=')).toBe('data:image/png;base64,iVBORw0KGgoAAAA=')
+    expect(imageDataUrl('/9j/4AAQ')).toBe('data:image/jpeg;base64,/9j/4AAQ')
+    expect(imageDataUrl(btoa('<svg onload="alert(1)"/>'))).toBeNull()
+    expect(imageDataUrl('/9j/"><img src=x onerror=alert(1)>')).toBeNull()
+    expect(imageDataUrl(`/9j/${'A'.repeat(100_000)}`)).toBeNull()
+    expect(imageDataUrl('')).toBeNull()
+    expect(imageDataUrl(42)).toBeNull()
+  })
+
+  test('odd shapes from a phone are no links and no replies', () => {
+    expect(linkIn(rich(notif({ text: 7 as unknown as string, messages: 'x' as unknown as Notif['messages'] })))).toBeNull()
+    expect(quickReplies(rich(notif({ replies: 'Yes' })))).toEqual([])
+    expect(quickReplies(rich(notif({ replies: ['Yes', 3] })))).toEqual(['Yes'])
   })
 
   test('the page groups by app, the app with the newest notification first', () => {
