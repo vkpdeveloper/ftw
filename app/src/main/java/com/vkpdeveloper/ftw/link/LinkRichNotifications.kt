@@ -1,7 +1,10 @@
 package com.vkpdeveloper.ftw.link
 
+import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.Context
@@ -16,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Base64
@@ -23,6 +27,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.os.BundleCompat
+import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,6 +56,8 @@ object LinkRichNotifications {
     private const val MESSAGES = 10
     private const val REPLIES = 3
     private const val REPLY_CHARS = 60
+    private const val OPEN_CHANNEL = "link_open"
+    private const val OPEN_NOTIFICATION = 0x11_4F
 
     /** The requests this file answers; [LinkHandlers] routes them here. */
     val REQUESTS = setOf("notif.open", "notif.image")
@@ -181,12 +188,21 @@ object LinkRichNotifications {
      * Opens [key] on the phone as a tap in the shade would: the app's own
      * target first, then its conversation shortcut, then the app itself. A
      * notification that goes away when tapped goes away here too.
+     *
+     * Android 10+ silently drops activity starts from an app that is out of
+     * sight, and `send` still reports success. So when this launcher is not
+     * on screen (or, before Android 15, allowed to draw over apps), the phone
+     * instead shows a "Tap to open" notification, since a tap may always open.
      */
     fun open(context: Context, key: String) {
         val sbn = remembered(context, key)
         val pkg = sbn.packageName
         if (DeepModeManager.isActive(context) && DeepModeManager.isBlockedApp(pkg)) throw LinkError.denied("Deep mode is on")
         val n = sbn.notification
+        if (!canStartActivities(context)) {
+            askToOpen(context, pkg, n.contentIntent ?: launchIntent(context, pkg) ?: throw LinkError.notFound("That app cannot be opened"))
+            return
+        }
         val opened = n.contentIntent?.let { send(context, it) } == true || startShortcut(context, pkg, shortcutId(n))
         if (!opened) LinkApps.open(context, pkg, null)
         if (n.flags and Notification.FLAG_AUTO_CANCEL != 0) LinkNotifications.dismiss(key)
@@ -205,6 +221,35 @@ object LinkRichNotifications {
         intent.send(context, 0, null, null, null, null, options)
         true
     }.getOrDefault(false)
+
+    private fun canStartActivities(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        // From Android 15, drawing over apps only counts while an overlay is actually showing.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM && Settings.canDrawOverlays(context)) return true
+        val me = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+        return me.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private fun launchIntent(context: Context, pkg: String): PendingIntent? {
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return null
+        return PendingIntent.getActivity(context, pkg.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun askToOpen(context: Context, pkg: String, target: PendingIntent) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(OPEN_CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(OPEN_CHANNEL, "Open from computer", NotificationManager.IMPORTANCE_HIGH))
+        }
+        val notification = NotificationCompat.Builder(context, OPEN_CHANNEL)
+            .setSmallIcon(R.drawable.ic_computer_tile)
+            .setContentTitle("Tap to open ${LinkNotifications.label(context, pkg)}")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(target)
+            .setAutoCancel(true)
+            .setTimeoutAfter(60_000)
+            .build()
+        runCatching { nm.notify(OPEN_NOTIFICATION, notification) }
+    }
 
     private fun startShortcut(context: Context, pkg: String, shortcutId: String?): Boolean {
         if (shortcutId == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false

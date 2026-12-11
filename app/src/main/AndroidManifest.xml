@@ -462,6 +462,20 @@
 
         <!-- Camera shots for the chat land in cache/camera; sent chat files
              open in other apps from files/chat_attachments. -->
+        <!-- Computers > Control from computers: its own accessibility service,
+             off until the person turns it on after the in-app disclosure. -->
+        <service
+            android:name=".link.PhoneControlService"
+            android:exported="false"
+            android:label="@string/phone_control_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/phone_control_service_config" />
+        </service>
         <!-- Computers -->
         <service
             android:name=".link.LinkService"

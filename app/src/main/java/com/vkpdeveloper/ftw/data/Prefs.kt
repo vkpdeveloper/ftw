@@ -316,6 +316,34 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
         set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
 
+    /** Control from computers. Off until turned on, and only with [companionControlConsent]. Device state, not backed up. */
+    var companionControl: Boolean
+        get() = prefs.getBoolean(COMPANION_CONTROL, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CONTROL, value).apply() }
+
+    /** The person accepted Control from computers' disclosure on this phone. Device state, not backed up. */
+    var companionControlConsent: Boolean
+        get() = prefs.getBoolean(COMPANION_CONTROL_CONSENT, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_CONTROL_CONSENT, value).apply() }
+
+    /**
+     * Settings > Computers > Notifications > Sync Do Not Disturb: computers go
+     * quiet while the phone is on Do Not Disturb. On by default, as computers
+     * always did before the switch existed.
+     */
+    var companionDndSync: Boolean
+        get() = prefs.getBoolean(COMPANION_DND_SYNC, true)
+        set(value) = prefs.edit { putBoolean(COMPANION_DND_SYNC, value).apply() }
+
+    /**
+     * Settings > Computers > Notifications > Show during Do Not Disturb:
+     * computers still show what Do Not Disturb silences on the phone. Only
+     * counts while [companionDndSync] is off.
+     */
+    var companionNotifyDuringDnd: Boolean
+        get() = prefs.getBoolean(COMPANION_NOTIFY_DURING_DND, false)
+        set(value) = prefs.edit { putBoolean(COMPANION_NOTIFY_DURING_DND, value).apply() }
+
     /** Phone files: a computer's file manager, through ftw's All files access. Full build only. */
     var companionFiles: Boolean
         get() = prefs.getBoolean(COMPANION_FILES, false)
@@ -1251,6 +1279,10 @@ class Prefs(context: Context) {
         const val COMPANION_TEXTS = "COMPANION_TEXTS"
         const val COMPANION_CALL_LOG = "COMPANION_CALL_LOG"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
+        const val COMPANION_CONTROL = "COMPANION_CONTROL"
+        const val COMPANION_CONTROL_CONSENT = "COMPANION_CONTROL_CONSENT"
+        const val COMPANION_DND_SYNC = "COMPANION_DND_SYNC"
+        const val COMPANION_NOTIFY_DURING_DND = "COMPANION_NOTIFY_DURING_DND"
         const val COMPANION_CAMERA = "COMPANION_CAMERA"
 
         const val OPEN_COUNT_PREFIX = "open_count_"

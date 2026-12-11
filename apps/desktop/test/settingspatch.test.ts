@@ -10,7 +10,7 @@ const defaults: Settings = {
   blockedApps: [],
   blockedSites: [],
   extensionToken: 'abc',
-  phoneRemote: true,
+  phoneRemote: false,
   nearbyLock: false,
   nearbyGraceS: 30,
   nearbyRange: 'room',

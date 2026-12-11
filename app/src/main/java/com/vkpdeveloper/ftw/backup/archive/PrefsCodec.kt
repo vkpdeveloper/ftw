@@ -104,6 +104,9 @@ object PrefsCodec {
         "URL_TITLE_CACHE",
         "SHOWN_ON_DAY_OF_YEAR",
         "TIP_INDEX",
+        // Control from computers: consent and the switch belong to this phone
+        "COMPANION_CONTROL",
+        "COMPANION_CONTROL_CONSENT",
         // this device's Drive/backup state
         "DRIVE_ACCOUNT_EMAIL",
         // Retired with the old browser-based OAuth flow. Kept deny-listed so a

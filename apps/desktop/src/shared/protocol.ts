@@ -32,6 +32,8 @@ export const FEATURES = [
   'assistant',
   'chats',
   'screen',
+  /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
+  'control',
   /** Photos, document scans and the live camera; see camera.* below. */
   'camera',
 ] as const
@@ -65,6 +67,8 @@ export interface Notif {
   actions: { id: string; title: string }[]
   messages?: { sender: string; text: string; time: number }[]
   silent: boolean
+  /** The phone's Do not disturb is on and did not let this one through. Older phones never send it. */
+  dndSilenced?: boolean
 }
 
 export interface Otp {
@@ -201,6 +205,13 @@ export interface DeviceStatus {
   charging: boolean
   ringer: Ringer
   dnd: boolean
+  /**
+   * The phone's Sync Do not disturb: this computer goes quiet while the phone
+   * is on Do not disturb. Absent from older phones, which always meant on.
+   */
+  dndSync?: boolean
+  /** The phone's Show during Do not disturb, only ever true while [dndSync] is off. */
+  dndShow?: boolean
 }
 
 export interface MediaState {
@@ -349,7 +360,28 @@ export interface ScreenStarted {
   width: number
   height: number
   codec: 'avc'
+  /** This computer may control the phone through this share (control.*). */
+  control?: boolean
 }
+
+/** A key typed into the phone's focused field. Android 13+ on the phone. */
+export type ControlKey =
+  | 'backspace'
+  | 'delete'
+  | 'enter'
+  | 'tab'
+  | 'left'
+  | 'right'
+  | 'up'
+  | 'down'
+  | 'home'
+  | 'end'
+  | 'select_all'
+  | 'copy'
+  | 'cut'
+
+/** A phone button or system action. */
+export type ControlNav = 'back' | 'home' | 'recents' | 'notifications' | 'quick_settings' | 'lock' | 'volume_up' | 'volume_down'
 
 /** The live phone camera as the computer shows it. */
 export interface CameraState {
@@ -437,6 +469,12 @@ export interface Requests {
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   'screen.start': [{ maxSize?: number }, ScreenStarted]
+  /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
+  'control.gesture': [{ path: number[] }, Empty]
+  'control.text': [{ text: string }, Empty]
+  'control.key': [{ key: ControlKey }, Empty]
+  'control.nav': [{ action: ControlNav }, Empty]
+
   'camera.capture': [{ mode: 'photo' | 'document' }, CameraShot]
   'camera.start': [{ facing?: 'back' | 'front'; maxSize?: number }, CameraStarted]
   'camera.set': [{ facing?: 'back' | 'front'; torch?: boolean }, CameraState]
@@ -471,6 +509,8 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
+  /** Control is off for the share running now (the person chose show only, or stopped control on the phone); the share goes on. */
+  'control.state': { on: boolean }
   'camera.state': CameraState
   /** The live camera ended on the phone; [reason] in plain words when there is one. */
   'camera.stop': { reason?: string }

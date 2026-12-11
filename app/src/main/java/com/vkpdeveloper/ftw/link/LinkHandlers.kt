@@ -172,6 +172,7 @@ object LinkHandlers {
             "screentime.days" -> LinkCalm.screenTime(context, m.optInt("days", 1))
 
             "screen.start" -> null.also { ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280)) }
+            in LinkControl.REQUESTS -> LinkControl.handle(context, connection, type, m)
             "camera.capture" -> null.also {
                 requireCamera(context)
                 LinkCamera.capture(context, connection, id, m.optString("mode", LinkCamera.PHOTO))
@@ -198,7 +199,7 @@ object LinkHandlers {
         if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
     }
 
-    private val requests = LinkRichNotifications.REQUESTS + setOf(
+    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + setOf(
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send",
         "call.answer", "call.decline", "call.dial", "contacts.search",

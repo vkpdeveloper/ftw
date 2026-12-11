@@ -129,6 +129,8 @@ object AppConfigStore {
         Prefs.COMPANION_SCREEN_TIME,
         Prefs.COMPANION_NEARBY,
         Prefs.COMPANION_CLIPBOARD,
+        Prefs.COMPANION_DND_SYNC,
+        Prefs.COMPANION_NOTIFY_DURING_DND,
         Prefs.COMPANION_CAMERA,
         Prefs.COMPANION_FILES,
         Prefs.COMPANION_TEXTS,
@@ -537,6 +539,8 @@ object AppConfigStore {
             nearby = prefs.companionNearby,
             files = prefs.companionFiles,
             clipboard = prefs.companionClipboard,
+            dndSync = prefs.companionDndSync,
+            notifyDuringDnd = prefs.companionNotifyDuringDnd,
             camera = prefs.companionCamera,
             texts = prefs.companionTexts,
             callLog = prefs.companionCallLog,
@@ -695,6 +699,8 @@ object AppConfigStore {
             prefs.companionNearby = it.nearby
             prefs.companionFiles = it.files
             prefs.companionClipboard = it.clipboard
+            prefs.companionDndSync = it.dndSync
+            prefs.companionNotifyDuringDnd = it.notifyDuringDnd
             prefs.companionCamera = it.camera
             prefs.companionTexts = it.texts
             prefs.companionCallLog = it.callLog

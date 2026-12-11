@@ -120,7 +120,8 @@ export function Conversation({
   clamp?: number
 }) {
   const rows = (notif.messages ?? []).slice(-count)
-  const group = notif.conversation?.group
+  // Some apps leave a group unflagged, so more than one sender counts as a group too.
+  const group = notif.conversation?.group || new Set(rows.filter((m) => !m.me).map((m) => m.sender)).size > 1
   const named = (m: RichMessage) => (notif.conversation ? group || m.me : true)
   return (
     <div className="space-y-1">

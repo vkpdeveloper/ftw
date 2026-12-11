@@ -69,7 +69,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 
 #### Per-computer access
 
-The phone keeps, for each paired computer, which feature groups it may use (Settings > Computers, tap a computer). All are on by default, so a pairing made before this existed keeps working as it did. For a computer with a group off, the phone leaves that group's names out of `hello.features` (and sends `hello` again when a switch changes), answers its requests with `err` code `denied`, cancels its streams with `stream.cancel`, and does not send it that group's events. Turning a group off for a connected computer closes the connection so it reconnects with the new list. Message types the phone doesn't map to a group stay open; a new feature gates itself by adding its types to the phone's list (`LinkPermissions`). Picture texts (`mms`) go with text messages, call history (`calllog`) with calls, and the phone camera (`camera`) and Nearby (`proximity`) are groups of their own. The phone remote (`remote`) is the computer's feature, with its own switch on the computer, so it is not in the list.
+The phone keeps, for each paired computer, which feature groups it may use (Settings > Computers, tap a computer). All are on by default, so a pairing made before this existed keeps working as it did. For a computer with a group off, the phone leaves that group's names out of `hello.features` (and sends `hello` again when a switch changes), answers its requests with `err` code `denied`, cancels its streams with `stream.cancel`, and does not send it that group's events. Turning a group off for a connected computer closes the connection so it reconnects with the new list. Message types the phone doesn't map to a group stay open; a new feature gates itself by adding its types to the phone's list (`LinkPermissions`). Picture texts (`mms`) go with text messages, call history (`calllog`) with calls, and the phone camera (`camera`), phone control (`control`) and Nearby (`proximity`) are groups of their own. The phone remote (`remote`) is the computer's feature, with its own switch on the computer, so it is not in the list.
 
 #### Usage stats in `hello`
 
@@ -79,7 +79,7 @@ The phone keeps, for each paired computer, which feature groups it may use (Sett
 
 | t | From | Fields |
 |---|---|---|
-| `notif.posted` | phone | `key`, `pkg`, `appName`, `title`, `text`, `time`, `canReply`, `actions: [{id, title}]`, `messages?: [{sender, text, time}]` (MessagingStyle history), `silent: bool` |
+| `notif.posted` | phone | `key`, `pkg`, `appName`, `title`, `text`, `time`, `canReply`, `actions: [{id, title}]`, `messages?: [{sender, text, time}]` (MessagingStyle history), `silent: bool`, `dndSilenced?: bool` (the phone's Do Not Disturb is on and did not let it through; older phones never send it) |
 | `notif.removed` | phone | `key` |
 | `notif.list` | desktop, request | reply `items: notif.posted[]` |
 | `notif.dismiss` | desktop | `key` |
@@ -88,7 +88,7 @@ The phone keeps, for each paired computer, which feature groups it may use (Sett
 | `app.icon` | desktop, request | `pkg` -> reply `data` (PNG base64, 96 px) |
 | `live.state` | phone | `items: [{key, pkg, appName, title, status, trip: bool, percent?}]`, the whole list on connect and on every change, in the phone's order. Live notifications (a ride, an order, an upload) as home's line shows them; `trip` marks rides and deliveries, `percent` is 0-100 for a progress bar with an end. An older phone never sends it. |
 
-The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`). `notif.dismiss`, `notif.reply` and `notif.action` only reach a notification the phone forwarded and would still forward now; any other key answers `not_found` (and `notif.dismiss` does nothing).
+The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. The one exception is Show during Do Not Disturb (see `device` below): while it applies, what the phone hides with its own hiding still goes to computers, and a snooze that hides it sends no `notif.removed`. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`). `notif.dismiss`, `notif.reply` and `notif.action` only reach a notification the phone forwarded and would still forward now; any other key answers `not_found` (and `notif.dismiss` does nothing).
 
 #### Richer notifications
 
@@ -108,10 +108,10 @@ Newer phones add optional fields to every `notif.posted` (and `notif.list` item)
 
 | t | From | Fields |
 |---|---|---|
-| `notif.open` | desktop, request | `key` -> `ok`. Opens it on the phone as a tap in the shade would: the app's own target, else its conversation shortcut, else the app. One that clears when tapped is cleared, so `notif.removed` follows. `denied` while deep mode blocks the app. |
+| `notif.open` | desktop, request | `key` -> `ok`. Opens it on the phone as a tap in the shade would: the app's own target, else its conversation shortcut, else the app. When Android won't let the phone open it from the background, the phone shows a "Tap to open" notification instead. One that clears when tapped is cleared, so `notif.removed` follows. `denied` while deep mode blocks the app. |
 | `notif.image` | desktop, request | `key`, `imageId` -> `data` (base64 PNG or JPEG, under 64 KB: pictures at most 720 px on the long side, photos 128 px). `not_found` once the notification changed or is gone. |
 
-Both requests answer `not_found` once the notification is gone from the shade or would no longer be forwarded (its app turned off, deep mode, Do Not Disturb hiding). A picture that points at a file is read only from the posting app's own content provider.
+Both requests answer `not_found` once the notification is gone from the shade or would no longer be forwarded (its app turned off, deep mode, Do Not Disturb hiding unless Show during Do Not Disturb applies). A picture that points at a file is read only from the posting app's own content provider.
 
 An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>.p`), so a re-post names its pictures anew. Ask for them while the notification is the one you were told about. Notification pictures are private: the desktop keeps them in memory only, never on disk, and shows them only while its Pictures from notifications switch is on (on by default).
 
@@ -223,7 +223,7 @@ list `clipboard`, so older computers see no change.
 
 | t | From | Fields |
 |---|---|---|
-| `device.status` | phone (event and request reply) | `battery`, `charging`, `ringer: "normal"\|"vibrate"\|"silent"`, `dnd: bool` |
+| `device.status` | phone (event and request reply) | `battery`, `charging`, `ringer: "normal"\|"vibrate"\|"silent"`, `dnd: bool`, `dndSync?: bool`, `dndShow?: bool` |
 | `ringer.set` | desktop, request | `mode` |
 | `dnd.set` | desktop, request | `on` |
 | `find.ring` | desktop, request | `on` | Loud on the alarm stream even on silent, until `on:false` or touched on the phone. |
@@ -232,6 +232,14 @@ list `clipboard`, so older computers see no change.
 | `apps.list` | desktop, request | -> `apps: [{pkg, label}]` |
 | `app.open` | desktop, request | `pkg`, `shortcutId?` |
 | `app.shortcuts` | desktop, request | `pkg` -> `shortcuts: [{id, label}]` |
+
+What a computer does while the phone is on Do Not Disturb comes from two switches on the phone, Settings > Computers > Notifications, sent in `device.status` and sent again when either changes:
+
+- `dndSync` (Sync Do Not Disturb, on by default): the computer goes on Do Not Disturb too. It shows no banners for anything from the phone, still lists it all, and may say it is quiet because of the phone. A phone without the field (older builds) means on, which is what computers always did.
+- `dndShow` (Show during Do Not Disturb, off by default, only ever true while `dndSync` is false): the phone also sends what its DND hiding takes off the phone, and the computer shows banners for everything as usual.
+- With both false, the computer is not quiet itself, but holds back banners for notifications marked `dndSilenced`; what DND lets through (a starred contact, an allowed app) still gets one.
+
+The sync is one way: the computer's own pause never changes the phone. `dnd.set` still turns the phone's Do Not Disturb on and off.
 
 ### `calm`: deep mode, profiles, sync, screen time
 
@@ -286,14 +294,26 @@ The phone keeps one assistant conversation per computer while it is connected, t
 
 The assistant runs on the phone with the phone's tools and login. The desktop never holds the person's AI credentials.
 
-### `screen` (mirror only, no control)
+### `screen` (the phone's screen; control is `control` below)
 
 | t | From | Fields |
 |---|---|---|
-| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. |
+| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. Newer phones add `control: true` when this computer may also control the phone through this share: the person picked "Show and let … control" on the phone for this share (show only is the default). |
 | `screen.stop` | both | | |
 
 Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
+
+### `control` (tap and type on the phone through the mirror)
+
+The phone lists `control` only while Settings > Computers > Control from computers is on (after its disclosure was accepted) and Android runs its accessibility service, `PhoneControlService`, and Settings > Computers > (that computer) > Control the phone is on (it is on unless turned off there). That service listens to no accessibility events and cannot read the screen; it only replays input. A computer may control the phone only through a `screen` share it started, which the person allowed on the phone, and only when, for that share, the person picked "Show and let … control" in the phone's own ask before Android's screen capture consent (show only is picked unless they change it); control ends with that share. Every share asks again. While it can, the phone shows a pill on top of every app; tapping it ends control and sends `control.state` with `on: false`, and the share goes on view only. Anything else is `err denied`. While the phone is locked, or while a share of one app (Android 14+) has that app off the screen, `control.*` answers `err failed`.
+
+| t | From | Fields |
+|---|---|---|
+| `control.gesture` | desktop, request | `path`: flat `[x, y, t, x, y, t, ...]`, x and y 0..1 of the mirrored frame, t ms since the press. One point or no movement is a press of the last `t` (a long press when long enough); movement is a swipe or drag, and a still hold of 350 ms or more before moving stays a hold, then a drag (one finger, Android 8+). A press that starts on the frame's black bars (the phone turned since the share began) is `err failed`. |
+| `control.text` | desktop, request | `text` (up to 4000 chars) typed into the focused field. Android 13+; older phones answer `err unsupported`. |
+| `control.key` | desktop, request | `key`: `backspace`, `delete`, `enter`, `tab`, `left`, `right`, `up`, `down`, `home`, `end`, `select_all`, `copy`, `cut`. Android 13+. |
+| `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `lock` (Android 9+), `volume_up`, `volume_down`. No power menu. |
+| `control.state` | phone, event | `on: false` when control is off for the share running now: right after the `screen.start` reply when the person chose show only, or when the person stopped control on the phone. |
 
 ### `camera` (photos, scans and the live camera)
 
@@ -340,4 +360,4 @@ Why `play` exists: publishing `full` on Play would need the SMS and Call Log Per
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`, `control`.

@@ -35,6 +35,7 @@ import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSend
 import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { SeenNotifications } from './seen'
+import { heldByPhoneDnd, quietWithPhone } from './dnd'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
 import { Nearby, remoteContext } from './nearby'
@@ -146,6 +147,8 @@ let barWindow: BrowserWindow | null = null
 let callWindow: BrowserWindow | null = null
 let mirrorWindow: BrowserWindow | null = null
 let mirrorStream: number | null = null
+/** The phone session whose screen the mirror window shows; control.* goes only there. */
+let mirrorPeer: Peer | null = null
 let tray: Tray | null = null
 let quitting = false
 let updates: ReturnType<typeof startUpdates> = null
@@ -412,8 +415,9 @@ function closeShown(key: string) {
 
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
-  // The phone's Do not disturb and a pause from the tray quiet this computer; the Notifications page still lists them.
-  if (link.live.device?.dnd || Date.now() < bannersPausedUntil) return
+  // The phone's Do not disturb, as its Computers settings say, and a pause from the tray quiet this computer;
+  // the Notifications page still lists them.
+  if (heldByPhoneDnd(link.live.device, notif) || Date.now() < bannersPausedUntil) return
   // Marked only once it is announced, so one first seen while quiet still gets its banner on a re-post later.
   // Deep mode counts as announced: its end notice reports what came in, and re-posts must not inflate that count.
   if (!seenNotifications.first(link.phone.id, notif)) return
@@ -735,7 +739,11 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'screen.stop':
       mirrorStream = null
+      mirrorPeer = null
       push({ type: 'videoStop' }, mirrorWindow)
+      return
+    case 'control.state':
+      if (!mirrorPeer || link.peer === mirrorPeer) push({ type: 'controlState', on: message.on === true }, mirrorWindow)
       return
     case 'camera.state':
     case 'camera.stop':
@@ -1006,6 +1014,7 @@ async function requestFor<K extends RequestType>(
   params: RequestParams<K>,
   tag?: string,
 ): Promise<RequestOutcome<K>> {
+  if (t.startsWith('control.')) return controlRequest(event, t, params)
   const link = focused()
   const peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
@@ -1021,6 +1030,7 @@ async function requestFor<K extends RequestType>(
     if (t === 'screen.start' && typeof data.stream === 'number') {
       const win = sendFromWindow(event)
       mirrorStream = data.stream
+      mirrorPeer = peer
       peer.acceptStream(data.stream, {
         data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
         end: () => push({ type: 'videoStop' }, win),
@@ -1033,6 +1043,28 @@ async function requestFor<K extends RequestType>(
       writeJson('sync-cache.json', syncCache)
       changed()
     }
+    return { ok: true, data: data as never }
+  } catch (error) {
+    const code = error instanceof PeerError ? error.code : 'failed'
+    usage.track({ event: 'error', kind: 'request_failed', code, request: t })
+    if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
+    return { ok: false, code: 'failed', msg: 'Something went wrong' }
+  }
+}
+
+/**
+ * Input for the phone, only from the mirror window and only to the phone
+ * whose screen it shows, never to whichever phone was seen last.
+ */
+async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, t: K, params: RequestParams<K>): Promise<RequestOutcome<K>> {
+  const peer = mirrorPeer
+  const win = sendFromWindow(event)
+  if (!peer || !win || win !== mirrorWindow) return { ok: false, code: 'denied', msg: "Show the phone's screen here first" }
+  const feature = REQUEST_FEATURES[t]
+  if (feature) used(feature, sourceOf(event))
+  try {
+    const reply = await peer.request(t, params, { timeoutMs: requestTimeout(t) })
+    const { t: _t, re: _re, ...data } = reply
     return { ok: true, data: data as never }
   } catch (error) {
     const code = error instanceof PeerError ? error.code : 'failed'
@@ -1359,10 +1391,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     mirrorWindow = createMirrorWindow()
     mirrorWindow.on('closed', () => {
-      const peer = focused()?.peer
+      // The phone that shares, so its share and control end with the window.
+      const peer = mirrorPeer ?? focused()?.peer
       if (mirrorStream !== null) peer?.cancelIncoming(mirrorStream)
       peer?.send({ t: 'screen.stop' })
       mirrorStream = null
+      mirrorPeer = null
       mirrorWindow = null
     })
   },
@@ -1507,6 +1541,7 @@ function updateTray(snap: Snapshot) {
   const now = Date.now()
   const code = phone?.otp && now - phone.otp.time < CODE_FRESH_MS ? phone.otp.code : null
   const paused = now < bannersPausedUntil
+  const phoneQuiet = !!phone?.connected && quietWithPhone(phone.device)
   const canDeep = !!phone?.connected && phone.features.includes('deep') && !phone.deep?.active
   // The code and the pause run out on their own; rebuild the menu when they do.
   clearTimeout(trayRefresh)
@@ -1517,7 +1552,7 @@ function updateTray(snap: Snapshot) {
     : phone.connected
       ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
       : `${phone.name} is away`
-  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused, updateReady])
+  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused, phoneQuiet, updateReady])
   if (key === lastTrayKey) return
   lastTrayKey = key
   tray.setToolTip(`CalmOS: ${status}`)
@@ -1525,6 +1560,7 @@ function updateTray(snap: Snapshot) {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: status, enabled: false },
+      ...(phoneQuiet ? [{ label: 'Do not disturb, with your phone', enabled: false }] : []),
       { type: 'separator' },
       { label: 'Open CalmOS', click: () => showMain() },
       {

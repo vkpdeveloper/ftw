@@ -595,6 +595,10 @@ data class CompanionConfig(
     val nearby: Boolean = false,
     val files: Boolean = false,
     val clipboard: Boolean = true,
+    /** Computers go quiet while the phone is on Do Not Disturb. */
+    val dndSync: Boolean = true,
+    /** Computers still show what Do Not Disturb silences; only while [dndSync] is off. */
+    val notifyDuringDnd: Boolean = false,
     val camera: Boolean = true,
     /** Text messages and picture texts. Full build only. */
     val texts: Boolean = false,
@@ -611,6 +615,8 @@ data class CompanionConfig(
         .put("nearby", nearby)
         .put("files", files)
         .put("clipboard", clipboard)
+        .put("dndSync", dndSync)
+        .put("notifyDuringDnd", notifyDuringDnd)
         .put("camera", camera)
         .put("texts", texts)
         .put("callLog", callLog)
@@ -629,6 +635,9 @@ data class CompanionConfig(
             files = json.optBoolean("files", false),
             // Missing in configs from before the switch: copies were always shared then.
             clipboard = json.optBoolean("clipboard", true),
+            // Missing in configs from before the switches: computers always went quiet then.
+            dndSync = json.optBoolean("dndSync", true),
+            notifyDuringDnd = json.optBoolean("notifyDuringDnd", false),
             // Missing in configs from before the switch: the camera was always offered then.
             camera = json.optBoolean("camera", true),
             texts = json.optBoolean("texts", false),

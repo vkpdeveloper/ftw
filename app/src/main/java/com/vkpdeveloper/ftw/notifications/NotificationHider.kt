@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Person
+import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -361,27 +362,35 @@ class NotificationHider(private val service: NotificationListenerService) {
         return (legacy + list).filter { it.isNotEmpty() }.distinct()
     }
 
-    private companion object {
-        const val PREFS_FILE = "com.vkpdeveloper.ftw"
+    companion object {
+        private const val PREFS_FILE = "com.vkpdeveloper.ftw"
         /** Named for the first setting that used it; the shade's hides live here too. */
-        const val HIDDEN_FILE = "dnd_hidden_notifications"
+        private const val HIDDEN_FILE = "dnd_hidden_notifications"
 
-        val SETTINGS = setOf(Prefs.HIDE_NOTIFICATIONS_DURING_DND, Prefs.NOTIFICATIONS_ONLY_IN_SHADE)
-        const val RETURN_IN_MS = 500L
-        const val QUIET_FOR_MS = 3_000L
-        const val ASKED_RECENTLY_MS = 2_000L
-        const val RECHECK_SLACK_MS = 100L
-        const val CODE_CHECK_MS = 5_000L
-        const val PASS_DELAY_MS = 200L
-        const val PRUNE_EVERY_MS = 60_000L
+        private val SETTINGS = setOf(Prefs.HIDE_NOTIFICATIONS_DURING_DND, Prefs.NOTIFICATIONS_ONLY_IN_SHADE)
+        private const val RETURN_IN_MS = 500L
+        private const val QUIET_FOR_MS = 3_000L
+        private const val ASKED_RECENTLY_MS = 2_000L
+        private const val RECHECK_SLACK_MS = 100L
+        private const val CODE_CHECK_MS = 5_000L
+        private const val PASS_DELAY_MS = 200L
+        private const val PRUNE_EVERY_MS = 60_000L
 
         /** Android looks at no more than this many people per notification. */
-        const val MAX_PEOPLE = 10
+        private const val MAX_PEOPLE = 10
 
-        const val HIDDEN_BY_ANDROID =
+        private const val HIDDEN_BY_ANDROID =
             NotificationManager.Policy.SUPPRESSED_EFFECT_STATUS_BAR or NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST
 
         /** Notification.FLAG_AUTOGROUP_SUMMARY, hidden from the SDK. */
-        const val FLAG_AUTOGROUP_SUMMARY = 0x400
+        private const val FLAG_AUTOGROUP_SUMMARY = 0x400
+
+        /**
+         * Whether FTW snoozed the notification with [key] and it has not come
+         * back to stay yet. The key is written before the snooze lands, so it
+         * already reads true when Android reports the removal.
+         */
+        fun isHidden(context: Context, key: String): Boolean =
+            context.getSharedPreferences(HIDDEN_FILE, 0).contains(key)
     }
 }

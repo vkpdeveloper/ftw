@@ -53,6 +53,7 @@ object LinkFeatures {
                 add("chats")
             }
             add("screen")
+            if (LinkControl.available(context)) add(LinkControl.FEATURE)
             if (camera(context)) add(LinkCamera.FEATURE)
         }
     }

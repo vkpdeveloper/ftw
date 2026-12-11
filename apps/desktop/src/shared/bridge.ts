@@ -338,6 +338,7 @@ export type PushEvent =
   | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
+  | { type: 'controlState'; on: boolean }
   | { type: 'cameraState'; state: CameraState }
   | { type: 'virtualCamera'; on: boolean; error?: string }
   | { type: 'otp'; code: string; appName: string }
