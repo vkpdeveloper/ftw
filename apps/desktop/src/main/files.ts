@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import type { Peer } from '../core/peer'
 import type { PhoneItem, Transfer } from '../shared/bridge'
 import type { FileOffer } from '../shared/protocol'
+import { offerSizeOk } from './offersize'
 
 export const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -37,14 +38,26 @@ export function freePath(dir: string, name: string): string {
   return candidate
 }
 
-/** Writes an announced stream to [target], via a .part file. */
+/**
+ * Writes an announced stream to [target], via a .part file. An offer with no
+ * sensible size is refused, and a stream that runs past the size it declared
+ * is cancelled and its .part file deleted.
+ */
 export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgress: (bytes: number) => void): Promise<boolean> {
+  if (!offerSizeOk(offer.size)) {
+    peer.send({ t: 'stream.cancel', stream: offer.stream })
+    return Promise.resolve(false)
+  }
   const part = `${target}.part`
   const out = createWriteStream(part)
   let received = 0
   return new Promise((resolve) => {
     peer.acceptStream(offer.stream, {
       data: (chunk) => {
+        if (received + chunk.length > offer.size) {
+          peer.cancelIncoming(offer.stream)
+          return
+        }
         received += chunk.length
         out.write(chunk)
         onProgress(received)
