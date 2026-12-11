@@ -714,7 +714,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'camera.state':
     case 'camera.stop':
-      camera.onMessage(message)
+      camera.onMessage(peer, message)
       return
     default:
       if (typeof message.id === 'number') peer?.replyError(message.id, 'unsupported', 'Not on this computer')

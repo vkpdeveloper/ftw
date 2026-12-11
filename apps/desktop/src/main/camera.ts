@@ -1,5 +1,5 @@
 import { BrowserWindow, clipboard, ClipboardItem, nativeImage, shell } from 'electron'
-import { basename } from 'node:path'
+import { basename, extname } from 'node:path'
 import { PeerError, type Peer, type Wire } from '../core/peer'
 import type { CameraShotOutcome, PushEvent, RequestOutcome } from '../shared/bridge'
 import type { UsageFeature, UsageSource } from '../shared/analytics'
@@ -30,6 +30,19 @@ interface Live {
   rotation: number
 }
 
+/**
+ * The file a photo or scan is saved as: the phone's name, but always ending in
+ * the type the computer asked for, so a capture can only ever land in
+ * Downloads as a JPEG or a PDF. Null for any other type.
+ */
+export function captureFile(mode: 'photo' | 'document', shot: Pick<CameraShot, 'name' | 'mime'>): { name: string; mime: string } | null {
+  const ext = shot.mime === 'image/jpeg' ? '.jpg' : shot.mime === 'application/pdf' && mode === 'document' ? '.pdf' : null
+  if (!ext) return null
+  const raw = basename(typeof shot.name === 'string' ? shot.name : '')
+  const stem = raw.slice(0, raw.length - extname(raw).length).replace(/[^\p{L}\p{N} ._-]/gu, '_').replace(/^[.\s]+/, '').slice(0, 80).trim()
+  return { name: `${stem || (mode === 'document' ? 'Scan' : 'Photo')}${ext}`, mime: shot.mime }
+}
+
 function failure(error: unknown): { ok: false; code: string; msg: string } {
   if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
   return { ok: false, code: 'failed', msg: 'Something went wrong' }
@@ -43,6 +56,8 @@ export class PhoneCamera {
   private feed: LoopbackFeed | null = null
   /** The person turned on the camera for meeting apps in this window. */
   private virtualOn = false
+  /** The phone the last camera.start went to, so a stop reaches it even if another phone is in front now. */
+  private asked: Peer | null = null
 
   constructor(private readonly host: CameraHost) {}
 
@@ -65,6 +80,7 @@ export class PhoneCamera {
   }
 
   async shot(mode: 'photo' | 'document', source: UsageSource): Promise<CameraShotOutcome> {
+    if (mode !== 'photo' && mode !== 'document') return { ok: false, code: 'failed', msg: 'Unknown mode' }
     const peer = this.host.peer()
     if (!peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
     this.host.used(mode === 'document' ? 'camera_scan' : 'camera_photo', source)
@@ -75,11 +91,19 @@ export class PhoneCamera {
     } catch (error) {
       return failure(error)
     }
-    const offer: FileOffer = { stream: shot.stream, name: shot.name, size: shot.size, mime: shot.mime }
+    if (typeof shot.stream !== 'number') return { ok: false, code: 'failed', msg: 'It did not arrive from the phone' }
+    const file = captureFile(mode, shot)
+    if (!file) {
+      // Taken so the bytes already here are dropped, then stopped.
+      peer.acceptStream(shot.stream, { data: () => {}, end: () => {} })
+      peer.cancelIncoming(shot.stream)
+      return { ok: false, code: 'failed', msg: 'The phone sent something other than a photo or scan' }
+    }
+    const offer: FileOffer = { stream: shot.stream, name: file.name, size: shot.size, mime: file.mime }
     const path = await this.host.transfers.receive(peer, offer)
     if (!path) return { ok: false, code: 'failed', msg: 'It did not arrive from the phone' }
     let copied: 'image' | 'file' | null = null
-    if (shot.mime.startsWith('image/')) {
+    if (file.mime === 'image/jpeg') {
       const image = nativeImage.createFromPath(path)
       if (!image.isEmpty()) {
         await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
@@ -100,9 +124,12 @@ export class PhoneCamera {
     if (!peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
     this.host.used('camera_live', source)
     if (this.live) this.end()
+    const wanted: RequestParams<'camera.start'> = { facing: params?.facing === 'front' ? 'front' : 'back' }
+    if (typeof params?.maxSize === 'number' && Number.isFinite(params.maxSize)) wanted.maxSize = Math.round(params.maxSize)
+    this.asked = peer
     let started: CameraStarted
     try {
-      const { t: _t, re: _re, ...data } = await peer.request('camera.start', params, { timeoutMs: START_TIMEOUT_MS })
+      const { t: _t, re: _re, ...data } = await peer.request('camera.start', wanted, { timeoutMs: START_TIMEOUT_MS })
       started = data as unknown as CameraStarted
     } catch (error) {
       return failure(error)
@@ -121,7 +148,9 @@ export class PhoneCamera {
         if (this.live !== live) return
         const bytes = new Uint8Array(chunk)
         this.push({ type: 'video', chunk: bytes })
-        for (const unit of this.assembler.push(bytes)) this.feed?.push(unit)
+        // Whole frames are only put together here while meeting apps get them.
+        const feed = this.feed
+        if (feed) for (const unit of this.assembler.push(bytes)) feed.push(unit)
       },
       end: () => {
         if (this.live !== live) return
@@ -134,8 +163,9 @@ export class PhoneCamera {
     return { ok: true, data: started }
   }
 
-  /** camera.state and camera.stop from the phone. */
-  onMessage(message: Wire) {
+  /** camera.state and camera.stop from the phone; only the phone whose camera this window shows counts. */
+  onMessage(peer: Peer | null, message: Wire) {
+    if (!peer || (this.live ? this.live.peer !== peer : this.asked !== peer)) return
     if (message.t === 'camera.state') {
       const state = message as unknown as CameraState
       if (this.live && typeof state.rotation === 'number') {
@@ -183,6 +213,7 @@ export class PhoneCamera {
       this.push({ type: 'virtualCamera', on: false, error: message })
     })
     feed.setRotation(live.rotation)
+    this.assembler = new AccessUnitAssembler()
     this.feed = feed
   }
 
@@ -197,7 +228,9 @@ export class PhoneCamera {
     this.live = null
     this.stopFeed()
     if (live) live.peer.cancelIncoming(live.stream)
-    this.host.peer()?.send({ t: 'camera.stop' })
+    const phone = live?.peer ?? this.asked ?? this.host.peer()
+    phone?.send({ t: 'camera.stop' })
+    this.asked = null
   }
 
   private push(event: PushEvent) {
