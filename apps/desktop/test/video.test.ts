@@ -1,0 +1,23 @@
+import { expect, test } from 'bun:test'
+import { AccessUnitAssembler, packAccessUnit, FLAG_KEY, MAX_ACCESS_UNIT } from '../src/shared/video'
+
+test('an access unit that never ends is dropped once it passes the cap', () => {
+  const assembler = new AccessUnitAssembler()
+  const chunks = packAccessUnit(new Uint8Array(MAX_ACCESS_UNIT + 200_000), FLAG_KEY, 1)
+  const full = chunks.slice(0, -1) // every full chunk, never the short one that ends it
+  for (const chunk of full) expect(assembler.push(chunk)).toHaveLength(0)
+  // The held unit is gone: the next unit comes out on its own.
+  const out = assembler.push(packAccessUnit(new Uint8Array([1, 2, 3]), 0, 2)[0])
+  expect(out).toHaveLength(1)
+  expect(out[0].ptsUs).toBe(2)
+  expect(Array.from(out[0].data)).toEqual([1, 2, 3])
+})
+
+test('an access unit just under the cap still comes through whole', () => {
+  const assembler = new AccessUnitAssembler()
+  const size = MAX_ACCESS_UNIT - 1000
+  const out = packAccessUnit(new Uint8Array(size), FLAG_KEY, 7).flatMap((chunk) => assembler.push(chunk))
+  expect(out).toHaveLength(1)
+  expect(out[0].data.length).toBe(size)
+  expect(out[0].key).toBe(true)
+})

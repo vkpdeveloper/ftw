@@ -34,10 +34,13 @@ object LinkSms {
         override fun onMessage(message: String) {
             val json = runCatching { JSONObject(message) }.getOrNull() ?: return
             app?.let { withName(it, json) }
+            app?.let { LinkMms.withNames(it, json) }
             Link.broadcast(JSONObject().put("t", "sms.new").put("message", json))
         }
 
         override fun onReadyChanged(now: Boolean) {
+            // Link's Text messages switch covers picture texts too.
+            LinkMms.refreshReady()
             if (now == ready) return
             ready = now
             Link.featuresChanged()
@@ -46,14 +49,18 @@ object LinkSms {
     @Volatile private var app: Context? = null
 
     fun installed(context: Context): Boolean =
-        runCatching { context.packageManager.getPackageInfo(BuildConfig.LINK_PACKAGE, 0) }.isSuccess
+        runCatching { context.packageManager.getPackageInfo(BuildConfig.LINK_PACKAGE, 0) }.isSuccess &&
+            LinkPackage.trusted(context)
 
     fun ready(context: Context): Boolean = remote != null && ready
 
     @Synchronized
     fun bind(context: Context) {
-        if (connection != null) return
         val appContext = context.applicationContext
+        // Picture texts and call history are separate services in the same app, each bound once.
+        LinkMms.bind(appContext)
+        LinkCallLog.bind(appContext)
+        if (connection != null) return
         app = appContext
         if (!installed(appContext)) return
         val next = object : ServiceConnection {
@@ -84,6 +91,8 @@ object LinkSms {
 
     @Synchronized
     fun unbind(context: Context) {
+        LinkMms.unbind(context)
+        LinkCallLog.unbind(context)
         val current = connection ?: return
         connection = null
         runCatching { remote?.unlisten(listener) }
@@ -104,12 +113,16 @@ object LinkSms {
     fun threads(context: Context, limit: Int): JSONObject {
         val result = parse(link().threads(limit))
         val threads = result.optJSONArray("threads")
-        if (threads != null) for (i in 0 until threads.length()) withName(context, threads.getJSONObject(i))
+        if (threads != null) for (i in 0 until threads.length()) withName(context, threads.getJSONObject(i).also { LinkMms.withNames(context, it) })
         return result
     }
 
-    fun messages(context: Context, threadId: Long, before: Long, limit: Int): JSONObject =
-        parse(link().messages(threadId, before, limit))
+    fun messages(context: Context, threadId: Long, before: Long, limit: Int): JSONObject {
+        val result = parse(link().messages(threadId, before, limit))
+        val messages = result.optJSONArray("messages")
+        if (messages != null) for (i in 0 until messages.length()) LinkMms.withNames(context, messages.getJSONObject(i))
+        return result
+    }
 
     fun send(address: String, body: String) {
         parse(link().send(address, body))
@@ -118,8 +131,14 @@ object LinkSms {
     /** Adds `name` from the phone's contacts when ftw can read them. */
     private fun withName(context: Context, json: JSONObject) {
         val address = json.optString("address").takeIf { it.isNotBlank() } ?: return
+        nameFor(context, address)?.let { json.put("name", it) }
+    }
+
+    /** The contact name for a number, cached while the session lasts. Null without contacts or a match. */
+    fun nameFor(context: Context, address: String): String? {
+        if (address.isBlank()) return null
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        if (!granted) return
+        if (!granted) return null
         val name = names.getOrPut(address) {
             runCatching {
                 val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(address))
@@ -127,6 +146,6 @@ object LinkSms {
                     ?.use { if (it.moveToFirst()) it.getString(0) else null }
             }.getOrNull().orEmpty()
         }
-        if (name.isNotEmpty()) json.put("name", name)
+        return name.ifEmpty { null }
     }
 }

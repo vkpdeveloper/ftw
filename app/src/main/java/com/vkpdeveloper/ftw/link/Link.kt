@@ -28,8 +28,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-/** A computer asking to pair, with the code both screens show. */
-data class LinkPairingOffer(val name: String, val platform: String, val code: String)
+/**
+ * A computer asking to pair, with the code both screens show. [byQr]: it
+ * reached the phone through a scanned QR code, so the person confirms on the
+ * computer, not here.
+ */
+data class LinkPairingOffer(val name: String, val platform: String, val code: String, val byQr: Boolean = false)
 
 data class LinkUiState(
     val listening: Boolean = false,
@@ -83,6 +87,7 @@ object Link {
         // The first start makes the key in the Keystore, which is slow for the main thread.
         if (Prefs(app).companionEnabled) scope.launch { start() } else stop()
         LinkWatchers.onSwitchesChanged(app)
+        LinkProximity.sync(app)
     }
 
     val readyConnections: List<LinkConnection> get() = connections.filter { it.ready && !it.closed }
@@ -189,6 +194,7 @@ object Link {
         pairingTimeout = null
         pending?.let { if (!it.ready) it.rejectPairing() }
         pending = null
+        LinkQrPairing.clear()
         mutable.update { it.copy(pairingUntil = null, offer = null) }
     }
 
@@ -198,16 +204,28 @@ object Link {
         if (!isPairingOpen() || pending != null) return false
         val code = connection.pairingCode ?: return false
         pending = connection
-        mutable.update { it.copy(offer = LinkPairingOffer(connection.peerName, connection.platform, code)) }
+        mutable.update { it.copy(offer = LinkPairingOffer(connection.peerName, connection.platform, code, connection.byQr)) }
         return true
     }
 
+    /** The person tapped Pair. A QR pairing is confirmed on the computer instead ([computerConfirmed]). */
     @Synchronized
     fun acceptPairing() {
-        val connection = pending ?: return
+        val connection = pending?.takeIf { !it.byQr } ?: return
         pending = null
         connection.acceptPairing()
         pairingTimeout?.cancel(false)
+        mutable.update { it.copy(pairingUntil = null, offer = null) }
+    }
+
+    /** By QR: the person clicked Pair on the computer, which sent pair.ok. Only now is the computer stored. */
+    @Synchronized
+    internal fun computerConfirmed(connection: LinkConnection) {
+        if (pending !== connection || !connection.byQr || !isPairingOpen()) return
+        pending = null
+        connection.acceptPairing()
+        pairingTimeout?.cancel(false)
+        LinkQrPairing.paired(connection.peerName)
         mutable.update { it.copy(pairingUntil = null, offer = null) }
     }
 
@@ -215,6 +233,8 @@ object Link {
     internal fun onPairingCancelled(connection: LinkConnection) {
         if (pending !== connection) return
         pending = null
+        // The computer spent its QR code on this try; the person scans its new one.
+        if (connection.byQr) LinkQrPairing.clear()
         mutable.update { it.copy(offer = null) }
     }
 
@@ -245,6 +265,7 @@ object Link {
         mutable.update { state -> state.copy(connected = stillThere.associate { it.fingerprint to it.path }) }
         if (connection.ready) {
             ScreenMirror.stopFor(app, connection)
+            LinkCamera.stopFor(app, connection)
             LinkChats.onSessionEnded(connection.fingerprint)
             LinkWatchers.onSessionEnded(app, stillThere.isEmpty())
             LinkService.update(app)
@@ -262,6 +283,9 @@ object Link {
         if (!hasReady) return
         broadcast(hello())
     }
+
+    /** Sends hello to one computer, after its access changed. */
+    internal fun helloTo(connection: LinkConnection) = connection.send(hello())
 
     private fun hello(): JSONObject {
         val (share, id) = Analytics.companionUsage()

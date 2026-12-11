@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Picture texts waiting for Android's MMS service to send them. -->
+<paths>
+    <cache-path name="mms" path="mms/" />
+</paths>

@@ -2,8 +2,10 @@ import { ArrowUp02Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence } from 'motion/react'
 import { useState } from 'react'
 import type { Notif } from '../../shared/protocol'
+import { counterpartOf, groupByApp, linkIn, quickReplies, rich, type OpenWhere, type RichAction } from '../../shared/richnotif'
 import { calm, clock, request, RequestError, useNow, useSnapshot } from '../lib/calm'
 import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
+import { Conversation, leadPicture, NotifAvatar, NotifButtons, NotifPicture, NotifProgress } from '../ui/RichNotif'
 
 /**
  * Dismissals wait out the Undo toast before reaching the phone. Kept outside
@@ -53,11 +55,20 @@ export function Notifications() {
       ) : (
         <div className="flex flex-col gap-2.5 pt-2">
           <AnimatePresence initial={false}>
-            {items.map((item, index) => (
-              <Rise key={item.key} index={index}>
-                <Item item={item} away={!phone?.connected} onDismiss={() => dismiss([item.key], `Dismissed ${item.appName}`)} />
-              </Rise>
-            ))}
+            {groupByApp(items).flatMap((group) =>
+              group.items.map((item, index) => (
+                <Rise key={item.key} index={index}>
+                  {/* An app with several notifications reads as one stack: the first carries the name, the rest tuck under it. */}
+                  <Item
+                    item={item}
+                    stacked={index > 0}
+                    away={!phone?.connected}
+                    onDismiss={() => dismiss([item.key], `Dismissed ${item.appName}`)}
+                    onDismissApp={group.items.length > 1 && index === 0 ? () => dismiss(group.items.map((i) => i.key), `Cleared ${group.items.length} from ${item.appName}`) : undefined}
+                  />
+                </Rise>
+              )),
+            )}
           </AnimatePresence>
         </div>
       )}
@@ -65,18 +76,32 @@ export function Notifications() {
   )
 }
 
-function Item({ item, away, onDismiss }: { item: Notif; away: boolean; onDismiss: () => void }) {
+function Item({
+  item,
+  stacked,
+  away,
+  onDismiss,
+  onDismissApp,
+}: {
+  item: Notif
+  stacked: boolean
+  away: boolean
+  onDismiss: () => void
+  onDismissApp?: () => void
+}) {
   const toast = useToast()
+  const snap = useSnapshot()
+  const phone = snap.phone
   const [replying, setReplying] = useState(false)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const fail = (error: unknown) => toast(error instanceof RequestError ? `The phone said: ${error.message}` : 'The phone did not respond')
 
-  const reply = async () => {
-    if (!text.trim()) return
+  const send = async (reply: string) => {
+    if (!reply.trim()) return
     setSending(true)
     try {
-      await request('notif.reply', { key: item.key, text: text.trim() })
+      await request('notif.reply', { key: item.key, text: reply.trim() })
       setText('')
       setReplying(false)
       toast('Sent')
@@ -87,40 +112,78 @@ function Item({ item, away, onDismiss }: { item: Notif; away: boolean; onDismiss
     }
   }
 
-  const lines = item.messages?.length ? item.messages.slice(-3) : null
+  const notif = rich(item)
+  const pictures = snap.settings.notifPictures !== false
+  const phoneId = pictures ? phone?.id : undefined
+  const lead = pictures ? leadPicture(notif) : undefined
+  const counterpart = counterpartOf(item, phone?.features)?.name ?? null
+  const link = linkIn(notif)
+  const replies = quickReplies(notif)
+  const act = (action: RichAction) => {
+    void request('notif.action', { key: item.key, actionId: action.id }).catch(fail)
+  }
+  const openIt = (where: OpenWhere) => {
+    if (!phone) return
+    void calm.invoke('notifOpen', phone.id, item.key, where).then(
+      (opened) => {
+        if (!opened) toast(where === 'phone' ? 'The phone did not open it' : 'Nothing here opens it')
+        else if (where === 'phone') toast(`Opened on ${phone.name}`)
+      },
+      fail,
+    )
+  }
+
+  const appIcon = <PhoneImage kind="icon" id={item.pkg} className="h-full w-full" />
+  const title = (notif.conversation?.group && notif.conversation.title) || item.title
+  const hasButtons = !away && (item.canReply || notif.actions.length > 0 || !!notif.canOpen || !!counterpart || !!link)
   return (
-    <div className={`group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5 liquid:rounded-[22px] liquid:glass ${away ? 'opacity-55' : ''}`}>
+    <div className={`group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5 liquid:rounded-[22px] liquid:glass ${away ? 'opacity-55' : ''} ${stacked ? '-mt-1 ml-5' : ''}`}>
       <div className="flex items-start gap-3">
-        <PhoneImage kind="icon" id={item.pkg} className="mt-0.5 h-7 w-7 shrink-0 rounded-lg" />
+        <div className="mt-0.5">
+          <NotifAvatar
+            phoneId={phoneId}
+            notif={notif}
+            size={28}
+            appIcon={appIcon}
+            fallback={<PhoneImage kind="icon" id={item.pkg} className="h-7 w-7 shrink-0 rounded-lg" />}
+          />
+        </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2 text-[12.5px] text-ink/45">
-            <span className="truncate">{item.appName}</span>
+            <span className="truncate">{notif.subText ? `${item.appName} · ${notif.subText}` : item.appName}</span>
             <span className="shrink-0">{clock(item.time)}</span>
+            {onDismissApp && !away ? (
+              <button className="ml-auto shrink-0 text-ink/45 opacity-0 transition-opacity hover:text-ink group-hover:opacity-100" onClick={onDismissApp}>
+                Clear {item.appName}
+              </button>
+            ) : null}
           </div>
-          <div className="selectable truncate text-[15px]">{item.title}</div>
-          {lines ? (
-            <div className="selectable mt-0.5 space-y-0.5 text-[13.5px] text-ink/70">
-              {lines.map((line, i) => (
-                <div key={i} className="line-clamp-2">
-                  <span className="text-ink/45">{line.sender}: </span>
-                  {line.text}
-                </div>
-              ))}
+          <div className="selectable truncate text-[15px]">{title}</div>
+          {notif.messages?.length ? (
+            <div className="selectable mt-0.5 text-[13.5px] text-ink/70">
+              <Conversation phoneId={phoneId} notif={notif} count={3} pictures={pictures} />
             </div>
           ) : item.text ? (
             <div className="selectable mt-0.5 line-clamp-3 text-[13.5px] text-ink/70">{item.text}</div>
           ) : null}
+          <NotifProgress notif={notif} />
+          {lead ? <NotifPicture phoneId={phoneId} notifKey={item.key} imageId={lead} className="mt-2.5 max-h-64 w-full rounded-[14px]" /> : null}
         </div>
         {away ? null : <RoundButton icon={Cancel01Icon} label="Dismiss" size={30} onClick={onDismiss} />}
       </div>
-      {!away && (item.canReply || item.actions.length) ? (
-        <div className="mt-3 flex flex-wrap gap-2 pl-10">
-          {item.canReply && !replying ? <Pill onClick={() => setReplying(true)}>Reply</Pill> : null}
-          {item.actions.map((action) => (
-            <Pill key={action.id} onClick={() => void request('notif.action', { key: item.key, actionId: action.id }).catch(fail)}>
-              {action.title}
-            </Pill>
-          ))}
+      {hasButtons && !replying ? (
+        <div className="mt-3 pl-10">
+          <NotifButtons
+            notif={notif}
+            counterpart={counterpart}
+            link={link}
+            replies={replies}
+            disabled={sending}
+            onReply={() => setReplying(true)}
+            onQuickReply={(reply) => void send(reply)}
+            onAction={act}
+            onOpen={openIt}
+          />
         </div>
       ) : null}
       {replying ? (
@@ -128,11 +191,11 @@ function Item({ item, away, onDismiss }: { item: Notif; away: boolean; onDismiss
           <PillField
             value={text}
             onChange={setText}
-            onSubmit={() => void reply()}
+            onSubmit={() => void send(text)}
             autoFocus
             disabled={sending}
-            placeholder={`Reply to ${item.title}`}
-            trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void reply()} />}
+            placeholder={`Reply to ${title}`}
+            trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void send(text)} />}
           />
         </div>
       ) : null}

@@ -47,13 +47,19 @@ export const phonesStore = {
 export const defaultSettings = (): Settings => ({
   clipboardSync: true,
   startAtLogin: false,
+  notifPictures: true,
   shortcut: 'CommandOrControl+Shift+Space',
   blockedApps: [],
   blockedSites: [],
   extensionToken: randomBytes(16).toString('hex'),
+  phoneRemote: true,
+  nearbyLock: false,
+  nearbyGraceS: 30,
+  nearbyRange: 'room',
   hideDockInBackground: false,
   shareUsage: true,
   look: process.platform === 'darwin' ? 'liquid' : 'paper',
+  sendToMenus: true,
 })
 
 export const settingsStore = {

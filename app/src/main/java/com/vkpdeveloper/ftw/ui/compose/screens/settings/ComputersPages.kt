@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,8 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.Link
 import com.vkpdeveloper.ftw.link.LinkPeer
 import com.vkpdeveloper.ftw.link.LinkPeers
+import com.vkpdeveloper.ftw.link.LinkQrPairing
+import com.vkpdeveloper.ftw.link.LinkQrState
 import com.vkpdeveloper.ftw.link.LinkSms
 import com.vkpdeveloper.ftw.link.LinkWire
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
@@ -73,6 +76,13 @@ fun ComputersPage(
     LinkPeers.ensureLoaded(context)
     val peers by LinkPeers.peers.collectAsStateWithLifecycle()
     val state by Link.state.collectAsStateWithLifecycle()
+    // One computer's own page, opened from its row; back returns here.
+    var openPeer by remember { mutableStateOf<String?>(null) }
+    peers.firstOrNull { it.fingerprint == openPeer }?.let { peer ->
+        BackHandler { openPeer = null }
+        ComputerAccessPage(peer, onBack = { openPeer = null })
+        return
+    }
 
     SettingsPage(title = "Computers", onBack = onBack) {
         SettingsCard {
@@ -87,11 +97,14 @@ fun ComputersPage(
         SettingsCard(label = "Paired") {
             peers.forEach { peer ->
                 key(peer.fingerprint) {
-                    PeerRow(peer, state.connected[peer.fingerprint]) { Link.unpair(context, peer.fingerprint) }
+                    PeerRow(peer, state.connected[peer.fingerprint], onOpen = { openPeer = peer.fingerprint }) {
+                        Link.unpair(context, peer.fingerprint)
+                    }
                 }
             }
             AddRow("Pair a computer", onPair)
         }
+        ThisPhoneCard(prefs)
         SettingsCard(label = "Your computer can use") {
             var clipboard by remember { mutableStateOf(prefs.companionClipboard) }
             SwitchRow("Clipboard", clipboard) { on ->
@@ -130,14 +143,25 @@ fun ComputersPage(
                 read = { prefs.companionScreenTime },
                 write = { prefs.companionScreenTime = it },
             )
+            var camera by remember { mutableStateOf(prefs.companionCamera) }
+            SwitchRow(
+                "Camera",
+                camera,
+                subtitle = "Let computers ask to use this phone's camera for photos, scans and as a webcam. You still tap on the phone each time.",
+            ) { on ->
+                prefs.companionCamera = on
+                camera = on
+                Link.sync(context)
+                Analytics.companionSetting(Analytics.CompanionSetting.CAMERA, on)
+            }
             TextMessagesRow()
         }
-        SettingsNote("Deep mode, music, apps, lists and chats are always shared with paired computers.")
+        SettingsNote("Deep mode, music, apps, lists and chats are always on here. Tap a computer to choose what it can use.")
     }
 }
 
 @Composable
-private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) {
+private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onOpen: () -> Unit, onUnpair: () -> Unit) {
     val where = when {
         path != null -> "Connected now via ${path.label}"
         else -> "Last seen " + DateUtils.getRelativeTimeSpanString(
@@ -157,7 +181,7 @@ private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onUnpair: () -> Unit) 
         }
         return
     }
-    SettingsItem(title = peer.name, subtitle = "${peer.platformLabel} · $where") {
+    SettingsItem(title = peer.name, subtitle = "${peer.platformLabel} · $where", onClick = onOpen) {
         Spacer(Modifier.width(12.dp))
         PillButton("Unpair") { confirming = true }
     }
@@ -364,18 +388,18 @@ private fun PhoneFilesRow(prefs: Prefs, onEnable: EnableCapability) {
     )
 }
 
-/** Texts live in the separate CalmOS Link app, which holds the SMS permissions. */
+/** Texts and call history live in the separate CalmOS Link app, which holds the SMS and call log permissions. */
 @Composable
 private fun TextMessagesRow() {
     val context = LocalContext.current
     var installed by remember { mutableStateOf(LinkSms.installed(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = LinkSms.installed(context) }
     if (installed) {
-        NavRow("Text messages", value = "CalmOS Link") {
+        NavRow("Texts and call history", value = "CalmOS Link") {
             context.packageManager.getLaunchIntentForPackage(BuildConfig.LINK_PACKAGE)?.let(context::startActivity)
         }
     } else {
-        GetLinkRow("Text messages")
+        GetLinkRow("Texts and call history")
     }
 }
 
@@ -412,6 +436,13 @@ fun PairComputerPage(onBack: () -> Unit) {
     }
     val offer = state.offer
     val until = state.pairingUntil
+    val qr by LinkQrPairing.state.collectAsStateWithLifecycle()
+    LaunchedEffect(qr) {
+        if (qr is LinkQrState.Paired) {
+            LinkQrPairing.reset()
+            onBack()
+        }
+    }
 
     SettingsPage(title = "Pair a computer", onBack = onBack) {
         when {
@@ -430,13 +461,19 @@ fun PairComputerPage(onBack: () -> Unit) {
                         )
                     }
                 }
-                SettingsNote("Pair only if your computer shows the same code.")
-                Spacer(Modifier.height(8.dp))
-                SolidButton("Pair") {
-                    Link.acceptPairing()
-                    onBack()
+                if (offer.byQr) {
+                    // The person confirms on the computer; this page closes once it does.
+                    SettingsNote("Check that your computer shows the same code, then click Pair there.")
+                    Spacer(Modifier.height(8.dp))
+                } else {
+                    SettingsNote("Pair only if your computer shows the same code.")
+                    Spacer(Modifier.height(8.dp))
+                    SolidButton("Pair") {
+                        Link.acceptPairing()
+                        onBack()
+                    }
+                    Spacer(Modifier.height(10.dp))
                 }
-                Spacer(Modifier.height(10.dp))
                 GhostButton("Cancel", onClick = onBack)
             }
             until != null -> {
@@ -446,6 +483,7 @@ fun PairComputerPage(onBack: () -> Unit) {
                     ValueRow("Open for", "%d:%02d".format(left / 60, left % 60))
                 }
                 SettingsNote("In CalmOS on your computer, pick this phone. It has to be on the same Wi-Fi or Tailscale.")
+                QrPairSection()
             }
             else -> {
                 SettingsNote("Pairing closed.")

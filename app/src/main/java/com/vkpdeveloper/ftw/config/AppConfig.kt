@@ -591,12 +591,15 @@ data class CompanionConfig(
     val calls: Boolean = false,
     val photos: Boolean = false,
     val screenTime: Boolean = false,
+    /** Nearby: the Bluetooth beacon for paired computers. */
+    val nearby: Boolean = false,
     val files: Boolean = false,
     val clipboard: Boolean = true,
     /** Computers go quiet while the phone is on Do Not Disturb. */
     val dndSync: Boolean = true,
     /** Computers still show what Do Not Disturb silences; only while [dndSync] is off. */
     val notifyDuringDnd: Boolean = false,
+    val camera: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -605,10 +608,12 @@ data class CompanionConfig(
         .put("calls", calls)
         .put("photos", photos)
         .put("screenTime", screenTime)
+        .put("nearby", nearby)
         .put("files", files)
         .put("clipboard", clipboard)
         .put("dndSync", dndSync)
         .put("notifyDuringDnd", notifyDuringDnd)
+        .put("camera", camera)
 
     companion object {
         fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
@@ -620,12 +625,15 @@ data class CompanionConfig(
             calls = json.optBoolean("calls", false),
             photos = json.optBoolean("photos", false),
             screenTime = json.optBoolean("screenTime", false),
+            nearby = json.optBoolean("nearby", false),
             files = json.optBoolean("files", false),
             // Missing in configs from before the switch: copies were always shared then.
             clipboard = json.optBoolean("clipboard", true),
             // Missing in configs from before the switches: computers always went quiet then.
             dndSync = json.optBoolean("dndSync", true),
             notifyDuringDnd = json.optBoolean("notifyDuringDnd", false),
+            // Missing in configs from before the switch: the camera was always offered then.
+            camera = json.optBoolean("camera", true),
         )
     }
 }

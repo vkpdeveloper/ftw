@@ -10,7 +10,7 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Text messages from Android's SMS store, in the protocol's `sms` shapes. */
+/** Text messages from Android's SMS store, in the protocol's `sms` shapes. Picture and group texts come from [MmsStore]. */
 object SmsStore {
     private const val PREFS = "link"
     private const val ENABLED = "enabled"
@@ -33,6 +33,13 @@ object SmsStore {
     }
 
     fun ready(context: Context): Boolean = enabled(context) && granted(context)
+
+    /** The error a bridge call answers with while texts are off, or null when they are on. */
+    fun blocked(context: Context): String? = when {
+        !enabled(context) -> error("denied", "Text messages are off in CalmOS Link")
+        !granted(context) -> error("denied", "Allow text messages for CalmOS Link")
+        else -> null
+    }
 
     fun error(code: String, msg: String): String =
         JSONObject().put("error", JSONObject().put("code", code).put("msg", msg)).toString()
@@ -62,9 +69,39 @@ object SmsStore {
                     .put("time", cursor.getLong(3))
             }
         }
+        withMms(context, byThread, unread, limit)
         val threads = JSONArray()
         byThread.forEach { (thread, json) -> threads.put(json.put("unread", unread[thread] ?: 0)) }
         return JSONObject().put("threads", threads)
+    }
+
+    /**
+     * Adds picture and group texts: threads whose newest message is an MMS,
+     * MMS unread counts, and every person in a group thread. A store that
+     * will not give MMS leaves the plain texts as they were.
+     */
+    private fun withMms(context: Context, byThread: LinkedHashMap<Long, JSONObject>, unread: HashMap<Long, Int>, limit: Int) {
+        runCatching {
+            val scan = MmsStore.scan(context, limit)
+            scan.unread.forEach { (thread, count) -> unread[thread] = (unread[thread] ?: 0) + count }
+            scan.newest.forEach { (thread, row) ->
+                val sms = byThread[thread]
+                if (sms != null && sms.optLong("time") >= row.time) return@forEach
+                byThread[thread] = JSONObject()
+                    .put("threadId", thread)
+                    .put("address", sms?.optString("address").orEmpty())
+                    .put("snippet", runCatching { MmsStore.snippet(context, row) }.getOrDefault("Picture message"))
+                    .put("time", row.time)
+            }
+            val page = byThread.values.sortedByDescending { it.optLong("time") }.take(limit)
+            byThread.clear()
+            page.forEach { byThread[it.optLong("threadId")] = it }
+            MmsStore.recipients(context, byThread.keys).forEach { (thread, people) ->
+                val json = byThread[thread] ?: return@forEach
+                if (json.optString("address").isBlank()) people.firstOrNull()?.let { json.put("address", it) }
+                if (people.size > 1) json.put("addresses", JSONArray(people)).put("group", true)
+            }
+        }
     }
 
     fun messages(context: Context, threadId: Long, before: Long, limit: Int): JSONObject {
@@ -83,7 +120,10 @@ object SmsStore {
         )?.use { cursor ->
             while (cursor.moveToNext() && messages.length() < limit) messages.put(row(cursor))
         }
-        return JSONObject().put("messages", messages)
+        val mms = runCatching { MmsStore.messages(context, threadId, before, limit) }.getOrDefault(emptyList())
+        if (mms.isEmpty()) return JSONObject().put("messages", messages)
+        val merged = (0 until messages.length()).map { messages.getJSONObject(it) } + mms
+        return JSONObject().put("messages", JSONArray(merged.sortedByDescending { it.optLong("time") }.take(limit)))
     }
 
     private fun row(cursor: android.database.Cursor): JSONObject = JSONObject()

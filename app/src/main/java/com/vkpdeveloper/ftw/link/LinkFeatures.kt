@@ -16,6 +16,10 @@ object LinkFeatures {
     /** Videos in photos.recent. Sent only to a computer whose hello lists it, so older ones never see one. */
     const val VIDEOS = "videos"
 
+    /** Picture and group texts, and call history: both need a CalmOS Link new enough to have them. */
+    const val MMS = "mms"
+    const val CALL_LOG = "calllog"
+
     fun current(context: Context): List<String> {
         val prefs = Prefs(context)
         fun granted(capability: Capability) = PermissionStatus.isGranted(context, prefs, capability)
@@ -24,7 +28,9 @@ object LinkFeatures {
             if (notifications(context)) add("notifications")
             if (listener || PermissionStatus.isSmsGranted(context)) add("otp")
             if (LinkSms.ready(context)) add("sms")
+            if (LinkSms.ready(context) && LinkMms.ready()) add(MMS)
             if (calls(context)) add("calls")
+            if (LinkCallLog.ready()) add(CALL_LOG)
             if (prefs.companionClipboard) add("clipboard")
             add(LinkClipboard.IMAGE_FEATURE)
             add("files")
@@ -34,6 +40,7 @@ object LinkFeatures {
             if (LinkPhoneFiles.enabled(context)) add("phonefiles")
             add("device")
             if (listener) add("media")
+            if (LinkProximity.listed(context)) add(LinkProximity.FEATURE)
             add("apps")
             add("deep")
             add("profiles")
@@ -44,6 +51,7 @@ object LinkFeatures {
                 add("chats")
             }
             add("screen")
+            if (camera(context)) add(LinkCamera.FEATURE)
         }
     }
 
@@ -63,6 +71,8 @@ object LinkFeatures {
         return prefs.companionPhotos && PermissionStatus.isPhotosGranted(context)
     }
 
+    fun camera(context: Context): Boolean = Prefs(context).companionCamera && LinkCamera.available(context)
+
     fun screenTime(context: Context): Boolean {
         val prefs = Prefs(context)
         return prefs.companionScreenTime && PermissionStatus.isGranted(context, prefs, Capability.USAGE_STATS)
@@ -71,8 +81,8 @@ object LinkFeatures {
     /** The feature group a computer's message belongs to, for usage stats. Null for session messages. */
     fun usageOf(type: String): Feature? = when (type.substringBefore('.')) {
         "notif", "app" -> if (type == "app.open" || type == "app.shortcuts") Feature.COMPUTER_APPS else Feature.COMPUTER_NOTIFICATIONS
-        "sms" -> Feature.COMPUTER_SMS
-        "call", "contacts" -> Feature.COMPUTER_CALLS
+        "sms", "mms" -> Feature.COMPUTER_SMS
+        "call", "contacts", "calllog" -> Feature.COMPUTER_CALLS
         "photos" -> Feature.COMPUTER_PHOTOS
         "files" -> Feature.COMPUTER_PHONE_FILES
         "device", "ringer", "dnd", "find" -> Feature.COMPUTER_DEVICE
@@ -85,6 +95,7 @@ object LinkFeatures {
         "assistant" -> Feature.COMPUTER_ASSISTANT
         "chats" -> Feature.COMPUTER_CHATS
         "screen" -> Feature.COMPUTER_SCREEN
+        "camera" -> if (type == "camera.capture" || type == "camera.start") Feature.COMPUTER_CAMERA else null
         "clip" -> Feature.COMPUTER_CLIPBOARD
         "link" -> Feature.COMPUTER_LINKS
         "file" -> Feature.COMPUTER_FILES

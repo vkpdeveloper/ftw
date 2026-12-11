@@ -59,6 +59,13 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
+    <!-- Computers > Nearby: a Bluetooth beacon paired computers sense. Off by
+         default; asked for only when it is turned on. Advertising only, so
+         no scan and no location. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -72,6 +79,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- The phone's camera as a webcam for a paired computer, started on the phone. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Computers: text messages go through the CalmOS Link app, which holds
@@ -82,6 +91,13 @@
         android:label="Read and send text messages through CalmOS Link"
         android:protectionLevel="signature" />
     <uses-permission android:name="${linkPackage}.permission.SMS_BRIDGE" />
+    <!-- Computers: call history goes through CalmOS Link too, which holds the
+         call log permission, behind its own signature permission. -->
+    <permission
+        android:name="${linkPackage}.permission.CALLS_BRIDGE"
+        android:label="Read call history through CalmOS Link"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${linkPackage}.permission.CALLS_BRIDGE" />
     <!-- Computers: phone files go through CalmOS Link, which holds All files
          access, behind the same kind of signature permission. -->
     <permission
@@ -482,9 +498,41 @@
             android:noHistory="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- A computer asks for a photo, a scan or the live camera; the person answers here. -->
+        <activity
+            android:name=".link.LinkCameraActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".link.WebcamService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
         <receiver
             android:name=".link.LinkDevice$StopRingReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".link.LinkProximity$EpochReceiver"
+            android:exported="false" />
+        <!-- The computer remote. Its own task, so it stays in recents during a talk. -->
+        <activity
+            android:name=".link.RemoteActivity"
+            android:exported="false"
+            android:label="@string/computer_remote"
+            android:launchMode="singleTask"
+            android:taskAffinity=".remote"
+            android:theme="@style/AppLockTheme" />
+        <service
+            android:name=".link.RemoteTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_computer_tile"
+            android:label="@string/computer_remote"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <activity
             android:name=".link.SendToComputerActivity"
             android:excludeFromRecents="true"

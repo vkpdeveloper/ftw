@@ -28,6 +28,14 @@ Every connection runs **`Noise_XX_25519_AESGCM_SHA256`** exactly as in the Noise
 - After the handshake:
   - `mode:"connect"`: the phone closes the socket unless the desktop's static key is paired. The desktop closes unless the phone's static key matches the one it paired with.
   - `mode:"pair"`: allowed only while the phone's pairing screen is open. Both sides compute the **pairing code**: `SHA-256(ASCII "calmos-pair" || h)` where `h` is the final handshake hash; take the first 4 bytes as a big-endian unsigned int, mod 1 000 000, zero padded to 6 digits. Both screens show the code and the other device's name. The person taps **Pair** on the phone. The phone then sends `{"t":"pair.ok","phoneName":"..."}` and both store the peer's static public key, name and platform. The same connection then goes straight on to `hello`, as a `connect` would. If either side closes it instead, the desktop reconnects with `mode:"connect"`. Cancel on either side sends `{"t":"pair.no"}` and closes. The pairing window closes after 2 minutes.
+
+#### Pairing by QR code
+
+The desktop's Add a phone sheet also shows a QR code holding `calmos://pair?v=1&k=<key>&s=<secret>&n=<name>&p=<platform>`: `k` is the desktop's static public key and `s` a fresh 16-byte secret, both base64url without padding; `n` and `p` are percent-encoded. The desktop makes a new secret each time the sheet opens and forgets it when the sheet closes, after 2 minutes (the phone's pairing window), or once a phone has used it: each code pairs at most one phone.
+
+The phone scans it under Settings > Computers > Pair a computer > Scan QR code, opens its pairing window and remembers the key and secret. While it waits, its msg 2 also carries `"qr": hex(HMAC-SHA256(secret, ASCII "calmos-qr-phone" || phone static public key))`. While the code is shown, the desktop dials every phone it can find that it hasn't paired, every 2.5 s. It sends `mode:"pair"` with `"qr": true` in msg 3 only to a phone whose `qr` proof checks out against that phone's static key, and closes the others. The phone accepts it only if the desktop's static key is the scanned `k`, and refuses a `mode:"pair"` without `"qr": true` while a scanned code waits.
+
+Anyone who saw the QR code could scan it too, so the person confirms on the computer instead of the phone. Both sides compute the same 6-digit pairing code as in code pairing. The desktop stops dialing (the code is spent) and asks "Pair with <phone name>?", showing the code; the phone shows the code and waits, with no Pair button of its own. When the person clicks **Pair** on the computer, the desktop sends `{"t":"pair.ok"}`. Only then does the phone store the desktop and answer with its own `{"t":"pair.ok","phoneName":"..."}`, on which the desktop stores the phone. A phone `pair.ok` that comes before the desktop's is refused with `pair.no`. Cancel on either side, the desktop's sheet closing, or the 2-minute limit sends `pair.no` and closes, as in code pairing; the phone then forgets the scanned code, and pairing again means scanning the desktop's new one. Everything after the phone's `pair.ok` is the same as code pairing. Test vector: secret bytes 0..15 and phone key bytes 32..63 give `9c0197ccdad9fe304bf6dce37bb00dcea835bd259a7950038fae188915caaf5a`.
 - Transport messages: Noise's own nonce counter, AES-GCM nonce = 4 zero bytes + 8-byte big-endian counter (as the spec says). No rekey in v1. Close and reconnect if the counter would pass 2^63.
 
 ### Plaintext inside a transport message
@@ -38,7 +46,7 @@ First byte is the kind:
 - `0x02` stream chunk: 4-byte big-endian stream id, then raw bytes (at most 60 000 bytes per chunk).
 - `0x03` JSON part: a JSON message too long for one transport message (65 519 bytes of plaintext) is split across `0x03` messages, and the last piece is sent as a normal `0x01`. The receiver joins the pieces in order. A full message is at most 16 MB. Lists such as `notif.list` or `sms.messages` can need this.
 
-Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged.
+Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. A file stream (`file.offer`, `photos.get`, `files.get`, `chats.file`) must not run past the `size` it announced: the desktop refuses an offer whose `size` is missing, negative or over 256 GB, and cancels a stream that sends more bytes than announced, deleting the partial file. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged.
 
 Field names never reuse `id` or `re` for anything but the envelope, so request fields that name a thing are `chatId`, `profileId`, `photoId`, `itemId` and so on. Nested objects may use `id`.
 
@@ -46,7 +54,7 @@ Field names never reuse `id` or `re` for anything but the envelope, so request f
 
 Envelope: `{"t":"<type>", ...fields}`. Requests carry an `"id"` (integer, unique per sender per connection). Replies are `{"t":"ok","re":<id>, ...data}` or `{"t":"err","re":<id>,"code":"<code>","msg":"<plain words>"}`. Messages without `id` are events and get no reply. Unknown `t` values are ignored (log once), so either side can ship new messages first.
 
-Error codes: `denied` (Android permission off), `unsupported` (feature not on this device or not built), `not_found`, `busy`, `failed`.
+Error codes: `denied` (Android permission off, or the feature is turned off for this computer, below), `unsupported` (feature not on this device or not built), `not_found`, `busy`, `failed`.
 
 Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field only when under 64 KB, otherwise sent as a stream.
 
@@ -58,6 +66,10 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 | `ping` / `pong` | both | | Ping every 20 s. Drop the connection after 60 s with nothing received. |
 | `unpair` | both | | The other side forgets this device and closes. |
 | `appearance` | phone | `theme: "dark"\|"light"`, `ink: "#RRGGBB"`, `font: string` | Sent after hello and on change. The desktop matches the phone's look. `font` is the launcher font's id (`FtwFont.id`, such as `geist`, `figtree`, `jetbrains_mono`, `system`), never its display name. |
+
+#### Per-computer access
+
+The phone keeps, for each paired computer, which feature groups it may use (Settings > Computers, tap a computer). All are on by default, so a pairing made before this existed keeps working as it did. For a computer with a group off, the phone leaves that group's names out of `hello.features` (and sends `hello` again when a switch changes), answers its requests with `err` code `denied`, cancels its streams with `stream.cancel`, and does not send it that group's events. Turning a group off for a connected computer closes the connection so it reconnects with the new list. Message types the phone doesn't map to a group stay open; a new feature gates itself by adding its types to the phone's list (`LinkPermissions`). Picture texts (`mms`) go with text messages, call history (`calllog`) with calls, and the phone camera (`camera`) and Nearby (`proximity`) are groups of their own. The phone remote (`remote`) is the computer's feature, with its own switch on the computer, so it is not in the list.
 
 #### Usage stats in `hello`
 
@@ -76,7 +88,34 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 | `app.icon` | desktop, request | `pkg` -> reply `data` (PNG base64, 96 px) |
 | `live.state` | phone | `items: [{key, pkg, appName, title, status, trip: bool, percent?}]`, the whole list on connect and on every change, in the phone's order. Live notifications (a ride, an order, an upload) as home's line shows them; `trip` marks rides and deliveries, `percent` is 0-100 for a progress bar with an end. An older phone never sends it. |
 
-The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. The one exception is Show during Do Not Disturb (see `device` below): while it applies, what the phone hides with its own hiding still goes to computers, and a snooze that hides it sends no `notif.removed`. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`).
+The phone only forwards what it would show itself: the Offers filter, DND hiding and deep mode rules apply first. The one exception is Show during Do Not Disturb (see `device` below): while it applies, what the phone hides with its own hiding still goes to computers, and a snooze that hides it sends no `notif.removed`. Apps turned off under Settings > Computers > Notifications are never forwarded (in `notif.*` or `live.state`); turning an app off sends `notif.removed` for what the computer already shows from it. Ongoing and media notifications are not forwarded as `notif.posted` (live ones go through `live.state`, media through `media.*`). `notif.dismiss`, `notif.reply` and `notif.action` only reach a notification the phone forwarded and would still forward now; any other key answers `not_found` (and `notif.dismiss` does nothing).
+
+#### Richer notifications
+
+Newer phones add optional fields to every `notif.posted` (and `notif.list` item). Older computers ignore them; a computer must treat each one as possibly missing.
+
+| Field | Meaning |
+|---|---|
+| `canOpen: bool` | `notif.open` works for it. |
+| `subText?`, `category?`, `color?` (`#RRGGBB`) | The app's sub text, Android category and accent. |
+| `avatar?` | Image id of the large icon, usually the sender's photo. |
+| `picture?` | Image id of the big picture (BigPictureStyle). |
+| `progress?: {value, max, indeterminate}` | A notification that reports progress. |
+| `conversation?: {id, title?, group: bool}` | MessagingStyle only. `id` is the conversation shortcut, else its title, else the key. |
+| `messages[]` adds `me: bool`, `avatar?`, `picture?` | `me` marks the phone owner's own lines (their `sender` is their name or `You`). Each sender's photo has one id shared by their lines; `picture` is an image a message carries. |
+| `actions[]` adds `semantic?` | What the button does, from `Notification.Action.getSemanticAction()`: `reply`, `mark_read`, `mark_unread`, `delete`, `archive`, `mute`, `unmute`, `thumbs_up`, `thumbs_down`, `call`, `mark_conversation_as_priority`, `conversation_is_phishing`. |
+| `replies?: string[]` | Up to 3 ready-made answers: the app's own reply choices, then Android's suggested replies. Sent with `notif.reply` like typed text. |
+
+| t | From | Fields |
+|---|---|---|
+| `notif.open` | desktop, request | `key` -> `ok`. Opens it on the phone as a tap in the shade would: the app's own target, else its conversation shortcut, else the app. When Android won't let the phone open it from the background, the phone shows a "Tap to open" notification instead. One that clears when tapped is cleared, so `notif.removed` follows. `denied` while deep mode blocks the app. |
+| `notif.image` | desktop, request | `key`, `imageId` -> `data` (base64 PNG or JPEG, under 64 KB: pictures at most 720 px on the long side, photos 128 px). `not_found` once the notification changed or is gone. |
+
+Both requests answer `not_found` once the notification is gone from the shade or would no longer be forwarded (its app turned off, deep mode, Do Not Disturb hiding unless Show during Do Not Disturb applies). A picture that points at a file is read only from the posting app's own content provider.
+
+An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>.p`), so a re-post names its pictures anew. Ask for them while the notification is the one you were told about. Notification pictures are private: the desktop keeps them in memory only, never on disk, and shows them only while its Pictures from notifications switch is on (on by default).
+
+The desktop also opens a notification on the computer itself, with no message: in the app's web or desktop app for a few well-known apps, on CalmOS's own Messages or Calls page for the phone's texts and dialer, or the first web link written in it.
 
 ### `otp`
 
@@ -95,6 +134,23 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `sms.send` | desktop, request | `address`, `body` |
 | `sms.new` | phone | `message` (same shape as above) |
 
+#### Picture and group texts (`mms`, needs CalmOS Link with its MMS service)
+
+The phone lists `mms` while Link's Text messages switch is on and Link is new enough to have its MMS service. Reading needs nothing new on the wire: `sms.threads`, `sms.messages` and `sms.new` carry MMS too, with these fields added. A computer that does not know them still sees each MMS's words as `body`.
+
+- Thread: `addresses?: string[]` and `names?: string[]` (contact names in the same order, `""` when unknown) list everyone in a group thread, with `group: true`. `address` stays the first of them. `snippet` for a thread whose newest message is an MMS is its words, else `Photo`, `Video`, `Audio`, `Contact`, `Attachment` or `Picture message`.
+- Message: `id` starts `mms:`; `mms: true`; `parts?: [{partId, mime, name?}]` for its pictures and other attachments (never its words or layout); `recipients?: string[]` on a group MMS; `name?` (the sender's contact name); `waiting: true` with an empty `body` for one the phone's texting app has not downloaded yet. On a received MMS, `address` is the sender; on a sent one, the first recipient.
+
+Link is not the phone's texting app, so it never downloads an MMS itself: it reads what the texting app stored, and reports a received MMS as `sms.new` once that app has downloaded it. RCS chats are not in Android's message store and have no public API, so they never show; replying to an RCS notification still works through `notif.reply`.
+
+| t | From | Fields |
+|---|---|---|
+| `sms.thumb` | desktop, request | `partId` -> `data` (JPEG base64, 400 px long side), `w`, `h` (the picture's own size). `not_found` for an attachment that is not a picture. |
+| `sms.part` | desktop, request | `partId` -> `stream`, `name`, `size`, `mime`, then the attachment's bytes on `stream`, as the phone stored them |
+| `mms.send` | desktop, request | `addresses: string[]` (one or more, at most 20), `body?`, `attachments?: [{stream, name, size, mime}]` -> `{}` once Android has the message to send. The desktop streams each attachment right after the request, as with `chats.send`. The phone shrinks pictures to JPEGs that fit the carrier's MMS limit (Android's carrier config, 300 KB when it does not say) and refuses anything else that does not fit. At most 10 attachments. A plain text to one person still goes as `sms.send`. |
+
+Android stores a sent MMS itself because Link is not the default texting app, the same as a sent SMS, so it shows up in `sms.messages` once the carrier takes it.
+
 ### `calls`
 
 | t | From | Fields |
@@ -103,6 +159,17 @@ The desktop copies it to the clipboard and shows it. It clears the clipboard aft
 | `call.answer` / `call.decline` | desktop, request | |
 | `call.dial` | desktop, request | `number` |
 | `contacts.search` | desktop, request | `q` -> `contacts: [{name, numbers: string[]}]` |
+
+#### Call history (`calllog`, needs CalmOS Link with Call history on)
+
+The phone lists `calllog` while Link's Call history switch is on and Android lets Link read the call log. The call log permission lives only in Link, as the SMS ones do; Play allows it there for syncing calls to the owner's devices. The launcher never holds it.
+
+| t | From | Fields |
+|---|---|---|
+| `calllog.list` | desktop, request | `before?` (a `time`), `limit?` (default 100, at most 500) -> `calls: [{callId, number, name?, type, time, duration, new?, hidden?, video?}]`, newest first |
+| `calllog.changed` | phone | | The call log changed (a call ended, one was deleted). The desktop asks again. |
+
+`type` is `in`, `out`, `missed`, `rejected`, `blocked` or `voicemail` (a call answered on another device counts as `in`). `duration` is in ms. `new` marks a missed call nobody has looked at yet. `hidden` marks a private or unknown number, whose `number` is empty. `name` is the phone's cached contact name, else the launcher's own contact lookup. Calling back is `call.dial` and needs the `calls` feature.
 
 ### `clipboard`, `files`, `links`, `photos`
 
@@ -234,6 +301,20 @@ The assistant runs on the phone with the phone's tools and login. The desktop ne
 
 Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
 
+### `camera` (photos, scans and the live camera)
+
+Every use is confirmed on the phone: the camera app or document scanner opens there, or the phone asks before the live camera starts. The phone lists `camera` only while Settings > Computers > Camera is on (it is on by default) and the phone has any camera. While it is off, every `camera.*` request gets `err denied`. Turning it off withdraws a request the phone is still asking about (`err denied`), stops the live camera (`camera.stop` with a `reason`), and sends a new `hello` without `camera`.
+
+| t | From | Fields |
+|---|---|---|
+| `camera.capture` | desktop, request | `mode: "photo" \| "document"`. The phone opens its camera app, or the document scanner (edge detection and cropping, up to 20 pages). Reply `ok` with `stream`, `name`, `size`, `mime`, `mode`, and `pages` for a scan, then the file streams under `stream`. One page comes as `image/jpeg`, more as `application/pdf`. Photos are turned upright. `err denied` when the person cancels on the phone, `err busy` while another camera request waits, `err unsupported` when the phone can't (a scan needs Google Play services). The phone waits up to 5 minutes. |
+| `camera.start` | desktop, request | `facing?` (`back` default, `front`), `maxSize?` (long side px, default 1280, 320 to 1920). After the person taps Start on the phone: reply `ok` with `stream`, `width`, `height`, `codec: "avc"` and the camera state below. Frames use the `screen` video format. |
+| `camera.set` | desktop, request | `facing?`, `torch?`, while the live camera runs. Reply `ok` with the camera state. |
+| `camera.state` | phone, event | The camera state: `rotation` (clockwise degrees that turn the picture upright, 0/90/180/270, follows how the phone is held), `facing`, `torch`, `hasTorch`, `canSwitch`. Frames are not rotated on the phone; the desktop turns them, and mirrors the front camera in its own preview only. |
+| `camera.stop` | both | `reason?` from the phone. From the desktop it stops the live camera, or withdraws a `camera.start` the phone is still asking about; a photo or scan it waits for is left alone. |
+
+The phone remote (`remote`) and nearby detection (`proximity`) are in [companion-protocol-remote.md](companion-protocol-remote.md).
+
 ### `phonefiles` (needs CalmOS Link with All files access)
 
 A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS Link manage all files. ftw never holds that access: it passes each call to Link's `FilesLinkService` (signature permission `com.vkpdeveloper.ftw.link.permission.FILES_BRIDGE`, so only apps signed with our key can bind it).
@@ -259,4 +340,4 @@ Play: All files access (`MANAGE_EXTERNAL_STORAGE`) lives only in CalmOS Link, so
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`.

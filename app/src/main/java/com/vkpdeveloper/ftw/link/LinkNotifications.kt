@@ -144,8 +144,10 @@ object LinkNotifications {
     }
 
     fun dismiss(key: String) {
-        listener.get()?.let { runCatching { it.cancelNotification(key) } }
-        onCancelledWhileHidden(key)
+        val service = listener.get() ?: return
+        val sbn = runCatching { find(key) }.getOrNull() ?: return
+        runCatching { service.cancelNotification(sbn.key) }
+        onCancelledWhileHidden(sbn.key)
     }
 
     /**
@@ -192,15 +194,34 @@ object LinkNotifications {
         return JSONObject().put("data", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
     }
 
+    /**
+     * The live notification behind [key] while computers may still reach it:
+     * it was forwarded, is still in the shade, and would still be forwarded
+     * now (its app not turned off since, deep mode not holding it back).
+     */
+    fun reachable(context: Context, key: String): StatusBarNotification? {
+        if (!forwarded.containsKey(key)) return null
+        val service = listener.get() ?: return null
+        return active(service).firstOrNull { it.key == key }?.takeIf { forwardable(context, it) }
+            ?: hiddenForComputers(service).firstOrNull { it.key == key }
+    }
+
     private fun requireListener(): NotificationListenerService =
         listener.get() ?: throw LinkError.denied("Notification access is off")
 
     private fun active(service: NotificationListenerService): List<StatusBarNotification> =
         runCatching { service.activeNotifications.toList() }.getOrDefault(emptyList())
 
+    /**
+     * A notification computers may act on: one this phone forwarded to them
+     * that is still in the shade (or hidden for Show during Do Not Disturb)
+     * and still forwardable now, so a guessed key never reaches apps turned
+     * off for computers, held back by deep mode or never sent.
+     */
     private fun find(key: String): StatusBarNotification {
         val service = requireListener()
-        return active(service).firstOrNull { it.key == key }
+        if (!forwarded.containsKey(key)) throw LinkError.notFound("That notification is gone")
+        return active(service).firstOrNull { it.key == key && forwardable(service, it) }
             ?: hiddenForComputers(service).firstOrNull { it.key == key }
             ?: throw LinkError.notFound("That notification is gone")
     }
@@ -258,6 +279,7 @@ object LinkNotifications {
                     })
                 }
             }
+            .let { LinkRichNotifications.enrich(context, sbn, it) }
     }
 
     private fun silent(sbn: StatusBarNotification): Boolean {

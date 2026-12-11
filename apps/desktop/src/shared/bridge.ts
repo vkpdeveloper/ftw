@@ -2,6 +2,7 @@
 import type {
   Appearance,
   CallState,
+  CameraState,
   DeepState,
   DeviceStatus,
   Feature,
@@ -19,6 +20,7 @@ import type {
   SyncKind,
 } from './protocol'
 import type { UsageFeature } from './analytics'
+import type { OpenWhere, RichBanner } from './richnotif'
 
 export type PathKind = 'lan' | 'tailscale'
 export type OsName = 'darwin' | 'linux' | 'win32'
@@ -29,16 +31,40 @@ export type Look = 'paper' | 'liquid'
 export interface Settings {
   clipboardSync: boolean
   startAtLogin: boolean
+  /** Pictures and sender photos from phone notifications, in banners and on the Notifications page. */
+  notifPictures: boolean
   shortcut: string
   blockedApps: string[]
   blockedSites: string[]
   extensionToken: string
+  /** Let phone control this computer: lists `remote` in hello. */
+  phoneRemote: boolean
+  /** Lock when my phone walks away (docs/companion-protocol-remote.md). Off by default. */
+  nearbyLock: boolean
+  /** How long the phone must be away before the lock: 15, 30, 60 or 120 s. */
+  nearbyGraceS: number
+  nearbyRange: NearbyRange
   /** macOS: no Dock icon while only the tray is showing. */
   hideDockInBackground: boolean
   /** Anonymous usage stats; see main/analytics.ts. */
   shareUsage: boolean
   /** macOS only; other systems always draw Paper. */
   look: Look
+  /** "Send to phone" in Windows' Send to menu and Linux file managers (see main/sendto.ts). */
+  sendToMenus: boolean
+}
+
+/** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
+export type NearbyRange = 'close' | 'room' | 'any'
+
+/** Nearby on this computer, for Settings. */
+export interface NearbyStatus {
+  /** unsupported: cannot listen here. phone_off: no phone has Nearby on. blocked: Bluetooth off or not allowed. */
+  state: 'unsupported' | 'phone_off' | 'blocked' | 'listening'
+  reason?: string
+  /** A phone's beacon is near right now. */
+  near: boolean
+  phoneName?: string
 }
 
 export interface PhoneSummary {
@@ -64,6 +90,8 @@ export interface Candidate {
 export type Pairing =
   | { stage: 'connecting'; name: string }
   | { stage: 'code'; name: string; code: string; until: number }
+  /** A phone that scanned the QR code waits for the person to click Pair here. */
+  | { stage: 'confirm'; name: string; code: string; until: number }
   | { stage: 'done'; name: string }
   | { stage: 'failed'; name: string; message: string }
 
@@ -115,6 +143,7 @@ export interface Snapshot {
   pairing: Pairing | null
   phone: LivePhone | null
   settings: Settings
+  nearby: NearbyStatus
   transfers: Transfer[]
   notes: {
     tray?: string
@@ -159,6 +188,24 @@ export interface CallAudioStatus {
   configured: boolean
 }
 
+/** Whether meeting apps can pick the phone camera here; see main/vcam.ts. */
+export interface VirtualCameraStatus {
+  supported: boolean
+  /** Ready to turn on now. */
+  ready: boolean
+  reason?: string
+  /** The loopback camera's name, as meeting apps list it. */
+  device?: string
+  /** A command for the person to run once, when the loopback camera is missing. */
+  setup?: string
+  checks: { label: string; ok: boolean; detail?: string }[]
+}
+
+/** A photo or scan from the phone camera, saved in Downloads. */
+export type CameraShotOutcome =
+  | { ok: true; name: string; path: string; copied: 'image' | 'file' | null }
+  | { ok: false; code: string; msg: string }
+
 /** A phone answer kept on disk from an earlier run; see main/cache.ts. */
 export interface CachedAnswer {
   phoneId: string
@@ -189,6 +236,12 @@ export interface Actions {
   /** Pairs a found phone, or a typed address as `addr:host[:port]`. False when there is nothing to dial. */
   pair(candidateKey: string): Promise<boolean>
   pairCancel(): Promise<void>
+  /** Shows a pairing QR code: a fresh `calmos://pair` link, null without a key. Found phones are dialed until one proves it scanned it; then Pairing asks to confirm. */
+  qrStart(): Promise<string | null>
+  /** Stops dialing for the QR code; it no longer pairs. */
+  qrStop(): Promise<void>
+  /** The person clicked Pair for the phone that scanned the QR code. */
+  qrConfirm(): Promise<void>
   unpair(phoneId: string): Promise<void>
   /** Dials away phones now instead of waiting out the backoff. */
   tryNow(): Promise<void>
@@ -203,6 +256,10 @@ export interface Actions {
   chatSend(params: { chatId?: string; text: string; paths: string[] }, tag: string): Promise<RequestOutcome<'chats.send'>>
   /** Opens a photo or file from a chat in its app on this computer. */
   chatOpenFile(attachmentId: string, name: string): Promise<boolean>
+  /** mms.send with pictures from this computer; their bytes stream right after the request. */
+  mmsSend(params: { addresses: string[]; body: string; paths: string[] }): Promise<RequestOutcome<'mms.send'>>
+  /** Opens a picture or file from a text in its app on this computer. */
+  smsOpenPart(partId: string, name: string): Promise<boolean>
   /** Fetches the full item to disk, so a drag can start right away. */
   itemPrefetch(item: PhoneItem): Promise<boolean>
   /** Waits a moment for items still on their way. False when they did not arrive in time. */
@@ -225,12 +282,25 @@ export interface Actions {
   /** Computer files and folders into [folder] on the phone. How many arrived. */
   filesUpload(folder: string, paths: string[]): Promise<number>
   openMirror(): Promise<void>
+  /** The phone camera window: a live picture, and the camera for meeting apps where the computer allows it. */
+  openCamera(): Promise<void>
+  /** Has the phone take a photo or scan a document, saves it in Downloads and copies it. */
+  cameraShot(mode: 'photo' | 'document'): Promise<CameraShotOutcome>
+  /** From the camera window: starts the live camera; its frames come as video pushes. */
+  cameraLive(params: RequestParams<'camera.start'>): Promise<RequestOutcome<'camera.start'>>
+  virtualCameraStatus(): Promise<VirtualCameraStatus>
+  /** Feeds the live camera to the loopback camera, or stops. The error says why it could not start. */
+  virtualCamera(on: boolean): Promise<{ on: boolean; error?: string }>
   openBar(): Promise<void>
   hideBar(): Promise<void>
   resizeBar(height: number): Promise<void>
   openMain(view?: View): Promise<void>
   /** Shows one notification the way phone ones show, to check they work. */
   testNotice(): Promise<void>
+  /** A notification's picture or sender photo from the phone, as a data URL; null when it has none now. */
+  notifImage(phoneId: string, key: string, imageId: string): Promise<string | null>
+  /** Opens a notification on the phone, in its app here, or the link written in it. */
+  notifOpen(phoneId: string, key: string, where: OpenWhere): Promise<boolean>
   /** From the call popup: Messages on [address] with the text field ready. */
   textBack(address: string, name?: string): Promise<void>
   openExternal(url: string): Promise<void>
@@ -268,8 +338,11 @@ export type PushEvent =
   | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
+  | { type: 'cameraState'; state: CameraState }
+  | { type: 'virtualCamera'; on: boolean; error?: string }
   | { type: 'otp'; code: string; appName: string }
   | { type: 'sms' }
+  | { type: 'calllog' }
   | { type: 'banner'; banner: Banner }
   | { type: 'bannerGone'; id: string }
 
@@ -282,6 +355,8 @@ export interface Banner {
   /** Data URL of the phone app's icon. CalmOS's own notices have none. */
   icon: string | null
   phone?: { name: string; appName: string; canReply: boolean; actions: Notif['actions'] }
+  /** Pictures, the conversation and more ways to open it, from phones that send them. */
+  rich?: RichBanner
 }
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
@@ -291,5 +366,5 @@ export interface CalmBridge {
   onState(listener: (snapshot: Snapshot) => void): () => void
   onPush(listener: (event: PushEvent) => void): () => void
   pathForFile(file: File): string
-  windowKind: 'main' | 'bar' | 'call' | 'mirror' | 'banner'
+  windowKind: 'main' | 'bar' | 'call' | 'mirror' | 'banner' | 'camera'
 }

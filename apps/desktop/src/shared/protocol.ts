@@ -5,7 +5,11 @@ export const FEATURES = [
   'notifications',
   'otp',
   'sms',
+  /** Picture and group texts (MMS) in sms.*, and mms.send. Needs CalmOS Link with its MMS service. */
+  'mms',
   'calls',
+  /** Full call history from CalmOS Link (calllog.list). Off until turned on in Link. */
+  'calllog',
   'clipboard',
   'clipimage',
   'files',
@@ -16,6 +20,10 @@ export const FEATURES = [
   'phonefiles',
   'device',
   'media',
+  /** Computer only: the phone may control it (docs/companion-protocol-remote.md). */
+  'remote',
+  /** Phone: its Nearby beacon is on. Computer: it can listen for one. */
+  'proximity',
   'apps',
   'deep',
   'profiles',
@@ -24,6 +32,8 @@ export const FEATURES = [
   'assistant',
   'chats',
   'screen',
+  /** Photos, document scans and the live camera; see camera.* below. */
+  'camera',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -40,6 +50,8 @@ export interface DesktopHandshake {
   name: string
   platform: Platform
   mode: 'pair' | 'connect'
+  /** Pair mode after a valid QR proof: the phone that scanned may skip the code. */
+  qr?: boolean
 }
 
 export interface Notif {
@@ -70,6 +82,10 @@ export interface SmsThread {
   snippet: string
   time: number
   unread: boolean
+  /** Everyone in a group thread (`mms`), with their contact names in `names` ("" when unknown). */
+  addresses?: string[]
+  names?: string[]
+  group?: boolean
 }
 
 export interface SmsMessage {
@@ -79,6 +95,48 @@ export interface SmsMessage {
   body: string
   time: number
   out: boolean
+  /** The fields below come only with `mms`. */
+  mms?: boolean
+  /** Pictures and other attachments, never the words. */
+  parts?: MmsPart[]
+  /** Everyone a group MMS went to. */
+  recipients?: string[]
+  /** The sender's contact name. */
+  name?: string
+  /** Not downloaded by the phone's texting app yet. */
+  waiting?: boolean
+}
+
+export interface MmsPart {
+  partId: string
+  mime: string
+  name?: string
+}
+
+export type CallLogType = 'in' | 'out' | 'missed' | 'rejected' | 'blocked' | 'voicemail'
+
+/** One call from the phone's call history (`calllog`). */
+export interface CallLogEntry {
+  callId: string
+  number: string
+  name?: string
+  type: CallLogType
+  time: number
+  /** In ms. */
+  duration: number
+  /** A missed call nobody has looked at yet. */
+  new?: boolean
+  /** A private or unknown number; `number` is empty. */
+  hidden?: boolean
+  video?: boolean
+}
+
+/** An attachment for mms.send, streamed after the request. */
+export interface MmsUpload {
+  stream: number
+  name: string
+  size: number
+  mime: string
 }
 
 export interface CallState {
@@ -180,6 +238,29 @@ export interface LiveUpdate {
 
 export type MediaAction = 'play' | 'pause' | 'next' | 'prev' | 'volume_up' | 'volume_down'
 
+/** What a phone may ask a computer that lists `remote` to do (docs/companion-protocol-remote.md). */
+export const REMOTE_ACTIONS = [
+  'play_pause',
+  'next',
+  'prev',
+  'volume_up',
+  'volume_down',
+  'mute',
+  'volume_set',
+  'lock',
+  'slide_next',
+  'slide_prev',
+  'slides_start',
+  'slides_end',
+] as const
+export type RemoteAction = (typeof REMOTE_ACTIONS)[number]
+
+/** The computer's output volume, where it can read it. */
+export interface RemoteVolume {
+  volume?: number
+  muted?: boolean
+}
+
 export interface PhoneApp {
   pkg: string
   label: string
@@ -279,6 +360,34 @@ export interface ScreenStarted {
   codec: 'avc'
 }
 
+/** The live phone camera as the computer shows it. */
+export interface CameraState {
+  /** Degrees to turn each frame clockwise so it stands upright. Changes when the phone turns. */
+  rotation: 0 | 90 | 180 | 270
+  facing: 'back' | 'front' | 'external'
+  torch: boolean
+  hasTorch: boolean
+  canSwitch: boolean
+}
+
+export interface CameraStarted extends CameraState {
+  stream: number
+  width: number
+  height: number
+  codec: 'avc'
+}
+
+/** A photo or scan taken on the phone; its bytes follow on [stream]. */
+export interface CameraShot {
+  stream: number
+  name: string
+  size: number
+  mime: string
+  mode: 'photo' | 'document'
+  /** Pages in a scan. */
+  pages?: number
+}
+
 type Empty = Record<string, never>
 
 /** Requests the desktop sends: [params, reply data]. */
@@ -290,10 +399,14 @@ export interface Requests {
   'sms.threads': [{ limit?: number }, { threads: SmsThread[] }]
   'sms.messages': [{ threadId: string; before?: number; limit?: number }, { messages: SmsMessage[] }]
   'sms.send': [{ address: string; body: string }, Empty]
+  'sms.thumb': [{ partId: string }, { data: string; w: number; h: number }]
+  'sms.part': [{ partId: string }, { stream: number; size: number; mime: string; name: string }]
+  'mms.send': [{ addresses: string[]; body?: string; attachments?: MmsUpload[] }, Empty]
   'call.answer': [Empty, Empty]
   'call.decline': [Empty, Empty]
   'call.dial': [{ number: string }, Empty]
   'contacts.search': [{ q: string }, { contacts: Contact[] }]
+  'calllog.list': [{ before?: number; limit?: number }, { calls: CallLogEntry[] }]
   'photos.recent': [{ limit?: number; before?: number }, { photos: Photo[] }]
   'photos.thumb': [{ photoId: string }, { data: string }]
   'photos.get': [{ photoId: string; offset?: number; length?: number }, MediaPart]
@@ -310,6 +423,8 @@ export interface Requests {
   'dnd.set': [{ on: boolean }, Empty]
   'find.ring': [{ on: boolean }, Empty]
   'media.control': [{ action: MediaAction }, Empty]
+  /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. */
+  'proximity.key': [Empty, { key: string; epochMs: number; now?: number }]
   'apps.list': [Empty, { apps: PhoneApp[] }]
   'app.open': [{ pkg: string; shortcutId?: string }, Empty]
   'app.shortcuts': [{ pkg: string }, { shortcuts: AppShortcut[] }]
@@ -331,6 +446,9 @@ export interface Requests {
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   'screen.start': [{ maxSize?: number }, ScreenStarted]
+  'camera.capture': [{ mode: 'photo' | 'document' }, CameraShot]
+  'camera.start': [{ facing?: 'back' | 'front'; maxSize?: number }, CameraStarted]
+  'camera.set': [{ facing?: 'back' | 'front'; torch?: boolean }, CameraState]
 }
 
 export type RequestType = keyof Requests
@@ -345,6 +463,8 @@ export interface PhoneEvents {
   'notif.removed': { key: string }
   otp: Otp
   'sms.new': { message: SmsMessage }
+  /** The call history changed; ask calllog.list again. */
+  'calllog.changed': Empty
   'call.state': CallState
   'clip.set': { text: string }
   'file.offer': FileOffer
@@ -360,6 +480,9 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
+  'camera.state': CameraState
+  /** The live camera ended on the phone; [reason] in plain words when there is one. */
+  'camera.stop': { reason?: string }
   unpair: Empty
 }
 

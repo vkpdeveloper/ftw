@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import android.util.Log
+import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -18,6 +19,11 @@ object LinkHandlers {
         val app = context.applicationContext
         // Events
         when (type) {
+            // Answers to the phone's own requests (the remote's).
+            "ok", "err" -> {
+                LinkRequests.onReply(connection, message)
+                return true
+            }
             "notif.dismiss" -> {
                 if (LinkFeatures.notifications(app)) LinkNotifications.dismiss(message.optString("key"))
                 return true
@@ -34,6 +40,10 @@ object LinkHandlers {
                 ScreenMirror.stopFor(app, connection)
                 return true
             }
+            "camera.stop" -> {
+                LinkCamera.stopFor(app, connection, liveOnly = true)
+                return true
+            }
         }
         val id = if (message.has("id")) message.optInt("id") else return type in requests
         if (type !in requests) {
@@ -46,6 +56,7 @@ object LinkHandlers {
             "chats.list" -> return true.also { LinkChats.list(app, connection, id) }
             "chats.get" -> return true.also { LinkChats.get(app, connection, id, message.optString("chatId")) }
             "chats.send" -> return true.also { LinkChats.send(app, connection, id, message) }
+            "mms.send" -> return true.also { LinkMms.send(app, connection, id, message) }
         }
         Link.scope.launch {
             try {
@@ -81,6 +92,14 @@ object LinkHandlers {
                 LinkNotifications.action(m.optString("key"), m.optString("actionId"))
                 ok
             }
+            "notif.open" -> {
+                requireNotifications(context)
+                ok.also { LinkRichNotifications.open(context, m.optString("key")) }
+            }
+            "notif.image" -> {
+                requireNotifications(context)
+                LinkRichNotifications.image(context, m.optString("key"), m.optString("imageId"))
+            }
             "app.icon" -> LinkNotifications.icon(context, m.optString("pkg"))
 
             "sms.threads" -> LinkSms.threads(context, m.optInt("limit", 50).coerceIn(1, 200))
@@ -94,6 +113,9 @@ object LinkHandlers {
             "call.decline" -> ok.also { LinkCalls.decline(context) }
             "call.dial" -> ok.also { LinkCalls.dial(context, m.optString("number")) }
             "contacts.search" -> LinkCalls.searchContacts(context, m.optString("q"))
+            "calllog.list" -> LinkCallLog.list(context, m.optLong("before", 0), m.optInt("limit", 100).coerceIn(1, 500))
+            "sms.thumb" -> LinkMms.thumb(m.optString("partId"))
+            "sms.part" -> null.also { LinkMms.part(connection, id, m.optString("partId")) }
 
             "photos.recent" -> LinkFiles.recent(
                 context,
@@ -124,6 +146,7 @@ object LinkHandlers {
             "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
             "find.ring" -> ok.also { LinkDevice.ring(context, m.optBoolean("on"), connection.peerName) }
             "media.control" -> ok.also { LinkMedia.control(context, m.optString("action")) }
+            "proximity.key" -> LinkProximity.keyReply(context)
             "apps.list" -> LinkApps.list(context)
             "app.open" -> ok.also { LinkApps.open(context, m.optString("pkg"), m.optString("shortcutId").ifBlank { null }) }
             "app.shortcuts" -> LinkApps.shortcuts(context, m.optString("pkg"))
@@ -149,6 +172,20 @@ object LinkHandlers {
             "screentime.days" -> LinkCalm.screenTime(context, m.optInt("days", 1))
 
             "screen.start" -> null.also { ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280)) }
+            "camera.capture" -> null.also {
+                requireCamera(context)
+                LinkCamera.capture(context, connection, id, m.optString("mode", LinkCamera.PHOTO))
+            }
+            "camera.start" -> null.also {
+                requireCamera(context)
+                LinkCamera.start(context, connection, id, m.optString("facing"), m.optInt("maxSize", 1280))
+            }
+            "camera.set" -> null.also {
+                requireCamera(context)
+                LinkCamera.set(connection, m) { state, error ->
+                    if (error != null) connection.replyError(id, error) else connection.reply(id, state ?: JSONObject())
+                }
+            }
             else -> throw LinkError.unsupported()
         }
     }
@@ -157,17 +194,24 @@ object LinkHandlers {
         if (!LinkFeatures.notifications(context)) throw LinkError.denied("Notifications are off in Settings > Computers")
     }
 
-    private val requests = setOf(
+    private fun requireCamera(context: Context) {
+        if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
+    }
+
+    private val requests = LinkRichNotifications.REQUESTS + setOf(
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send",
         "call.answer", "call.decline", "call.dial", "contacts.search",
+        "calllog.list", "sms.thumb", "sms.part", "mms.send",
         "photos.recent", "photos.thumb", "photos.get",
         "files.roots", "files.list", "files.stat", "files.get", "files.mkdir", "files.rename", "files.delete",
         "device.status", "ringer.set", "dnd.set", "find.ring", "media.control",
+        "proximity.key",
         "apps.list", "app.open", "app.shortcuts",
         "deep.state", "deep.start", "deep.end", "profile.set",
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",
         "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
         "screen.start",
+        "camera.capture", "camera.start", "camera.set",
     )
 }
