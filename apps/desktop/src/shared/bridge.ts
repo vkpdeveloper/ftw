@@ -90,6 +90,8 @@ export interface Candidate {
 export type Pairing =
   | { stage: 'connecting'; name: string }
   | { stage: 'code'; name: string; code: string; until: number }
+  /** A phone that scanned the QR code waits for the person to click Pair here. */
+  | { stage: 'confirm'; name: string; code: string; until: number }
   | { stage: 'done'; name: string }
   | { stage: 'failed'; name: string; message: string }
 
@@ -234,10 +236,12 @@ export interface Actions {
   /** Pairs a found phone, or a typed address as `addr:host[:port]`. False when there is nothing to dial. */
   pair(candidateKey: string): Promise<boolean>
   pairCancel(): Promise<void>
-  /** Shows a pairing QR code: a fresh `calmos://pair` link, null without a key. Found phones are dialed until one that scanned it pairs. */
+  /** Shows a pairing QR code: a fresh `calmos://pair` link, null without a key. Found phones are dialed until one proves it scanned it; then Pairing asks to confirm. */
   qrStart(): Promise<string | null>
   /** Stops dialing for the QR code; it no longer pairs. */
   qrStop(): Promise<void>
+  /** The person clicked Pair for the phone that scanned the QR code. */
+  qrConfirm(): Promise<void>
   unpair(phoneId: string): Promise<void>
   /** Dials away phones now instead of waiting out the backoff. */
   tryNow(): Promise<void>

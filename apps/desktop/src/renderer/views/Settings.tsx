@@ -100,14 +100,15 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
     return () => clearInterval(timer)
   }, [open])
   const [qrText, setQrText] = useState<string | null>(null)
+  const busy = pairing !== null
   useEffect(() => {
-    if (!open) return
-    // A fresh code on open, when the window shows again and before the main process lets one lapse (5 minutes).
+    if (!open || busy) return
+    // A fresh code on open, after a pairing ends, when the window shows again and before the main process lets one lapse (2 minutes).
     let live = true
     const start = () => void calm.invoke('qrStart').then((uri) => live && setQrText(uri))
     const onVisibility = () => (document.hidden ? void calm.invoke('qrStop') : start())
     start()
-    const timer = setInterval(start, 4 * 60_000)
+    const timer = setInterval(start, 100_000)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       live = false
@@ -116,7 +117,7 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
       setQrText(null)
       void calm.invoke('qrStop')
     }
-  }, [open])
+  }, [open, busy])
   useEffect(() => {
     if (pairing?.stage !== 'done') return
     const timer = setTimeout(onClose, 1400)
@@ -129,7 +130,7 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
   }
   const candidates = snap.candidates.filter((c) => !c.paired)
   return (
-    <Sheet open={open} onClose={close} title={pairing ? pairing.name : 'Add a phone'}>
+    <Sheet open={open} onClose={close} title={pairing ? (pairing.stage === 'confirm' ? `Pair with ${pairing.name}?` : pairing.name) : 'Add a phone'}>
       <AnimatePresence mode="wait" initial={false}>
         {pairing ? (
           <motion.div key={pairing.stage} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={softSpring} className="px-1">
@@ -144,6 +145,21 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
                 </div>
                 <div className="text-[14.5px] leading-relaxed text-ink/60">Tap Pair on the phone if it shows the same code.</div>
                 <div>
+                  <GhostButton onClick={close}>Cancel</GhostButton>
+                </div>
+              </div>
+            ) : null}
+            {pairing.stage === 'confirm' ? (
+              <div className="flex flex-col gap-4 py-2">
+                <div>
+                  <div className="selectable font-mono text-[48px] font-light tracking-[0.2em] tabular-nums">
+                    {pairing.code.slice(0, 3)} {pairing.code.slice(3)}
+                  </div>
+                  <OpenFor until={pairing.until} />
+                </div>
+                <div className="text-[14.5px] leading-relaxed text-ink/60">This phone scanned the code. Pair only if it's yours and it shows the same code.</div>
+                <div className="flex gap-2">
+                  <SolidButton onClick={() => void calm.invoke('qrConfirm')}>Pair</SolidButton>
                   <GhostButton onClick={close}>Cancel</GhostButton>
                 </div>
               </div>

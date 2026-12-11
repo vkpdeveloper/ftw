@@ -809,11 +809,18 @@ const qrPairing = new QrPairing({
   local: () => local,
   candidates: () =>
     discovery.candidates(new Set(phones.map((p) => p.id)), new Set(phones.map((p) => p.tailscaleName).filter((n): n is string => !!n))),
-  onPaired: (result) => {
-    // The phone that scanned paired already; a code attempt still open is moot.
+  onAsk: (code, name, until) => {
+    // The phone that scanned is through; a code attempt still open is moot.
     pairAttempt?.cancel()
     pairAttempt = null
-    finishPairing(result)
+    pairing = { stage: 'confirm', name, code, until }
+    changed()
+  },
+  onPaired: (result) => finishPairing(result),
+  onFailed: (message) => {
+    pairing = { stage: 'failed', name: pairing?.name ?? 'Phone', message }
+    changed()
+    usage.track({ event: 'pairing_failed', reason: pairFailReason(message) })
   },
 })
 
@@ -1100,6 +1107,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async pairCancel() {
     pairAttempt?.cancel()
     pairAttempt = null
+    qrPairing.cancel()
     pairing = null
     changed()
   },
@@ -1108,6 +1116,11 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async qrStop() {
     qrPairing.stop()
+  },
+  async qrConfirm() {
+    if (pairing?.stage !== 'confirm' || !qrPairing.confirm()) return
+    pairing = { stage: 'connecting', name: pairing.name }
+    changed()
   },
   async unpair(phoneId) {
     removePhone(phoneId)

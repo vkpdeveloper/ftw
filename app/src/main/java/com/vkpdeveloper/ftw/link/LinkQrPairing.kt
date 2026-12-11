@@ -45,7 +45,7 @@ data class LinkQrCode(val publicKey: ByteArray, val secret: ByteArray, val name:
 /** Where a QR pairing stands, for the Pair a computer page. */
 sealed interface LinkQrState {
     data object Idle : LinkQrState
-    /** Scanned; waiting for that computer to reach the phone. */
+    /** Scanned; waiting for that computer to reach the phone. Once it has, [Link]'s offer shows the code. */
     data class Waiting(val name: String) : LinkQrState
     data class Paired(val name: String) : LinkQrState
 }
@@ -53,11 +53,13 @@ sealed interface LinkQrState {
 /**
  * Pairing by QR code (docs/companion-protocol.md, "QR pairing"). Scanning
  * the computer's code opens the pairing window for that one computer: only
- * the key in the code may pair, and no code needs comparing, because the
- * phone read the key straight off the computer's screen. The phone proves it
- * scanned the code by sending an HMAC of its own static key under the
- * code's secret in handshake message 2, so the computer knows it reached the
- * phone that scanned and not another one on the network.
+ * the key in the code may pair, because the phone read the key straight off
+ * the computer's screen. The phone proves it scanned the code by sending an
+ * HMAC of its own static key under the code's secret in handshake message 2,
+ * so the computer knows it reached a phone that scanned. Someone else could
+ * have scanned it too, so the person confirms on the computer, comparing the
+ * 6-digit code both screens show; the computer's pair.ok stores it here
+ * ([Link.computerConfirmed]).
  */
 object LinkQrPairing {
     private const val PROOF_LABEL = "calmos-qr-phone"
@@ -102,7 +104,7 @@ object LinkQrPairing {
         return LinkWire.hex(mac.doFinal(phonePublicKey))
     }
 
-    /** The scanned computer finished pairing. */
+    /** The scanned computer was confirmed on it and is stored. */
     internal fun paired(name: String) {
         expected = null
         mutable.value = LinkQrState.Paired(name)

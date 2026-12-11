@@ -52,6 +52,9 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         private set
     @Volatile var pairingCode: String? = null
         private set
+    /** Pairing by a scanned QR code: the person confirms on the computer, which says pair.ok first. */
+    @Volatile var byQr: Boolean = false
+        private set
     /** True once this computer is paired and the session (hello onwards) runs. */
     @Volatile var ready: Boolean = false
         private set
@@ -135,13 +138,10 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             }
             "pair" -> {
                 if (!Link.isPairingOpen()) return false
-                // A scanned QR code pairs that computer alone, with no code to compare.
+                // A scanned QR code pairs that computer alone, once the person confirms on it.
                 if (LinkQrPairing.active) {
                     if (!LinkQrPairing.matches(rs) || !third.optBoolean("qr")) return false
-                    acceptPairing()
-                    LinkQrPairing.paired(peerName)
-                    Link.closePairing()
-                    return true
+                    byQr = true
                 }
                 pairingCode = LinkWire.pairingCode(noise.handshakeHash)
                 if (!Link.offerPairing(this)) return false
@@ -151,7 +151,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         return true
     }
 
-    /** The person tapped Pair on the phone. */
+    /** The person tapped Pair on the phone, or by QR clicked Pair on the computer. */
     fun acceptPairing() {
         val rs = remoteStatic ?: return
         LinkPeers.add(context, rs, peerName, platform)
@@ -202,10 +202,12 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     private fun onMessage(message: JSONObject) {
         val type = message.optString("t")
         if (!ready) {
-            // Before Pair is tapped the computer can only give up.
+            // Before pairing is done the computer can only give up, or, by QR, confirm.
             if (type == "pair.no") {
                 Link.onPairingCancelled(this)
                 close()
+            } else if (type == "pair.ok" && byQr) {
+                Link.computerConfirmed(this)
             }
             return
         }

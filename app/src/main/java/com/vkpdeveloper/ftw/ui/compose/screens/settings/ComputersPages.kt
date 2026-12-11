@@ -425,13 +425,19 @@ fun PairComputerPage(onBack: () -> Unit) {
                         )
                     }
                 }
-                SettingsNote("Pair only if your computer shows the same code.")
-                Spacer(Modifier.height(8.dp))
-                SolidButton("Pair") {
-                    Link.acceptPairing()
-                    onBack()
+                if (offer.byQr) {
+                    // The person confirms on the computer; this page closes once it does.
+                    SettingsNote("Check that your computer shows the same code, then click Pair there.")
+                    Spacer(Modifier.height(8.dp))
+                } else {
+                    SettingsNote("Pair only if your computer shows the same code.")
+                    Spacer(Modifier.height(8.dp))
+                    SolidButton("Pair") {
+                        Link.acceptPairing()
+                        onBack()
+                    }
+                    Spacer(Modifier.height(10.dp))
                 }
-                Spacer(Modifier.height(10.dp))
                 GhostButton("Cancel", onClick = onBack)
             }
             until != null -> {

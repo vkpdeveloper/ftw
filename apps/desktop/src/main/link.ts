@@ -302,12 +302,16 @@ export interface PairResult {
  * Dials a phone in pair mode. [onCode] fires once both sides can show the
  * code; the promise settles on pair.ok, pair.no, cancel or the 2-minute limit.
  * With [qrSecret] it pairs only the phone that scanned this computer's QR
- * code, which proves it in msg 2; there is no code, so [onCode] never fires.
+ * code, which proves it in msg 2. Then the person confirms on the computer
+ * instead of the phone: [onCode] asks them, [approve] sends the computer's
+ * pair.ok, and only the phone's pair.ok in answer settles it.
  */
 export class PairingAttempt {
   private peer: Peer | null = null
   private socket: Socket | null = null
   private cancelled = false
+  /** QR only: the person clicked Pair on the computer. */
+  private approved = false
   private settle: ((error: Error | null) => void) | null = null
 
   constructor(
@@ -340,7 +344,7 @@ export class PairingAttempt {
     this.peer = peer
     const phoneName = typeof phoneInfo.name === 'string' ? phoneInfo.name : this.target.name
     const left = typeof phoneInfo.pairingLeftMs === 'number' && phoneInfo.pairingLeftMs > 0 ? Math.min(phoneInfo.pairingLeftMs, PAIR_WINDOW_MS) : PAIR_WINDOW_MS
-    if (!this.qrSecret) onCode(pairingCode(channel.result.handshakeHash), phoneName, Date.now() + left)
+    onCode(pairingCode(channel.result.handshakeHash), phoneName, Date.now() + left)
 
     const remoteStatic = channel.result.remoteStatic
     const early: Wire[] = []
@@ -355,6 +359,11 @@ export class PairingAttempt {
         if (confirmed) {
           early.push(message)
         } else if (message.t === 'pair.ok') {
+          // By QR the computer says pair.ok first; a phone that answers before the person clicked Pair is turned away.
+          if (this.qrSecret && !this.approved) {
+            this.cancel('Pairing failed. Try again.')
+            return
+          }
           confirmed = true
           clearTimeout(timer)
           this.settle = null
@@ -379,6 +388,13 @@ export class PairingAttempt {
       tailscaleName: this.target.tailscaleName,
     }
     return { phone, peer, host: this.target.host, early }
+  }
+
+  /** QR only: the person clicked Pair on the computer. The phone stores this computer and answers with its own pair.ok. */
+  approve() {
+    if (!this.qrSecret || !this.peer || this.peer.closed || this.approved || this.cancelled) return
+    this.approved = true
+    this.peer.send({ t: 'pair.ok' })
   }
 
   cancel(reason = 'Cancelled') {
