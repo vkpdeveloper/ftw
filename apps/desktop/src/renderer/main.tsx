@@ -3,11 +3,11 @@ import { StrictMode, type ComponentType, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import type { CalmBridge } from '../shared/bridge'
-import { cache, calm, useSnapshot } from './lib/calm'
+import { cache, calm, useSnapshotPart } from './lib/calm'
 import { useLiquidLook, useLook } from './lib/look'
 
 function Root({ children }: { children: ReactNode }) {
-  const appearance = useSnapshot().phone?.appearance
+  const appearance = useSnapshotPart((s) => s.phone?.appearance)
   // Banners are always dark, in the phone's font.
   useLook(calm.windowKind === 'banner' ? { theme: 'dark', ink: '#fff', font: appearance?.font ?? 'system' } : appearance)
   useLiquidLook()

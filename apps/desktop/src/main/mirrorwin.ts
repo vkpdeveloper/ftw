@@ -104,6 +104,14 @@ export class MirrorFrame {
     })
     win.on('resize', () => this.resized())
     win.on('move', () => this.moved())
+    // Out of sight: the page asks the phone to pause the picture (shared/mirrorpause.ts).
+    const shown = () => {
+      if (!win.isDestroyed()) this.host.push({ type: 'mirrorShown', shown: win.isVisible() && !win.isMinimized() }, win)
+    }
+    win.on('minimize', shown)
+    win.on('restore', shown)
+    win.on('hide', shown)
+    win.on('show', shown)
     // Windows and Linux: a right click on the frame, which the system takes as its title bar.
     win.on('system-context-menu', (event) => {
       event.preventDefault()
@@ -157,6 +165,7 @@ export class MirrorFrame {
       { label: 'Keep phone awake while controlling', type: 'checkbox', checked: p.awake, enabled: state.control, click: () => this.set({ awake: !p.awake }) },
       ...soundItems(state, p, (patch) => this.set(patch)),
       { label: 'Show delay', type: 'checkbox', checked: p.delay, click: () => this.set({ delay: !p.delay }) },
+      ...(p.delay ? [{ label: 'Copy delay stats', enabled: state.live, click: run('stats') }] : []),
       { label: 'Low-latency encoder (test)', type: 'checkbox', checked: p.lowLatency, click: () => this.set({ lowLatency: !p.lowLatency }) },
       ...testItems(state, p, (patch) => this.set(patch)),
       ...phoneItems(state, run),

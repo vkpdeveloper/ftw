@@ -14,6 +14,9 @@ export function readJson<T>(name: string, fallback: T): T {
   }
 }
 
+/** Where a file of [name] lives, beside the others readJson reads. */
+export const dataPath = (name: string) => join(dir(), name)
+
 /** Write through a temp file so a crash never leaves half a file behind. */
 export function writeJson(name: string, value: unknown) {
   mkdirSync(dir(), { recursive: true })

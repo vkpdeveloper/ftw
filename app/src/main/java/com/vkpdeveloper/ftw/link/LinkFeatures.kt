@@ -54,6 +54,8 @@ object LinkFeatures {
                 add("chats")
             }
             add("screen")
+            add(LiveTargets.FEATURE)
+            add(ShareHold.FEATURE)
             if (MirrorAudio.supported()) add(MirrorAudio.FEATURE)
             add(MirrorTests.FEATURE)
             if (LinkControl.available(context)) add(LinkControl.FEATURE)

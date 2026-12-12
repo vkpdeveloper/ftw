@@ -34,6 +34,9 @@ export const DELAY_WAIT_MS = 2_000
  */
 export const DELAY_CAPTURE_GAP_US = 120_000
 
+/** No input for this long makes the next click a first tap after idle (shared/diagnostics.ts). */
+export const DELAY_IDLE_MS = 5_000
+
 /** Pictures kept for a press whose answer comes after its picture was drawn. */
 const FRAMES_KEPT = 32
 
@@ -99,6 +102,8 @@ interface Press {
   /** The stream time the finger went down at, once the phone said. */
   targetUs: number | null
   done: boolean
+  /** The first input after [DELAY_IDLE_MS] with none. */
+  idle: boolean
 }
 
 /**
@@ -111,12 +116,21 @@ export class DelayMeter {
   private readonly frames: Frame[] = []
   private readonly presses: Press[] = []
   private readonly samples: DelaySample[] = []
+  /** The last input in the window (a press, a key, the wheel); null before any. */
+  private lastInput: number | null = null
 
   constructor(
     /** A click was timed: the medians as they are now. */
     private readonly changed: (stats: DelayStats) => void,
     private readonly keep = DELAY_SAMPLES,
+    /** A click was timed to its picture: its click to picture time, and whether it came after idle. */
+    private readonly timed?: (total: number, idle: boolean) => void,
   ) {}
+
+  /** Other input in the window at [at]: a key, the wheel, a button. A press counts itself. */
+  input(at: number) {
+    if (Number.isFinite(at)) this.lastInput = this.lastInput === null ? at : Math.max(this.lastInput, at)
+  }
 
   /** A picture came in, before it is decoded. */
   arrived(ptsUs: number, at: number) {
@@ -137,7 +151,9 @@ export class DelayMeter {
   /** The pointer went down on the screen at [at]; the press goes out later. */
   press(at: number): Press {
     this.sweep(at)
-    const press: Press = { down: at, sent: null, link: null, targetUs: null, done: false }
+    const idle = this.lastInput !== null && at - this.lastInput >= DELAY_IDLE_MS
+    this.input(at)
+    const press: Press = { down: at, sent: null, link: null, targetUs: null, done: false, idle }
     this.presses.push(press)
     return press
   }
@@ -188,6 +204,7 @@ export class DelayMeter {
   private finish(press: Press, picture?: { total: number; desktop: number }) {
     if (press.done) return
     press.done = true
+    if (picture) this.timed?.(picture.total, press.idle)
     if (press.link !== null) {
       this.samples.push(picture ? { link: press.link, ...picture } : { link: press.link })
       if (this.samples.length > this.keep) this.samples.shift()
@@ -221,8 +238,21 @@ export interface DelayReadout {
 
 const ms = (v: number) => `${Math.round(v)} ms`
 
-/** The readout for [stats]; [control]: clicks on the screen reach the phone. */
-export function delayReadout(stats: DelayStats, control: boolean): DelayReadout {
+/**
+ * The readout for [stats]; [control]: clicks on the screen reach the phone.
+ * [relayed]: the link runs over Tailscale through a relay server, which the
+ * readout notes, as it explains a longer delay.
+ */
+export function delayReadout(stats: DelayStats, control: boolean, relayed = false): DelayReadout {
+  const readout = delayOnly(stats, control)
+  if (!relayed) return readout
+  return {
+    text: `${readout.text} · relayed`,
+    lines: [...readout.lines, 'Tailscale goes through a relay server to this phone, not directly, which adds delay. The share starts at a lower quality and sharpens as the link keeps up.'],
+  }
+}
+
+function delayOnly(stats: DelayStats, control: boolean): DelayReadout {
   if (stats.total !== null) {
     const lines = [`Click to picture: ${ms(stats.total)}, the median of the last ${stats.clicks === 1 ? 'click' : `${stats.clicks} clicks`}`]
     if (stats.link !== null) lines.push(`Link round trip: ${ms(stats.link)}, measured`)
@@ -259,4 +289,6 @@ export function delayPlace(
 }
 
 export const DELAY_WIDTH = 64
+/** Wide enough for the readout with its relayed note. */
+export const DELAY_WIDTH_RELAYED = 132
 export const DELAY_HEIGHT = 20

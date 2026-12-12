@@ -43,6 +43,80 @@ export interface TailscalePeer {
   ip: string
   /** The phone's key fingerprint, once a peek at its handshake read it; how one phone is told apart from another. */
   fingerprint?: string
+  /**
+   * Where Tailscale reaches the phone directly (`CurAddr`, an address and
+   * port), when it does; absent while it goes through a relay or is idle.
+   */
+  curAddr?: string
+  /** The relay Tailscale would go through (`Relay`, a DERP region, or `PeerRelay`), when it says. */
+  relay?: string
+  /** Tailscale said this peer is not active, so an empty [curAddr] says nothing about the route. */
+  idle?: boolean
+}
+
+/**
+ * Whether Tailscale reaches [peer] through a relay (a DERP server or a peer
+ * relay) rather than directly: it names a relay and no direct address, while
+ * the peer is active. Tailscale always names its home DERP region, so a
+ * relay alone is not enough.
+ */
+export const isRelayed = (peer: TailscalePeer | undefined): boolean => !!peer && !peer.idle && !peer.curAddr && !!peer.relay
+
+/** The address part of a `CurAddr` ("192.168.1.20:41641", "[fd00::2]:41641"), or null. */
+export function addressOf(curAddr: string | undefined): string | null {
+  if (!curAddr) return null
+  const v6 = /^\[([^\]]+)\](?::\d+)?$/.exec(curAddr)
+  if (v6) return v6[1]
+  const v4 = /^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/.exec(curAddr)
+  return v4 ? v4[1] : null
+}
+
+const ipv4 = (address: string): number | null => {
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address)
+  if (!parts) return null
+  const bytes = parts.slice(1).map(Number)
+  if (bytes.some((b) => b > 255)) return null
+  return ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0
+}
+
+/** A private IPv4 address (10/8, 172.16/12, 192.168/16). */
+export function isPrivateV4(address: string): boolean {
+  const n = ipv4(address)
+  if (n === null) return false
+  return n >>> 24 === 10 || n >>> 20 === (172 << 4) + 1 || n >>> 16 === (192 << 8) + 168
+}
+
+/** Whether IPv4 [address] is inside one of [cidrs] ("192.168.1.5/24", as `os.networkInterfaces()` gives them). */
+export function inSubnets(address: string, cidrs: string[]): boolean {
+  const n = ipv4(address)
+  if (n === null) return false
+  return cidrs.some((cidr) => {
+    const [base, bits] = cidr.split('/')
+    const b = ipv4(base)
+    const len = Number(bits)
+    if (b === null || !Number.isInteger(len) || len < 8 || len > 32) return false
+    const mask = len === 32 ? 0xffffffff : (~0 << (32 - len)) >>> 0
+    return ((n & mask) >>> 0) === ((b & mask) >>> 0)
+  })
+}
+
+/**
+ * The same-Wi-Fi address Tailscale found for [peer]: its direct address when
+ * that is private and on one of this computer's subnets ([cidrs]), else null.
+ * The app listens there too, so it is one more address to dial, and the
+ * handshake checks the phone's key, so mDNS being blocked no longer hides it.
+ */
+export function lanAddressOf(peer: TailscalePeer, cidrs: string[]): string | null {
+  const address = addressOf(peer.curAddr)
+  return address && isPrivateV4(address) && inSubnets(address, cidrs) ? address : null
+}
+
+/** This computer's own IPv4 subnets, as "address/bits". */
+export function localSubnets(): string[] {
+  return Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i && !i.internal && i.family === 'IPv4' && !!i.cidr)
+    .map((i) => i!.cidr!)
 }
 
 export const sameTailnetName = (a: string | undefined, b: string | undefined) =>
@@ -67,6 +141,7 @@ export function dialHosts(
   tailnet: TailscalePeer[],
   claimedByOthers: Set<string>,
   usb: string[] = [],
+  subnets: string[] = [],
 ): string[] {
   const own = tailnet.filter(
     (p) => sameTailnetName(p.dnsName, phone.tailscaleName) || (!!phone.id && p.fingerprint === phone.id),
@@ -75,8 +150,10 @@ export function dialHosts(
   const tail = own.length
     ? own.map((p) => p.ip)
     : tailnet.filter((p) => !claimed.some((name) => sameTailnetName(name, p.dnsName))).map((p) => p.ip)
+  // Tailscale reaches this phone directly on this computer's own Wi-Fi: dial it there too, even when mDNS is blocked.
+  const near = own.map((p) => lanAddressOf(p, subnets)).filter((a): a is string => !!a)
   // A saved USB address is an old forward: only the one plugged in now is dialed.
-  const all = [...usb, ...lan, ...phone.addresses.filter((a) => !isUsbHost(a)), ...tail]
+  const all = [...usb, ...lan, ...near, ...phone.addresses.filter((a) => !isUsbHost(a)), ...tail]
   // The cable first, then the same Wi-Fi: both are faster than Tailscale and need nothing else up.
   return [...new Set(all)].sort((a, b) => routeRank(a) - routeRank(b))
 }
@@ -131,11 +208,21 @@ export function tailscaleCommands(platform: NodeJS.Platform = process.platform):
 export function androidPeers(json: string): TailscalePeer[] {
   try {
     const status = JSON.parse(json) as {
-      Peer?: Record<string, { HostName: string; DNSName: string; OS: string; Online: boolean; TailscaleIPs?: string[] }>
+      Peer?: Record<string, { HostName: string; DNSName: string; OS: string; Online: boolean; TailscaleIPs?: string[] } & Record<string, unknown>>
     }
+    const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
     return Object.values(status.Peer ?? {})
       .filter((p) => p.OS === 'android' && p.Online && p.TailscaleIPs?.length)
-      .map((p) => ({ name: p.HostName, dnsName: p.DNSName.replace(/\.$/, ''), ip: p.TailscaleIPs![0] }))
+      .map((p) => {
+        const peer: TailscalePeer = { name: p.HostName, dnsName: p.DNSName.replace(/\.$/, ''), ip: p.TailscaleIPs![0] }
+        // Not every Tailscale version has these: only what is there, and of the right kind, is kept.
+        const curAddr = text(p.CurAddr)
+        const relay = text(p.Relay) ?? text(p.PeerRelay)
+        if (curAddr) peer.curAddr = curAddr
+        if (relay) peer.relay = relay
+        if (p.Active === false) peer.idle = true
+        return peer
+      })
   } catch {
     return []
   }

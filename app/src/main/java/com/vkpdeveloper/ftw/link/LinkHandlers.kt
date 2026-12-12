@@ -186,8 +186,9 @@ object LinkHandlers {
             "screen.start" -> null.also {
                 val lowLatency = m.optBoolean(LowLatencyEncoder.PARAM)
                 val tests = MirrorTests.Switches(m.optBoolean(MirrorTests.FRAME_RATE), m.optBoolean(MirrorTests.THREADS), m.optBoolean(MirrorTests.THERMAL))
-                ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280), m.optBoolean("rotate"), m.optInt("bitrate", 0), lowLatency, tests)
+                ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280), m.optBoolean("rotate"), m.optInt("bitrate", 0), lowLatency, m.optInt("startBitrate", 0), tests)
             }
+            ShareHold.REQUEST -> null.also { ScreenMirror.resume(context, connection, id, m) }
             "screen.set" -> ScreenMirror.set(connection, m)
             "screen.key" -> ok.also { ScreenMirror.keyFrame(connection) }
             "screen.audio.set" -> MirrorAudio.set(context, connection, m)
@@ -233,7 +234,7 @@ object LinkHandlers {
         "deep.state", "deep.start", "deep.end", "profile.set",
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",
         "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
-        "screen.start", "screen.set", "screen.key", "screen.audio.set",
+        "screen.start", ShareHold.REQUEST, "screen.set", "screen.key", "screen.audio.set",
         "camera.capture", "camera.start", "camera.set", "camera.key",
     )
 }

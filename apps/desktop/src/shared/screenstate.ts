@@ -1,7 +1,7 @@
 import type { ScreenHidden } from './protocol'
 
 /** The picture over a veil: what kind of stop it is. */
-export type VeilIcon = 'off' | 'lock' | 'hidden' | 'stopped'
+export type VeilIcon = 'off' | 'lock' | 'hidden' | 'stopped' | 'reconnecting'
 
 /** What the mirror says over the screen while the phone can't show it. */
 export interface HiddenNote {
@@ -28,8 +28,14 @@ export function hiddenNote(message: unknown): HiddenNote | null {
   return { title: "This screen can't be shown", icon: 'hidden' }
 }
 
-/** Where the share is: waiting for the phone, showing it, or over. */
-export type MirrorStage = { kind: 'asking' } | { kind: 'live' } | { kind: 'ended'; reason: 'denied' | 'failed' | 'stopped' }
+/**
+ * Where the share is: waiting for the phone, showing it, its connection
+ * dropped and the share waits to be taken back (`screenResume`), or over.
+ */
+export type MirrorStage = { kind: 'asking' } | { kind: 'live' } | { kind: 'reconnecting' } | { kind: 'ended'; reason: 'denied' | 'failed' | 'stopped' }
+
+/** What the window says while the share waits for the connection to come back. */
+export const RECONNECTING: HiddenNote = { title: 'Reconnecting…', line: "The phone's screen will be back in a moment.", icon: 'reconnecting' }
 
 /** What the window says when a share ends, by why. */
 const ENDED: Record<Extract<MirrorStage, { kind: 'ended' }>['reason'], HiddenNote> = {
@@ -50,12 +56,14 @@ export const CONNECTING = { lead: 'Connecting to', hint: 'Allow screen sharing o
  * - connecting: until the first picture is drawn. [asking] while the phone
  *   has not said yes yet, so the page can say to allow sharing there.
  * - note: the last picture, blurred, under one centred note: once the share
- *   is over, why; while the phone hides its screen, the phone's reason.
+ *   is over, why; while it reconnects, that it will be back; while the phone
+ *   hides its screen, the phone's reason.
  */
 export type MirrorCover = { kind: 'connecting'; asking: boolean } | { kind: 'note'; note: HiddenNote } | null
 
 export function mirrorCover(stage: MirrorStage, hidden: HiddenNote | null, pictured: boolean): MirrorCover {
   if (stage.kind === 'ended') return { kind: 'note', note: ENDED[stage.reason] }
+  if (stage.kind === 'reconnecting') return { kind: 'note', note: RECONNECTING }
   if (stage.kind === 'asking') return { kind: 'connecting', asking: true }
   if (hidden) return { kind: 'note', note: hidden }
   return pictured ? null : { kind: 'connecting', asking: false }

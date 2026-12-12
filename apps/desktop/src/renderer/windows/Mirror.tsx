@@ -19,6 +19,7 @@ import {
   ViewOffSlashIcon,
   VolumeHighIcon,
   VolumeMute02Icon,
+  WifiDisconnected02Icon,
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
@@ -70,12 +71,15 @@ import {
   type PillId,
   type Volume,
 } from '../../shared/launcher'
-import type { ControlNav, InputOp } from '../../shared/protocol'
-import { DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
+import type { ControlNav, InputOp, ScreenStarted } from '../../shared/protocol'
+import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
+import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, type DiagnosticsRow } from '../../shared/diagnostics'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
-import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
+import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../../shared/mirrorpause'
+import { calm, request, RequestError, useHasFeature, usePush, useSnapshotPart } from '../lib/calm'
+import { useInteractive } from '../lib/interactive'
 import { changedTests, startTests, testSwitches } from '../../shared/mirrortests'
 import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelDrag, WheelGather, wheelMoves, wheelPixels, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { InputBatch, legacySteps, repeats, typingKey } from '../lib/typing'
@@ -93,6 +97,8 @@ let starting: ReturnType<typeof request<'screen.start'>> | null = null
 let asked: StreamTarget | null = null
 /** Whether the low-latency encoder test mode was last asked of the phone. */
 let encoderAsked = false
+/** Whether the phone was last told the person is controlling it from here (interactive targets). */
+let interactiveAsked = false
 /** The other test switches as last asked of the phone (shared/mirrortests.ts). */
 let testsAsked = testSwitches(DEFAULT_MIRROR_PREFS)
 
@@ -126,6 +132,7 @@ const VEIL_ICON: Record<VeilIcon, typeof Home01Icon> = {
   lock: SquareLock02Icon,
   hidden: ViewOffSlashIcon,
   stopped: ViewOffIcon,
+  reconnecting: WifiDisconnected02Icon,
 }
 
 /** A continuous corner's radius for each px of a round one's; the page uses it where the system draws continuous corners. */
@@ -167,8 +174,10 @@ export function Mirror() {
   const pointerNear = usePointerNear()
   const focused = useWindowFocus()
   const [leaving, setLeaving] = useState(false)
-  const phone = useSnapshot().phone
-  const phoneName = phone?.name
+  // Slices only: the snapshot changes many times a second during a transfer, and none of that is this window's.
+  const phoneName = useSnapshotPart((s) => s.phone?.name)
+  const phoneProfile = useSnapshotPart((s) => s.phone?.profile ?? null)
+  const phoneDevice = useSnapshotPart((s) => s.phone?.device ?? null)
   const launcher = useHasFeature('launcher')
   const hasDevice = useHasFeature('device')
   const hasProfiles = useHasFeature('profiles')
@@ -196,15 +205,26 @@ export function Mirror() {
   const canTouch = useRef(false)
   /** Newer phones switch the low-latency encoder test mode on and off during a share (lowLatency in the screen.start reply). */
   const canEncoder = useRef(false)
+  /** False once the phone left `paused` out of its screen.set reply: it can't pause the picture. */
+  const canPause = useRef(true)
+  /** The phone was asked to pause the picture, and has not been asked to go on yet. */
+  const pausedAsked = useRef(false)
   /** Which way the next change of shape turns: set by a manual turn; the phone's own turn guesses. */
   const turnFrom = useRef<number | null>(null)
   const [note, say] = useNote()
   /** Times clicks while the delay readout shows; null, and nothing timed, while it doesn't. */
   const meter = useRef<DelayMeter | null>(null)
   const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
+  /** Over Tailscale through a relay server, noted beside the delay. */
+  const relayed = useSnapshotPart((s) => s.phone?.relayed === true)
+  /** The numbers behind the readout, for its panel and Copy delay stats; null while the readout doesn't show. */
+  const diag = useRef<MirrorDiagnostics | null>(null)
+  const [diagOpen, setDiagOpen] = useState(false)
+  const [diagShot, setDiagShot] = useState(NO_DIAGNOSTICS)
 
   const live = stage.kind === 'live'
-  const recording = useRecording(canvas, live, turn, say)
+  // A recording keeps going through a short reconnect; it holds the last picture meanwhile.
+  const recording = useRecording(canvas, live || stage.kind === 'reconnecting', turn, say)
   const chrome = chromeFor(prefs.framed)
   const shown = turnedSize(frame ?? UPRIGHT, turn)
   const layout = frameLayout(win, shown, chrome)
@@ -219,7 +239,7 @@ export function Mirror() {
   const drop = useFileDrop(say, shot.out)
 
   // What the home screen can open now; a profile can hide Notifications or Tasks, so again when it changes.
-  const profileId = phone?.profile?.id
+  const profileId = phoneProfile?.id
   const loadCaps = () => {
     request('launcher.caps', {}).then(
       (reply) => setCaps(parseLauncherCaps(reply)),
@@ -234,8 +254,8 @@ export function Mirror() {
   const more = moreMenu({
     launcher: live && launcher,
     caps,
-    device: hasDevice ? (phone?.device ?? null) : null,
-    profile: hasProfiles ? (phone?.profile ?? null) : null,
+    device: hasDevice ? phoneDevice : null,
+    profile: hasProfiles ? phoneProfile : null,
   })
   const pill = live ? pillButtons({ control, launcher, caps, more: hasMore(more) }) : []
   usePhoneSound({ live, offered: soundOffered, ready: prefsRead, on: prefs.sound, level: prefs.soundLevel, say })
@@ -279,20 +299,9 @@ export function Mirror() {
     starting
       .then((started) => {
         if (!alive) return
-        const el = canvas.current
-        // Setting a size clears the canvas, even the same size: a first frame drawn already stays.
-        if (el && (el.width !== started.width || el.height !== started.height)) {
-          el.width = started.width
-          el.height = started.height
-        }
-        noteFrame(started.width, started.height)
-        if (started.keyFrames === true) keys.current = new KeyFrameAsker(() => void request('screen.key', {}).catch(() => {}))
-        canTouch.current = started.touch === true
-        canEncoder.current = typeof started.lowLatency === 'boolean'
+        begin(started)
         const encoderNote = lowLatencyNote(encoderAsked, started)
         if (encoderNote) say(encoderNote, true)
-        setStage({ kind: 'live' })
-        setControl(started.control === true)
       })
       .catch((e: unknown) => {
         if (!alive) return
@@ -327,16 +336,105 @@ export function Mirror() {
     request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
   }, [live, control, prefs.awake])
 
+  // While the person works the phone from here, a phone that can keeps less video waiting; back when idle or away.
+  const canInteractive = useHasFeature('interactiveVideo')
+  const interacting = useInteractive(screenEl, live && control && canInteractive)
+  useEffect(() => {
+    if (!live || !canInteractive || !canSet.current || interacting === interactiveAsked) return
+    interactiveAsked = interacting
+    request('screen.set', { interactive: interacting }).then(understood, unsupported)
+  }, [live, canInteractive, interacting])
+
+  // Out of sight, the phone stops sending the picture, unless it is being recorded; its sound plays on.
+  const [windowShown, setWindowShown] = useState(true)
+  const [pageVisibility, setPageVisibility] = useState(document.visibilityState)
+  useEffect(() => {
+    const changed = () => setPageVisibility(document.visibilityState)
+    document.addEventListener('visibilitychange', changed)
+    return () => document.removeEventListener('visibilitychange', changed)
+  }, [])
+  const pause = shouldPauseMirror({ live, hidden: mirrorHidden(windowShown, pageVisibility), recording: recording.on })
+  useEffect(() => {
+    if (!live) {
+      pausedAsked.current = false
+      return
+    }
+    if (!canSet.current || !canPause.current) return
+    if (!pause) {
+      if (!pausedAsked.current) return
+      pausedAsked.current = false
+      request('screen.set', { paused: false }).then(understood, unsupported)
+      return
+    }
+    const timer = setTimeout(() => {
+      pausedAsked.current = true
+      request('screen.set', { paused: true }).then((reply) => {
+        // An older phone leaves `paused` out and keeps sending: not asked again.
+        if (reply.paused !== true) {
+          canPause.current = false
+          pausedAsked.current = false
+        }
+        understood(reply)
+      }, unsupported)
+    }, PAUSE_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [live, pause])
+
   // The delay readout times clicks only while it shows.
   const timing = live && prefs.delay
   useEffect(() => {
     if (!timing) return
-    meter.current = new DelayMeter(setDelay)
+    const d = new MirrorDiagnostics()
+    diag.current = d
+    meter.current = new DelayMeter(setDelay, undefined, (total, idle) => d.clicks.add(total, idle))
+    // Any input marks the window busy, so the next click after a rest is a first tap after idle.
+    const input = (e: Event) => meter.current?.input(e.timeStamp)
+    window.addEventListener('keydown', input, true)
+    window.addEventListener('wheel', input, { capture: true, passive: true })
+    // After the screen's own handler, which times a press itself.
+    window.addEventListener('pointerdown', input)
     return () => {
+      window.removeEventListener('keydown', input, true)
+      window.removeEventListener('wheel', input, true)
+      window.removeEventListener('pointerdown', input)
       meter.current = null
+      diag.current = null
       setDelay(NO_DELAY)
+      setDiagOpen(false)
+      setDiagShot(NO_DIAGNOSTICS)
     }
   }, [timing])
+
+  // A newer phone sends its encoder's numbers while the readout shows; an older one leaves `stats` out of the reply.
+  useEffect(() => {
+    if (!timing) return
+    if (!canSet.current) return diag.current?.phoneSupport(false)
+    request('screen.set', { stats: true }).then(
+      (reply) => diag.current?.phoneSupport(reply.stats === true),
+      unsupported,
+    )
+    return () => void request('screen.set', { stats: false }).catch(() => {})
+  }, [timing])
+
+  // The panel's numbers, once a second while it is open.
+  useEffect(() => {
+    if (!diagOpen) return
+    const read = () => diag.current && setDiagShot(diag.current.snapshot(performance.now()))
+    read()
+    const timer = setInterval(read, 1000)
+    return () => clearInterval(timer)
+  }, [diagOpen])
+
+  /** The panel's numbers as plain text, for pasting. */
+  const copyStats = () => {
+    const d = diag.current
+    if (!d) return say('Turn on Show delay to time the mirror first.')
+    const now = d.snapshot(performance.now())
+    navigator.clipboard.writeText(diagnosticsText(diagnosticsRows(now, delay), now.phone.support)).then(
+      () => say('Delay stats copied'),
+      () => say('The stats could not be copied'),
+    )
+  }
 
   // The low-latency encoder test mode, switched from the menu during a share: the phone restarts its encoder.
   useEffect(() => {
@@ -396,6 +494,28 @@ export function Mirror() {
     setHasStill(true)
   }, [veiled])
 
+  /** The phone's answer to screen.start, or to screen.resume after a drop: the stream it sends and what it offers. */
+  function begin(started: ScreenStarted) {
+    const el = canvas.current
+    // Setting a size clears the canvas, even the same size: a first frame drawn already stays.
+    if (el && (el.width !== started.width || el.height !== started.height)) {
+      el.width = started.width
+      el.height = started.height
+    }
+    noteFrame(started.width, started.height)
+    keys.current =
+      started.keyFrames === true
+        ? new KeyFrameAsker(() => {
+            diag.current?.askedKey()
+            void request('screen.key', {}).catch(() => {})
+          })
+        : null
+    canTouch.current = started.touch === true
+    canEncoder.current = typeof started.lowLatency === 'boolean'
+    setStage({ kind: 'live' })
+    setControl(started.control === true)
+  }
+
   function unsupported(e: unknown) {
     if (e instanceof RequestError && e.code === 'unsupported') canSet.current = false
   }
@@ -433,7 +553,9 @@ export function Mirror() {
             noteFrame(picture.displayWidth, picture.displayHeight)
           }
           ctx.drawImage(picture, 0, 0)
-          meter.current?.drawn(picture.timestamp, performance.now())
+          const at = performance.now()
+          meter.current?.drawn(picture.timestamp, at)
+          diag.current?.decoded(at)
           recording.frame(el)
           if (!drawn.current) {
             drawn.current = true
@@ -529,6 +651,9 @@ export function Mirror() {
       case 'copy':
         void shoot(what === 'copy')
         return
+      case 'stats':
+        copyStats()
+        return
       case 'stop':
         stopControl()
         return
@@ -552,11 +677,29 @@ export function Mirror() {
 
   usePush((event) => {
     if (event.type === 'mirrorPrefs') return setPrefs(event.prefs)
+    if (event.type === 'mirrorShown') return setWindowShown(event.shown)
     if (event.type === 'mirrorDo') return run(event.what)
     if (event.type === 'videoStop') {
       setStage({ kind: 'ended', reason: 'stopped' })
       setControl(false)
       setHidden(null)
+      return
+    }
+    // The connection dropped: no input goes out, and the picture waits under a note until the share is taken back.
+    if (event.type === 'mirrorReconnecting') {
+      setStage({ kind: 'reconnecting' })
+      setControl(false)
+      setHidden(null)
+      return
+    }
+    // Taken back on a new stream: it starts with new parameter sets and a key frame, so the decoder starts afresh.
+    if (event.type === 'mirrorResumed') {
+      assembler.current = new AccessUnitAssembler()
+      if (decoder.current && decoder.current.state !== 'closed') decoder.current.close()
+      decoder.current = null
+      config.current = null
+      waitingForKey.current = true
+      begin(event.started)
       return
     }
     if (event.type === 'screenState') {
@@ -567,7 +710,13 @@ export function Mirror() {
       setControl(event.on)
       return
     }
+    if (event.type === 'screenStats') {
+      const stats = parseScreenStats(event.stats)
+      if (stats) diag.current?.phoneStats(stats, performance.now())
+      return
+    }
     if (event.type !== 'video') return
+    diag.current?.received(event.chunk.byteLength, performance.now())
     for (const unit of assembler.current.push(event.chunk)) {
       if (unit.config) {
         const sets = parameterSets(unit.data)
@@ -582,6 +731,7 @@ export function Mirror() {
       }
       if (!config.current) continue
       if (waitingForKey.current && !unit.key) {
+        diag.current?.skip()
         keys.current?.ask()
         continue
       }
@@ -590,6 +740,7 @@ export function Mirror() {
       const d = ensureDecoder(codec)
       // Behind: skip to a key frame instead of building latency; a skipped delta would smear the picture until then.
       if (d.decodeQueueSize > 6 && !unit.key) {
+        diag.current?.skip()
         waitingForKey.current = true
         keys.current?.ask()
         continue
@@ -604,6 +755,7 @@ export function Mirror() {
       waitingForKey.current = false
       if (meter.current) meter.current.arrived(unit.ptsUs, performance.now())
       d.decode(new EncodedVideoChunk({ type: unit.key ? 'key' : 'delta', timestamp: unit.ptsUs, data }))
+      diag.current?.queued(d.decodeQueueSize, performance.now())
     }
   })
 
@@ -645,6 +797,7 @@ export function Mirror() {
   const showUi = pointerNear || stage.kind === 'ended'
   const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
   const morePlace = morePlacement(win, ui.nav.y, ui.nav.x + ui.nav.width, MORE_WIDTH)
+  const chipPlace = delayPlace(win, ui.nav, relayed ? DELAY_WIDTH_RELAYED : DELAY_WIDTH)
   const name = phoneName?.trim() || 'Phone screen'
 
   const pressKey =
@@ -807,7 +960,17 @@ export function Mirror() {
               ))}
             </div>
           ) : null}
-          {timing ? <DelayChip readout={delayReadout(delay, control)} place={delayPlace(win, ui.nav)} /> : null}
+          {timing ? (
+            <DelayChip readout={delayReadout(delay, control, relayed)} place={chipPlace} open={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+          ) : null}
+          {timing && diagOpen ? (
+            <DiagnosticsPanel
+              rows={diagnosticsRows(diagShot, delay)}
+              place={morePlacement(win, chipPlace.y, chipPlace.x + chipPlace.width, DIAG_WIDTH)}
+              onCopy={copyStats}
+              onClose={() => setDiagOpen(false)}
+            />
+          ) : null}
           {moreShown ? (
             <MorePanel
               menu={more}
@@ -850,21 +1013,73 @@ function ControlPill({ narrow, onStop }: { narrow: boolean; onStop: () => void }
   )
 }
 
-/** The delay readout: the median click to picture time, with what it is made of on hover. */
-function DelayChip({ readout, place }: { readout: { text: string; lines: string[] }; place: Rect }) {
+/** The delay readout: the median click to picture time, with what it is made of on hover; a click opens the panel. */
+function DelayChip({ readout, place, open, onToggle }: { readout: { text: string; lines: string[] }; place: Rect; open: boolean; onToggle: () => void }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <div data-frame-ui className="mf-fade mf-bottom mf-delay absolute" role="status" aria-label={`Delay: ${readout.lines.join('. ')}`} style={box(place)}>
+        <button
+          type="button"
+          data-frame-ui
+          className="mf-fade mf-bottom mf-delay absolute"
+          aria-label={`Delay: ${readout.lines.join('. ')}`}
+          aria-expanded={open}
+          data-open={open || undefined}
+          style={box(place)}
+          onClick={onToggle}
+        >
           {readout.text}
-        </div>
+        </button>
       </TooltipTrigger>
       <TooltipContent side="top">
         {readout.lines.map((line) => (
           <div key={line}>{line}</div>
         ))}
+        <div>{open ? 'Click to close the details.' : 'Click for the details.'}</div>
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+const DIAG_WIDTH = 300
+
+/** The numbers behind the readout, above it, with a way to copy them. It stays while the pointer is on the screen. */
+function DiagnosticsPanel({
+  rows,
+  place,
+  onCopy,
+  onClose,
+}: {
+  rows: DiagnosticsRow[]
+  place: { x: number; bottom: number; width: number; maxHeight: number }
+  onCopy: () => void
+  onClose: () => void
+}) {
+  return (
+    <div
+      data-frame-ui
+      className="mf-diag"
+      role="dialog"
+      aria-label="Delay details"
+      style={{ left: place.x, bottom: place.bottom, width: place.width, maxHeight: place.maxHeight }}
+    >
+      <dl>
+        {rows.map((r) => (
+          <div key={r.label} className="mf-diag-row">
+            <dt>{r.label}</dt>
+            <dd>{r.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mf-diag-actions">
+        <button type="button" onClick={onCopy}>
+          Copy stats
+        </button>
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
   )
 }
 

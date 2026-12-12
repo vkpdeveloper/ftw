@@ -24,7 +24,8 @@ import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Readable } from 'node:stream'
-import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
+import { dataPath, defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
+import { JsonSaver } from './jsonsaver'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, tailnetNameOf } from './discovery'
 import { usbNote } from './usb'
@@ -53,6 +54,7 @@ import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
 import { MirrorSound } from './mirrorsound'
+import { canResume, MirrorResume } from './mirrorresume'
 import { sendDropped, ShotDrags } from './mirrordnd'
 import { MirrorRecording } from './recording'
 import { readLauncherMenu } from '../shared/launcher'
@@ -67,6 +69,7 @@ import { isOpenablePart, isPartId, partFileName } from './textparts'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
+import { snapshotWakeKey, StateFanout } from './statefanout'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
@@ -86,9 +89,11 @@ import {
   type Platform,
   type RequestParams,
   type RequestType,
+  type ScreenStarted,
   type SyncItem,
   type SyncKind,
 } from '../shared/protocol'
+import { startBitrate } from '../shared/mirrorframe'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
 import trayIconOther from '../../resources/tray.png?asset'
@@ -146,6 +151,8 @@ let pairAttempt: PairingAttempt | null = null
 const notes: Snapshot['notes'] = {}
 type SyncCache = Record<string, Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>>
 const syncCache = readJson<SyncCache>('sync-cache.json', {})
+/** Written in the background a moment after a change: a connect refreshes four lists in a row. Flushed on quit. */
+const syncCacheFile = new JsonSaver(() => dataPath('sync-cache.json'), () => syncCache)
 /** Recent calls per phone id. */
 const recentCalls = readJson<Record<string, RecentCall[]>>('calls.json', {})
 
@@ -162,6 +169,19 @@ let mirrorWindow: BrowserWindow | null = null
 let mirrorStream: number | null = null
 /** The phone session whose screen the mirror window shows; control.* goes only there. */
 let mirrorPeer: Peer | null = null
+/** Sessions a screen.start waits on, while the phone asks the person to allow the share. */
+const screenAsking = new Set<Peer>()
+
+/**
+ * Whether [peer] is sharing its screen to this computer (or asking to), or
+ * streaming its camera here. The phone ends those when their session closes,
+ * so a move to a better route waits for them (PhoneLink.reroute).
+ */
+function sessionBusy(peer: Peer): boolean {
+  if (screenAsking.has(peer)) return true
+  if (mirrorPeer === peer && (mirrorStream !== null || mirrorRecording.recording)) return true
+  return camera.busyWith(peer)
+}
 let tray: Tray | null = null
 let quitting = false
 let updates: ReturnType<typeof startUpdates> = null
@@ -228,6 +248,7 @@ function snapshot(): Snapshot {
       ? {
           ...link.live,
           media: link.live.media?.art ? { ...link.live.media, art: mediaArt.url(link.live.media.art) } : link.live.media,
+          relayed: link.relayed,
           sync: syncCache[link.phone.id] ?? {},
           recentCalls: recentCalls[link.phone.id] ?? [],
         }
@@ -243,6 +264,14 @@ function snapshot(): Snapshot {
   }
 }
 
+/** Windows out of sight get the state when they show again; see statefanout.ts. */
+const fanout = new StateFanout<Snapshot>(snapshotWakeKey)
+app.on('browser-window-created', (_, win) => {
+  const catchUp = () => fanout.catchUp(win, snapshot)
+  win.on('show', catchUp)
+  win.on('restore', catchUp)
+})
+
 let pendingBroadcast = false
 function changed() {
   if (pendingBroadcast) return
@@ -250,7 +279,7 @@ function changed() {
   setImmediate(() => {
     pendingBroadcast = false
     const snap = snapshot()
-    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('state', snap)
+    fanout.send(snap, BrowserWindow.getAllWindows())
     applyLook(snap)
     updateTray(snap)
   })
@@ -288,6 +317,7 @@ function showMain(view?: View, then?: PushEvent, place?: Rect) {
       if (then) push(then)
     })
   } else {
+    fanout.catchUp(mainWindow, snapshot)
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
@@ -335,6 +365,7 @@ function toggleBar() {
     return
   }
   placeBar(barWindow)
+  fanout.catchUp(barWindow, snapshot)
   barWindow.show()
   barWindow.focus()
   push({ type: 'navigate', view: 'home' }, barWindow)
@@ -356,6 +387,8 @@ function showCall() {
     callWindow.webContents.once('did-finish-load', () => callWindow?.showInactive())
     return
   }
+  // The card was hidden since the last ring: it shows this call, not that one.
+  fanout.catchUp(callWindow, snapshot)
   callWindow.showInactive()
 }
 
@@ -660,7 +693,7 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
     const items = await listSync((params) => peer.request('sync.list', params), kind, syncCache[link.phone.id]?.[kind]?.items)
     if (!items) return
     syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items, at: Date.now() } }
-    writeJson('sync-cache.json', syncCache)
+    syncCacheFile.later()
     changed()
   } catch {
     // Unsupported kinds stay empty.
@@ -708,6 +741,8 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
   const peer = link.peer
   switch (message.t) {
     case 'hello':
+      void resumeMirror(link)
+      return
     case 'appearance':
     case 'device.status':
     case 'media.state':
@@ -780,6 +815,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'screen.stop':
       mirrorSound.drop()
+      if (mirrorPeer) mirrorPeer.live = false
       mirrorStream = null
       mirrorPeer = null
       push({ type: 'videoStop' }, mirrorWindow)
@@ -794,6 +830,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'screen.audio':
       if (peer && mirrorWindow && link.peer === mirrorPeer) mirrorSound.onEvent(peer, message, mirrorWindow)
+      return
+    case 'screen.stats':
+      if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'screenStats', stats: message }, mirrorWindow)
       return
     case 'camera.state':
     case 'camera.stop':
@@ -814,7 +853,8 @@ function addLink(phone: PairedPhone): PhoneLink {
   const link = new PhoneLink(phone, local, discovery, {
     onMessage: onPhoneMessage,
     onConnected: (l, hello) => void onConnected(l, hello),
-    onDisconnected: (_l, peer) => {
+    onDisconnected: (l, peer) => {
+      if (peer === mirrorPeer) mirrorDropped(l)
       const started = sessionStart.get(peer)
       if (started === undefined) return
       sessionStart.delete(peer)
@@ -829,6 +869,7 @@ function addLink(phone: PairedPhone): PhoneLink {
     },
     tailnetNamesOfOthers: (l) =>
       new Set(phones.filter((p) => p.id !== l.phone.id).map((p) => p.tailscaleName).filter((n): n is string => !!n)),
+    busy: (_l, peer) => sessionBusy(peer),
   })
   links.set(phone.id, link)
   return link
@@ -841,7 +882,9 @@ function removePhone(id: string) {
   links.delete(id)
   phones = phones.filter((p) => p.id !== id)
   delete syncCache[id]
-  writeJson('sync-cache.json', syncCache)
+  // An unpaired phone's lists leave the disk now, not with the next change.
+  syncCacheFile.later()
+  void syncCacheFile.save()
   diskCache.dropPhone(id)
   forgetNotifImages(id)
   delete recentCalls[id]
@@ -1033,6 +1076,7 @@ async function copyFiles(files: string[]): Promise<boolean> {
 
 const mirrorFrame = new MirrorFrame({ push, notice: showNotice, quitting: () => quitting })
 const mirrorSound = new MirrorSound(push)
+const mirrorResume = new MirrorResume(() => push({ type: 'videoStop' }, mirrorWindow))
 const mirrorRecording = new MirrorRecording(showNotice)
 
 const camera = new PhoneCamera({
@@ -1065,6 +1109,9 @@ async function requestFor<K extends RequestType>(
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
   const feature = REQUEST_FEATURES[t]
   if (feature) used(feature, sourceOf(event))
+  // Until the phone answers, the person may be looking at Android's share prompt: no route change ends it.
+  if (t === 'screen.start') screenAsking.add(peer)
+  if (t === 'screen.start') params = relayStart(params as RequestParams<'screen.start'>, link.relayed) as RequestParams<K>
   try {
     const reply = await peer.request(t, params, {
       timeoutMs: requestTimeout(t),
@@ -1072,24 +1119,12 @@ async function requestFor<K extends RequestType>(
     })
     const { t: _t, re: _re, ...data } = reply
     diskCache.keepAnswer(link.phone.id, t, params, data)
-    if (t === 'screen.start' && typeof data.stream === 'number') {
-      const win = sendFromWindow(event)
-      mirrorStream = data.stream
-      mirrorPeer = peer
-      peer.acceptStream(
-        data.stream,
-        {
-          data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
-          end: () => push({ type: 'videoStop' }, win),
-        },
-        { ackEvery: LIVE_ACK_EVERY },
-      )
-    }
+    if (t === 'screen.start' && typeof data.stream === 'number') takeMirrorStream(link, peer, data.stream, sendFromWindow(event))
     if (t === 'sync.upsert' || t === 'sync.delete') void refreshSync(link, (params as { kind: SyncKind }).kind)
     if (t === 'sync.list' && Array.isArray(data.items)) {
       const kind = (params as { kind: SyncKind }).kind
       syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items: data.items as SyncItem[], at: Date.now() } }
-      writeJson('sync-cache.json', syncCache)
+      syncCacheFile.later()
       changed()
     }
     return { ok: true, data: data as never }
@@ -1098,6 +1133,75 @@ async function requestFor<K extends RequestType>(
     usage.track({ event: 'error', kind: 'request_failed', code, request: t })
     if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
     return { ok: false, code: 'failed', msg: 'Something went wrong' }
+  } finally {
+    // After mirrorStream is set, so the session never looks free between the two.
+    if (t === 'screen.start') screenAsking.delete(peer)
+  }
+}
+
+/** A share over a relayed Tailscale path starts at a lower bit rate under the same ceiling (newer phones; older ones ignore it). */
+function relayStart(params: RequestParams<'screen.start'>, relayed: boolean): RequestParams<'screen.start'> {
+  const start = startBitrate(params?.bitrate, relayed)
+  return start === null ? params : { ...params, startBitrate: start }
+}
+
+/**
+ * Takes the phone screen's video on [peer] for [win], and watches that link
+ * closely while it runs, so a drop is noticed within seconds.
+ */
+function takeMirrorStream(link: PhoneLink, peer: Peer, stream: number, win: BrowserWindow | null) {
+  mirrorStream = stream
+  mirrorPeer = peer
+  peer.live = true
+  peer.acceptStream(
+    stream,
+    {
+      data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
+      end: () => {
+        peer.live = false
+        // A dropped link whose share the phone holds says so itself (mirrorDropped), not as the end.
+        if (peer.closed && peer === mirrorPeer && mirrorWindow === win && canResume(link.live.features)) return
+        push({ type: 'videoStop' }, win)
+      },
+    },
+    { ackEvery: LIVE_ACK_EVERY },
+  )
+}
+
+/** The session carrying the phone's screen closed: the share waits to be taken back, when the phone can, or is over. */
+function mirrorDropped(link: PhoneLink) {
+  const stream = mirrorStream
+  mirrorSound.drop()
+  mirrorStream = null
+  mirrorPeer = null
+  const win = mirrorWindow
+  if (stream === null || !win || win.isDestroyed()) return
+  if (mirrorResume.dropped(link.phone.id, stream, link.live.features)) push({ type: 'mirrorReconnecting' }, win)
+}
+
+/** A phone said hello: a share of its screen whose connection dropped a moment ago is taken back on the new session. */
+async function resumeMirror(link: PhoneLink) {
+  const peer = link.peer
+  const stream = peer ? mirrorResume.take(link.phone.id, link.live.features) : null
+  if (!peer || stream === null) return
+  const win = mirrorWindow
+  try {
+    const { t: _t, re: _re, ...data } = await peer.request('screen.resume', { stream }, { timeoutMs: 10_000 })
+    if (typeof data.stream !== 'number') throw new PeerError('failed', 'No stream')
+    if (!win || win.isDestroyed() || win !== mirrorWindow || !mirrorResume.waiting) {
+      // The window closed, or gave up, meanwhile: the share ends on the phone too.
+      peer.send({ t: 'screen.stop' })
+      return
+    }
+    mirrorResume.cancel()
+    takeMirrorStream(link, peer, data.stream, win)
+    push({ type: 'mirrorResumed', started: data as unknown as ScreenStarted }, win)
+  } catch {
+    // The new session dropped too: the next hello asks again while time is left. Otherwise the share is over.
+    if (peer.closed && mirrorResume.waiting) return mirrorResume.retry()
+    if (!mirrorResume.waiting) return
+    mirrorResume.cancel()
+    push({ type: 'videoStop' }, win)
   }
 }
 
@@ -1458,6 +1562,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       // The phone that shares, so its share and control end with the window.
       const peer = mirrorPeer ?? focused()?.peer
       mirrorSound.drop()
+      mirrorResume.cancel()
+      if (mirrorPeer) mirrorPeer.live = false
       if (mirrorStream !== null) peer?.cancelIncoming(mirrorStream)
       peer?.send({ t: 'screen.stop' })
       mirrorStream = null
@@ -1618,7 +1724,14 @@ ipcMain.handle('action', (event, name: unknown, args: unknown) => {
   return handler(...(Array.isArray(args) ? args : []))
 })
 ipcMain.on('snapshot', (event) => {
-  event.returnValue = fromOwnWindow(event) ? snapshot() : null
+  if (!fromOwnWindow(event)) {
+    event.returnValue = null
+    return
+  }
+  const snap = snapshot()
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (win) fanout.read(win, snap)
+  event.returnValue = snap
 })
 
 // ---- tray ----------------------------------------------------------------
@@ -1778,6 +1891,11 @@ function watchNetwork() {
       void link.reroute(addresses)
     }
   }, 1000)
+  // A move held back for a share, a recording or the live camera goes ahead once they ended.
+  setInterval(() => {
+    let addresses: string[] | null = null
+    for (const link of links.values()) if (link.routeHeld) link.releaseHeld((addresses ??= localAddresses()))
+  }, 1000)
   powerMonitor.on('resume', () => {
     lastResume = Date.now()
     void discovery.refresh()
@@ -1804,6 +1922,7 @@ app.on('will-quit', () => {
   items.clear()
   shotDrags.clear()
   diskCache.flush()
+  syncCacheFile.flush()
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
 })

@@ -21,11 +21,11 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import type { PhoneItem } from '../../shared/bridge'
 import { previewOf } from '../../shared/items'
 import type { PhoneEntry, StorageRoot } from '../../shared/protocol'
-import { calm, request, RequestError, useHasFeature, useRequest, useSnapshot, type Load } from '../lib/calm'
+import { calm, request, RequestError, useHasFeature, useRequest, useSnapshotPart, type Load } from '../lib/calm'
 import { bytesLabel, shortDate } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/ContextMenu'
 import { OpenWithMenu, useCanCopyFiles, useItemActions } from '../ui/ItemMenu'
@@ -75,14 +75,14 @@ function freeFolderName(entries: PhoneEntry[]): string {
 }
 
 export function Files() {
-  const phone = useSnapshot().phone
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const has = useHasFeature('phonefiles')
   // Asked even while Phone files is off: a build without it answers unsupported, so the page doesn't point at a switch that isn't there.
-  const [roots, reload] = useRequest('files.roots', phone?.connected ? {} : null)
+  const [roots, reload] = useRequest('files.roots', connected ? {} : null)
   useEffect(() => {
     if (has) reload()
   }, [has, reload])
-  if (!phone?.connected) return <Shell><AwayNote /></Shell>
+  if (!connected) return <Shell><AwayNote /></Shell>
   if (roots.state === 'error' && roots.code === 'unsupported') {
     return <Shell><Empty title="This phone does not share files" body="This version of CalmOS on the phone leaves phone files out. The full version shares them once you turn on Settings > Computers > Phone files." /></Shell>
   }
@@ -127,7 +127,6 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
   const renameAfterMenu = useRef<string | null>(null)
   const actions = useItemActions()
   const canCopyFiles = useCanCopyFiles()
-  const transfers = useSnapshot().transfers.filter((t) => t.state === 'running')
 
   const root = roots.find((r) => path === r.path || path.startsWith(`${r.path}/`)) ?? roots[0]
   const crumbs = useMemo(() => {
@@ -322,6 +321,20 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
   const targetFiles = targets.filter((x) => !x.dir)
   const allFiles = targets.length > 0 && targetFiles.length === targets.length
 
+  // Rows get handlers that never change and call the newest closures, so a memoised row renders again only when its own entry or marks do.
+  const latest = useRef({ click, open, prefetch, dragOut, rename })
+  latest.current = { click, open, prefetch, dragOut, rename }
+  const rowDo = useMemo<RowDo>(
+    () => ({
+      click: (entry, e) => latest.current.click(entry, e),
+      open: (entry) => latest.current.open(entry),
+      hover: (entry) => latest.current.prefetch(entry),
+      dragStart: (entry, e) => latest.current.dragOut(entry, e),
+      rename: (entry, name) => void latest.current.rename(entry, name),
+    }),
+    [],
+  )
+
   const sortBy = (key: SortKey) => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key !== 'name' }))
 
   return (
@@ -416,17 +429,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
                 filter.trim() ? <Empty title="No matches" /> : <Empty title="This folder is empty" body="Drop files here to add them." />
               ) : null}
               {shown.map((entry) => (
-                <FileRow
-                  key={entry.path}
-                  entry={entry}
-                  selected={selected.has(entry.path)}
-                  renaming={renaming === entry.path}
-                  onClick={(e) => click(entry, e)}
-                  onOpen={() => open(entry)}
-                  onHover={() => prefetch(entry)}
-                  onDragStart={(e) => dragOut(entry, e)}
-                  onRename={(name) => void rename(entry, name)}
-                />
+                <FileRow key={entry.path} entry={entry} selected={selected.has(entry.path)} renaming={renaming === entry.path} on={rowDo} />
               ))}
             </div>
           </ContextMenuTrigger>
@@ -452,15 +455,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
           </ContextMenuContent>
         </ContextMenu>
 
-        {transfers.length ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-[84px] flex justify-center">
-            <div className="rounded-full bg-surface-strong px-4 py-2 text-[12.5px] liquid:glass-panel">
-              {transfers.length === 1
-                ? `${transfers[0].direction === 'in' ? 'Downloading' : 'Adding'} ${transfers[0].name}, ${Math.floor((transfers[0].done / Math.max(1, transfers[0].size)) * 100)}%`
-                : `${transfers.length} transfers running, ${Math.floor((transfers.reduce((n, t) => n + t.done, 0) / Math.max(1, transfers.reduce((n, t) => n + t.size, 0))) * 100)}%`}
-            </div>
-          </div>
-        ) : null}
+        <TransferPill />
 
         {dropping ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-[20px] border-2 border-dashed border-ink/40">
@@ -515,45 +510,52 @@ function SortHead({ label, active, desc, onClick, right = false }: { label: stri
   )
 }
 
-function FileRow({
-  entry,
-  selected,
-  renaming,
-  onClick,
-  onOpen,
-  onHover,
-  onDragStart,
-  onRename,
-}: {
-  entry: PhoneEntry
-  selected: boolean
-  renaming: boolean
-  onClick: (e: MouseEvent) => void
-  onOpen: () => void
-  onHover: () => void
-  onDragStart: (e: DragEvent) => void
-  onRename: (name: string) => void
-}) {
+/** The running transfers, in a pill of their own: their progress comes many times a second and renders only this. */
+function TransferPill() {
+  const all = useSnapshotPart((s) => s.transfers)
+  const transfers = all.filter((t) => t.state === 'running')
+  if (!transfers.length) return null
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-[84px] flex justify-center">
+      <div className="rounded-full bg-surface-strong px-4 py-2 text-[12.5px] liquid:glass-panel">
+        {transfers.length === 1
+          ? `${transfers[0].direction === 'in' ? 'Downloading' : 'Adding'} ${transfers[0].name}, ${Math.floor((transfers[0].done / Math.max(1, transfers[0].size)) * 100)}%`
+          : `${transfers.length} transfers running, ${Math.floor((transfers.reduce((n, t) => n + t.done, 0) / Math.max(1, transfers.reduce((n, t) => n + t.size, 0))) * 100)}%`}
+      </div>
+    </div>
+  )
+}
+
+/** What a row does, the same object for every row and every render. */
+type RowDo = {
+  click: (entry: PhoneEntry, e: MouseEvent) => void
+  open: (entry: PhoneEntry) => void
+  hover: (entry: PhoneEntry) => void
+  dragStart: (entry: PhoneEntry, e: DragEvent) => void
+  rename: (entry: PhoneEntry, name: string) => void
+}
+
+const FileRow = memo(function FileRow({ entry, selected, renaming, on }: { entry: PhoneEntry; selected: boolean; renaming: boolean; on: RowDo }) {
   return (
     <div
       id={`row-${entry.path}`}
       data-path={entry.path}
       className={`file-row grid h-10 cursor-default grid-cols-[minmax(0,1fr)_180px_90px] items-center gap-3 rounded-[12px] px-3 text-[13.5px] ${selected ? 'bg-ink/[0.1] liquid:bg-surface-strong liquid:glass-rim' : 'hover:bg-ink/[0.04]'}`}
-      onClick={onClick}
-      onDoubleClick={onOpen}
-      onMouseEnter={onHover}
+      onClick={(e) => on.click(entry, e)}
+      onDoubleClick={() => on.open(entry)}
+      onMouseEnter={() => on.hover(entry)}
       draggable={!renaming}
-      onDragStart={onDragStart}
+      onDragStart={(e) => on.dragStart(entry, e)}
     >
       <div className="flex min-w-0 items-center gap-2.5">
         <Icon icon={iconOf(entry)} size={18} className={`shrink-0 ${entry.dir ? 'text-ink/75' : 'text-ink/50'}`} />
-        {renaming ? <RenameField name={entry.name} onDone={onRename} /> : <span className="truncate">{entry.name}</span>}
+        {renaming ? <RenameField name={entry.name} onDone={(name) => on.rename(entry, name)} /> : <span className="truncate">{entry.name}</span>}
       </div>
       <span className="truncate text-ink/50">{dateLabel(entry.modified)}</span>
       <span className="truncate text-right text-ink/50">{entry.dir ? '' : bytesLabel(entry.size)}</span>
     </div>
   )
-}
+})
 
 /** Inline name field: Enter keeps, Esc or leaving it without a change keeps the old name. */
 function RenameField({ name, onDone }: { name: string; onDone: (name: string) => void }) {

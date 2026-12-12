@@ -25,11 +25,12 @@ class LiveBitrateTest {
         busy: Boolean = true,
         cap: Int = ceiling,
         changes: MutableList<Long> = mutableListOf(),
+        targets: LiveTargets = LiveTargets.NORMAL,
     ): Long {
         var t = from
         while (t < from + forMs) {
             val size = if (busy) frameBytes(rate(cap)) else 200
-            if (frame(t, unacked, if (dropped) 0 else size, dropped, cap)) changes += t
+            if (frame(t, unacked, if (dropped) 0 else size, dropped, cap, targets)) changes += t
             t += frameMs
         }
         return t
@@ -176,5 +177,65 @@ class LiveBitrateTest {
             assertTrue(LiveBitrate.high(rate) > LiveBitrate.low(rate))
             assertTrue(LiveBitrate.high(rate) < LiveVideoGate.limit(rate, 0))
         }
+    }
+
+    @Test
+    fun `while the person controls the phone, a smaller queue steps the rate down`() {
+        // 120 KB at 8 Mbit/s: 120 ms, under the usual 150 ms, over the interactive 100 ms.
+        val watching = LiveBitrate()
+        watching.feed(0, 3_000, unacked = 120_000)
+        assertEquals(ceiling, watching.rate(ceiling))
+        val controlling = LiveBitrate()
+        controlling.feed(0, 600, unacked = 120_000, targets = LiveTargets.INTERACTIVE)
+        assertEquals(6_000_000, controlling.rate(ceiling))
+    }
+
+    @Test
+    fun `interactive targets are tighter, and the usual ones are as before`() {
+        assertEquals(LiveTargets.NORMAL, LiveTargets.of(false))
+        assertEquals(LiveTargets.INTERACTIVE, LiveTargets.of(true))
+        assertEquals(400L, LiveTargets.NORMAL.dropMs)
+        assertEquals(LiveBitrate.high(8_000_000), LiveBitrate.high(8_000_000, LiveTargets.NORMAL.highMs))
+        assertEquals(150_000L, LiveBitrate.high(8_000_000))
+        assertEquals(80_000L, LiveBitrate.low(8_000_000))
+        assertEquals(100_000L, LiveBitrate.high(8_000_000, LiveTargets.INTERACTIVE.highMs))
+        assertEquals(50_000L, LiveBitrate.low(8_000_000, LiveTargets.INTERACTIVE.lowMs))
+        assertTrue(LiveTargets.INTERACTIVE.dropMs in 200L..250L)
+        // The ack step's floors still hold at low rates.
+        assertEquals(LiveVideoGate.LIVE_ACK_EVERY, LiveBitrate.low(500_000, LiveTargets.INTERACTIVE.lowMs))
+    }
+
+    @Test
+    fun `a relayed start runs lower and climbs back to the ceiling as the link keeps up`() {
+        val adapt = LiveBitrate()
+        adapt.startAt(2_000_000, ceiling)
+        assertEquals(2_000_000, adapt.rate(ceiling))
+        adapt.feed(0, 120_000, unacked = 10_000)
+        assertEquals(ceiling, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `a start at or over the ceiling, or none, changes nothing`() {
+        for (rate in listOf(0, -1, ceiling, ceiling * 2)) {
+            val adapt = LiveBitrate()
+            adapt.startAt(rate, ceiling)
+            assertEquals(ceiling, adapt.rate(ceiling))
+        }
+    }
+
+    @Test
+    fun `a start under the floor starts at the floor`() {
+        val adapt = LiveBitrate()
+        adapt.startAt(100_000, ceiling)
+        assertEquals(LiveBitrate.floor(ceiling), adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `the start rate needs adaptive bit rate and stays under the ceiling`() {
+        assertEquals(2_000_000, LiveBitrate.startRate(ceiling, 2_000_000, adaptive = true))
+        assertEquals(ceiling, LiveBitrate.startRate(ceiling, 2_000_000, adaptive = false))
+        assertEquals(ceiling, LiveBitrate.startRate(ceiling, 0, adaptive = true))
+        assertEquals(ceiling, LiveBitrate.startRate(ceiling, ceiling + 1, adaptive = true))
+        assertEquals(LiveBitrate.floor(ceiling), LiveBitrate.startRate(ceiling, 1_000, adaptive = true))
     }
 }
