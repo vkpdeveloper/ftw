@@ -67,6 +67,7 @@ import { isOpenablePart, isPartId, partFileName } from './textparts'
 import { downloadEntries, uploadPaths } from './phonefiles'
 import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
+import { snapshotWakeKey, StateFanout } from './statefanout'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
@@ -243,6 +244,14 @@ function snapshot(): Snapshot {
   }
 }
 
+/** Windows out of sight get the state when they show again; see statefanout.ts. */
+const fanout = new StateFanout<Snapshot>(snapshotWakeKey)
+app.on('browser-window-created', (_, win) => {
+  const catchUp = () => fanout.catchUp(win, snapshot)
+  win.on('show', catchUp)
+  win.on('restore', catchUp)
+})
+
 let pendingBroadcast = false
 function changed() {
   if (pendingBroadcast) return
@@ -250,7 +259,7 @@ function changed() {
   setImmediate(() => {
     pendingBroadcast = false
     const snap = snapshot()
-    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('state', snap)
+    fanout.send(snap, BrowserWindow.getAllWindows())
     applyLook(snap)
     updateTray(snap)
   })
@@ -288,6 +297,7 @@ function showMain(view?: View, then?: PushEvent, place?: Rect) {
       if (then) push(then)
     })
   } else {
+    fanout.catchUp(mainWindow, snapshot)
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
@@ -335,6 +345,7 @@ function toggleBar() {
     return
   }
   placeBar(barWindow)
+  fanout.catchUp(barWindow, snapshot)
   barWindow.show()
   barWindow.focus()
   push({ type: 'navigate', view: 'home' }, barWindow)
@@ -356,6 +367,8 @@ function showCall() {
     callWindow.webContents.once('did-finish-load', () => callWindow?.showInactive())
     return
   }
+  // The card was hidden since the last ring: it shows this call, not that one.
+  fanout.catchUp(callWindow, snapshot)
   callWindow.showInactive()
 }
 
@@ -1618,7 +1631,14 @@ ipcMain.handle('action', (event, name: unknown, args: unknown) => {
   return handler(...(Array.isArray(args) ? args : []))
 })
 ipcMain.on('snapshot', (event) => {
-  event.returnValue = fromOwnWindow(event) ? snapshot() : null
+  if (!fromOwnWindow(event)) {
+    event.returnValue = null
+    return
+  }
+  const snap = snapshot()
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (win) fanout.read(win, snap)
+  event.returnValue = snap
 })
 
 // ---- tray ----------------------------------------------------------------

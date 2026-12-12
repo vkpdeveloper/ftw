@@ -1,5 +1,5 @@
 import type { NearbyRange, NearbyStatus, Snapshot } from '../../shared/bridge'
-import { calm } from '../lib/calm'
+import { calm, useSnapshotPart } from '../lib/calm'
 import { Group, Row, Segmented, Switch } from '../ui/kit'
 
 const GRACE = [
@@ -29,15 +29,17 @@ function nearbyWords(status: NearbyStatus): string {
 }
 
 /** Settings > Your phone: the phone remote and Nearby (docs/companion-protocol-remote.md). */
-export function PhoneControl({ snap }: { snap: Snapshot }) {
-  const { settings, nearby } = snap
+export function PhoneControl() {
+  const settings = useSnapshotPart((s) => s.settings)
+  const nearby = useSnapshotPart((s) => s.nearby)
+  const os = useSnapshotPart((s) => s.os)
   const set = (patch: Partial<Snapshot['settings']>) => void calm.invoke('setSettings', patch)
   const usable = nearby.state !== 'unsupported'
   return (
     <Group label="Your phone">
       <Row
         title="Let phone control this computer"
-        sub={snap.os === 'darwin' ? 'Music, volume, slides and lock. Keys need Accessibility.' : 'Music, volume, slides and lock'}
+        sub={os === 'darwin' ? 'Music, volume, slides and lock. Keys need Accessibility.' : 'Music, volume, slides and lock'}
         trailing={<Switch label="Let phone control this computer" checked={settings.phoneRemote} onChange={(on) => set({ phoneRemote: on })} />}
       />
       <Row
