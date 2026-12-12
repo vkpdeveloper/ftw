@@ -1,0 +1,255 @@
+import { useEffect, useRef, useState } from 'react'
+import { aacCodec, AudioSchedule, audioNote, audioSpecificConfig, parseAudioSpecificConfig, parseAudioState, type AacConfig, type AudioState } from '../../shared/mirroraudio'
+import { AccessUnitAssembler, sameBytes } from '../../shared/video'
+import { request, RequestError, usePush } from './calm'
+
+/** A decoder this far behind drops frames instead of playing them late. */
+const MAX_QUEUE = 12
+
+/**
+ * Plays the phone's sound: AAC frames from its stream, decoded with
+ * WebCodecs and played through Web Audio a moment behind as they come
+ * (shared/mirroraudio.ts says when), at the level chosen.
+ */
+export class PhoneSound {
+  private ctx: AudioContext | null = null
+  private gain: GainNode | null = null
+  private decoder: AudioDecoder | null = null
+  private config: Uint8Array | null = null
+  private settings: AacConfig | null = null
+  private units = new AccessUnitAssembler()
+  private readonly schedule = new AudioSchedule()
+  private level = 1
+  /** Set once this computer can't decode the sound at all. */
+  private broken = false
+  private heard = false
+
+  constructor(private readonly onBroken: () => void) {}
+
+  /** A new stream: [rate] and [channels] from `screen.audio`, until its own config says otherwise. */
+  start(rate = 48000, channels = 2) {
+    this.reset()
+    this.useConfig(audioSpecificConfig(rate, channels))
+    void this.context()?.resume().catch(() => {})
+  }
+
+  setLevel(level: number) {
+    this.level = Math.min(1, Math.max(0, level))
+    if (this.ctx && this.gain) this.gain.gain.setTargetAtTime(this.level, this.ctx.currentTime, 0.02)
+  }
+
+  push(chunk: Uint8Array) {
+    for (const unit of this.units.push(chunk)) {
+      if (unit.config) {
+        this.useConfig(unit.data)
+        continue
+      }
+      const d = this.ensureDecoder()
+      if (!d) continue
+      // Behind: lose a frame rather than fall further behind.
+      if (d.decodeQueueSize > MAX_QUEUE) continue
+      try {
+        d.decode(new EncodedAudioChunk({ type: 'key', timestamp: unit.ptsUs, data: unit.data }))
+      } catch {
+        this.closeDecoder()
+      }
+    }
+  }
+
+  /** The stream ended: what is queued plays out, nothing more comes. */
+  reset() {
+    this.closeDecoder()
+    this.units = new AccessUnitAssembler()
+    this.schedule.reset()
+  }
+
+  close() {
+    this.reset()
+    const ctx = this.ctx
+    this.ctx = null
+    this.gain = null
+    void ctx?.close().catch(() => {})
+  }
+
+  private useConfig(bytes: Uint8Array | null) {
+    if (!bytes) return
+    const parsed = parseAudioSpecificConfig(bytes)
+    if (!parsed || (this.config && sameBytes(this.config, bytes))) return
+    this.config = bytes.slice()
+    this.settings = parsed
+    this.closeDecoder()
+  }
+
+  private context(): AudioContext | null {
+    if (this.ctx) return this.ctx
+    if (typeof AudioContext === 'undefined') return null
+    const ctx = new AudioContext({ latencyHint: 'interactive' })
+    const gain = ctx.createGain()
+    gain.gain.value = this.level
+    gain.connect(ctx.destination)
+    this.ctx = ctx
+    this.gain = gain
+    return ctx
+  }
+
+  private ensureDecoder(): AudioDecoder | null {
+    if (this.broken) return null
+    if (this.decoder && this.decoder.state !== 'closed') return this.decoder
+    const settings = this.settings
+    const config = this.config
+    if (!settings || !config || !this.context()) return null
+    if (typeof AudioDecoder === 'undefined') {
+      this.fail()
+      return null
+    }
+    const d = new AudioDecoder({
+      output: (data) => this.play(data),
+      error: () => {
+        if (this.decoder === d) this.decoder = null
+        // Never decoded anything: this computer can't play it.
+        if (!this.heard) this.fail()
+      },
+    })
+    try {
+      d.configure({ codec: aacCodec(settings.objectType), sampleRate: settings.rate, numberOfChannels: settings.channels, description: config })
+    } catch {
+      this.fail()
+      return null
+    }
+    this.decoder = d
+    return d
+  }
+
+  private play(data: AudioData) {
+    const ctx = this.ctx
+    const gain = this.gain
+    try {
+      if (!ctx || !gain || data.numberOfFrames <= 0) return
+      this.heard = true
+      const frames = data.numberOfFrames
+      const channels = data.numberOfChannels
+      const at = this.schedule.place(ctx.currentTime, frames / data.sampleRate)
+      if (at === null) return
+      const buffer = ctx.createBuffer(channels, frames, data.sampleRate)
+      for (let c = 0; c < channels; c++) {
+        const plane = new Float32Array(frames)
+        data.copyTo(plane, { planeIndex: c, format: 'f32-planar' })
+        buffer.copyToChannel(plane, c)
+      }
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.connect(gain)
+      source.start(at)
+    } catch {
+      // A block that can't be played is a moment of silence.
+    } finally {
+      data.close()
+    }
+  }
+
+  private closeDecoder() {
+    const d = this.decoder
+    this.decoder = null
+    if (d && d.state !== 'closed') {
+      try {
+        d.close()
+      } catch {
+        // Already closed.
+      }
+    }
+  }
+
+  private fail() {
+    if (this.broken) return
+    this.broken = true
+    this.closeDecoder()
+    this.onBroken()
+  }
+}
+
+/**
+ * The phone's sound in the phone screen window. Once the share is live and
+ * the window's choices are read, asks the phone for its sound when Phone
+ * sound is on and to stop when it is turned off; plays what comes, and says
+ * once why there is none when the phone tells.
+ */
+export function usePhoneSound({
+  live,
+  offered,
+  ready,
+  on,
+  level,
+  say,
+}: {
+  /** The share runs. */
+  live: boolean
+  /** The phone lists `mirror.audio`. */
+  offered: boolean
+  /** The window's choices are read, so [on] is the person's. */
+  ready: boolean
+  on: boolean
+  level: number
+  say: (text: string, once?: boolean) => void
+}): { state: AudioState | null; broken: boolean } {
+  const [state, setState] = useState<AudioState | null>(null)
+  const [broken, setBroken] = useState(false)
+  const player = useRef<PhoneSound | null>(null)
+  /** What was last asked of the phone, so an unchanged choice is not sent again. */
+  const asked = useRef<boolean | null>(null)
+
+  const sound = () => (player.current ??= new PhoneSound(() => setBroken(true)))
+
+  useEffect(() => () => player.current?.close(), [])
+
+  useEffect(() => {
+    sound().setLevel(level)
+  }, [level])
+
+  useEffect(() => {
+    if (!live) {
+      asked.current = null
+      return
+    }
+    if (!offered || !ready) return
+    const want = on && !broken
+    // The phone starts with no sound; only a change needs a word.
+    if (asked.current === want || (asked.current === null && !want)) return
+    asked.current = want
+    request('screen.audio.set', { on: want }).then(
+      (reply) => {
+        const next = parseAudioState(reply)
+        if (next && !next.on) setState(next)
+      },
+      (e: unknown) => {
+        if (e instanceof RequestError && e.code === 'unsupported') setState({ on: false, reason: 'unsupported' })
+      },
+    )
+  }, [live, offered, ready, on, broken])
+
+  useEffect(() => {
+    if (broken) say("This computer can't play the phone's sound.", true)
+  }, [broken])
+
+  usePush((event) => {
+    if (event.type === 'audio') {
+      if (on && !broken) sound().push(event.chunk)
+      return
+    }
+    if (event.type === 'audioState') {
+      const next = parseAudioState(event)
+      if (!next) return
+      setState(next)
+      if (next.on) sound().start(next.rate, next.channels)
+      else player.current?.reset()
+      const note = on ? audioNote(next) : null
+      if (note) say(note, true)
+      return
+    }
+    if (event.type === 'videoStop') {
+      player.current?.reset()
+      setState(null)
+    }
+  })
+
+  return { state, broken }
+}

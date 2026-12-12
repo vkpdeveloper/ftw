@@ -38,6 +38,8 @@ export const FEATURES = [
   'assistant',
   'chats',
   'screen',
+  /** Phone (Android 10+): its sound can play here during a screen share (screen.audio.set, screen.audio). */
+  'mirror.audio',
   /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
   'control',
   /** Photos, document scans and the live camera; see camera.* below. */
@@ -374,6 +376,17 @@ export interface ScreenStarted {
   keyFrames?: boolean
 }
 
+/** The phone's sound during a share: on with its AAC stream, or off with why. */
+export interface ScreenAudio {
+  on: boolean
+  /** permission (no audio permission on the phone yet), failed, unsupported. */
+  reason?: string
+  stream?: number
+  codec?: 'aac'
+  rate?: number
+  channels?: number
+}
+
 /** A key typed into the phone's focused field. Android 13+ on the phone. */
 export type ControlKey =
   | 'backspace'
@@ -493,6 +506,8 @@ export interface Requests {
   'screen.set': [{ maxSize?: number; bitrate?: number; awake?: boolean }, { width: number; height: number; awake?: boolean }]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]
+  /** Phones that list `mirror.audio`: the phone's sound on or off for the share this computer runs. */
+  'screen.audio.set': [{ on: boolean }, ScreenAudio]
   /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
   /** [wait]: newer phones answer once the gesture has played, so the next one never cuts it off. */
   'control.gesture': [{ path: number[]; wait?: boolean }, Empty]
@@ -543,6 +558,8 @@ export interface PhoneEvents {
   'screen.stop': Empty
   /** Newer phones: whether the share can show the phone's screen now; [reason] while it can't. */
   'screen.state': { shown: boolean; reason?: ScreenHidden | string }
+  /** Phones that list `mirror.audio`: whether the phone's sound plays here now; names its stream while it does. */
+  'screen.audio': ScreenAudio
   /** Control is off for the share running now (control is off on the phone for this computer, or the person stopped it there); the share goes on. */
   'control.state': { on: boolean }
   'camera.state': CameraState

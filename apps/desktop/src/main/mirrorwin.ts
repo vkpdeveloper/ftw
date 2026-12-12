@@ -25,6 +25,7 @@ import {
   type Turn,
 } from '../shared/mirrorframe'
 import { MENU_LABEL } from '../shared/launcher'
+import { SOUND_LEVELS } from '../shared/mirroraudio'
 import { freePath } from './files'
 import { mirrorFloat } from './mirrorfloat'
 import { readJson, writeJson } from './store'
@@ -153,6 +154,7 @@ export class MirrorFrame {
       ...(state.turned ? [{ label: 'Undo rotation', click: run('unrotate') }] : []),
       { label: 'Show frame', type: 'checkbox', checked: p.framed, click: () => this.set({ framed: !p.framed }) },
       { label: 'Keep phone awake while controlling', type: 'checkbox', checked: p.awake, enabled: state.control, click: () => this.set({ awake: !p.awake }) },
+      ...soundItems(state, p, (patch) => this.set(patch)),
       ...phoneItems(state, run),
       { type: 'separator' },
       { label: 'Save screenshot', enabled: state.live, click: run('save') },
@@ -188,6 +190,11 @@ export class MirrorFrame {
     }
     this.host.notice('Screenshot saved', `In ${name}`, () => shell.showItemInFolder(path))
     return true
+  }
+
+  /** Phone sound on or off, from the window's speaker button. */
+  setSound(on: boolean) {
+    this.set({ sound: on })
   }
 
   private set(patch: Partial<MirrorPrefs>) {
@@ -293,4 +300,24 @@ function phoneItems(state: MirrorMenuState, run: (what: MirrorDo) => () => void)
   }
   const submenu = [...items, ...(items.length && toggles.length ? [{ type: 'separator' as const }] : []), ...toggles]
   return submenu.length ? [{ type: 'separator' }, { label: 'Phone', submenu }] : []
+}
+
+/** Phone sound and its volume here, for a phone that can send its sound. */
+function soundItems(state: MirrorMenuState, p: MirrorPrefs, set: (patch: Partial<MirrorPrefs>) => void): MenuItemConstructorOptions[] {
+  if (!state.sound) return []
+  return [
+    { label: 'Phone sound', type: 'checkbox', checked: p.sound, click: () => set({ sound: !p.sound }) },
+    {
+      label: 'Volume on this computer',
+      enabled: p.sound,
+      submenu: SOUND_LEVELS.map(
+        (level): MenuItemConstructorOptions => ({
+          label: `${Math.round(level * 100)}%`,
+          type: 'radio',
+          checked: Math.abs(p.soundLevel - level) < 0.01,
+          click: () => set({ soundLevel: level }),
+        }),
+      ),
+    },
+  ]
 }

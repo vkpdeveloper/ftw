@@ -49,6 +49,7 @@ import { consumeQuietRestart, startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
+import { MirrorSound } from './mirrorsound'
 import { readLauncherMenu } from '../shared/launcher'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
@@ -772,6 +773,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       push({ type: 'calllog' })
       return
     case 'screen.stop':
+      mirrorSound.drop()
       mirrorStream = null
       mirrorPeer = null
       push({ type: 'videoStop' }, mirrorWindow)
@@ -783,6 +785,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       if (!mirrorPeer || link.peer === mirrorPeer) {
         push({ type: 'screenState', shown: message.shown !== false, reason: typeof message.reason === 'string' ? message.reason : undefined }, mirrorWindow)
       }
+      return
+    case 'screen.audio':
+      if (peer && mirrorWindow && link.peer === mirrorPeer) mirrorSound.onEvent(peer, message, mirrorWindow)
       return
     case 'camera.state':
     case 'camera.stop':
@@ -1021,6 +1026,7 @@ async function copyFiles(files: string[]): Promise<boolean> {
 }
 
 const mirrorFrame = new MirrorFrame({ push, notice: showNotice, quitting: () => quitting })
+const mirrorSound = new MirrorSound(push)
 
 const camera = new PhoneCamera({
   peer: () => focused()?.peer ?? null,
@@ -1046,7 +1052,7 @@ async function requestFor<K extends RequestType>(
   params: RequestParams<K>,
   tag?: string,
 ): Promise<RequestOutcome<K>> {
-  if (t.startsWith('control.') || t.startsWith('launcher.') || t === 'screen.set' || t === 'screen.key') return controlRequest(event, t, params)
+  if (t.startsWith('control.') || t.startsWith('launcher.') || t === 'screen.set' || t === 'screen.key' || t === 'screen.audio.set') return controlRequest(event, t, params)
   const link = focused()
   const peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
@@ -1432,6 +1438,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     mirrorWindow.on('closed', () => {
       // The phone that shares, so its share and control end with the window.
       const peer = mirrorPeer ?? focused()?.peer
+      mirrorSound.drop()
       if (mirrorStream !== null) peer?.cancelIncoming(mirrorStream)
       peer?.send({ t: 'screen.stop' })
       mirrorStream = null
@@ -1527,11 +1534,15 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async mirrorMenu(state, at) {
     if (!fromMirror(event)) return
-    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true, phone: readLauncherMenu(state?.phone) }, at)
+    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true, sound: state?.sound === true, phone: readLauncherMenu(state?.phone) }, at)
   },
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
     return mirrorFrame.shot(png, copy === true)
+  },
+  async mirrorSound(on) {
+    if (!fromMirror(event) || typeof on !== 'boolean') return
+    mirrorFrame.setSound(on)
   },
   banner: (id, what) => {
     if (what.type !== 'close') used(`banner_${what.type}`, 'banner')

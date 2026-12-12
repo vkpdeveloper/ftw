@@ -18,6 +18,7 @@ import {
   ViewOffIcon,
   ViewOffSlashIcon,
   VolumeHighIcon,
+  VolumeMute02Icon,
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
@@ -68,6 +69,8 @@ import type { ControlNav } from '../../shared/protocol'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
+import { usePhoneSound } from '../lib/phonesound'
+import { soundChip } from '../../shared/mirroraudio'
 import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
@@ -142,6 +145,8 @@ export function Mirror() {
   const [frame, setFrame] = useState<Size | null>(null)
   const [turn, setTurn] = useState<Turn>(0)
   const [prefs, setPrefs] = useState<MirrorPrefs>(DEFAULT_MIRROR_PREFS)
+  /** The saved choices are in: Phone sound waits for them, so a sound turned off never starts. */
+  const [prefsRead, setPrefsRead] = useState(false)
   const win = useWindowSize()
   const ratio = usePixelRatio()
   const pointerNear = usePointerNear()
@@ -152,6 +157,7 @@ export function Mirror() {
   const launcher = useHasFeature('launcher')
   const hasDevice = useHasFeature('device')
   const hasProfiles = useHasFeature('profiles')
+  const soundOffered = useHasFeature('mirror.audio')
   /** The phone's launcher.caps: its home screen pages that open now. Null until it answers. */
   const [caps, setCaps] = useState<LauncherCaps | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -208,7 +214,13 @@ export function Mirror() {
 
   useEffect(() => {
     document.title = 'Phone screen'
-    calm.invoke('mirrorPrefs').then(setPrefs, () => {})
+    calm.invoke('mirrorPrefs').then(
+      (saved) => {
+        setPrefs(saved)
+        setPrefsRead(true)
+      },
+      () => setPrefsRead(true),
+    )
   }, [])
 
   useEffect(() => {
@@ -387,7 +399,7 @@ export function Mirror() {
   const openMenu = (at?: { x: number; y: number }) => {
     setMoreOpen(false)
     const offered = live && launcher ? launcherMenuState(pill, more) : undefined
-    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, phone: offered }, at)
+    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, sound: live && soundOffered, phone: offered }, at)
   }
 
   /** What the phone said when it could not do something, or a plain line. */
@@ -527,6 +539,7 @@ export function Mirror() {
   }, [])
 
   const controls = useControl(screenEl, turn, live && control, () => setControl(false), say)
+  usePhoneSound({ live, offered: soundOffered, ready: prefsRead, on: prefs.sound, level: prefs.soundLevel, say })
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
@@ -540,6 +553,9 @@ export function Mirror() {
   const hole = punchHole(screen, landscape)
   const noteTop = landscape ? 10 : hole.y + hole.height + 10
   const ui = chromeLayout(win, layout, chrome, MAC, Math.max(1, pill.length))
+  const soundShown = live && soundOffered
+  const chips = soundChip(ui.options, ui.title, MAC)
+  const titleBox = soundShown ? chips.title : ui.title
   // Connecting looks like the phone's own screen, so the controls wait for the pointer; once the share is over they stay.
   const showUi = pointerNear || stage.kind === 'ended'
   const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
@@ -585,9 +601,20 @@ export function Mirror() {
                 }}
               />
             </div>
-            <div className="absolute flex items-center justify-center" style={box(ui.title)}>
+            {soundShown ? (
+              <div className="mf-fade absolute" style={box(chips.sound)}>
+                <FrameButton
+                  label={prefs.sound ? 'Turn off phone sound' : 'Play phone sound here'}
+                  icon={prefs.sound ? VolumeHighIcon : VolumeMute02Icon}
+                  size={chips.sound.width}
+                  side="bottom"
+                  onClick={() => void calm.invoke('mirrorSound', !prefs.sound)}
+                />
+              </div>
+            ) : null}
+            <div className="absolute flex items-center justify-center" style={box(titleBox)}>
               {live && control ? (
-                <ControlPill narrow={ui.title.width < 150} onStop={stopControl} />
+                <ControlPill narrow={titleBox.width < 150} onStop={stopControl} />
               ) : (
                 <div className="mf-fade mf-title">
                   <span className="mf-name">{name}</span>

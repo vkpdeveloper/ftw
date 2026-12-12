@@ -333,6 +333,8 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
+  /** The phone screen window's Phone sound choice, from its speaker button. */
+  mirrorSound(on: boolean): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */
@@ -357,6 +359,9 @@ export type PushEvent =
   | { type: 'videoStop' }
   | { type: 'controlState'; on: boolean }
   | { type: 'screenState'; shown: boolean; reason?: string }
+  /** The phone's sound: AAC chunks on its stream, and whether it plays (mirror.audio). */
+  | { type: 'audio'; chunk: Uint8Array }
+  | { type: 'audioState'; on: boolean; reason?: string; rate?: number; channels?: number }
   | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
   | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
@@ -386,6 +391,8 @@ export interface MirrorMenuState {
   live: boolean
   control: boolean
   turned: boolean
+  /** The phone can play its sound here (mirror.audio); the menu offers Phone sound then. */
+  sound?: boolean
   /** The phone's pages, Do not disturb and profiles the page offers under the phone; the menu shows the same. */
   phone?: LauncherMenuState
 }
