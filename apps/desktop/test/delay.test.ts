@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   DELAY_CAPTURE_GAP_US,
+  DELAY_IDLE_MS,
   DELAY_SAMPLES,
   DELAY_WAIT_MS,
   DelayMeter,
@@ -153,6 +154,51 @@ describe('timing a click', () => {
     }
     expect(last()?.links).toBe(DELAY_SAMPLES)
     expect(m.stats.links).toBe(DELAY_SAMPLES)
+  })
+})
+
+describe('first tap after idle', () => {
+  /** A click timed in full: pressed at [at], its picture drawn 40 ms later. */
+  function click(m: DelayMeter, at: number, pts: number) {
+    const press = m.press(at)
+    m.sent(press, at + 1)
+    m.answered(press, at + 11, pts)
+    m.arrived(pts + 16_000, at + 35)
+    m.drawn(pts + 16_000, at + 40)
+  }
+
+  test('a click after a rest with no input is told apart; quick clicks are not', () => {
+    const timed: { total: number; idle: boolean }[] = []
+    const m = new DelayMeter(() => {}, undefined, (total, idle) => timed.push({ total, idle }))
+    // Nothing before the first click is known: not after idle.
+    click(m, 0, 1_000_000)
+    click(m, 1_000, 2_000_000)
+    click(m, 1_000 + DELAY_IDLE_MS, 3_000_000)
+    expect(timed).toEqual([
+      { total: 40, idle: false },
+      { total: 40, idle: false },
+      { total: 40, idle: true },
+    ])
+  })
+
+  test('a key or the wheel in between is input too', () => {
+    const timed: boolean[] = []
+    const m = new DelayMeter(() => {}, undefined, (_total, idle) => timed.push(idle))
+    click(m, 0, 1_000_000)
+    m.input(DELAY_IDLE_MS - 100)
+    click(m, DELAY_IDLE_MS + 50, 2_000_000)
+    // The same event seen again after the press changes nothing.
+    m.input(DELAY_IDLE_MS + 50)
+    expect(timed).toEqual([false, false])
+  })
+
+  test('a click timed for the link alone is not one', () => {
+    const timed: boolean[] = []
+    const m = new DelayMeter(() => {}, undefined, (_total, idle) => timed.push(idle))
+    const press = m.press(0)
+    m.sent(press, 1)
+    m.answered(press, 10, undefined)
+    expect(timed).toEqual([])
   })
 })
 

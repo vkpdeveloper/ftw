@@ -2,9 +2,9 @@ import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, Refresh01Icon } 
 import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
-import type { CallAudioStatus, Candidate, Snapshot } from '../../shared/bridge'
+import type { CallAudioStatus, Candidate } from '../../shared/bridge'
 import { qrMatrix, qrPath } from '../../shared/qr'
-import { calm, timeAgo, useNow, useSnapshot } from '../lib/calm'
+import { calm, timeAgo, useNow, useSnapshotPart } from '../lib/calm'
 import { bytesLabel, pathLabel, routesLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
 import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Segmented, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
@@ -17,7 +17,11 @@ export function openAddPhoneNext() {
 }
 
 export function Settings() {
-  const snap = useSnapshot()
+  // Each section reads only its own part of the snapshot, so a transfer's progress renders none of them.
+  const pairing = useSnapshotPart((s) => s.pairing)
+  const version = useSnapshotPart((s) => s.version)
+  const fingerprint = useSnapshotPart((s) => s.fingerprint)
+  const desktopName = useSnapshotPart((s) => s.desktopName)
   const [adding, setAdding] = useState(() => {
     const add = addOnOpen
     addOnOpen = false
@@ -25,32 +29,35 @@ export function Settings() {
   })
   // A pairing that finishes or starts elsewhere (tray, phone) should show the sheet.
   useEffect(() => {
-    if (snap.pairing && snap.pairing.stage !== 'done') setAdding(true)
-  }, [snap.pairing])
+    if (pairing && pairing.stage !== 'done') setAdding(true)
+  }, [pairing])
   return (
     <Page title="Settings">
-      <Phones snap={snap} onAdd={() => setAdding(true)} />
-      <General snap={snap} />
-      <DeepSection snap={snap} />
-      <PhoneControl snap={snap} />
+      <Phones onAdd={() => setAdding(true)} />
+      <General />
+      <DeepSection />
+      <PhoneControl />
       <CallAudio />
       <Cache />
       <Group label="About">
-        <Row title="Version" trailing={<span className="text-ink/60">{snap.version}</span>} />
-        <Row title="This computer" sub={snap.fingerprint ? `Key ${snap.fingerprint.match(/.{1,4}/g)?.join(' ')}` : undefined} trailing={<span className="text-ink/60">{snap.desktopName}</span>} />
+        <Row title="Version" trailing={<span className="text-ink/60">{version}</span>} />
+        <Row title="This computer" sub={fingerprint ? `Key ${fingerprint.match(/.{1,4}/g)?.join(' ')}` : undefined} trailing={<span className="text-ink/60">{desktopName}</span>} />
       </Group>
-      <AddPhone snap={snap} open={adding} onClose={() => setAdding(false)} />
+      <AddPhone open={adding} onClose={() => setAdding(false)} />
     </Page>
   )
 }
 
-function Phones({ snap, onAdd }: { snap: Snapshot; onAdd: () => void }) {
+function Phones({ onAdd }: { onAdd: () => void }) {
+  const phones = useSnapshotPart((s) => s.phones)
+  const notes = useSnapshotPart((s) => s.notes)
+  const keysAvailable = useSnapshotPart((s) => s.keysAvailable)
   const now = useNow(30_000)
   const [confirm, setConfirm] = useState<string | null>(null)
   return (
     <>
       <Group label="Phones">
-        {snap.phones.map((phone) => (
+        {phones.map((phone) => (
           <Row
             key={phone.id}
             title={phone.name}
@@ -76,20 +83,21 @@ function Phones({ snap, onAdd }: { snap: Snapshot; onAdd: () => void }) {
             }
           />
         ))}
-        {snap.notes.usb ? <Row title="USB cable" sub={snap.notes.usb} /> : null}
-        {snap.keysAvailable ? (
+        {notes.usb ? <Row title="USB cable" sub={notes.usb} /> : null}
+        {keysAvailable ? (
           <Row title="Add a phone" leading={<Icon icon={Add01Icon} size={18} />} onClick={onAdd} />
         ) : (
-          <Row title="Pairing is off" sub={snap.notes.keys ?? 'There is no safe place to keep the pairing key.'} dim />
+          <Row title="Pairing is off" sub={notes.keys ?? 'There is no safe place to keep the pairing key.'} dim />
         )}
       </Group>
     </>
   )
 }
 
-function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onClose: () => void }) {
+function AddPhone({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [refreshing, setRefreshing] = useState(false)
-  const pairing = snap.pairing
+  const pairing = useSnapshotPart((s) => s.pairing)
+  const allCandidates = useSnapshotPart((s) => s.candidates)
   useEffect(() => {
     if (!open) return
     const refresh = () => {
@@ -129,7 +137,7 @@ function AddPhone({ snap, open, onClose }: { snap: Snapshot; open: boolean; onCl
     if (pairing && pairing.stage !== 'done') void calm.invoke('pairCancel')
     onClose()
   }
-  const candidates = snap.candidates.filter((c) => !c.paired)
+  const candidates = allCandidates.filter((c) => !c.paired)
   return (
     <Sheet open={open} onClose={close} title={pairing ? (pairing.stage === 'confirm' ? `Pair with ${pairing.name}?` : pairing.name) : 'Add a phone'}>
       <AnimatePresence mode="wait" initial={false}>
@@ -259,7 +267,9 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
   )
 }
 
-function DeepSection({ snap }: { snap: Snapshot }) {
+function DeepSection() {
+  const settings = useSnapshotPart((s) => s.settings)
+  const extensionConnected = useSnapshotPart((s) => s.extensionConnected)
   const toast = useToast()
   const [known, setKnown] = useState<string[]>([])
   const [app, setApp] = useState('')
@@ -267,7 +277,7 @@ function DeepSection({ snap }: { snap: Snapshot }) {
   useEffect(() => {
     void calm.invoke('desktopApps').then(setKnown)
   }, [])
-  const { blockedApps, blockedSites, extensionToken } = snap.settings
+  const { blockedApps, blockedSites, extensionToken } = settings
   const addApp = (name: string) => {
     const value = name.trim()
     if (!value || blockedApps.some((a) => a.toLowerCase() === value.toLowerCase())) return
@@ -295,7 +305,7 @@ function DeepSection({ snap }: { snap: Snapshot }) {
         <Row title="Apps to close" sub={listed(blockedApps)} onClick={() => setSheet('apps')} trailing={<Icon icon={ArrowRight01Icon} size={16} className="text-ink/35" />} />
         <Row
           title="Sites to block"
-          sub={blockedSites.length || snap.extensionConnected ? listed(blockedSites) : 'None yet, needs the Chrome extension'}
+          sub={blockedSites.length || extensionConnected ? listed(blockedSites) : 'None yet, needs the Chrome extension'}
           onClick={() => setSheet('sites')}
           trailing={<Icon icon={ArrowRight01Icon} size={16} className="text-ink/35" />}
         />
@@ -326,7 +336,7 @@ function DeepSection({ snap }: { snap: Snapshot }) {
         </div>
         <Group label="Site blocker for Chrome">
           <Row
-            title={snap.extensionConnected ? 'Connected' : 'Not connected'}
+            title={extensionConnected ? 'Connected' : 'Not connected'}
             trailing={<Pill onClick={() => void calm.invoke('openExtensionFolder')}>Show folder</Pill>}
           />
           <Row
@@ -356,7 +366,7 @@ function DeepSection({ snap }: { snap: Snapshot }) {
             }
           />
         </Group>
-        {snap.extensionConnected ? null : (
+        {extensionConnected ? null : (
           <div className="px-2 pb-2 pt-3 text-[13px] leading-relaxed text-ink/50">Load the extension folder in chrome://extensions, then paste the key in its options.</div>
         )}
       </Sheet>
@@ -390,8 +400,11 @@ function Chips({ items, onRemove }: { items: string[]; onRemove: (item: string) 
   )
 }
 
-function General({ snap }: { snap: Snapshot }) {
-  const { settings, os, notes } = snap
+function General() {
+  const settings = useSnapshotPart((s) => s.settings)
+  const os = useSnapshotPart((s) => s.os)
+  const notes = useSnapshotPart((s) => s.notes)
+  const usagePhoneOff = useSnapshotPart((s) => s.usagePhoneOff)
   const recorder = useHotkeyRecorder({
     validate: (hotkey) => acceleratorFromHotkey(hotkey) !== null,
     onRecord: (hotkey) => {
@@ -484,7 +497,7 @@ function General({ snap }: { snap: Snapshot }) {
       <Row title="Send a test notification" onClick={() => void calm.invoke('testNotice')} />
       <Row
         title="Share anonymous usage"
-        sub={snap.usagePhoneOff ? 'Off on your phone' : undefined}
+        sub={usagePhoneOff ? 'Off on your phone' : undefined}
         trailing={<Switch label="Share anonymous usage" checked={settings.shareUsage} onChange={(on) => void calm.invoke('setSettings', { shareUsage: on })} />}
       />
       {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}

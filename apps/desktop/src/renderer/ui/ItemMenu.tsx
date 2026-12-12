@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { OpenWithApp, PhoneItem } from '../../shared/bridge'
 import { itemUrl, type Preview } from '../../shared/items'
-import { calm, useSnapshot } from '../lib/calm'
+import { calm, useSnapshotPart } from '../lib/calm'
 import { ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from './ContextMenu'
 import { useToast } from './kit'
 
@@ -28,11 +28,11 @@ export function useItemActions() {
 }
 
 /** Copying files needs the system clipboard to take them, which Windows does not here. */
-export const useCanCopyFiles = () => useSnapshot().os !== 'win32'
+export const useCanCopyFiles = () => useSnapshotPart((s) => s.os) !== 'win32'
 
 /** The Open with submenu: the computer's apps for this item, default first, then Other. */
 export function OpenWithMenu({ item }: { item: PhoneItem }) {
-  const os = useSnapshot().os
+  const os = useSnapshotPart((s) => s.os)
   const actions = useItemActions()
   const [apps, setApps] = useState<OpenWithApp[] | null>(null)
   // Same item, same list: the url names it, while the object is rebuilt every render.

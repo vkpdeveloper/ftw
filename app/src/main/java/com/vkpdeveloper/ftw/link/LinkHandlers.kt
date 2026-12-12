@@ -185,7 +185,7 @@ object LinkHandlers {
 
             "screen.start" -> null.also {
                 val lowLatency = m.optBoolean(LowLatencyEncoder.PARAM)
-                ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280), m.optBoolean("rotate"), m.optInt("bitrate", 0), lowLatency)
+                ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280), m.optBoolean("rotate"), m.optInt("bitrate", 0), lowLatency, m.optInt("startBitrate", 0))
             }
             ShareHold.REQUEST -> null.also { ScreenMirror.resume(context, connection, id, m) }
             "screen.set" -> ScreenMirror.set(connection, m)

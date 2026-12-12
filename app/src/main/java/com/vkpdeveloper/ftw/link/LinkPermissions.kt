@@ -58,7 +58,7 @@ object LinkPermissions {
         LinkAccess("lists", "Tasks, notes, habits and spends", setOf("sync"), setOf("sync.")),
         LinkAccess("screentime", "Screen time", setOf("screentime"), setOf("screentime.")),
         LinkAccess("assistant", "Assistant and chats", setOf("assistant", "chats"), setOf("assistant.", "chats.")),
-        LinkAccess("screen", "Phone screen", setOf("screen", MirrorAudio.FEATURE, ShareHold.FEATURE), setOf("screen.")),
+        LinkAccess("screen", "Phone screen", setOf("screen", MirrorAudio.FEATURE, LiveTargets.FEATURE, ShareHold.FEATURE), setOf("screen.")),
         LinkAccess(LinkControl.ACCESS, "Control the phone", setOf(LinkControl.FEATURE, LinkTyping.FEATURE, LinkPinch.FEATURE), setOf("control.")),
         LinkAccess("camera", "Phone camera", setOf(LinkCamera.FEATURE), setOf("camera.")),
         LinkAccess("nearby", "Nearby", setOf(LinkProximity.FEATURE), setOf("proximity.")),

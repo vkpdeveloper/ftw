@@ -441,6 +441,27 @@ export function streamTarget(screen: Size, scale: number): StreamTarget {
   return { maxSize, bitrate }
 }
 
+/** Where a share over a relayed Tailscale path starts at most, in bits per second. */
+export const RELAY_START_BITRATE = 2_000_000
+/** ...and at most this share of its ceiling. */
+export const RELAY_START_SHARE = 0.6
+
+/**
+ * The bit rate a share starts at, under the [ceiling] it asks for. Over a
+ * relayed Tailscale path (a DERP server, which often carries only a few
+ * Mbit/s) it starts low, at the lower of 60% of the ceiling and 2 Mbit/s,
+ * so the first key frames do not queue up behind the relay; the ceiling
+ * stays, so the phone's adaptive bit rate climbs back as the link keeps up.
+ * Anywhere else, or with no ceiling, it starts at the ceiling: null.
+ */
+export function startBitrate(ceiling: number | undefined, relayed: boolean): number | null {
+  if (!relayed || typeof ceiling !== 'number' || !Number.isFinite(ceiling) || ceiling <= 0) return null
+  const start = Math.round(Math.min(ceiling * RELAY_START_SHARE, RELAY_START_BITRATE) / 100_000) * 100_000
+  const floor = Math.min(ceiling, BITRATE_MIN)
+  const clamped = Math.max(floor, start)
+  return clamped < ceiling ? clamped : null
+}
+
 /** A new stream is worth asking for only when it differs by [step] or more, so a resize does not ask on every pixel. */
 export function worthAsking(current: StreamTarget | null, next: StreamTarget, step = 0.15): boolean {
   if (!current) return true

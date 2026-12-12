@@ -107,6 +107,10 @@ async function onCallLog() {
   }
 }
 
+/**
+ * The whole snapshot: renders again on every change, transfer progress
+ * included, many times a second. Prefer useSnapshotPart.
+ */
 export function useSnapshot(): Snapshot {
   const snap = useSyncExternalStore(
     (listener) => {

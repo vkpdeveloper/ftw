@@ -54,6 +54,8 @@ export const FEATURES = [
   'liveAck',
   /** Computer only: the phone may lower the mirror's bit rate below what `screen.start` / `screen.set` asked for while the link falls behind, and raise it back as it keeps up. */
   'adaptiveBitrate',
+  /** Phone: it takes `interactive` in `screen.set`, keeping less video waiting while the person controls it from the mirror. */
+  'interactiveVideo',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -526,13 +528,17 @@ export interface Requests {
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. [lowLatency]: the encoder test mode (newer phones). */
-  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; lowLatency?: boolean }, ScreenStarted]
+  /** startBitrate (newer phones, adaptive bit rate only): run the encoder this low at first, climbing toward bitrate as the link keeps up. */
+  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; startBitrate?: number; lowLatency?: boolean }, ScreenStarted]
   /** Phones that list `screenResume`: takes back a share whose connection dropped, by the stream it had. Replies as screen.start does, with a new stream. */
   'screen.resume': [{ stream: number }, ScreenStarted]
-  /** Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, and the encoder test mode. */
+  /**
+   * Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, the encoder test mode, and [paused] video while the window is out of sight.
+   * [stats]: screen.stats every 2 s while true (phones that echo `stats` in the reply).
+   */
   'screen.set': [
-    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean },
-    { width: number; height: number; awake?: boolean; lowLatency?: boolean },
+    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean; paused?: boolean },
+    { width: number; height: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean; paused?: boolean },
   ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]
@@ -607,6 +613,8 @@ export interface PhoneEvents {
   'screen.state': { shown: boolean; reason?: ScreenHidden | string }
   /** Phones that list `mirror.audio`: whether the phone's sound plays here now; names its stream while it does. */
   'screen.audio': ScreenAudio
+  /** Newer phones, while this computer asked with screen.set `stats: true`: the screen encoder's numbers, every 2 s. */
+  'screen.stats': { bitrate?: number; frames?: number; dropped?: number; ms?: number; unacked?: number }
   /** Control is off for the share running now (control is off on the phone for this computer, or the person stopped it there); the share goes on. */
   'control.state': { on: boolean }
   'camera.state': CameraState
