@@ -113,7 +113,7 @@ Newer phones add optional fields to every `notif.posted` (and `notif.list` item)
 
 Both requests answer `not_found` once the notification is gone from the shade or would no longer be forwarded (its app turned off, deep mode, Do Not Disturb hiding unless Show during Do Not Disturb applies). A picture that points at a file is read only from the posting app's own content provider.
 
-An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>.p`), so a re-post names its pictures anew. Ask for them while the notification is the one you were told about. Notification pictures are private: the desktop keeps them in memory only, never on disk, and shows them only while its Pictures from notifications switch is on (on by default).
+An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>.p`), so a re-post names its pictures anew, except a sender's photo in `messages[]` on a newer phone: `s<hash>.a`, the same across re-posts while the sender and their photo stay the same, so a desktop's cache keeps it. Ids are opaque to the desktop. Ask for them while the notification is the one you were told about. Notification pictures are private: the desktop keeps them in memory only, never on disk, and shows them only while its Pictures from notifications switch is on (on by default).
 
 The desktop also opens a notification on the computer itself, with no message: in the app's web or desktop app for a few well-known apps, on CalmOS's own Messages or Calls page for the phone's texts and dialer, or the first web link written in it.
 
@@ -250,7 +250,7 @@ The sync is one way: the computer's own pause never changes the phone. `dnd.set`
 | `deep.end` | desktop, request | |
 | `profile.state` | phone | `id`, `name`, `profiles: [{id, name}]` |
 | `profile.set` | desktop, request | `profileId` -> the new `profile.state` fields |
-| `sync.list` | desktop, request | `kind: "tasks"\|"spends"\|"habits"\|"notes"` -> `items: object[]` |
+| `sync.list` | desktop, request | `kind: "tasks"\|"spends"\|"habits"\|"notes"`, `known?` (notes only, below) -> `items: object[]` |
 | `sync.upsert` | desktop, request | `kind`, `item` -> `item`. An `item` without `id` creates one. |
 | `sync.delete` | desktop, request | `kind`, `itemId`, `date?` (tasks only, `YYYY-MM-DD`) |
 | `sync.changed` | phone | `kind` | The desktop calls `sync.list` again. |
@@ -261,7 +261,7 @@ The phone is the only source of truth for tasks, spends, habits and notes; the d
 - `tasks`: `{id, text, done, createdAt, completedAt, order, rolledFrom, rolledTo, time?, profile?, date}`. `date` is the day the task sits on (`YYYY-MM-DD`). Upsert reads `text`, `date?` (default today), `time?` (`HH:MM`) and `done?`.
 - `habits`: the phone's habit definition (`id`, `name`, `startDate`, `enabled`, `order`, `daysOfWeek`, and the rest) plus `doneToday`, `canTapToday`, `doneDays`, `elapsedDays`. Upsert with `id` reads `doneToday?` and `name?`; `name` without `id` adds a habit, and past the phone's limit it replies `busy`.
 - `spends`: `{id, amount, currency, category, merchant, remark, day: "YYYY-MM-DD", time}`, the last 30 days. Upsert adds one from `amount`, `note?`, `category?` (default `Other`); editing and `sync.delete` reply `unsupported`.
-- `notes`: `{id, text, updated}`. `id` is the file name.
+- `notes`: `{id, text, updated, rev?}`. `id` is the file name. `rev` is the note's version (when it changed and its size); a newer phone leaves it out for a note whose folder doesn't say, or that changed in the last few seconds. A desktop may send `known: {id: rev}` for the notes it already holds with their words; the phone then sends a note whose `rev` matches without `text`, and every other note whole. The list is still complete, so a note missing from it is gone. A phone that ignores `known` sends every note whole, which the desktop takes as a full replacement; a desktop that can't fill in a missing `text` asks again without `known`.
 
 Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirrored notifications and blocks the apps and sites the person chose on the desktop.
 

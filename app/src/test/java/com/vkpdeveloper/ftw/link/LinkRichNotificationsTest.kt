@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.link
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +22,24 @@ class LinkRichNotificationsTest {
     fun `ids a computer made up are refused`() {
         for (id in listOf("", "picture", "x.picture", "5.", "5.icon", "5.m.a", "5.m1.z", "5.m1.a/../b", "5.m12345.a")) {
             assertNull(id, LinkRichNotifications.parseImageId(id))
+        }
+    }
+
+    @Test
+    fun `sender photos keep their id across re-posts`() {
+        val id = LinkRichNotifications.senderPhotoId("person-1\n")
+        assertEquals(id, LinkRichNotifications.senderPhotoId("person-1\n"))
+        assertTrue(id, Regex("s[0-9a-f]{16}\\.a").matches(id))
+        assertTrue(LinkRichNotifications.isSenderPhotoId(id))
+        assertNotEquals(id, LinkRichNotifications.senderPhotoId("person-2\n"))
+        assertNotEquals(id, LinkRichNotifications.senderPhotoId("person-1\ncontent://app/photo/2"))
+        assertNull(LinkRichNotifications.parseImageId(id))
+    }
+
+    @Test
+    fun `sender photo ids a computer made up are refused`() {
+        for (id in listOf("", "s.a", "s0123.a", "S0123456789abcdef.a", "s0123456789ABCDEF.a", "s0123456789abcdef.p", "s0123456789abcdef0.a", "5.m1.a")) {
+            assertFalse(id, LinkRichNotifications.isSenderPhotoId(id))
         }
     }
 

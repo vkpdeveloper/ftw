@@ -11,14 +11,19 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Base64
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.homeline.LiveLines
 import com.vkpdeveloper.ftw.notifications.NotificationHider
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -42,9 +47,26 @@ import java.util.concurrent.ConcurrentHashMap
  * there while it is hidden.
  */
 object LinkNotifications {
+    private const val TAG = "LinkNotifications"
     private const val SETTLE_MS = 400L
+    /** A notification that keeps updating still goes out at least this often. */
+    private const val SETTLE_MAX_MS = 1_000L
 
     private val handler = Handler(Looper.getMainLooper())
+    /** Posts waiting to settle, by key; only touched on the main thread, where the listener's callbacks run. */
+    private val settling = HashMap<String, Settling>()
+    private class Settling(val first: Long, val task: Runnable)
+    /** Builds and sends posts one at a time, in the order they settled, off the main thread. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val serial: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+    /**
+     * Keys being sent right now, with what happened to each meanwhile, so a
+     * post built just before its removal never reaches computers after it.
+     */
+    private val flying = HashMap<String, Int>()
+    private const val FLYING = 0
+    private const val REMOVED = 1
+    private const val SNOOZED = 2
     private var listener = WeakReference<NotificationListenerService>(null)
     /** Keys sent to computers with their app, so removals are only sent for those. */
     private val forwarded = ConcurrentHashMap<String, String>()
@@ -65,15 +87,45 @@ object LinkNotifications {
         if (!Link.hasReady || !LinkFeatures.notifications(service)) return
         if (!forwardable(service, sbn)) return
         val key = sbn.key
-        handler.postDelayed({
-            val showing = active(service).firstOrNull { it.key == key }
-            if (showing != null) shownWhileHidden -= key
-            // A hidden one goes only while Show during Do Not Disturb still applies, so a key
-            // left over from before (its app cleared it while snoozed) never sends one now.
-            val live = showing ?: sbn.takeIf { key in shownWhileHidden && LinkDnd.showsThrough(service) } ?: return@postDelayed
+        val now = SystemClock.uptimeMillis()
+        // Re-posts of one key in quick succession go out once, as the shade shows it then.
+        val first = settling.remove(key)?.let { handler.removeCallbacks(it.task); it.first } ?: now
+        val task = Runnable {
+            settling.remove(key)
+            Link.scope.launch(serial) { forward(service, key, sbn) }
+        }
+        settling[key] = Settling(first, task)
+        handler.postAtTime(task, settleAt(first, now, SETTLE_MS, SETTLE_MAX_MS))
+    }
+
+    private fun forward(service: NotificationListenerService, key: String, latest: StatusBarNotification) {
+        synchronized(flying) { flying[key] = FLYING }
+        val showing = showing(service, key)
+        // A hidden one goes only while Show during Do Not Disturb still applies, so a key
+        // left over from before (its app cleared it while snoozed) never sends one now.
+        val live = showing ?: latest.takeIf { key in shownWhileHidden && LinkDnd.showsThrough(service) }
+        val json = live?.let {
+            runCatching { toJson(service, it).put("t", "notif.posted") }
+                .onFailure { e -> Log.w(TAG, "Could not forward ${it.packageName}", e) }
+                .getOrNull()
+        }
+        synchronized(flying) {
+            val since = flying.remove(key)
+            if (since == REMOVED) return
+            // Hidden since it was looked up: it stays on computers as hidden.
+            if (showing != null && since != SNOOZED) shownWhileHidden -= key
+            if (live == null || json == null) return
             forwarded[key] = live.packageName
-            Link.broadcast(toJson(service, live).put("t", "notif.posted"))
-        }, SETTLE_MS)
+            Link.broadcast(json)
+        }
+    }
+
+    /** Tells computers [key] is gone if they were sent it, and stops one being sent right now. */
+    private fun retract(key: String) {
+        synchronized(flying) {
+            if (key in flying) flying[key] = REMOVED
+            if (forwarded.remove(key) != null) Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
+        }
     }
 
     /**
@@ -85,12 +137,14 @@ object LinkNotifications {
         LinkCalls.onNotificationRemoved(sbn)
         val key = sbn.key
         if (reason == NotificationListenerService.REASON_SNOOZED && keepsWhileHidden(context, sbn)) {
-            shownWhileHidden += key
+            synchronized(flying) {
+                if (key in flying) flying[key] = SNOOZED
+                shownWhileHidden += key
+            }
             return
         }
         shownWhileHidden -= key
-        if (forwarded.remove(key) == null) return
-        Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
+        retract(key)
     }
 
     private fun keepsWhileHidden(context: Context, sbn: StatusBarNotification): Boolean {
@@ -135,12 +189,10 @@ object LinkNotifications {
         val applies = LinkFeatures.notifications(context) && LinkDnd.showsThrough(context)
         val hidden = if (applies) emptySet<String>() else shownWhileHidden.toSet()
         shownWhileHidden -= hidden
-        val retract = forwarded.filter { (key, pkg) -> pkg in off || key in hidden }.keys
+        val gone = forwarded.filter { (key, pkg) -> pkg in off || key in hidden }.keys
         // An app turned off keeps none of its hidden ones on computers either.
-        shownWhileHidden -= retract
-        retract.forEach { key ->
-            if (forwarded.remove(key) != null) Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
-        }
+        shownWhileHidden -= gone
+        gone.forEach { retract(it) }
     }
 
     fun dismiss(key: String) {
@@ -156,9 +208,7 @@ object LinkNotifications {
      * snoozed, so computers that still show it hear it from here.
      */
     fun onCancelledWhileHidden(key: String) {
-        if (shownWhileHidden.remove(key) && forwarded.remove(key) != null) {
-            Link.broadcast(JSONObject().put("t", "notif.removed").put("key", key))
-        }
+        if (shownWhileHidden.remove(key)) retract(key)
     }
 
     fun reply(key: String, text: String) {
@@ -202,7 +252,7 @@ object LinkNotifications {
     fun reachable(context: Context, key: String): StatusBarNotification? {
         if (!forwarded.containsKey(key)) return null
         val service = listener.get() ?: return null
-        return active(service).firstOrNull { it.key == key }?.takeIf { forwardable(context, it) }
+        return showing(service, key)?.takeIf { forwardable(context, it) }
             ?: hiddenForComputers(service).firstOrNull { it.key == key }
     }
 
@@ -213,6 +263,16 @@ object LinkNotifications {
         runCatching { service.activeNotifications.toList() }.getOrDefault(emptyList())
 
     /**
+     * [key] as the shade shows it now. Asks Android for that one alone, and
+     * looks through the whole shade only when that finds nothing, in case a
+     * phone answers the narrow question differently.
+     */
+    private fun showing(service: NotificationListenerService, key: String): StatusBarNotification? {
+        val one = runCatching { service.getActiveNotifications(arrayOf(key)) }.getOrNull()
+        return one?.firstOrNull { it?.key == key } ?: active(service).firstOrNull { it.key == key }
+    }
+
+    /**
      * A notification computers may act on: one this phone forwarded to them
      * that is still in the shade (or hidden for Show during Do Not Disturb)
      * and still forwardable now, so a guessed key never reaches apps turned
@@ -221,7 +281,7 @@ object LinkNotifications {
     private fun find(key: String): StatusBarNotification {
         val service = requireListener()
         if (!forwarded.containsKey(key)) throw LinkError.notFound("That notification is gone")
-        return active(service).firstOrNull { it.key == key && forwardable(service, it) }
+        return showing(service, key)?.takeIf { forwardable(service, it) }
             ?: hiddenForComputers(service).firstOrNull { it.key == key }
             ?: throw LinkError.notFound("That notification is gone")
     }
@@ -308,3 +368,9 @@ object LinkNotifications {
         }.getOrDefault(pkg)
     }
 }
+
+/**
+ * When a burst of posts for one key goes out: [settle] after the latest, but
+ * no later than [max] after the first, so one that keeps updating still shows.
+ */
+internal fun settleAt(first: Long, now: Long, settle: Long, max: Long): Long = minOf(now + settle, first + max)
