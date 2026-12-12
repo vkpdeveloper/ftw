@@ -451,10 +451,14 @@ function* chunks(flat: number[]): Generator<[number, number, number]> {
 /**
  * Parts of touches in order behind the requests before them: a press waits
  * while earlier input is still being answered (so a tap never overtakes the
- * text typed before it), and the parts after it wait with it. Otherwise each
- * part goes at once, with no answer awaited.
+ * text typed before it), and the parts after it wait with it. Each press
+ * waiting so takes its own place in line, so a second press waits for text
+ * typed after the first. A press cancelled before it went out goes nowhere:
+ * the phone never sees it. Otherwise each part goes at once, with no answer
+ * awaited.
  */
 export class TouchOrder {
+  /** The latest press still waiting, and the parts after it. */
   private held: (() => void)[] | null = null
 
   constructor(
@@ -465,16 +469,24 @@ export class TouchOrder {
   ) {}
 
   push(phase: TouchPhase, go: () => void): void {
-    if (this.held) {
-      this.held.push(go)
+    const held = this.held
+    if (held && phase === 'cancel') {
+      // Its press has not gone out: drop the whole touch rather than tap it down and up.
+      held.length = 0
+      this.held = null
       return
     }
-    if (phase !== 'down' || !this.busy()) return go()
-    const held = [go]
-    this.held = held
+    if (held && phase !== 'down') {
+      held.push(go)
+      return
+    }
+    // A press goes at once only with nothing before it still waiting, a press of its own included.
+    if (phase !== 'down' || (!held && !this.busy())) return go()
+    const parts = [go]
+    this.held = parts
     this.after(() => {
-      if (this.held === held) this.held = null
-      for (const part of held) part()
+      if (this.held === parts) this.held = null
+      for (const part of parts) part()
     })
   }
 }

@@ -164,6 +164,7 @@ export class MirrorFrame {
       { label: 'Keep phone awake while controlling', type: 'checkbox', checked: p.awake, enabled: state.control, click: () => this.set({ awake: !p.awake }) },
       ...soundItems(state, p, (patch) => this.set(patch)),
       { label: 'Show delay', type: 'checkbox', checked: p.delay, click: () => this.set({ delay: !p.delay }) },
+      ...(p.delay ? [{ label: 'Copy delay stats', enabled: state.live, click: run('stats') }] : []),
       { label: 'Low-latency encoder (test)', type: 'checkbox', checked: p.lowLatency, click: () => this.set({ lowLatency: !p.lowLatency }) },
       ...phoneItems(state, run),
       { type: 'separator' },

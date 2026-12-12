@@ -2,7 +2,7 @@ import { ArrowDown01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import type { AppShortcut, PhoneApp } from '../../shared/protocol'
-import { request, RequestError, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { request, RequestError, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { AwayNote, Empty, GroupLabel, Icon, Page, PhoneImage, PillField, Skeleton, softSpring, useToast } from '../ui/kit'
 
 /** Apps opened from this computer, newest first, per phone. A convenience, so a cleared store just empties it. */
@@ -31,13 +31,13 @@ function keepRecent(phoneId: string, pkg: string): string[] {
 }
 
 export function Apps() {
-  const phone = useSnapshot().phone
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const phoneId = useSnapshotPart((s) => s.phone?.id ?? '')
   const has = useHasFeature('apps')
-  const away = !phone?.connected
+  const away = !connected
   // Away, the last copy still shows; the phone is asked again when it is back.
   const [apps] = useRequest('apps.list', has || away ? {} : null)
   const [query, setQuery] = useState('')
-  const phoneId = phone?.id ?? ''
   const [recentPkgs, setRecentPkgs] = useState(() => readRecent(phoneId))
   const opened = (pkg: string) => setRecentPkgs(keepRecent(phoneId, pkg))
   if (away && apps.state !== 'ready') return <Page title="Apps"><AwayNote /></Page>
