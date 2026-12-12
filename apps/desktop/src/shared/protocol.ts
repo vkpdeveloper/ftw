@@ -40,6 +40,8 @@ export const FEATURES = [
   'screen',
   /** Phone (Android 10+): its sound can play here during a screen share (screen.audio.set, screen.audio). */
   'mirror.audio',
+  /** Phone: it takes the screen share's test switches frameRate60, threadBoost and thermal in `screen.start` and `screen.set`. */
+  'mirrorTests',
   /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
   'control',
   /** Phone: with control, it takes the keyboard's text, keys and shortcuts in order in one message (control.input). */
@@ -384,6 +386,10 @@ export interface ScreenStarted {
   touch?: boolean
   /** Newer phones: whether the low-latency encoder test mode runs. Left out by phones without it. */
   lowLatency?: boolean
+  /** Phones that list mirrorTests: which test switches run. */
+  frameRate60?: boolean
+  threadBoost?: boolean
+  thermal?: boolean
 }
 
 /**
@@ -524,11 +530,11 @@ export interface Requests {
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. [lowLatency]: the encoder test mode (newer phones). */
-  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; lowLatency?: boolean }, ScreenStarted]
+  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; lowLatency?: boolean; frameRate60?: boolean; threadBoost?: boolean; thermal?: boolean }, ScreenStarted]
   /** Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, and the encoder test mode. */
   'screen.set': [
-    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean },
-    { width: number; height: number; awake?: boolean; lowLatency?: boolean },
+    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean; frameRate60?: boolean; threadBoost?: boolean; thermal?: boolean },
+    { width: number; height: number; awake?: boolean; lowLatency?: boolean; frameRate60?: boolean; threadBoost?: boolean; thermal?: boolean },
   ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]

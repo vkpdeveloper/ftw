@@ -477,7 +477,9 @@ describe('saved window choices', () => {
   })
 
   test('saved choices come back, and a named size uses its own share', () => {
-    expect(readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, delay: true, lowLatency: true })).toEqual({
+    expect(
+      readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, delay: true, lowLatency: true, frameRate60: true, threadBoost: false, thermal: true }),
+    ).toEqual({
       onTop: true,
       size: 'large',
       share: SIZE_SHARE.large,
@@ -487,6 +489,9 @@ describe('saved window choices', () => {
       soundLevel: 0.5,
       delay: true,
       lowLatency: true,
+      frameRate60: true,
+      threadBoost: false,
+      thermal: true,
     })
   })
 

@@ -477,6 +477,10 @@ export interface MirrorPrefs {
   delay: boolean
   /** Test: asks newer phones for their low-latency encoder settings (lowLatency in screen.start and screen.set). */
   lowLatency: boolean
+  /** Tests for phones that list mirrorTests (shared/mirrortests.ts): encoder told 60 fps, link threads boosted, easing off when hot. */
+  frameRate60: boolean
+  threadBoost: boolean
+  thermal: boolean
 }
 
 export const DEFAULT_MIRROR_PREFS: MirrorPrefs = {
@@ -489,6 +493,9 @@ export const DEFAULT_MIRROR_PREFS: MirrorPrefs = {
   soundLevel: 1,
   delay: false,
   lowLatency: false,
+  frameRate60: false,
+  threadBoost: false,
+  thermal: false,
 }
 
 /** Choices as saved, with anything missing or broken back to its default. */
@@ -507,6 +514,9 @@ export function readMirrorPrefs(raw: unknown): MirrorPrefs {
     soundLevel: typeof r.soundLevel === 'number' && Number.isFinite(r.soundLevel) ? Math.min(1, Math.max(0, r.soundLevel)) : d.soundLevel,
     delay: typeof r.delay === 'boolean' ? r.delay : d.delay,
     lowLatency: typeof r.lowLatency === 'boolean' ? r.lowLatency : d.lowLatency,
+    frameRate60: typeof r.frameRate60 === 'boolean' ? r.frameRate60 : d.frameRate60,
+    threadBoost: typeof r.threadBoost === 'boolean' ? r.threadBoost : d.threadBoost,
+    thermal: typeof r.thermal === 'boolean' ? r.thermal : d.thermal,
   }
 }
 

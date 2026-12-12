@@ -59,6 +59,7 @@ object ScreenMirror {
      * A computer's screen.start waiting for consent. [follow]: the stream turns
      * with the phone. [bitrate]: what the computer asked for, 0 for the phone's own pick.
      * [lowLatency]: the low-latency encoder test mode ([LowLatencyEncoder]).
+     * [tests]: the other test switches ([MirrorTests]).
      */
     internal class Request(
         val connection: LinkConnection,
@@ -67,6 +68,7 @@ object ScreenMirror {
         val follow: Boolean = false,
         val bitrate: Int = 0,
         val lowLatency: Boolean = false,
+        val tests: MirrorTests.Switches = MirrorTests.Switches(),
     ) {
         /** This share comes with control: [LinkControl.availableFor] held when the phone asked for consent. */
         @Volatile var control = false
@@ -75,10 +77,19 @@ object ScreenMirror {
     @Volatile internal var request: Request? = null
     @Volatile internal var running: Session? = null
 
-    fun start(context: Context, connection: LinkConnection, id: Int, maxSize: Int, follow: Boolean = false, bitrate: Int = 0, lowLatency: Boolean = false) {
+    fun start(
+        context: Context,
+        connection: LinkConnection,
+        id: Int,
+        maxSize: Int,
+        follow: Boolean = false,
+        bitrate: Int = 0,
+        lowLatency: Boolean = false,
+        tests: MirrorTests.Switches = MirrorTests.Switches(),
+    ) {
         if (running != null || request != null) throw LinkError.busy("The screen is already shared")
         val app = context.applicationContext
-        request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0), lowLatency)
+        request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0), lowLatency, tests)
         val consent = Intent(app, ScreenConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Android may refuse to open it from the background; the notification is the way in then.
         showAsk(app, connection.peerName, consent)
@@ -105,6 +116,9 @@ object ScreenMirror {
         val reply = JSONObject().put("width", w).put("height", h)
         if (m.has("awake")) reply.put("awake", LinkControl.keepAwake(session, m.optBoolean("awake")))
         if (m.has(LowLatencyEncoder.PARAM)) reply.put(LowLatencyEncoder.PARAM, session.lowLatency(m.optBoolean(LowLatencyEncoder.PARAM)))
+        if (m.has(MirrorTests.FRAME_RATE)) reply.put(MirrorTests.FRAME_RATE, session.useFrameRate60(m.optBoolean(MirrorTests.FRAME_RATE)))
+        if (m.has(MirrorTests.THREADS)) reply.put(MirrorTests.THREADS, session.useThreadBoost(m.optBoolean(MirrorTests.THREADS)))
+        if (m.has(MirrorTests.THERMAL)) reply.put(MirrorTests.THERMAL, session.useThermal(m.optBoolean(MirrorTests.THERMAL)))
         return reply
     }
 
@@ -311,6 +325,17 @@ object ScreenMirror {
         /** The running encoder has the test mode's settings. */
         @Volatile var lowLatencyInUse = false
             private set
+        /** [MirrorTests.FRAME_RATE]: the encoder is told the frame rate it gets. */
+        @Volatile var frameRate60 = false
+            private set
+        /** [MirrorTests.THREADS]: the connection's threads run at display priority now. */
+        @Volatile var threadsBoosted = false
+            private set
+        /** [MirrorTests.THERMAL]: the share eases off as the phone heats up; null while not watched. */
+        @Volatile private var heat: Any? = null
+        val thermalOn: Boolean get() = heat != null
+        /** What heat takes off the share now ([MirrorTests.caps]). */
+        @Volatile private var heatCaps = MirrorTests.COOL
         /** The test mode was turned on or off: the drain thread starts a new encoder at the same size. */
         private val rebuild = AtomicBoolean(false)
         private var turns: DisplayManager.DisplayListener? = null
@@ -328,7 +353,7 @@ object ScreenMirror {
         /** A share of one app going out of sight is told only once it stays so, not for a moment's switch. */
         private val settle = Runnable { report(currentHidden()) }
 
-        fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0, lowLatency: Boolean = false) {
+        fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0, lowLatency: Boolean = false, tests: MirrorTests.Switches = MirrorTests.Switches()) {
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() = stop(notify = true)
 
@@ -347,6 +372,7 @@ object ScreenMirror {
             this.follow = follow
             this.askedBitrate = askedBitrate
             lowLatencyAsked = lowLatency
+            frameRate60 = tests.frameRate60
             densityDpi = metrics.densityDpi
             val target = target(startW, startH, maxSize, askedBitrate)
             val (encoder, surface) = encoder(target)
@@ -385,6 +411,8 @@ object ScreenMirror {
                 .onSuccess { screenSwitch = receiver }
             stream = connection.newStreamId()
             connection.openStream(stream)
+            if (tests.threadBoost) useThreadBoost(true)
+            if (tests.thermal) useThermal(true)
         }
 
         private fun currentHidden(): String? {
@@ -439,6 +467,52 @@ object ScreenMirror {
             return on
         }
 
+        /** [MirrorTests.FRAME_RATE] on or off: the encoder restarts at the same size. Returns what was asked. */
+        fun useFrameRate60(on: Boolean): Boolean {
+            if (on != frameRate60) {
+                frameRate60 = on
+                rebuild.set(true)
+            }
+            return on
+        }
+
+        /** [MirrorTests.THREADS] on or off, at once. Returns whether the threads are boosted now. */
+        @Synchronized
+        fun useThreadBoost(on: Boolean): Boolean {
+            val now = on && !stopped
+            connection.boostThreads(now)
+            threadsBoosted = now
+            return now
+        }
+
+        /** [MirrorTests.THERMAL] on or off. Returns whether it watches the heat now: false before Android 10. */
+        @Synchronized
+        fun useThermal(on: Boolean): Boolean {
+            if (on && !stopped && heat == null) {
+                heat = MirrorTests.watchHeat(context) { status -> main.post { onHeat(status) } }
+            } else if (!on && heat != null) {
+                MirrorTests.stopWatchingHeat(context, heat)
+                heat = null
+                main.post { onHeat(null) }
+            }
+            return heat != null
+        }
+
+        /** A new thermal status, or null once no longer watched: new caps go to the drain thread. Main thread. */
+        private fun onHeat(status: Int?) {
+            if (stopped) return
+            val caps = if (status == null || heat == null) MirrorTests.COOL else MirrorTests.caps(status)
+            if (caps == heatCaps) return
+            val fps = caps.maxFps != heatCaps.maxFps
+            Log.i("ScreenMirror", "Thermal status $status: $caps")
+            heatCaps = caps
+            pending.set(next())
+            // A new frame rate cap needs a new encoder.
+            if (fps) rebuild.set(true)
+        }
+
+        private fun maxFps(): Int = heatCaps.maxFps ?: LiveVideo.MAX_FPS
+
         /** The phone turned: a share that follows it gets a frame of the turned screen. */
         private fun refit() {
             if (stopped) return
@@ -448,7 +522,10 @@ object ScreenMirror {
 
         private fun next(): Target {
             val (realW, realH) = if (follow) PhoneControlService.realSize(context) else startW to startH
-            return if (realW > 0 && realH > 0) target(realW, realH, maxSize, askedBitrate) else target(startW, startH, maxSize, askedBitrate)
+            val caps = heatCaps
+            val size = caps.size(maxSize)
+            val asked = if (realW > 0 && realH > 0) target(realW, realH, size, askedBitrate) else target(startW, startH, size, askedBitrate)
+            return asked.copy(bitrate = caps.rate(asked.bitrate))
         }
 
         private fun encoder(target: Target): Pair<MediaCodec, Surface> {
@@ -486,7 +563,7 @@ object ScreenMirror {
                     mime,
                     target.width,
                     target.height,
-                    LiveVideo.MAX_FPS,
+                    maxFps(),
                     keySeconds = keyFrameSeconds(LiveVideoGate.FEATURE in connection.remoteFeatures),
                 )
                 Log.i("ScreenMirror", "Low-latency test encoder ${encoder.name}: $plan")
@@ -506,17 +583,17 @@ object ScreenMirror {
             MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, target.width, target.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, target.bitrate)
-                setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+                setInteger(MediaFormat.KEY_FRAME_RATE, MirrorTests.frameRate(frameRate60, tuned, maxFps()))
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, keyFrameSeconds(LiveVideoGate.FEATURE in connection.remoteFeatures))
                 // A still screen still sends frames, so a computer that joins late sees it.
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000L)
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                 if (tuned) {
-                    setInteger(MediaFormat.KEY_LEVEL, LiveVideo.avcLevel(target.width, target.height, LiveVideo.MAX_FPS))
+                    setInteger(MediaFormat.KEY_LEVEL, LiveVideo.avcLevel(target.width, target.height, maxFps()))
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setInteger(MediaFormat.KEY_LATENCY, 1)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, LiveVideo.MAX_FPS.toFloat())
+                        setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, maxFps().toFloat())
                         // Baseline has none already; said outright for encoders that pick another profile.
                         setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                     }
@@ -692,6 +769,10 @@ object ScreenMirror {
             screenSwitch?.let { receiver -> runCatching { context.unregisterReceiver(receiver) } }
             screenSwitch = null
             main.removeCallbacks(settle)
+            heat?.let { MirrorTests.stopWatchingHeat(context, it) }
+            heat = null
+            if (threadsBoosted) connection.boostThreads(false)
+            threadsBoosted = false
             MirrorAudio.onMirrorStopped(context, this)
             runCatching { display?.release() }
             runCatching { codec?.stop() }
@@ -834,14 +915,17 @@ class ScreenMirrorService : Service() {
                 stopSelf()
             }
             ScreenMirror.running = session
-            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate, waiting.lowLatency)
+            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate, waiting.lowLatency, waiting.tests)
             val controlled = LinkControl.onMirrorStarted(applicationContext, session, control = waiting.control)
             if (controlled) ScreenMirror.showShare(this, session)
             waiting.connection.reply(
                 waiting.id,
                 JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
                     .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger())
-                    .put(LowLatencyEncoder.PARAM, session.lowLatencyInUse),
+                    .put(LowLatencyEncoder.PARAM, session.lowLatencyInUse)
+                    .put(MirrorTests.FRAME_RATE, session.frameRate60)
+                    .put(MirrorTests.THREADS, session.threadsBoosted)
+                    .put(MirrorTests.THERMAL, session.thermalOn),
             )
             // Control was turned off between the consent and now: the computer offers no input.
             if (!controlled && LinkControl.availableFor(applicationContext, waiting.connection)) {

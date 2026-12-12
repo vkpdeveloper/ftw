@@ -26,6 +26,7 @@ import {
 } from '../shared/mirrorframe'
 import { MENU_LABEL } from '../shared/launcher'
 import { SOUND_LEVELS } from '../shared/mirroraudio'
+import { MIRROR_TESTS } from '../shared/mirrortests'
 import { freePath } from './files'
 import { mirrorFloat } from './mirrorfloat'
 import { readJson, writeJson } from './store'
@@ -157,6 +158,7 @@ export class MirrorFrame {
       ...soundItems(state, p, (patch) => this.set(patch)),
       { label: 'Show delay', type: 'checkbox', checked: p.delay, click: () => this.set({ delay: !p.delay }) },
       { label: 'Low-latency encoder (test)', type: 'checkbox', checked: p.lowLatency, click: () => this.set({ lowLatency: !p.lowLatency }) },
+      ...testItems(state, p, (patch) => this.set(patch)),
       ...phoneItems(state, run),
       { type: 'separator' },
       { label: 'Save screenshot', enabled: state.live, click: run('save') },
@@ -312,6 +314,12 @@ function phoneItems(state: MirrorMenuState, run: (what: MirrorDo) => () => void)
 }
 
 /** Phone sound and its volume here, for a phone that can send its sound. */
+/** The phone's other test switches, only for a phone that lists mirrorTests (shared/mirrortests.ts). */
+function testItems(state: MirrorMenuState, p: MirrorPrefs, set: (patch: Partial<MirrorPrefs>) => void): MenuItemConstructorOptions[] {
+  if (!state.tests) return []
+  return MIRROR_TESTS.map(({ key, label }) => ({ label, type: 'checkbox', checked: p[key], click: () => set({ [key]: !p[key] }) }))
+}
+
 function soundItems(state: MirrorMenuState, p: MirrorPrefs, set: (patch: Partial<MirrorPrefs>) => void): MenuItemConstructorOptions[] {
   if (!state.sound) return []
   return [

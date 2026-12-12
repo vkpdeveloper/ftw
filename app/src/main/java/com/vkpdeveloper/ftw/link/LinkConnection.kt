@@ -84,6 +84,11 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     private val blockedStreams = ConcurrentHashMap.newKeySet<Int>()
 
     private val writer = Thread({ writeLoop() }, "link-write").apply { isDaemon = true }
+    /** Linux thread ids of the write and read threads, once each runs, for [boostThreads]. */
+    @Volatile private var writerTid = 0
+    @Volatile private var readerTid = 0
+    /** While boosted: each thread's priority from before, to go back to. */
+    private var boosted: Map<Int, Int>? = null
 
     init {
         writer.start()
@@ -102,6 +107,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     }
 
     fun run() {
+        readerTid = currentTid()
         try {
             socket.tcpNoDelay = true
             socket.soTimeout = HANDSHAKE_TIMEOUT_MS
@@ -378,7 +384,31 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     }
 
     /** Runs on [writer] until the connection closes, then closes the socket. */
+    /**
+     * The screen share's thread test ([MirrorTests.THREADS]): the write and read
+     * threads at display priority while [on], back to what they were after.
+     */
+    @Synchronized
+    fun boostThreads(on: Boolean) {
+        if (on) {
+            if (boosted != null || closed) return
+            val tids = listOf(writerTid, readerTid).filter { it > 0 }.distinct()
+            boosted = tids.associateWith { tid ->
+                runCatching { android.os.Process.getThreadPriority(tid) }.getOrDefault(android.os.Process.THREAD_PRIORITY_DEFAULT)
+            }
+            tids.forEach { tid -> runCatching { android.os.Process.setThreadPriority(tid, android.os.Process.THREAD_PRIORITY_DISPLAY) } }
+        } else {
+            val before = boosted ?: return
+            boosted = null
+            if (closed) return
+            before.forEach { (tid, priority) -> runCatching { android.os.Process.setThreadPriority(tid, priority) } }
+        }
+    }
+
+    private fun currentTid(): Int = runCatching { android.os.Process.myTid() }.getOrDefault(0)
+
     private fun writeLoop() {
+        writerTid = currentTid()
         try {
             while (true) {
                 // Flush only before waiting, and after JSON so replies never sit in the buffer.
