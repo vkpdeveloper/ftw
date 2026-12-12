@@ -63,6 +63,8 @@ export const defaultSettings = (): Settings => ({
   shareUsage: true,
   look: process.platform === 'darwin' ? 'liquid' : 'paper',
   sendToMenus: true,
+  notifHistory: true,
+  notifHistoryDays: 0,
 })
 
 export const settingsStore = {

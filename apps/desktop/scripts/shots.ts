@@ -353,6 +353,28 @@ async function run() {
           await sleep(900)
         }
         await shot(page, `${name}-${theme}-${size}`)
+        if (name === 'notifications') {
+          // The history, a sign-in code in it hidden, then a search with a typo in it.
+          if (theme === 'dark' && size === 'normal') {
+            say('notif 482913 is your OTP to sign in. Do not share it.')
+            await sleep(900)
+          }
+          await page.getByRole('button', { name: 'History', exact: true }).click()
+          await sleep(800)
+          await shot(page, `history-${theme}-${size}`)
+          await page.getByPlaceholder(/^Search/).fill('dinr')
+          await sleep(700)
+          await shot(page, `history-search-${theme}-${size}`)
+          await page.getByPlaceholder(/^Search/).fill('')
+          await page.getByRole('button', { name: 'Now', exact: true }).click()
+          await sleep(400)
+        }
+        if (name === 'settings') {
+          await page.getByText('Notification history', { exact: true }).scrollIntoViewIfNeeded()
+          await sleep(500)
+          await shot(page, `settings-history-${theme}-${size}`)
+          await page.getByText('Phones', { exact: true }).scrollIntoViewIfNeeded()
+        }
         if (name === 'apps') await page.getByRole('button', { name: 'Maps shortcuts' }).click().catch(() => {})
         if (name === 'lists') {
           for (const tab of ['Spends', 'Habits', 'Notes', 'Tasks']) {

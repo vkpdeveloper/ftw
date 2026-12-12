@@ -28,6 +28,7 @@ import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
 import type { DropResult } from './mirrordrop'
+import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
 import type { MirrorSummary } from './mirrorsummary'
 import type { RouteStatus } from './routes'
 
@@ -62,6 +63,11 @@ export interface Settings {
   look: Look
   /** "Send to phone" in Windows' Send to menu and Linux file managers (see main/sendto.ts). */
   sendToMenus: boolean
+  // Notification history (main/history.ts).
+  /** Keep every phone notification on this computer, to search later. */
+  notifHistory: boolean
+  /** How long, in days; 0 keeps it forever. */
+  notifHistoryDays: HistoryKeepDays
 }
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
@@ -382,6 +388,15 @@ export interface Actions {
   bannerMouse(on: boolean): Promise<void>
   /** One usage feature from a window; see shared/analytics.ts. */
   track(feature: UsageFeature): Promise<void>
+
+  // Notification history (main/history.ts), kept on this computer only.
+  /** A page of the history, best matches first, or newest first with no text. */
+  historySearch(query: HistoryQuery): Promise<HistoryPage>
+  historyStats(): Promise<HistoryStats>
+  /** Deletes the whole history from this computer. */
+  historyClear(): Promise<void>
+  /** Deletes one app's notifications from the history. */
+  historyForget(pkg: string): Promise<void>
 }
 
 export type ActionName = keyof Actions
@@ -417,6 +432,8 @@ export type PushEvent =
   | { type: 'calllog' }
   | { type: 'banner'; banner: Banner }
   | { type: 'bannerGone'; id: string }
+  /** The notification history changed: something came in, or was deleted. */
+  | { type: 'history' }
 
 /** A banner in the corner: a phone notification, or one of CalmOS's own notices. */
 export interface Banner {

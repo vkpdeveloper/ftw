@@ -1,11 +1,16 @@
 import { ArrowUp02Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence } from 'motion/react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Notif } from '../../shared/protocol'
 import { counterpartOf, groupByApp, linkIn, quickReplies, rich, type OpenWhere, type RichAction } from '../../shared/richnotif'
 import { calm, clock, request, RequestError, useNow, useSnapshotPart } from '../lib/calm'
-import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
+import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, Segmented, useToast } from '../ui/kit'
 import { Conversation, leadPicture, NotifAvatar, NotifButtons, NotifPicture, NotifProgress } from '../ui/RichNotif'
+import { NotifHistory } from './NotifHistory'
+
+type Tab = 'now' | 'history'
+/** Which list shows, kept while the page is left and opened again. */
+let lastTab: Tab = 'now'
 
 /**
  * Dismissals wait out the Undo toast before reaching the phone. Kept outside
@@ -42,6 +47,32 @@ function useDismiss() {
 }
 
 export function Notifications() {
+  const [tab, setTab] = useState<Tab>(lastTab)
+  lastTab = tab
+  const tabs = (
+    <div className="w-[190px]">
+      <Segmented
+        options={[
+          { value: 'now', label: 'Now' },
+          { value: 'history', label: 'History' },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
+    </div>
+  )
+  if (tab === 'history') {
+    return (
+      <Page title="Notifications" trailing={tabs}>
+        <NotifHistory />
+      </Page>
+    )
+  }
+  return <Live tabs={tabs} />
+}
+
+/** What the phone shows right now. */
+function Live({ tabs }: { tabs: ReactNode }) {
   const notifications = useSnapshotPart((s) => s.phone?.notifications)
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
   useNow(30_000)
@@ -49,7 +80,15 @@ export function Notifications() {
   const items = (notifications ?? []).filter((item) => !hidden.has(item.key))
   const clearAll = () => dismiss(items.map((item) => item.key), items.length === 1 ? `Dismissed ${items[0].appName}` : `Cleared ${items.length} notifications`)
   return (
-    <Page title="Notifications" trailing={connected && items.length ? <Pill onClick={clearAll}>Clear all</Pill> : null}>
+    <Page
+      title="Notifications"
+      trailing={
+        <div className="flex items-center gap-2">
+          {connected && items.length ? <Pill onClick={clearAll}>Clear all</Pill> : null}
+          {tabs}
+        </div>
+      }
+    >
       <AwayNote />
       {!items.length ? (
         <Empty title="Nothing waiting" />
