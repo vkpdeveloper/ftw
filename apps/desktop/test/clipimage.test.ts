@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { fitWithin, rawImageType, sampledHash } from '../src/main/clipimage'
+import { fitWithin, isPng, rawImageType, sampledHash } from '../src/main/clipimage'
 
 const raw = (name: string) => `electron application/osclipboard;format="${name}"`
 
@@ -26,4 +26,10 @@ describe('clipboard images', () => {
     expect(fitWithin(8192, 2000)).toEqual({ width: 4096, height: 1000 })
     expect(fitWithin(100, 10_000)).toEqual({ width: 41, height: 4096 })
   })
+})
+
+test('a PNG is told from a JPEG by its first bytes', () => {
+  expect(isPng(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]))).toBe(true)
+  expect(isPng(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0]))).toBe(false)
+  expect(isPng(new Uint8Array([0x89, 0x50, 0x4e]))).toBe(false)
 })

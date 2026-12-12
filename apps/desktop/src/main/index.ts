@@ -34,6 +34,7 @@ import { DesktopDeep } from './deep'
 import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSendText, setSendMenus, startSendTo } from './sendto'
 import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
+import { listSync } from '../shared/notesync'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd, quietWithPhone } from './dnd'
 import { connectNotice } from './notices'
@@ -52,11 +53,11 @@ import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
 import { safeToOpen } from './safeopen'
-import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
+import { MAX_BYTES, fitWithin, isPng, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
 import { downloadEntries, uploadPaths } from './phonefiles'
-import { SEGMENT, parseRange, partialHeaders } from './range'
+import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
@@ -367,6 +368,8 @@ const IMAGE_REQUESTS = {
   photo: (id: string) => ['photos.thumb', { photoId: id }],
   chat: (id: string) => ['chats.thumb', { attachmentId: id }],
   icon: (id: string) => ['app.icon', { pkg: id }],
+  // Part ids stay with their picture, so a thumbnail is asked for once.
+  mms: (id: string) => ['sms.thumb', { partId: id }],
 } as const satisfies Record<ImageKind, (id: string) => [RequestType, object]>
 
 /** A thumbnail or icon from the disk cache, else from the phone when it is connected. */
@@ -561,8 +564,11 @@ function receiveClipImage(peer: Peer, offer: FileOffer) {
       if (size <= MAX_BYTES) chunks.push(chunk)
     },
     end: async (ok) => {
-      const png = Buffer.concat(chunks)
-      if (!ok || size > MAX_BYTES || nativeImage.createFromBuffer(png).isEmpty()) return
+      const bytes = Buffer.concat(chunks)
+      const image = ok && size <= MAX_BYTES ? nativeImage.createFromBuffer(bytes) : null
+      if (!image || image.isEmpty()) return
+      // With clipjpeg a photo comes as the JPEG it is; the clipboard takes PNG.
+      const png = isPng(bytes) ? bytes : image.toPNG()
       while (clipBusy) await new Promise((resolve) => setTimeout(resolve, 50))
       clipBusy = true
       try {
@@ -617,11 +623,10 @@ function startClipboardWatch() {
 
 async function refreshSync(link: PhoneLink, kind: SyncKind) {
   try {
-    const reply = await link.peer?.request('sync.list', { kind })
-    if (!reply || !Array.isArray(reply.items)) return
-    const items = (reply.items as unknown[]).filter(
-      (i): i is SyncItem => !!i && typeof i === 'object' && typeof (i as SyncItem).id === 'string',
-    )
+    const peer = link.peer
+    if (!peer) return
+    const items = await listSync((params) => peer.request('sync.list', params), kind, syncCache[link.phone.id]?.[kind]?.items)
+    if (!items) return
     syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items, at: Date.now() } }
     writeJson('sync-cache.json', syncCache)
     changed()
@@ -732,9 +737,12 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'sync.changed':
       if (typeof message.kind === 'string') void refreshSync(link, message.kind as SyncKind)
       return
-    case 'sms.new':
-      push({ type: 'sms' })
+    case 'sms.new': {
+      const sms: Extract<PushEvent, { type: 'sms' }> = { type: 'sms', phoneId: link.phone.id }
+      if (message.message && typeof message.message === 'object') sms.message = message.message as typeof sms.message
+      push(sms)
       return
+    }
     case 'calllog.changed':
       push({ type: 'calllog' })
       return
@@ -924,7 +932,13 @@ async function serveVideo(item: PhoneItem, header: string | null): Promise<Respo
   if (!peer || item.kind === 'file') return new Response(null, { status: 404 })
   const ask = async (offset: number, length: number) =>
     (await peer.request('photos.get', { photoId: item.id, offset, length }, { timeoutMs: 20_000 })) as unknown as MediaPart
-  let part: MediaPart | null
+  // Taken at once, so a segment asked for ahead gathers its bytes while the player plays the one before.
+  const segmentOf = (part: MediaPart): Segment => {
+    const bytes = new SegmentBytes()
+    peer.acceptStream(part.stream, { data: (chunk) => bytes.push(new Uint8Array(chunk)), end: (ok) => bytes.end(ok) })
+    return { length: part.length ?? part.size, bytes, cancel: () => peer.cancelIncoming(part.stream) }
+  }
+  let part: MediaPart
   try {
     part = await ask(range.first, range.last === null ? SEGMENT : Math.min(SEGMENT, range.last - range.first + 1))
   } catch {
@@ -932,36 +946,13 @@ async function serveVideo(item: PhoneItem, header: string | null): Promise<Respo
   }
   const { size, mime } = part
   const last = Math.min(range.last ?? size - 1, size - 1)
-  let next = range.first
-  let current: number | null = null
-  let cancelled = false
-  // One segment per pull: the next is asked for only once the player has
-  // taken what came before, so at most one segment waits in memory.
+  const reader = new SegmentReader(segmentOf(part), range.first, last, async (offset, length) => segmentOf(await ask(offset, length)))
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const segment = part ?? (await ask(next, Math.min(SEGMENT, last - next + 1)))
-      part = null
-      if (cancelled) {
-        // The player let go while this was asked for: take the stream only to stop it.
-        peer.acceptStream(segment.stream, { data: () => {}, end: () => {} })
-        return peer.cancelIncoming(segment.stream)
-      }
-      next += segment.length ?? segment.size
-      current = segment.stream
-      await new Promise<void>((resolve, reject) =>
-        peer.acceptStream(segment.stream, {
-          data: (chunk) => controller.enqueue(new Uint8Array(chunk)),
-          end: (ok) => (ok ? resolve() : reject(new Error('The phone stopped the video'))),
-        }),
-      )
-      current = null
-      if (next > last) controller.close()
+      if (await reader.pull((chunk) => controller.enqueue(chunk))) controller.close()
     },
     // The player moved on (a seek, or the viewer closed): stop the phone sending the rest.
-    cancel: () => {
-      cancelled = true
-      if (current !== null) peer.cancelIncoming(current)
-    },
+    cancel: () => reader.stop(),
   })
   return new Response(body, { status: 206, headers: partialHeaders(range.first, last, size, mime || mimeOf(item.name)) })
 }
@@ -1680,9 +1671,19 @@ function watchNetwork() {
         .map((i) => i?.address),
     )
   let last = signature()
+  let pending: string | null = null
   setInterval(() => {
     const now = signature()
-    if (now === last) return
+    if (now === last) {
+      pending = null
+      return
+    }
+    // Act once the new addresses held for a second, so a blip while the Wi-Fi reconnects drops nothing.
+    if (now !== pending) {
+      pending = now
+      return
+    }
+    pending = null
     last = now
     const addresses = localAddresses()
     // Find the phone on the new network first, then move sessions to the better route.
@@ -1693,7 +1694,7 @@ function watchNetwork() {
       link.kick()
       void link.reroute(addresses)
     }
-  }, 5000)
+  }, 1000)
   powerMonitor.on('resume', () => {
     lastResume = Date.now()
     void discovery.refresh()
@@ -1742,11 +1743,15 @@ void app.whenReady().then(async () => {
 
   protocol.handle(ITEM_SCHEME, serveItem)
   protocol.handle(IMAGE_SCHEME, serveImage)
+  discovery.links = () => [...links.values()].map((l) => ({ id: l.phone.id, name: l.phone.name, host: l.sessionHost }))
   discovery.onChange = () => {
     changed()
-    // A phone that turned up on this Wi-Fi: dial it there if its session runs over Tailscale.
+    // A phone that turned up: dial it now if it is away, or move it to this Wi-Fi if its session runs over Tailscale.
     const addresses = localAddresses()
-    for (const link of links.values()) void link.reroute(addresses)
+    for (const link of links.values()) {
+      link.discovered()
+      void link.reroute(addresses)
+    }
   }
   discovery.start()
   if (local) for (const phone of phones) addLink(phone).start()

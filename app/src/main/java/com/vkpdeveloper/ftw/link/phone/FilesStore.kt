@@ -14,6 +14,8 @@ import com.vkpdeveloper.ftw.link.LinkError
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Shared storage through plain files, which All files access opens up.
@@ -22,7 +24,6 @@ import java.io.File
  * before it touches storage.
  */
 object FilesStore {
-    private const val PAGE = 500
     private const val DENIED = "denied"
     private const val NOT_FOUND = "not_found"
     private const val BUSY = "busy"
@@ -97,14 +98,20 @@ object FilesStore {
         return file
     }
 
+    /** One stat call on 8.0+; older versions, or a path nio refuses, ask [File] for each field. */
     fun entry(file: File): JSONObject {
-        val dir = file.isDirectory
+        val attrs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { Files.readAttributes(file.toPath(), BasicFileAttributes::class.java) }.getOrNull()
+        } else {
+            null
+        }
+        val dir = attrs?.isDirectory ?: file.isDirectory
         val json = JSONObject()
             .put("name", file.name)
             .put("path", file.path)
             .put("dir", dir)
-            .put("size", if (dir) 0L else file.length())
-            .put("modified", file.lastModified())
+            .put("size", if (dir) 0L else attrs?.size() ?: file.length())
+            .put("modified", attrs?.lastModifiedTime()?.toMillis() ?: file.lastModified())
         if (!dir) mime(file.name)?.let { json.put("mime", it) }
         return json
     }
@@ -114,13 +121,14 @@ object FilesStore {
         return if (ext.isEmpty()) null else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
     }
 
-    fun list(context: Context, path: String, offset: Int): String {
+    /** Every entry of a folder, sorted by name, read and sorted once. */
+    fun list(context: Context, path: String): JSONObject {
         val dir = folder(context, path)
         val files = dir.listFiles() ?: throw LinkError(FAILED, "Could not read that folder")
         files.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         val entries = JSONArray()
-        files.drop(offset.coerceAtLeast(0)).take(PAGE).forEach { entries.put(entry(it)) }
-        return JSONObject().put("path", dir.path).put("total", files.size).put("entries", entries).toString()
+        files.forEach { entries.put(entry(it)) }
+        return JSONObject().put("path", dir.path).put("entries", entries)
     }
 
     fun stat(context: Context, path: String): String = entry(existing(context, path)).toString()

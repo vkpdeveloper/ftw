@@ -11,6 +11,8 @@ import com.vkpdeveloper.ftw.clipboard.ClipImages
 import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.util.concurrent.Executors
 
 /**
  * `clipboard` and `links`.
@@ -26,6 +28,7 @@ import java.io.File
  */
 object LinkClipboard {
     private val main = Handler(Looper.getMainLooper())
+    private val senders = Executors.newCachedThreadPool()
     /** The last text a computer set, so it is not sent straight back when ftw sees it. */
     @Volatile private var fromComputer: String? = null
 
@@ -34,6 +37,9 @@ object LinkClipboard {
 
     /** `hello.features` name for images on the clipboard; computers without it never get one. */
     const val IMAGE_FEATURE = "clipimage"
+
+    /** A computer that lists this takes a clipboard image as JPEG too; others only ever get PNG. */
+    const val JPEG_FEATURE = "clipjpeg"
 
     /** A computer lists this only while its Share clipboard switch is on. */
     private const val SHARING_FEATURE = "clipboard"
@@ -71,14 +77,46 @@ object LinkClipboard {
     }
 
     /**
-     * Sends a PNG to every connected computer that takes clipboard images;
-     * how many got it. Reads [png] right away, so it may be deleted after.
-     * Blocking.
+     * Sends a stored clipboard image to every connected computer that takes
+     * clipboard images; how many got it. A JPEG goes as it is to computers
+     * that take JPEG and as a PNG copy to the rest. Opens [image] right away,
+     * so it may be deleted after. Blocking.
      */
-    fun sendImage(png: File, to: List<LinkConnection> = Link.readyConnections): Int {
+    fun sendImage(image: File, to: List<LinkConnection> = Link.readyConnections): Int {
         val connections = to.filter { IMAGE_FEATURE in it.remoteFeatures }
-        if (connections.isNotEmpty()) LinkFiles.sendClipImage(png.readBytes(), connections)
+        if (connections.isEmpty()) return 0
+        if (ClipImages.isPng(image)) {
+            offer(image, "image/png", connections)
+            return connections.size
+        }
+        val (jpeg, png) = connections.partition { JPEG_FEATURE in it.remoteFeatures }
+        if (jpeg.isNotEmpty()) offer(image, "image/jpeg", jpeg)
+        if (png.isNotEmpty()) {
+            val copy = ClipImages.pngCopy(Link.context, image)
+            if (copy == null) return jpeg.size
+            try {
+                offer(copy, "image/png", png)
+            } finally {
+                // Already open for each send, so it can go now.
+                copy.delete()
+            }
+        }
         return connections.size
+    }
+
+    /** One open stream per computer, sent in the background; the file is never read whole into memory. */
+    private fun offer(file: File, mime: String, connections: List<LinkConnection>) {
+        val size = file.length()
+        val name = if (mime == "image/png") "Clipboard.png" else "Clipboard.jpg"
+        connections.forEach { connection ->
+            val input = runCatching { FileInputStream(file) }.getOrNull() ?: return@forEach
+            val stream = connection.newStreamId()
+            connection.send(
+                JSONObject().put("t", "file.offer").put("stream", stream).put("name", name)
+                    .put("size", size).put("mime", mime).put("clip", true),
+            )
+            senders.execute { connection.sendStream(stream, input) }
+        }
     }
 
     /** ftw saw a copy while it had focus. */

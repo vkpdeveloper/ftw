@@ -18,6 +18,7 @@ const TAGLEN = 16
 export const MAX_MESSAGE = 65535
 // The spec reserves 2^64-1; the companion protocol closes well before that.
 const MAX_NONCE = 2n ** 63n
+const EMPTY = Buffer.alloc(0)
 
 const PKCS8_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex')
 const SPKI_PREFIX = Buffer.from('302a300506032b656e032100', 'hex')
@@ -81,10 +82,26 @@ export class CipherState {
 
   encryptWithAd(ad: Buffer, plaintext: Buffer): Buffer {
     if (!this.k) return plaintext
+    return this.seal(ad, plaintext, null)
+  }
+
+  /** A transport frame in one buffer: the 2-byte length, then the message encrypted with an empty AD. */
+  encryptFrame(plaintext: Buffer): Buffer {
+    if (!this.k) throw new Error('no key')
+    if (plaintext.length + TAGLEN > MAX_MESSAGE) throw new Error(`frame too long: ${plaintext.length + TAGLEN}`)
+    const header = Buffer.allocUnsafe(2)
+    header.writeUInt16BE(plaintext.length + TAGLEN)
+    return this.seal(EMPTY, plaintext, header)
+  }
+
+  private seal(ad: Buffer, plaintext: Buffer, header: Buffer | null): Buffer {
     if (this.n >= MAX_NONCE) throw new Error('nonce exhausted')
-    const cipher = createCipheriv('aes-256-gcm', this.k, nonce(this.n))
+    const cipher = createCipheriv('aes-256-gcm', this.k!, nonce(this.n))
     cipher.setAAD(ad)
-    const out = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()])
+    const body = cipher.update(plaintext)
+    const final = cipher.final()
+    const parts = [body, final, cipher.getAuthTag()]
+    const out = Buffer.concat(header ? [header, ...parts] : parts)
     this.n += 1n
     return out
   }

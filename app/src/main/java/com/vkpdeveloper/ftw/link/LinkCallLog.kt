@@ -49,10 +49,13 @@ object LinkCallLog {
         runCatching { context.applicationContext.contentResolver.unregisterContentObserver(current) }
     }
 
-    /** `calllog.list`: newest first, with contact names where the call log's cached name is missing. */
-    fun list(context: Context, before: Long, limit: Int): JSONObject {
+    /**
+     * `calllog.list`: newest first, with contact names where the call log's cached name is missing.
+     * [after] keeps to calls from that time on, so a computer that has the list asks only for its newest end.
+     */
+    fun list(context: Context, before: Long, limit: Int, after: Long = 0): JSONObject {
         CallsStore.check(context)
-        val result = CallsStore.history(context, before, limit.coerceIn(1, 500))
+        val result = CallsStore.history(context, before, limit.coerceIn(1, 500), after)
         val calls = result.optJSONArray("calls")
         if (calls != null) {
             for (i in 0 until calls.length()) {

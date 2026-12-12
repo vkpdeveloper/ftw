@@ -12,6 +12,8 @@ export const FEATURES = [
   'calllog',
   'clipboard',
   'clipimage',
+  /** Computer only: a clipboard image may come as JPEG (a photo stays as taken); the computer turns it into PNG. */
+  'clipjpeg',
   'files',
   'links',
   'photos',
@@ -435,7 +437,8 @@ export interface Requests {
   'call.decline': [Empty, Empty]
   'call.dial': [{ number: string }, Empty]
   'contacts.search': [{ q: string }, { contacts: Contact[] }]
-  'calllog.list': [{ before?: number; limit?: number }, { calls: CallLogEntry[] }]
+  /** [after]: only calls from that time on, for an update of a list already kept. Older phones ignore it and send their whole list. */
+  'calllog.list': [{ before?: number; after?: number; limit?: number }, { calls: CallLogEntry[] }]
   'photos.recent': [{ limit?: number; before?: number }, { photos: Photo[] }]
   'photos.thumb': [{ photoId: string }, { data: string }]
   'photos.get': [{ photoId: string; offset?: number; length?: number }, MediaPart]

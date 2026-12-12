@@ -57,8 +57,8 @@ data class LinkUiState(
 object Link {
     private const val TAG = "Link"
     private const val PAIRING_WINDOW_MS = 2 * 60_000L
-    private const val PING_EVERY_S = 20L
-    private const val SILENT_LIMIT_MS = 60_000L
+    private const val CHECK_EVERY_S = 20L
+    internal const val SILENT_LIMIT_MS = 60_000L
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -110,7 +110,7 @@ object Link {
         mutable.update { it.copy(listening = true) }
         Thread({ acceptLoop(socket) }, "link-accept").apply { isDaemon = true }.start()
         register()
-        pinger = timer.scheduleWithFixedDelay(::pingAll, PING_EVERY_S, PING_EVERY_S, TimeUnit.SECONDS)
+        pinger = timer.scheduleWithFixedDelay(::dropSilent, CHECK_EVERY_S, CHECK_EVERY_S, TimeUnit.SECONDS)
     }
 
     @Synchronized
@@ -163,13 +163,19 @@ object Link {
         runCatching { app.getSystemService(NsdManager::class.java)?.unregisterService(listener) }
     }
 
-    private fun pingAll() {
+    /**
+     * Computers ping every 10 s (every 20 s before), and the phone answers
+     * each, so the phone sends no pings of its own: it only drops a
+     * connection that went quiet for longer than any computer pings.
+     */
+    private fun dropSilent() {
         val now = System.currentTimeMillis()
         connections.forEach { connection ->
-            if (now - connection.lastReceivedAt > SILENT_LIMIT_MS) connection.close()
-            else if (connection.ready) connection.send(JSONObject().put("t", "ping"))
+            if (isSilent(connection.lastReceivedAt, now)) connection.close()
         }
     }
+
+    internal fun isSilent(lastReceivedAt: Long, now: Long): Boolean = now - lastReceivedAt > SILENT_LIMIT_MS
 
     // ── pairing ──────────────────────────────────────────────────────────────
 
