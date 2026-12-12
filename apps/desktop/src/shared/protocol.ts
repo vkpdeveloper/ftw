@@ -40,10 +40,14 @@ export const FEATURES = [
   'screen',
   /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
   'control',
+  /** Phone: with control, it takes the keyboard's text, keys and shortcuts in order in one message (control.input). */
+  'typing',
   /** Photos, document scans and the live camera; see camera.* below. */
   'camera',
   /** Computer only: it acks live video (screen and camera streams) every 32 KB, so the phone keeps less video in flight. */
   'liveAck',
+  /** Computer only: the phone may lower the mirror's bit rate below what `screen.start` / `screen.set` asked for while the link falls behind, and raise it back as it keeps up. */
+  'adaptiveBitrate',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -374,6 +378,17 @@ export interface ScreenStarted {
   keyFrames?: boolean
   /** Newer phones (Android 8+): control.touch moves one finger on the phone as the pointer moves. */
   touch?: boolean
+  /** Newer phones: whether the low-latency encoder test mode runs. Left out by phones without it. */
+  lowLatency?: boolean
+}
+
+/**
+ * The answer to a control.touch press. Newer phones, asked with `time: true`,
+ * add [ptsUs]: when the finger went down, on the video stream's clock, so the
+ * first picture at or after it is the first captured after the touch.
+ */
+export interface TouchDown {
+  ptsUs?: number
 }
 
 /** A part of a touch sent as it happens (control.touch): the press, a move, the release, or a release the window lost. */
@@ -394,6 +409,18 @@ export type ControlKey =
   | 'select_all'
   | 'copy'
   | 'cut'
+
+/** A key control.input takes: every ControlKey, and undo, redo and the page keys. */
+export type InputKey = ControlKey | 'undo' | 'redo' | 'page_up' | 'page_down'
+
+/**
+ * One part of a control.input, in the order typed. Text is committed at the
+ * cursor after taking back [replace] UTF-16 units before it (an accent the
+ * input method replaced). A key is pressed [count] times (a held key), with
+ * Shift held when [shift] (selecting), moving or deleting a word, to the
+ * line's start or end, or to the text's start or end with [by].
+ */
+export type InputOp = { text: string; replace?: number } | { key: InputKey; shift?: boolean; by?: 'word' | 'line' | 'doc'; count?: number }
 
 /** A phone button or system action. */
 export type ControlNav = 'back' | 'home' | 'recents' | 'notifications' | 'quick_settings' | 'lock' | 'volume_up' | 'volume_down'
@@ -492,20 +519,25 @@ export interface Requests {
   ]
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
-  /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. */
-  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number }, ScreenStarted]
-  /** Newer phones: a new size or bit rate for the running share, and keeping the phone awake while controlled. */
-  'screen.set': [{ maxSize?: number; bitrate?: number; awake?: boolean }, { width: number; height: number; awake?: boolean }]
+  /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. [lowLatency]: the encoder test mode (newer phones). */
+  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; lowLatency?: boolean }, ScreenStarted]
+  /** Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, and the encoder test mode. */
+  'screen.set': [
+    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean },
+    { width: number; height: number; awake?: boolean; lowLatency?: boolean },
+  ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]
   /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
   /** [wait]: newer phones answer once the gesture has played, so the next one never cuts it off. */
   'control.gesture': [{ path: number[]; wait?: boolean }, Empty]
   /** Newer phones (touch in the screen.start reply): the press of a touch sent as it happens. Its moves and release are events (Actions.controlTouch). */
-  'control.touch': [{ phase: 'down'; path: number[] }, Empty]
+  'control.touch': [{ phase: 'down'; path: number[]; time?: boolean }, TouchDown]
   'control.text': [{ text: string }, Empty]
   'control.key': [{ key: ControlKey }, Empty]
   'control.nav': [{ action: ControlNav }, Empty]
+  /** Phones that list typing: what the keyboard typed since the last one, in order. */
+  'control.input': [{ ops: InputOp[] }, Empty]
   /** Newer phones: ends control for this share, like a tap on the phone's pill. */
   'control.stop': [Empty, Empty]
 

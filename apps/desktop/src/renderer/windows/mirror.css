@@ -391,6 +391,20 @@
   pointer-events: auto;
 }
 
+/* The delay readout, beside the phone buttons when the window menu turns it on. */
+.mf-delay {
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--mf-chip);
+  color: var(--mf-quiet);
+  box-shadow: var(--mf-chip-ring);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+
 .mf-nav {
   display: flex;
   gap: 2px;
