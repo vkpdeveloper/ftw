@@ -27,7 +27,8 @@ import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
 import type { DropResult } from './mirrordrop'
 
-export type PathKind = 'lan' | 'tailscale'
+/** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). */
+export type PathKind = 'lan' | 'tailscale' | 'usb'
 export type OsName = 'darwin' | 'linux' | 'win32'
 
 /** Paper is the flat black or white look; Liquid glass is macOS only. */
@@ -96,6 +97,8 @@ export interface Candidate {
   tailscaleName?: string
   /** Its Tailscale address when [host] is a Wi-Fi one; pairing tries it if Wi-Fi does not answer. */
   tailscaleHost?: string
+  /** Its forwarded USB address, when it is plugged in too. */
+  usbHost?: string
   paired: boolean
 }
 
@@ -163,6 +166,8 @@ export interface Snapshot {
     activity?: string
     /** Why pairing is off: no safe place for the key. */
     keys?: string
+    /** How to use the USB cable, or how it is going (main/usb.ts usbNote). */
+    usb?: string
   }
   version: string
   fingerprint: string
@@ -341,6 +346,8 @@ export interface Actions {
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
   /** A move or the release of a touch whose press went as control.touch: sent to the phone as is, with no answer to wait for. */
   controlTouch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
+  /** The same for a pinch whose press went as control.pinch. */
+  controlPinch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */

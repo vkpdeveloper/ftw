@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RequestOutcome, VirtualCameraStatus } from '../../shared/bridge'
 import type { CameraState } from '../../shared/protocol'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets } from '../../shared/video'
+import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { calm, request, usePush } from '../lib/calm'
 import { Pill, RoundButton, Switch } from '../ui/kit'
 
@@ -33,6 +34,8 @@ export function PhoneCamera() {
   const assembler = useRef(new AccessUnitAssembler())
   const config = useRef<Uint8Array | null>(null)
   const waitingForKey = useRef(true)
+  /** Key frames go in with an SPS that says no frame waits to be reordered; off if a decoder fails on it before its first frame. */
+  const lowDelay = useRef(true)
   /** Newer phones send a key frame when asked; older ones are waited for. */
   const keys = useRef<KeyFrameAsker | null>(null)
 
@@ -66,8 +69,10 @@ export function PhoneCamera() {
   const ensureDecoder = (codec: string) => {
     if (decoder.current && decoder.current.state !== 'closed') return decoder.current
     const ctx = canvas.current?.getContext('2d', { desynchronized: true, alpha: false })
+    let shown = false
     const d = new VideoDecoder({
       output: (frame) => {
+        shown = true
         const el = canvas.current
         if (el && ctx) {
           const rotation = state.current?.rotation ?? 0
@@ -91,6 +96,8 @@ export function PhoneCamera() {
         frame.close()
       },
       error: () => {
+        // Failed before showing anything: go on with the phone's own SPS, untouched.
+        if (!shown) lowDelay.current = false
         decoder.current = null
         waitingForKey.current = true
         keys.current?.ask()
@@ -136,6 +143,8 @@ export function PhoneCamera() {
         data.set(config.current)
         data.set(unit.data, config.current.length)
       }
+      // No frame waits to be reordered, so the decoder shows each one at once.
+      if (unit.key && lowDelay.current) data = lowDelayAnnexB(data)
       waitingForKey.current = false
       d.decode(new EncodedVideoChunk({ type: unit.key ? 'key' : 'delta', timestamp: unit.ptsUs, data }))
     }

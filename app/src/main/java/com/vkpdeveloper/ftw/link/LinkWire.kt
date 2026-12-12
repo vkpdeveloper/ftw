@@ -66,10 +66,15 @@ object LinkWire {
         return (value % 1_000_000).toString().padStart(6, '0')
     }
 
-    enum class Path(val label: String) { WIFI("Same Wi-Fi"), TAILSCALE("Tailscale") }
+    enum class Path(val label: String) { WIFI("Same Wi-Fi"), TAILSCALE("Tailscale"), USB("USB cable") }
 
-    /** Tailscale hands out 100.64.0.0/10 and fd7a:115c:a1e0::/48; everything else counts as the local network. */
+    /**
+     * Tailscale hands out 100.64.0.0/10 and fd7a:115c:a1e0::/48. A computer on
+     * this phone's own loopback came through `adb forward` over the USB cable.
+     * Everything else counts as the local network.
+     */
     fun pathOf(address: InetAddress): Path {
+        if (address.isLoopbackAddress) return Path.USB
         val bytes = address.address
         val tailscale = when (address) {
             is Inet4Address -> bytes[0].toInt() and 0xFF == 100 && bytes[1].toInt() and 0xC0 == 64

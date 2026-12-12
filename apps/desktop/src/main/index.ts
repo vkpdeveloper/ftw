@@ -27,6 +27,7 @@ import { Readable } from 'node:stream'
 import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, tailnetNameOf } from './discovery'
+import { usbNote } from './usb'
 import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
 import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
@@ -36,6 +37,7 @@ import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { listSync } from '../shared/notesync'
 import { touchEvent } from '../shared/touch'
+import { pinchEvent } from '../shared/pinch'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd, quietWithPhone } from './dnd'
 import { connectNotice } from './notices'
@@ -231,7 +233,7 @@ function snapshot(): Snapshot {
     settings,
     nearby: nearby.status(),
     transfers: transfers.list,
-    notes,
+    notes: { ...notes, usb: usbNote(discovery.usb.state()) },
     version: app.getVersion(),
     fingerprint: local ? fingerprint(local.key.publicKey) : '',
     extensionConnected: deep.extensionConnected,
@@ -1553,6 +1555,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const peer = mirrorPeer
     if (!peer || !fromMirror(event)) return
     const message = touchEvent(phase, path)
+    if (message) peer.send(message)
+  },
+  async controlPinch(phase, path) {
+    // As controlTouch, for the two fingers of a pinch.
+    const peer = mirrorPeer
+    if (!peer || !fromMirror(event)) return
+    const message = pinchEvent(phase, path)
     if (message) peer.send(message)
   },
   banner: (id, what) => {
