@@ -61,7 +61,7 @@ import { downloadEntries, uploadPaths } from './phonefiles'
 import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
-import { PeerError, type Peer, type Wire } from '../core/peer'
+import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
 import type { Actions, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
 import { addRecent } from './recentCalls'
@@ -1044,7 +1044,7 @@ async function requestFor<K extends RequestType>(
   params: RequestParams<K>,
   tag?: string,
 ): Promise<RequestOutcome<K>> {
-  if (t.startsWith('control.') || t === 'screen.set') return controlRequest(event, t, params)
+  if (t.startsWith('control.') || t === 'screen.set' || t === 'screen.key') return controlRequest(event, t, params)
   const link = focused()
   const peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
@@ -1061,10 +1061,14 @@ async function requestFor<K extends RequestType>(
       const win = sendFromWindow(event)
       mirrorStream = data.stream
       mirrorPeer = peer
-      peer.acceptStream(data.stream, {
-        data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
-        end: () => push({ type: 'videoStop' }, win),
-      })
+      peer.acceptStream(
+        data.stream,
+        {
+          data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
+          end: () => push({ type: 'videoStop' }, win),
+        },
+        { ackEvery: LIVE_ACK_EVERY },
+      )
     }
     if (t === 'sync.upsert' || t === 'sync.delete') void refreshSync(link, (params as { kind: SyncKind }).kind)
     if (t === 'sync.list' && Array.isArray(data.items)) {

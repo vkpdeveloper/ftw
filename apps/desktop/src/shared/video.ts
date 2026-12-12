@@ -162,3 +162,24 @@ export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
   return true
 }
+
+/**
+ * Asks the phone for a key frame while a decoder waits for one: at once,
+ * then at most once per [gapMs], so a slow decoder never floods the phone.
+ */
+export class KeyFrameAsker {
+  private last = -Infinity
+
+  constructor(
+    private readonly send: () => void,
+    private readonly gapMs = 1000,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  ask(): void {
+    const t = this.now()
+    if (t - this.last < this.gapMs) return
+    this.last = t
+    this.send()
+  }
+}

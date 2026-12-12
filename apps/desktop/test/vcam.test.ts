@@ -3,8 +3,8 @@ import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
-import { ffmpegArgs, findLoopbacks, frameSize, LOOPBACK_LABEL, LoopbackFeed, pickLoopback, rotationFilter } from '../src/main/vcam'
+import { PassThrough, Writable } from 'node:stream'
+import { ffmpegArgs, findLoopbacks, frameSize, LOOPBACK_LABEL, LoopbackFeed, pickLoopback, queueLimit, rotationFilter } from '../src/main/vcam'
 
 /** A /sys/class/video4linux with one real camera and two loopback ones. */
 function fakeSys() {
@@ -131,4 +131,30 @@ describe('feed', () => {
     runs[1].proc.emit('exit', 0)
     expect(failures.length).toBe(1)
   })
+
+  test('a slow ffmpeg gets a quarter megabyte or two key frames queued, then frames skip to the next key frame', () => {
+    expect(queueLimit(0)).toBe(256 * 1024)
+    expect(queueLimit(200_000)).toBe(400_000)
+    const stdin = new Writable({ highWaterMark: 64 * 1024 * 1024, write: () => {} })
+    const run = (() => {
+      const proc = new EventEmitter() as EventEmitter & { stdin: Writable; stderr: PassThrough; kill: () => void }
+      proc.stdin = stdin
+      proc.stderr = new PassThrough()
+      proc.kill = () => {}
+      return proc
+    }) as never
+    const feed = new LoopbackFeed('/dev/video10', { width: 1280, height: 720 }, () => {}, 'v4l2', run)
+    const big = new Uint8Array(100_000)
+    feed.push(unit(SPS_PPS, false, true))
+    feed.push(unit(KEY, true))
+    const start = stdin.writableLength
+    for (let i = 0; i < 3; i++) feed.push(unit(big, false))
+    expect(stdin.writableLength).toBe(start + 300_000)
+    feed.push(unit(big, false))
+    feed.push(unit(DELTA, false))
+    expect(stdin.writableLength).toBe(start + 300_000)
+    feed.push(unit(KEY, true))
+    expect(stdin.writableLength).toBe(start + 300_000 + SPS_PPS.length + KEY.length)
+  })
 })
+

@@ -1,6 +1,6 @@
 import { BrowserWindow, clipboard, ClipboardItem, nativeImage, shell } from 'electron'
 import { basename, extname } from 'node:path'
-import { PeerError, type Peer, type Wire } from '../core/peer'
+import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import type { CameraShotOutcome, PushEvent, RequestOutcome } from '../shared/bridge'
 import type { UsageFeature, UsageSource } from '../shared/analytics'
 import type { CameraShot, CameraStarted, CameraState, FileOffer, RequestParams } from '../shared/protocol'
@@ -143,22 +143,26 @@ export class PhoneCamera {
     const live: Live = { peer, stream: started.stream, size: frameSize(started.width, started.height), rotation: started.rotation }
     this.live = live
     this.assembler = new AccessUnitAssembler()
-    peer.acceptStream(started.stream, {
-      data: (chunk) => {
-        if (this.live !== live) return
-        const bytes = new Uint8Array(chunk)
-        this.push({ type: 'video', chunk: bytes })
-        // Whole frames are only put together here while meeting apps get them.
-        const feed = this.feed
-        if (feed) for (const unit of this.assembler.push(bytes)) feed.push(unit)
+    peer.acceptStream(
+      started.stream,
+      {
+        data: (chunk) => {
+          if (this.live !== live) return
+          const bytes = new Uint8Array(chunk)
+          this.push({ type: 'video', chunk: bytes })
+          // Whole frames are only put together here while meeting apps get them.
+          const feed = this.feed
+          if (feed) for (const unit of this.assembler.push(bytes)) feed.push(unit)
+        },
+        end: () => {
+          if (this.live !== live) return
+          this.live = null
+          this.stopFeed()
+          this.push({ type: 'videoStop' })
+        },
       },
-      end: () => {
-        if (this.live !== live) return
-        this.live = null
-        this.stopFeed()
-        this.push({ type: 'videoStop' })
-      },
-    })
+      { ackEvery: LIVE_ACK_EVERY },
+    )
     if (this.virtualOn) this.startFeed()
     return { ok: true, data: started }
   }

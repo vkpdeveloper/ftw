@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.hypot
@@ -142,8 +144,12 @@ object LinkControl {
         Link.featuresChanged()
     }
 
-    /** One `control.*` request, already known to be in [REQUESTS]. */
-    fun handle(context: Context, connection: LinkConnection, type: String, m: JSONObject): JSONObject {
+    /**
+     * One `control.*` request, already known to be in [REQUESTS]. A gesture
+     * with `wait` answers once the phone has played it, so the computer never
+     * sends one that cuts off the one before.
+     */
+    suspend fun handle(context: Context, connection: LinkConnection, type: String, m: JSONObject): JSONObject {
         val session = active
         // The computer's own stop, like Stop control in the phone's notification: always allowed, for its own share only.
         if (type == "control.stop") {
@@ -164,7 +170,13 @@ object LinkControl {
                 val (screenW, screenH) = service.screenSize()
                 val plan = plan(points, session.width, session.height, screenW, screenH)
                     ?: throw LinkError.failed("That was outside the phone's screen")
-                if (!service.perform(plan)) throw LinkError.failed("The phone did not take the gesture")
+                if (m.optBoolean("wait")) {
+                    val played = CompletableDeferred<Unit>()
+                    if (!service.perform(plan) { played.complete(Unit) }) throw LinkError.failed("The phone did not take the gesture")
+                    withTimeoutOrNull(waitMs(plan)) { played.await() }
+                } else if (!service.perform(plan)) {
+                    throw LinkError.failed("The phone did not take the gesture")
+                }
             }
             "control.text" -> {
                 val text = m.optString("text").take(MAX_TEXT)
@@ -226,7 +238,11 @@ object LinkControl {
     /** Movement under this share of the frame's diagonal is a press, not a drag. */
     private const val SLOP = 0.012f
     /** A still press this long before moving is a long press then drag (moving icons, selecting text). */
-    private const val HOLD_MS = 350L
+    const val HOLD_MS = 350L
+    /** A click shorter than [HOLD_MS] plays as a tap this long, so the phone answers as soon as the button comes up. */
+    const val TAP_MS = 40L
+    /** Longest a gesture's answer waits for the phone to play it. */
+    private const val MAX_WAIT_MS = 12_000L
     private const val MAX_MS = 10_000L
 
     /** `path` is a flat array: x, y, t, x, y, t… */
@@ -255,12 +271,24 @@ object LinkControl {
         val end = points.last().t.coerceIn(1, MAX_MS)
         val diagonal = hypot(1f, frameH.toFloat() / frameW)
         val moved = points.indexOfFirst { hypot(it.x - start.x, (it.y - start.y) * frameH / frameW) > SLOP * diagonal }
-        if (moved < 0) return Plan.Press(first, end)
+        if (moved < 0) return Plan.Press(first, pressMs(end))
         val holdMs = points[moved - 1].t.coerceIn(0, MAX_MS).let { if (it >= HOLD_MS) it else 0L }
         val moving = points.subList(if (holdMs > 0) moved - 1 else 0, points.size)
         val path = thin(moving).map { toScreen(it.x, it.y, frameW, frameH, screenW, screenH, clamp = true)!! }
         val moveMs = (end - holdMs).coerceIn(10, MAX_MS)
         return Plan.Drag(listOf(first) + path.drop(1), holdMs, moveMs)
+    }
+
+    /** How long a press plays: a click is a quick tap, a long press keeps its length. */
+    fun pressMs(ms: Long): Long = if (ms < HOLD_MS) TAP_MS else ms
+
+    /** How long a `wait` answer waits for [plan] to play, with room for the phone to start it. */
+    fun waitMs(plan: Plan): Long {
+        val playing = when (plan) {
+            is Plan.Press -> plan.ms
+            is Plan.Drag -> plan.holdMs + plan.moveMs
+        }
+        return (playing + 1_000L).coerceAtMost(MAX_WAIT_MS)
     }
 
     private fun thin(points: List<Point>): List<Point> {

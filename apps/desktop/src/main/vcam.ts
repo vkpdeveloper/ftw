@@ -109,8 +109,10 @@ export function ffmpegArgs(target: string, rotation: number, size: { width: numb
   ]
 }
 
-/** Bytes waiting for ffmpeg before frames are dropped instead of adding delay. */
-const MAX_QUEUED = 4 * 1024 * 1024
+/** Bytes waiting for ffmpeg before frames are dropped instead of adding delay: a quarter second or so, and room for two key frames. */
+export function queueLimit(lastKey: number): number {
+  return Math.max(256 * 1024, 2 * lastKey)
+}
 
 /**
  * Feeds access units from the phone into ffmpeg. ffmpeg starts on a key frame,
@@ -120,6 +122,7 @@ export class LoopbackFeed {
   private proc: ChildProcess | null = null
   private config: Uint8Array | null = null
   private waitingForKey = true
+  private lastKey = 0
   private rotation = 0
   private stopped = false
   private stderr = ''
@@ -146,12 +149,13 @@ export class LoopbackFeed {
     const stdin = this.proc?.stdin
     if (!stdin || !stdin.writable) return
     if (this.waitingForKey && !unit.key) return
-    if (stdin.writableLength > MAX_QUEUED && !unit.key) {
+    if (stdin.writableLength > queueLimit(this.lastKey) && !unit.key) {
       // Behind: skip to the next key frame rather than fall further back.
       this.waitingForKey = true
       return
     }
     this.waitingForKey = false
+    if (unit.key) this.lastKey = unit.data.length
     let data = unit.data
     if (unit.key && !unit.config && this.config) {
       data = new Uint8Array(this.config.length + unit.data.length)
