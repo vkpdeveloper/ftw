@@ -638,7 +638,8 @@ object ScreenMirror {
                     val liveAck = LiveVideoGate.FEATURE in connection.remoteFeatures
                     val now = SystemClock.elapsedRealtime()
                     val unacked = connection.unacked(stream)
-                    val step = gate.step(config, key, info.size, unacked, liveAck, bitrate, now)
+                    // The rate the encoder runs at now, not the ceiling: the window is time.
+                    val step = gate.step(config, key, info.size, unacked, liveAck, liveBitrate, now)
                     if (step.askKey) requestKeyFrame(encoder)
                     var sent = 0
                     if (step.send) {
