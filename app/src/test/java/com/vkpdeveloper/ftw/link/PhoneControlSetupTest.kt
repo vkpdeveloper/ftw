@@ -103,7 +103,7 @@ class PhoneControlSetupTest {
     fun `accessibility opens the service's own page`() {
         PhoneControlSetup.openAccessibility(app)
         val started: Intent = shadowOf(app).nextStartedActivity
-        assertEquals(Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS, started.action)
+        assertEquals(PhoneControlSetup.ACTION_ACCESSIBILITY_DETAILS, started.action)
         val component = ComponentName.unflattenFromString(started.getStringExtra(Intent.EXTRA_COMPONENT_NAME)!!)
         assertEquals(ComponentName(app, PhoneControlService::class.java), component)
     }

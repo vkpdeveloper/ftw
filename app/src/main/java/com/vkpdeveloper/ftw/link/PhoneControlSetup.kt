@@ -80,10 +80,13 @@ object PhoneControlSetup {
 
     fun component(context: Context): ComponentName = ComponentName(context, PhoneControlService::class.java)
 
+    /** Android Settings' page for one accessibility service. Not in the public SDK, so phones without it fall back to the list. */
+    const val ACTION_ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
+
     /** The service's own page in Accessibility (Android 12+), or null where Android has none. */
     fun detailsIntent(context: Context): Intent? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Intent(Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS)
+            Intent(ACTION_ACCESSIBILITY_DETAILS)
                 .putExtra(Intent.EXTRA_COMPONENT_NAME, component(context).flattenToString())
         } else {
             null
