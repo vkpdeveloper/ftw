@@ -3,13 +3,21 @@ import {
   Cancel01Icon,
   DashboardSquare01Icon,
   Home01Icon,
+  MinusSignIcon,
   Moon02Icon,
   MoreHorizontalIcon,
   Notification03Icon,
+  PlusSignIcon,
+  Search01Icon,
+  Settings02Icon,
+  SlidersHorizontalIcon,
   SquareIcon,
   SquareLock02Icon,
+  Task01Icon,
+  UserSwitchIcon,
   ViewOffIcon,
   ViewOffSlashIcon,
+  VolumeHighIcon,
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
@@ -37,10 +45,29 @@ import {
   type StreamTarget,
   type Turn,
 } from '../../shared/mirrorframe'
+import {
+  hasMore,
+  isLauncherScreen,
+  launcherMenuState,
+  moreMenu,
+  morePlacement,
+  parseLauncherCaps,
+  parseVolume,
+  pillButtons,
+  pillTip,
+  volumeShare,
+  type LauncherCaps,
+  type LauncherTarget,
+  type MoreMenu,
+  type MoreScreen,
+  type PillButton,
+  type PillId,
+  type Volume,
+} from '../../shared/launcher'
 import type { ControlNav } from '../../shared/protocol'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
-import { calm, request, RequestError, usePush, useSnapshot } from '../lib/calm'
+import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
 import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
@@ -56,13 +83,25 @@ const MAC = navigator.platform.toLowerCase().includes('mac')
 /** Until the phone says, a common phone shape. */
 const UPRIGHT: Size = { width: 1080, height: 2400 }
 
-const NAV: { action: ControlNav; label: string; icon: typeof Home01Icon }[] = [
-  { action: 'back', label: 'Back', icon: ArrowLeft01Icon },
-  { action: 'home', label: 'Home', icon: Home01Icon },
-  { action: 'recents', label: 'Recent apps', icon: SquareIcon },
-  { action: 'notifications', label: 'Notifications', icon: Notification03Icon },
-  { action: 'quick_settings', label: 'Quick settings', icon: DashboardSquare01Icon },
-]
+/** The pill's icons; which buttons show, and what each does, is shared/launcher.ts. */
+const PILL_ICON: Record<PillId, typeof Home01Icon> = {
+  back: ArrowLeft01Icon,
+  home: Home01Icon,
+  recents: SquareIcon,
+  notifications: Notification03Icon,
+  quick_settings: DashboardSquare01Icon,
+  apps: DashboardSquare01Icon,
+  more: SlidersHorizontalIcon,
+}
+
+const MORE_ICON: Record<MoreScreen['screen'], typeof Home01Icon> = {
+  search: Search01Icon,
+  tasks: Task01Icon,
+  settings: Settings02Icon,
+}
+
+/** The More menu's width, before the window narrows it. */
+const MORE_WIDTH = 236
 
 const VEIL_ICON: Record<VeilIcon, typeof Home01Icon> = {
   off: Moon02Icon,
@@ -108,7 +147,14 @@ export function Mirror() {
   const pointerNear = usePointerNear()
   const focused = useWindowFocus()
   const [leaving, setLeaving] = useState(false)
-  const phoneName = useSnapshot().phone?.name
+  const phone = useSnapshot().phone
+  const phoneName = phone?.name
+  const launcher = useHasFeature('launcher')
+  const hasDevice = useHasFeature('device')
+  const hasProfiles = useHasFeature('profiles')
+  /** The phone's launcher.caps: its home screen pages that open now. Null until it answers. */
+  const [caps, setCaps] = useState<LauncherCaps | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
   const still = useRef<HTMLCanvasElement>(null)
   /** Two small copies of the picture, the older one kept for the veil, as the newest may already be the phone going dark. */
   const stills = useRef<{ older: HTMLCanvasElement; newer: HTMLCanvasElement; count: number } | null>(null)
@@ -134,6 +180,27 @@ export function Mirror() {
   const veil = cover?.kind === 'note' ? cover.note : null
   const connecting = cover?.kind === 'connecting'
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
+
+  // What the home screen can open now; a profile can hide Notifications or Tasks, so again when it changes.
+  const profileId = phone?.profile?.id
+  const loadCaps = () => {
+    request('launcher.caps', {}).then(
+      (reply) => setCaps(parseLauncherCaps(reply)),
+      () => {},
+    )
+  }
+  useEffect(() => {
+    if (!live || !launcher) return setCaps(null)
+    loadCaps()
+  }, [live, launcher, profileId])
+
+  const more = moreMenu({
+    launcher: live && launcher,
+    caps,
+    device: hasDevice ? (phone?.device ?? null) : null,
+    profile: hasProfiles ? (phone?.profile ?? null) : null,
+  })
+  const pill = live ? pillButtons({ control, launcher, caps, more: hasMore(more) }) : []
 
   const noteFrame = (width: number, height: number) => {
     setFrame((now) => (now && now.width === width && now.height === height ? now : { width, height }))
@@ -318,7 +385,42 @@ export function Mirror() {
   shootRef.current = shoot
 
   const openMenu = (at?: { x: number; y: number }) => {
-    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0 }, at)
+    setMoreOpen(false)
+    const offered = live && launcher ? launcherMenuState(pill, more) : undefined
+    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, phone: offered }, at)
+  }
+
+  /** What the phone said when it could not do something, or a plain line. */
+  const failed = (e: unknown) => say(e instanceof RequestError && e.message ? e.message : 'The phone could not do that')
+
+  const openScreen = (screen: LauncherTarget) => {
+    setMoreOpen(false)
+    request('launcher.open', { screen }).then(
+      () => {
+        if (screen === 'dnd_access') say('Allow Do not disturb on the phone, then try again.')
+      },
+      failed,
+    )
+  }
+
+  const toggleDnd = () => {
+    const dnd = more.dnd
+    if (!dnd) return
+    if (!dnd.allowed) return openScreen('dnd_access')
+    request('dnd.set', { on: !dnd.on }).catch(failed)
+  }
+
+  const switchProfile = (id: string) => {
+    if (!more.profile?.profiles.some((p) => p.id === id) || more.profile.id === id) return
+    request('profile.set', { profileId: id }).catch(failed)
+  }
+
+  const pressPill = (button: PillButton) => {
+    const run = button.run
+    if (run.kind === 'nav') return controls.nav(run.action)
+    if (run.kind === 'open') return openScreen(run.screen)
+    if (!moreOpen) loadCaps()
+    setMoreOpen((open) => !open)
   }
 
   const run = (what: MirrorDo) => {
@@ -343,6 +445,16 @@ export function Mirror() {
         return
       case 'leave':
         setLeaving(true)
+        return
+      case 'dnd':
+        toggleDnd()
+        return
+    }
+    if (what.startsWith('open:')) {
+      const screen = what.slice('open:'.length)
+      if (isLauncherScreen(screen)) openScreen(screen)
+    } else if (what.startsWith('profile:')) {
+      switchProfile(what.slice('profile:'.length))
     }
   }
 
@@ -427,9 +539,11 @@ export function Mirror() {
   }
   const hole = punchHole(screen, landscape)
   const noteTop = landscape ? 10 : hole.y + hole.height + 10
-  const ui = chromeLayout(win, layout, chrome, MAC, NAV.length)
+  const ui = chromeLayout(win, layout, chrome, MAC, Math.max(1, pill.length))
   // Connecting looks like the phone's own screen, so the controls wait for the pointer; once the share is over they stay.
   const showUi = pointerNear || stage.kind === 'ended'
+  const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
+  const morePlace = morePlacement(win, ui.nav.y, ui.nav.x + ui.nav.width, MORE_WIDTH)
   const name = phoneName?.trim() || 'Phone screen'
 
   const pressKey =
@@ -540,19 +654,39 @@ export function Mirror() {
             </div>
           </div>
 
-          {live && control ? (
+          {pill.length > 0 ? (
             <div data-frame-ui className="mf-fade mf-bottom mf-bar mf-nav absolute" role="toolbar" aria-label="Phone buttons" style={box(ui.nav)}>
-              {NAV.map((b) => (
-                <Tooltip key={b.action}>
+              {pill.map((b) => (
+                <Tooltip key={b.id}>
                   <TooltipTrigger asChild>
-                    <button type="button" aria-label={b.label} style={{ width: ui.navButton, height: ui.navButton }} onClick={() => controls.nav(b.action)}>
-                      <Icon icon={b.icon} size={Math.round(ui.navButton * 0.55)} strokeWidth={1.8} />
+                    <button
+                      type="button"
+                      aria-label={b.label}
+                      data-more-toggle={b.run.kind === 'more' ? true : undefined}
+                      aria-haspopup={b.run.kind === 'more' ? 'dialog' : undefined}
+                      aria-expanded={b.run.kind === 'more' ? moreShown : undefined}
+                      data-open={b.run.kind === 'more' && moreShown ? true : undefined}
+                      style={{ width: ui.navButton, height: ui.navButton }}
+                      onClick={() => pressPill(b)}
+                    >
+                      <Icon icon={PILL_ICON[b.id]} size={Math.round(ui.navButton * 0.55)} strokeWidth={1.8} />
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent side="top">{b.label}</TooltipContent>
+                  <TooltipContent side="top">{pillTip(b)}</TooltipContent>
                 </Tooltip>
               ))}
             </div>
+          ) : null}
+          {moreShown ? (
+            <MorePanel
+              menu={more}
+              place={morePlace}
+              onOpen={openScreen}
+              onDnd={toggleDnd}
+              onProfile={switchProfile}
+              onClose={() => setMoreOpen(false)}
+              onError={failed}
+            />
           ) : null}
         </div>
       </div>
@@ -650,6 +784,192 @@ function FrameButton({
       </TooltipTrigger>
       <TooltipContent side={side}>{label}</TooltipContent>
     </Tooltip>
+  )
+}
+
+/**
+ * More, above the phone buttons: the home screen's Search, Tasks and
+ * Settings, Do not disturb, the profile, and the media volume. Only what the
+ * phone offers this computer shows. Escape or a click elsewhere closes it.
+ */
+function MorePanel({
+  menu,
+  place,
+  onOpen,
+  onDnd,
+  onProfile,
+  onClose,
+  onError,
+}: {
+  menu: MoreMenu
+  place: { x: number; bottom: number; width: number; maxHeight: number }
+  onOpen: (screen: LauncherTarget) => void
+  onDnd: () => void
+  onProfile: (id: string) => void
+  onClose: () => void
+  onError: (e: unknown) => void
+}) {
+  const panel = useRef<HTMLDivElement>(null)
+  const [volume, setVolume] = useState<Volume | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
+  // The volume as it is now, read each time the menu opens.
+  useEffect(() => {
+    if (!menu.volume) return
+    let alive = true
+    request('device.volume', {}).then(
+      (reply) => {
+        if (alive) setVolume(parseVolume(reply))
+      },
+      () => {},
+    )
+    return () => {
+      alive = false
+    }
+  }, [menu.volume])
+
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null
+      if (target && (panel.current?.contains(target) || target.closest('[data-more-toggle]'))) return
+      closeRef.current()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      closeRef.current()
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [])
+
+  const changeVolume = (params: { step?: -1 | 1; level?: number }) => {
+    request('device.volume', params).then((reply) => setVolume(parseVolume(reply)), onError)
+  }
+
+  const dnd = menu.dnd
+  const profile = menu.profile
+  return (
+    <div
+      ref={panel}
+      data-frame-ui
+      className="mf-more"
+      role="dialog"
+      aria-label="More for the phone"
+      style={{ left: place.x, bottom: place.bottom, width: place.width, maxHeight: place.maxHeight }}
+    >
+      {menu.screens.length ? (
+        <div className="mf-more-pages">
+          {menu.screens.map((s) => (
+            <Tooltip key={s.screen}>
+              <TooltipTrigger asChild>
+                <button type="button" className="mf-more-page" onClick={() => onOpen(s.screen)}>
+                  <Icon icon={MORE_ICON[s.screen]} size={18} strokeWidth={1.8} />
+                  <span>{s.label}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">{s.tip}</TooltipContent>
+            </Tooltip>
+          ))}
+        </div>
+      ) : null}
+      {dnd ? (
+        <div className="mf-more-row">
+          <span className="mf-more-icon" aria-hidden>
+            <Icon icon={Moon02Icon} size={16} strokeWidth={1.8} />
+          </span>
+          <span className="mf-more-label">
+            Do not disturb
+            {dnd.allowed ? null : <span className="mf-more-sub">{dnd.reason}</span>}
+          </span>
+          {dnd.allowed ? (
+            <button type="button" role="switch" aria-checked={dnd.on} aria-label="Do not disturb" className="mf-switch" data-on={dnd.on} onClick={onDnd}>
+              <i />
+            </button>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button type="button" className="mf-more-link" onClick={onDnd}>
+                  Allow
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Open Do not disturb access on the phone</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      ) : null}
+      {profile ? (
+        <div className="mf-more-row mf-more-wrap" role="group" aria-label="Profile">
+          <span className="mf-more-icon" aria-hidden>
+            <Icon icon={UserSwitchIcon} size={16} strokeWidth={1.8} />
+          </span>
+          <div className="mf-more-profiles">
+            {profile.profiles.map((p) => (
+              <button key={p.id} type="button" className="mf-more-profile" aria-pressed={p.id === profile.id} onClick={() => onProfile(p.id)}>
+                {p.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {menu.volume && volume ? <VolumeRow volume={volume} onChange={changeVolume} /> : null}
+    </div>
+  )
+}
+
+/** The media volume: a step down, the level (click or arrow keys to set it), a step up. */
+function VolumeRow({ volume, onChange }: { volume: Volume; onChange: (params: { step?: -1 | 1; level?: number }) => void }) {
+  const share = volumeShare(volume)
+  return (
+    <div className="mf-more-row mf-more-volume">
+      <span className="mf-more-icon" aria-hidden>
+        <Icon icon={VolumeHighIcon} size={16} strokeWidth={1.8} />
+      </span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button type="button" className="mf-more-step" aria-label="Volume down" disabled={volume.level <= volume.min} onClick={() => onChange({ step: -1 })}>
+            <Icon icon={MinusSignIcon} size={14} strokeWidth={2} />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="top">Volume down</TooltipContent>
+      </Tooltip>
+      <div
+        className="mf-volume"
+        role="slider"
+        tabIndex={0}
+        aria-label="Media volume"
+        aria-valuemin={volume.min}
+        aria-valuemax={volume.max}
+        aria-valuenow={volume.level}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          const at = r.width > 0 ? (e.clientX - r.left) / r.width : 0
+          onChange({ level: Math.round(volume.min + Math.min(1, Math.max(0, at)) * (volume.max - volume.min)) })
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') onChange({ step: 1 })
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') onChange({ step: -1 })
+          else return
+          e.preventDefault()
+        }}
+      >
+        <i style={{ width: `${Math.round(share * 100)}%` }} />
+      </div>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button type="button" className="mf-more-step" aria-label="Volume up" disabled={volume.level >= volume.max} onClick={() => onChange({ step: 1 })}>
+            <Icon icon={PlusSignIcon} size={14} strokeWidth={2} />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="top">Volume up</TooltipContent>
+      </Tooltip>
+    </div>
   )
 }
 

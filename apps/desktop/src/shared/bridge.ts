@@ -23,6 +23,7 @@ import type {
 import type { UsageFeature } from './analytics'
 import type { OpenWhere, RichBanner } from './richnotif'
 import type { MirrorPrefs, Turn } from './mirrorframe'
+import type { LauncherMenuState, LauncherScreen } from './launcher'
 
 export type PathKind = 'lan' | 'tailscale'
 export type OsName = 'darwin' | 'linux' | 'win32'
@@ -385,10 +386,17 @@ export interface MirrorMenuState {
   live: boolean
   control: boolean
   turned: boolean
+  /** The phone's pages, Do not disturb and profiles the page offers under the phone; the menu shows the same. */
+  phone?: LauncherMenuState
 }
 
-/** Menu picks the phone screen page carries out; leave is the window about to close, for the page to fade out. */
-export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'stop' | 'menu' | 'leave'
+/**
+ * Menu picks the phone screen page carries out; leave is the window about to
+ * close, for the page to fade out. open: opens a home screen page on the
+ * phone, dnd turns Do not disturb over (or asks for its access), profile:
+ * switches to that profile.
+ */
+export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'stop' | 'menu' | 'leave' | `open:${LauncherScreen}` | 'dnd' | `profile:${string}`
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
 
