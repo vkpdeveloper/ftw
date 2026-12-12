@@ -37,10 +37,20 @@ internal class LiveVideoGate {
         lagging = false
     }
 
-    fun step(config: Boolean, key: Boolean, size: Int, unacked: Long, liveAck: Boolean, bitrate: Int, nowMs: Long): Step {
+    /** [windowMs]: video that may wait, [WINDOW_MS] or less while the person controls the phone ([LiveTargets]). */
+    fun step(
+        config: Boolean,
+        key: Boolean,
+        size: Int,
+        unacked: Long,
+        liveAck: Boolean,
+        bitrate: Int,
+        nowMs: Long,
+        windowMs: Long = WINDOW_MS,
+    ): Step {
         if (!liveAck) return legacy(config, key, unacked)
         if (config) return SEND
-        val limit = limit(bitrate, lastKey, nowMs - lastKeyAt)
+        val limit = limit(bitrate, lastKey, nowMs - lastKeyAt, windowMs)
         if (!lagging && !waitForKey && unacked > limit) {
             lagging = true
             lagSince = nowMs
@@ -111,7 +121,7 @@ internal class LiveVideoGate {
         fun bytesIn(bitrate: Int, ms: Long): Long = bitrate.coerceAtLeast(0).toLong() / 8 * ms / 1000
 
         /**
-         * Bytes that may wait for an ack: [WINDOW_MS] of video at [bitrate] (what the
+         * Bytes that may wait for an ack: [windowMs] of video at [bitrate] (what the
          * encoder runs at now), at least [MIN_LIMIT]. While the last key frame
          * ([lastKey] bytes, sent [sinceKeyMs] ago) may still be on the way, room for
          * it on top, and as much again or the window, whichever is less (at least
@@ -119,9 +129,9 @@ internal class LiveVideoGate {
          * has had time to go ([keyDrainMs]), the room goes too: a key frame from a
          * higher rate does not keep the window wide.
          */
-        fun limit(bitrate: Int, lastKey: Long, sinceKeyMs: Long = Long.MAX_VALUE): Long {
-            val base = maxOf(MIN_LIMIT, bytesIn(bitrate, WINDOW_MS))
-            val keyRoom = if (lastKey > 0 && sinceKeyMs in 0..keyDrainMs(bitrate, lastKey)) {
+        fun limit(bitrate: Int, lastKey: Long, sinceKeyMs: Long = Long.MAX_VALUE, windowMs: Long = WINDOW_MS): Long {
+            val base = maxOf(MIN_LIMIT, bytesIn(bitrate, windowMs))
+            val keyRoom = if (lastKey > 0 && sinceKeyMs in 0..keyDrainMs(bitrate, lastKey, windowMs)) {
                 lastKey + maxOf(minOf(lastKey, base), MIN_LIMIT)
             } else {
                 0L
@@ -129,9 +139,9 @@ internal class LiveVideoGate {
             return maxOf(base, keyRoom).coerceAtMost(LEGACY_MAX)
         }
 
-        /** How long a key frame of [size] bytes takes at [bitrate], and [WINDOW_MS] more; always, for an unknown rate. */
-        fun keyDrainMs(bitrate: Int, size: Long): Long =
-            if (bitrate <= 0) Long.MAX_VALUE else size * 8 * 1000 / bitrate + WINDOW_MS
+        /** How long a key frame of [size] bytes takes at [bitrate], and [windowMs] more; always, for an unknown rate. */
+        fun keyDrainMs(bitrate: Int, size: Long, windowMs: Long = WINDOW_MS): Long =
+            if (bitrate <= 0) Long.MAX_VALUE else size * 8 * 1000 / bitrate + windowMs
 
         /** Back under this, the computer has caught up. Above the ack step, so it is always reached. */
         fun lowMark(limit: Long): Long = maxOf(limit / 4, LIVE_ACK_EVERY * 3 / 2)
