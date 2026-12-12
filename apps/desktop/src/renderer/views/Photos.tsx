@@ -4,7 +4,7 @@ import { startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import type { PhoneItem } from '../../shared/bridge'
 import { imageUrl } from '../../shared/items'
 import type { Photo } from '../../shared/protocol'
-import { calm, clock, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { calm, clock, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { bytesLabel, durationLabel } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '../ui/ContextMenu'
 import { ItemMenuItems } from '../ui/ItemMenu'
@@ -17,17 +17,18 @@ const itemOf = (photo: Photo): PhoneItem => ({ kind: photo.kind === 'video' ? 'v
 const previewOf = (photo: Photo) => (photo.kind === 'video' ? 'video' : 'image')
 
 export function Photos() {
-  const phone = useSnapshot().phone
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const phoneId = useSnapshotPart((s) => s.phone?.id)
   const has = useHasFeature('photos')
-  const away = !phone?.connected
+  const away = !connected
   const [limit, setLimit] = useState(60)
   const [open, setOpen] = useState<number | null>(null)
   const [menuFor, setMenuFor] = useState<Photo | null>(null)
   // Thumbnails come from the disk cache, so asking for the list again only brings over photos taken since.
   const [fresh] = useRequest('photos.recent', has || away ? { limit } : null)
   // "Show more" asks again with a bigger limit; the shorter list stays up until that answers.
-  const last = useRef({ phoneId: phone?.id, load: fresh })
-  if (fresh.state !== 'loading' || last.current.phoneId !== phone?.id) last.current = { phoneId: phone?.id, load: fresh }
+  const last = useRef({ phoneId, load: fresh })
+  if (fresh.state !== 'loading' || last.current.phoneId !== phoneId) last.current = { phoneId, load: fresh }
   const photos = last.current.load
   const list = photos.state === 'ready' ? photos.data.photos : []
   const entries = useMemo<ViewerEntry[]>(
@@ -37,9 +38,9 @@ export function Photos() {
         item: itemOf(photo),
         preview: previewOf(photo),
         detail: [clock(photo.time), photo.kind === 'video' ? durationLabel(photo.duration ?? 0) : null, bytesLabel(photo.size)].filter(Boolean).join(', '),
-        thumb: phone ? imageUrl('photo', phone.id, photo.id) : undefined,
+        thumb: phoneId ? imageUrl('photo', phoneId, photo.id) : undefined,
       })),
-    [list, phone?.id],
+    [list, phoneId],
   )
   // The first screenful mounts with the page; the rest follows a frame later, so switching here stays smooth.
   const [shown, setShown] = useState(FIRST_TILES)

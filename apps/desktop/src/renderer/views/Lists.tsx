@@ -1,7 +1,7 @@
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { SyncKind } from '../../shared/protocol'
-import { useNow, useSnapshot } from '../lib/calm'
+import { useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
 import { AwayNote, Empty, Page, Segmented, softSpring } from '../ui/kit'
 import { NoticeHost } from './lists/common'
 import { HabitsList } from './lists/Habits'
@@ -20,7 +20,9 @@ const KINDS: { value: SyncKind; label: string }[] = [
 let lastKind: SyncKind = 'tasks'
 
 export function Lists() {
-  const phone = useSnapshot().phone
+  const sync = useSnapshotPart((s) => s.phone?.sync)
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const editable = useHasFeature('sync')
   const [kind, setKindState] = useState(lastKind)
   const setKind = (next: SyncKind) => {
     lastKind = next
@@ -28,14 +30,13 @@ export function Lists() {
   }
   // Task days and "today" turn over while the view is open.
   useNow(60_000)
-  const cache = phone?.sync[kind]
-  const editable = !!phone?.connected && phone.features.includes('sync')
+  const cache = sync?.[kind]
 
   let body
   if (!cache) {
-    body = <Empty title={phone?.connected ? 'Loading' : 'Nothing saved here yet'} body={phone?.connected ? undefined : 'Lists show here after the phone connects once.'} />
+    body = <Empty title={connected ? 'Loading' : 'Nothing saved here yet'} body={connected ? undefined : 'Lists show here after the phone connects once.'} />
   } else if (kind === 'tasks') {
-    body = <TasksList items={cache.items} habits={phone?.sync.habits?.items ?? []} editable={editable} />
+    body = <TasksList items={cache.items} habits={sync?.habits?.items ?? []} editable={editable} />
   } else if (kind === 'spends') {
     body = <SpendsList items={cache.items} editable={editable} />
   } else if (kind === 'habits') {
@@ -51,7 +52,7 @@ export function Lists() {
         <div className="pb-2 pt-1">
           <Segmented options={KINDS} value={kind} onChange={setKind} />
         </div>
-        {phone?.connected && !editable && cache ? <div className="px-1.5 pb-1 pt-2 text-[13px] text-ink/45">The phone does not share lists.</div> : null}
+        {connected && !editable && cache ? <div className="px-1.5 pb-1 pt-2 text-[13px] text-ink/45">The phone does not share lists.</div> : null}
         <motion.div key={kind} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={softSpring}>
           {body}
         </motion.div>

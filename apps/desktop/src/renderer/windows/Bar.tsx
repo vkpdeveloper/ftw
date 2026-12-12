@@ -3,7 +3,7 @@ import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AssistantAnswer } from '../../shared/protocol'
-import { calm, request, useHasFeature, useSnapshot } from '../lib/calm'
+import { calm, request, useHasFeature, useSnapshotPart } from '../lib/calm'
 import { useAssistantStream } from '../lib/stream'
 import { RoundButton, softSpring } from '../ui/kit'
 import { Markdown } from '../ui/Markdown'
@@ -26,7 +26,7 @@ function Spark({ thinking }: { thinking: boolean }) {
 
 /** The global-shortcut bar: one line like the phone's assistant pill, answers grow below it. */
 export function Bar() {
-  const phone = useSnapshot().phone
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const has = useHasFeature('assistant')
   const [text, setText] = useState('')
   const [asked, setAsked] = useState<string | null>(null)
@@ -77,7 +77,7 @@ export function Bar() {
     void ask({ text: value })
   }
 
-  const offline = !phone?.connected
+  const offline = !connected
   const placeholder = offline ? 'Your phone is away' : has ? 'Ask your phone' : 'The assistant is off on the phone'
   // The final reply carries the whole answer; until then, what has streamed.
   const shown = answer?.text || stream.text || (stream.busy ? '' : null)

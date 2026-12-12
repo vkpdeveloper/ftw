@@ -20,7 +20,7 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import type { MediaAction, Ringer } from '../../shared/protocol'
-import { calm, request, RequestError, useHasFeature, useNow, useSnapshot, useSnapshotPart } from '../lib/calm'
+import { calm, request, RequestError, useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
 import { bytesLabel, sendingLine } from '../lib/format'
 import { useNavigate } from '../lib/nav'
 import { openAddPhoneNext } from './Settings'
@@ -154,7 +154,7 @@ function Countdown({ endsAt }: { endsAt: number }) {
 }
 
 function Otp() {
-  const otp = useSnapshot().phone?.otp
+  const otp = useSnapshotPart((s) => s.phone?.otp)
   const now = useNow(10_000)
   const toast = useToast()
   if (!otp || now - otp.time > 10 * 60_000) return null
@@ -183,7 +183,7 @@ function Otp() {
 
 /** The phone's live notifications, as its home line shows them: rides and orders first. */
 function LiveUpdates() {
-  const items = useSnapshot().phone?.liveUpdates
+  const items = useSnapshotPart((s) => s.phone?.liveUpdates)
   const has = useHasFeature('notifications')
   if (!has || !items?.length) return null
   return (
@@ -290,17 +290,18 @@ function RingerPicker({ value, onChange }: { value: Ringer; onChange: (mode: Rin
 }
 
 function PhoneControls() {
-  const snap = useSnapshot()
-  const phone = snap.phone
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const phoneDevice = useSnapshotPart((s) => s.phone?.device)
+  const phoneProfile = useSnapshotPart((s) => s.phone?.profile)
   const has = useHasFeature('device')
   const hasScreen = useHasFeature('screen')
   const hasProfiles = useHasFeature('profiles')
   const toast = useToast()
   const [ringing, setRinging] = useState(false)
-  if (!phone?.connected) return null
+  if (!connected) return null
   const fail = (error: unknown) => toast(error instanceof RequestError && error.code === 'denied' ? 'Allow this on the phone first' : 'The phone could not do that')
-  const device = has ? phone.device : undefined
-  const profile = hasProfiles && phone.profile && phone.profile.profiles.length > 1 ? phone.profile : null
+  const device = has ? phoneDevice : undefined
+  const profile = hasProfiles && phoneProfile && phoneProfile.profiles.length > 1 ? phoneProfile : null
   return (
     <section>
       <GroupLabel>Phone</GroupLabel>
@@ -355,12 +356,12 @@ function PhoneControls() {
 }
 
 function SendToPhone() {
-  const snap = useSnapshot()
   const toast = useToast()
   const files = useRef<HTMLInputElement>(null)
   const [text, setText] = useState('')
-  const phone = snap.phone
-  if (!phone?.connected) return null
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const phoneName = useSnapshotPart((s) => s.phone?.name ?? '')
+  if (!connected) return null
   const send = async () => {
     if (!text.trim()) return
     const kind = await calm.invoke('sendText', text)
@@ -393,7 +394,7 @@ function SendToPhone() {
               const paths = [...(e.target.files ?? [])].map((f) => calm.pathForFile(f))
               if (paths.length) {
                 void calm.invoke('sendFiles', paths)
-                toast(sendingLine(paths.length, phone.name))
+                toast(sendingLine(paths.length, phoneName))
               }
               e.target.value = ''
             }}
@@ -406,9 +407,9 @@ function SendToPhone() {
 }
 
 function Transfers() {
-  const snap = useSnapshot()
-  const transfers = snap.transfers.slice(0, 5)
-  const connected = !!snap.phone?.connected
+  const all = useSnapshotPart((s) => s.transfers)
+  const transfers = all.slice(0, 5)
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
   if (!transfers.length) return null
   return (
     <Group>

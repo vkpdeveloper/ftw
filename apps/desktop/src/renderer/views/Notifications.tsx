@@ -3,7 +3,7 @@ import { AnimatePresence } from 'motion/react'
 import { useState } from 'react'
 import type { Notif } from '../../shared/protocol'
 import { counterpartOf, groupByApp, linkIn, quickReplies, rich, type OpenWhere, type RichAction } from '../../shared/richnotif'
-import { calm, clock, request, RequestError, useNow, useSnapshot } from '../lib/calm'
+import { calm, clock, request, RequestError, useNow, useSnapshotPart } from '../lib/calm'
 import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, useToast } from '../ui/kit'
 import { Conversation, leadPicture, NotifAvatar, NotifButtons, NotifPicture, NotifProgress } from '../ui/RichNotif'
 
@@ -42,13 +42,14 @@ function useDismiss() {
 }
 
 export function Notifications() {
-  const phone = useSnapshot().phone
+  const notifications = useSnapshotPart((s) => s.phone?.notifications)
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
   useNow(30_000)
   const { hidden, dismiss } = useDismiss()
-  const items = (phone?.notifications ?? []).filter((item) => !hidden.has(item.key))
+  const items = (notifications ?? []).filter((item) => !hidden.has(item.key))
   const clearAll = () => dismiss(items.map((item) => item.key), items.length === 1 ? `Dismissed ${items[0].appName}` : `Cleared ${items.length} notifications`)
   return (
-    <Page title="Notifications" trailing={phone?.connected && items.length ? <Pill onClick={clearAll}>Clear all</Pill> : null}>
+    <Page title="Notifications" trailing={connected && items.length ? <Pill onClick={clearAll}>Clear all</Pill> : null}>
       <AwayNote />
       {!items.length ? (
         <Empty title="Nothing waiting" />
@@ -62,7 +63,7 @@ export function Notifications() {
                   <Item
                     item={item}
                     stacked={index > 0}
-                    away={!phone?.connected}
+                    away={!connected}
                     onDismiss={() => dismiss([item.key], `Dismissed ${item.appName}`)}
                     onDismissApp={group.items.length > 1 && index === 0 ? () => dismiss(group.items.map((i) => i.key), `Cleared ${group.items.length} from ${item.appName}`) : undefined}
                   />
@@ -90,8 +91,10 @@ function Item({
   onDismissApp?: () => void
 }) {
   const toast = useToast()
-  const snap = useSnapshot()
-  const phone = snap.phone
+  const phoneId = useSnapshotPart((s) => s.phone?.id)
+  const phoneName = useSnapshotPart((s) => s.phone?.name)
+  const features = useSnapshotPart((s) => s.phone?.features)
+  const pictures = useSnapshotPart((s) => s.settings.notifPictures !== false)
   const [replying, setReplying] = useState(false)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -113,21 +116,20 @@ function Item({
   }
 
   const notif = rich(item)
-  const pictures = snap.settings.notifPictures !== false
-  const phoneId = pictures ? phone?.id : undefined
+  const pictureFrom = pictures ? phoneId : undefined
   const lead = pictures ? leadPicture(notif) : undefined
-  const counterpart = counterpartOf(item, phone?.features)?.name ?? null
+  const counterpart = counterpartOf(item, features)?.name ?? null
   const link = linkIn(notif)
   const replies = quickReplies(notif)
   const act = (action: RichAction) => {
     void request('notif.action', { key: item.key, actionId: action.id }).catch(fail)
   }
   const openIt = (where: OpenWhere) => {
-    if (!phone) return
-    void calm.invoke('notifOpen', phone.id, item.key, where).then(
+    if (!phoneId) return
+    void calm.invoke('notifOpen', phoneId, item.key, where).then(
       (opened) => {
         if (!opened) toast(where === 'phone' ? 'The phone did not open it' : 'Nothing here opens it')
-        else if (where === 'phone') toast(`Opened on ${phone.name}`)
+        else if (where === 'phone') toast(`Opened on ${phoneName}`)
       },
       fail,
     )
@@ -141,7 +143,7 @@ function Item({
       <div className="flex items-start gap-3">
         <div className="mt-0.5">
           <NotifAvatar
-            phoneId={phoneId}
+            phoneId={pictureFrom}
             notif={notif}
             size={28}
             appIcon={appIcon}
@@ -161,13 +163,13 @@ function Item({
           <div className="selectable truncate text-[15px]">{title}</div>
           {notif.messages?.length ? (
             <div className="selectable mt-0.5 text-[13.5px] text-ink/70">
-              <Conversation phoneId={phoneId} notif={notif} count={3} pictures={pictures} />
+              <Conversation phoneId={pictureFrom} notif={notif} count={3} pictures={pictures} />
             </div>
           ) : item.text ? (
             <div className="selectable mt-0.5 line-clamp-3 text-[13.5px] text-ink/70">{item.text}</div>
           ) : null}
           <NotifProgress notif={notif} />
-          {lead ? <NotifPicture phoneId={phoneId} notifKey={item.key} imageId={lead} className="mt-2.5 max-h-64 w-full rounded-[14px]" /> : null}
+          {lead ? <NotifPicture phoneId={pictureFrom} notifKey={item.key} imageId={lead} className="mt-2.5 max-h-64 w-full rounded-[14px]" /> : null}
         </div>
         {away ? null : <RoundButton icon={Cancel01Icon} label="Dismiss" size={30} onClick={onDismiss} />}
       </div>

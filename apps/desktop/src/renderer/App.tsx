@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { lazy, memo, Suspense, useEffect, useState, type DragEvent } from 'react'
 import type { View } from '../shared/bridge'
-import { calm, usePush, useSnapshot, useSnapshotPart, useNow } from './lib/calm'
+import { calm, usePush, useSnapshotPart, useNow } from './lib/calm'
 import { pathLabel, sendingLine } from './lib/format'
 import { NavContext } from './lib/nav'
 import { Dock } from './ui/Dock'
@@ -139,12 +139,17 @@ function Shell() {
 
 /** Title bar row: drag area on macOS, phone status and the deep mode line. */
 function Header() {
-  const snap = useSnapshot()
   const now = useNow(15_000)
-  const phone = snap.phone
-  const deep = phone?.deep?.active ? phone.deep : null
+  const mac = useSnapshotPart((s) => s.os === 'darwin')
+  const deep = useSnapshotPart((s) => (s.phone?.deep?.active ? s.phone.deep : null))
+  // Slices: the header renders again for what it shows, not for every transfer tick or notification.
+  const hasPhone = useSnapshotPart((s) => !!s.phone)
+  const name = useSnapshotPart((s) => s.phone?.name)
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const path = useSnapshotPart((s) => s.phone?.path ?? null)
+  const device = useSnapshotPart((s) => s.phone?.device ?? null)
+  const profile = useSnapshotPart((s) => s.phone?.profile ?? null)
   const left = deep?.endsAt ? Math.max(0, Math.ceil((deep.endsAt - now) / 60_000)) : null
-  const mac = snap.os === 'darwin'
   return (
     <header className={`drag flex shrink-0 items-center gap-3 pr-5 text-[12.5px] text-ink/55 ${mac ? 'h-[52px] pl-[88px]' : 'h-11 pl-6'}`}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -155,14 +160,14 @@ function Header() {
           </motion.span>
         ) : null}
       </div>
-      {phone ? (
+      {hasPhone ? (
         <div className="flex shrink-0 items-center gap-2 liquid:glass liquid:rounded-full liquid:py-1.5 liquid:pl-2.5 liquid:pr-3 liquid:text-ink/70">
-          <span className={`h-1.5 w-1.5 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/30'}`} />
+          <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ink' : 'bg-ink/30'}`} />
           <span className="truncate">
-            {phone.name}
-            {phone.connected ? `, ${pathLabel(phone.path)}` : ', away'}
-            {phone.connected && phone.device ? `, ${phone.device.battery}%${phone.device.charging ? ' charging' : ''}` : ''}
-            {phone.profile ? `, ${phone.profile.name}` : ''}
+            {name}
+            {connected ? `, ${pathLabel(path)}` : ', away'}
+            {connected && device ? `, ${device.battery}%${device.charging ? ' charging' : ''}` : ''}
+            {profile ? `, ${profile.name}` : ''}
           </span>
         </div>
       ) : null}
