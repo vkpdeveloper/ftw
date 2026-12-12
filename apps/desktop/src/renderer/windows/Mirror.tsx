@@ -21,6 +21,8 @@ import {
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
+import { dragHandleRect, titleBeside } from '../../shared/mirrordrop'
+import { DragHandle, DropOverlay, screenPng, SendingNote, useFileDrop, useShotDrag } from './MirrorDrop'
 import {
   antennaBands,
   chromeFor,
@@ -71,8 +73,6 @@ import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from
 import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
-import { dragHandleRect, titleBeside } from '../../shared/mirrordrop'
-import { DragHandle, DropOverlay, screenPng, SendingNote, useFileDrop, useShotDrag } from './MirrorDrop'
 import './mirror.css'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
@@ -182,6 +182,10 @@ export function Mirror() {
   const veil = cover?.kind === 'note' ? cover.note : null
   const connecting = cover?.kind === 'connecting'
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
+  // Drag and drop: files dropped on the window go to the phone; the screen drags out as a PNG,
+  // never while a note covers it, as what the note hides stays hidden.
+  const shot = useShotDrag(() => takePng(), live && !veil, live && control, say)
+  const drop = useFileDrop(say, shot.out)
 
   // What the home screen can open now; a profile can hide Notifications or Tasks, so again when it changes.
   const profileId = phone?.profile?.id
@@ -518,10 +522,6 @@ export function Mirror() {
   }, [])
 
   const controls = useControl(screenEl, turn, live && control, () => setControl(false), say)
-  // Drag and drop: files dropped on the window go to the phone; the screen drags out as a PNG.
-  // Not while a note covers the screen: what it hides never drags out.
-  const shot = useShotDrag(takePng, live && !veil, live && control, say)
-  const drop = useFileDrop(say, shot.out)
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }

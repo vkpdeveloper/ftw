@@ -292,6 +292,10 @@ export interface Actions {
   filesDownload(entries: PhoneEntry[]): Promise<number>
   /** Computer files and folders into [folder] on the phone. How many arrived. */
   filesUpload(folder: string, paths: string[]): Promise<number>
+  /** Files dropped on the phone screen window, sent to that phone as Send files does. */
+  mirrorSendFiles(paths: string[]): Promise<DropResult>
+  /** Drags a PNG of the phone screen out of its window as a file; call with the mouse button still down. */
+  mirrorDragShot(png: Uint8Array): Promise<boolean>
   openMirror(): Promise<void>
   /** The phone camera window: a live picture, and the camera for meeting apps where the computer allows it. */
   openCamera(): Promise<void>
@@ -334,10 +338,6 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
-  /** Drags a PNG of the phone screen out of its window as a file; call with the mouse button still down. */
-  mirrorDragShot(png: Uint8Array): Promise<boolean>
-  /** Files dropped on the phone screen window, sent to that phone as Send files does. */
-  mirrorSendFiles(paths: string[]): Promise<DropResult>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */

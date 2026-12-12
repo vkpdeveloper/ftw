@@ -1234,6 +1234,18 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     used('send_files', sourceOf(event))
     for (const path of paths) await transfers.send(peer, path).catch(() => {})
   },
+  async mirrorDragShot(png) {
+    if (!fromMirror(event)) return false
+    return shotDrags.drag(event.sender, png, appIcon)
+  },
+  async mirrorSendFiles(paths) {
+    if (!fromMirror(event)) return { sent: 0, failed: 0, skipped: 0, reason: 'Not from the phone screen window.' }
+    // The phone whose screen shows; before or after a share, the one the window names.
+    const peer = mirrorPeer ?? focused()?.peer
+    const link = [...links.values()].find((l) => l.peer && l.peer === peer)
+    used('send_files', sourceOf(event))
+    return sendDropped(peer, link?.live.features, paths, transfers)
+  },
   async sendText(text) {
     const peer = focused()?.peer
     const trimmed = text.trim()
@@ -1534,18 +1546,6 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
     return mirrorFrame.shot(png, copy === true)
-  },
-  async mirrorDragShot(png) {
-    if (!fromMirror(event)) return false
-    return shotDrags.drag(event.sender, png, appIcon)
-  },
-  async mirrorSendFiles(paths) {
-    if (!fromMirror(event)) return { sent: 0, failed: 0, skipped: 0, reason: 'Not from the phone screen window.' }
-    // The phone whose screen shows; before or after a share, the one the window names.
-    const peer = mirrorPeer ?? focused()?.peer
-    const link = [...links.values()].find((l) => l.peer && l.peer === peer)
-    used('send_files', sourceOf(event))
-    return sendDropped(peer, link?.live.features, paths, transfers)
   },
   banner: (id, what) => {
     if (what.type !== 'close') used(`banner_${what.type}`, 'banner')
