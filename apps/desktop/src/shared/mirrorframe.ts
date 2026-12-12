@@ -469,9 +469,11 @@ export interface MirrorPrefs {
   framed: boolean
   /** Asks the phone to keep its screen on while this computer controls it. */
   awake: boolean
+  /** Test: asks newer phones for their low-latency encoder settings (lowLatency in screen.start and screen.set). */
+  lowLatency: boolean
 }
 
-export const DEFAULT_MIRROR_PREFS: MirrorPrefs = { onTop: false, size: 'medium', share: SIZE_SHARE.medium, framed: true, awake: true }
+export const DEFAULT_MIRROR_PREFS: MirrorPrefs = { onTop: false, size: 'medium', share: SIZE_SHARE.medium, framed: true, awake: true, lowLatency: false }
 
 /** Choices as saved, with anything missing or broken back to its default. */
 export function readMirrorPrefs(raw: unknown): MirrorPrefs {
@@ -485,7 +487,20 @@ export function readMirrorPrefs(raw: unknown): MirrorPrefs {
     share: size === 'custom' ? share : SIZE_SHARE[size],
     framed: typeof r.framed === 'boolean' ? r.framed : d.framed,
     awake: typeof r.awake === 'boolean' ? r.awake : d.awake,
+    lowLatency: typeof r.lowLatency === 'boolean' ? r.lowLatency : d.lowLatency,
   }
+}
+
+/**
+ * What the window says once the phone answered a screen.start that asked for
+ * the low-latency encoder: nothing when it runs, or why it does not. Phones
+ * without the test mode leave lowLatency out of the reply.
+ */
+export function lowLatencyNote(asked: boolean, reply: unknown): string | null {
+  if (!asked) return null
+  const said = reply && typeof reply === 'object' ? (reply as Record<string, unknown>).lowLatency : undefined
+  if (typeof said !== 'boolean') return 'This phone has no low-latency encoder yet. Update the app on the phone to try it.'
+  return said ? null : "The phone's encoder turned down the low-latency settings, so it uses the usual ones."
 }
 
 /** "Phone screen 2026-12-12 at 14.03.22.png": sorts by time, with no characters a file name can't hold. */

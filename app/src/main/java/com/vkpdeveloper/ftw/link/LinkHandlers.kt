@@ -179,7 +179,8 @@ object LinkHandlers {
             "screentime.days" -> LinkCalm.screenTime(context, m.optInt("days", 1))
 
             "screen.start" -> null.also {
-                ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280), m.optBoolean("rotate"), m.optInt("bitrate", 0))
+                val lowLatency = m.optBoolean(LowLatencyEncoder.PARAM)
+                ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280), m.optBoolean("rotate"), m.optInt("bitrate", 0), lowLatency)
             }
             "screen.set" -> ScreenMirror.set(connection, m)
             "screen.key" -> ok.also { ScreenMirror.keyFrame(connection) }

@@ -153,6 +153,7 @@ export class MirrorFrame {
       ...(state.turned ? [{ label: 'Undo rotation', click: run('unrotate') }] : []),
       { label: 'Show frame', type: 'checkbox', checked: p.framed, click: () => this.set({ framed: !p.framed }) },
       { label: 'Keep phone awake while controlling', type: 'checkbox', checked: p.awake, enabled: state.control, click: () => this.set({ awake: !p.awake }) },
+      { label: 'Low-latency encoder (test)', type: 'checkbox', checked: p.lowLatency, click: () => this.set({ lowLatency: !p.lowLatency }) },
       ...phoneItems(state, run),
       { type: 'separator' },
       { label: 'Save screenshot', enabled: state.live, click: run('save') },

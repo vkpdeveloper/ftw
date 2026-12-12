@@ -58,8 +58,16 @@ object ScreenMirror {
     /**
      * A computer's screen.start waiting for consent. [follow]: the stream turns
      * with the phone. [bitrate]: what the computer asked for, 0 for the phone's own pick.
+     * [lowLatency]: the low-latency encoder test mode ([LowLatencyEncoder]).
      */
-    internal class Request(val connection: LinkConnection, val id: Int, val maxSize: Int, val follow: Boolean = false, val bitrate: Int = 0) {
+    internal class Request(
+        val connection: LinkConnection,
+        val id: Int,
+        val maxSize: Int,
+        val follow: Boolean = false,
+        val bitrate: Int = 0,
+        val lowLatency: Boolean = false,
+    ) {
         /** This share comes with control: [LinkControl.availableFor] held when the phone asked for consent. */
         @Volatile var control = false
     }
@@ -67,10 +75,10 @@ object ScreenMirror {
     @Volatile internal var request: Request? = null
     @Volatile internal var running: Session? = null
 
-    fun start(context: Context, connection: LinkConnection, id: Int, maxSize: Int, follow: Boolean = false, bitrate: Int = 0) {
+    fun start(context: Context, connection: LinkConnection, id: Int, maxSize: Int, follow: Boolean = false, bitrate: Int = 0, lowLatency: Boolean = false) {
         if (running != null || request != null) throw LinkError.busy("The screen is already shared")
         val app = context.applicationContext
-        request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0))
+        request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0), lowLatency)
         val consent = Intent(app, ScreenConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Android may refuse to open it from the background; the notification is the way in then.
         showAsk(app, connection.peerName, consent)
@@ -86,8 +94,8 @@ object ScreenMirror {
     }
 
     /**
-     * `screen.set`: a new size, bit rate or keep-awake for the share [connection]
-     * runs. Replies with the frame size the stream switches to.
+     * `screen.set`: a new size, bit rate, keep-awake or encoder mode for the
+     * share [connection] runs. Replies with the frame size the stream switches to.
      */
     fun set(connection: LinkConnection, m: JSONObject): JSONObject {
         val session = running?.takeIf { it.connection === connection } ?: throw LinkError.denied("Show the phone's screen on this computer first")
@@ -96,6 +104,7 @@ object ScreenMirror {
         val (w, h) = session.retarget(maxSize, bitrate)
         val reply = JSONObject().put("width", w).put("height", h)
         if (m.has("awake")) reply.put("awake", LinkControl.keepAwake(session, m.optBoolean("awake")))
+        if (m.has(LowLatencyEncoder.PARAM)) reply.put(LowLatencyEncoder.PARAM, session.lowLatency(m.optBoolean(LowLatencyEncoder.PARAM)))
         return reply
     }
 
@@ -248,6 +257,9 @@ object ScreenMirror {
         running?.updateHidden()
     }
 
+    /** Seconds between the key frames the encoder makes on its own. */
+    internal const val KEY_FRAME_SECONDS = 2
+
     /** Long sides, in pixels, a computer may ask for. */
     const val MIN_SIZE = 320
     const val MAX_SIZE = 1920
@@ -288,6 +300,15 @@ object ScreenMirror {
         private val keyAsks = KeyFrameAsks()
         /** The encoder refused the low-latency settings once; it gets the plain ones from then on. */
         @Volatile private var plain = false
+        /** The computer asked for the low-latency encoder test mode ([LowLatencyEncoder]). */
+        @Volatile private var lowLatencyAsked = false
+        /** The encoder refused the test mode; the usual settings run until the computer asks again. */
+        @Volatile private var lowLatencyRefused = false
+        /** The running encoder has the test mode's settings. */
+        @Volatile var lowLatencyInUse = false
+            private set
+        /** The test mode was turned on or off: the drain thread starts a new encoder at the same size. */
+        private val rebuild = AtomicBoolean(false)
         private var turns: DisplayManager.DisplayListener? = null
 
         /** False while a share of one app (Android 14+) has that app off the screen; control waits for it. */
@@ -303,7 +324,7 @@ object ScreenMirror {
         /** A share of one app going out of sight is told only once it stays so, not for a moment's switch. */
         private val settle = Runnable { report(currentHidden()) }
 
-        fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0) {
+        fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0, lowLatency: Boolean = false) {
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() = stop(notify = true)
 
@@ -321,6 +342,7 @@ object ScreenMirror {
             this.maxSize = maxSize
             this.follow = follow
             this.askedBitrate = askedBitrate
+            lowLatencyAsked = lowLatency
             densityDpi = metrics.densityDpi
             val target = target(startW, startH, maxSize, askedBitrate)
             val (encoder, surface) = encoder(target)
@@ -398,6 +420,20 @@ object ScreenMirror {
             return next.width to next.height
         }
 
+        /**
+         * Turns the low-latency encoder test mode on or off; the encoder restarts
+         * at the same size on the drain thread. Returns what was asked; an
+         * encoder that refuses the mode still falls back to the usual settings.
+         */
+        fun lowLatency(on: Boolean): Boolean {
+            if (on != lowLatencyAsked || (on && !lowLatencyInUse)) {
+                lowLatencyAsked = on
+                if (on) lowLatencyRefused = false
+                rebuild.set(true)
+            }
+            return on
+        }
+
         /** The phone turned: a share that follows it gets a frame of the turned screen. */
         private fun refit() {
             if (stopped) return
@@ -411,6 +447,15 @@ object ScreenMirror {
         }
 
         private fun encoder(target: Target): Pair<MediaCodec, Surface> {
+            lowLatencyInUse = false
+            if (lowLatencyAsked && !lowLatencyRefused && !plain) {
+                try {
+                    return lowLatencyEncoder(target).also { lowLatencyInUse = true }
+                } catch (e: Exception) {
+                    Log.w("ScreenMirror", "The encoder refused the low-latency test settings; using the usual ones", e)
+                    lowLatencyRefused = true
+                }
+            }
             if (!plain) {
                 try {
                     return encoder(target, tuned = true)
@@ -422,13 +467,35 @@ object ScreenMirror {
             return encoder(target, tuned = false)
         }
 
+        /**
+         * The test mode: a hardware encoder where the phone has one, with
+         * [LowLatencyEncoder]'s settings on top of the tuned ones.
+         */
+        private fun lowLatencyEncoder(target: Target): Pair<MediaCodec, Surface> {
+            val mime = MediaFormat.MIMETYPE_VIDEO_AVC
+            val name = LowLatencyEncoder.pick(LowLatencyEncoder.installed, mime)
+            val encoder = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createEncoderByType(mime)
+            val settings = try {
+                val plan = LowLatencyEncoder.planFor(encoder.codecInfo, mime, target.width, target.height, LiveVideo.MAX_FPS)
+                Log.i("ScreenMirror", "Low-latency test encoder ${encoder.name}: $plan")
+                format(target, tuned = true).also { LowLatencyEncoder.apply(it, plan) }
+            } catch (e: Exception) {
+                runCatching { encoder.release() }
+                throw e
+            }
+            return open(encoder, settings)
+        }
+
         /** [tuned]: real-time priority, low latency and a level that fits; otherwise the settings from before. */
-        private fun encoder(target: Target, tuned: Boolean): Pair<MediaCodec, Surface> {
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, target.width, target.height).apply {
+        private fun encoder(target: Target, tuned: Boolean): Pair<MediaCodec, Surface> =
+            open(MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC), format(target, tuned))
+
+        private fun format(target: Target, tuned: Boolean): MediaFormat =
+            MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, target.width, target.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, target.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, KEY_FRAME_SECONDS)
                 // A still screen still sends frames, so a computer that joins late sees it.
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000L)
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
@@ -445,7 +512,9 @@ object ScreenMirror {
                     setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
                 }
             }
-            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+
+        /** Configures and starts [encoder] with [format]; releases it if that fails. */
+        private fun open(encoder: MediaCodec, format: MediaFormat): Pair<MediaCodec, Surface> {
             try {
                 encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 val surface = encoder.createInputSurface()
@@ -524,10 +593,11 @@ object ScreenMirror {
             val gate = LiveVideoGate()
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped && !connection.closed) {
-                val next = pending.getAndSet(null)
+                val fresh = rebuild.getAndSet(false)
+                val next = pending.getAndSet(null) ?: if (fresh) Target(width, height, bitrate) else null
                 if (next != null) {
                     val sameSize = next.width == width && next.height == height
-                    if (!(sameSize && retune(next))) {
+                    if (fresh || !(sameSize && retune(next))) {
                         if (!switchTo(next)) break
                         gate.reset()
                     }
@@ -718,13 +788,14 @@ class ScreenMirrorService : Service() {
                 stopSelf()
             }
             ScreenMirror.running = session
-            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate)
+            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate, waiting.lowLatency)
             val controlled = LinkControl.onMirrorStarted(applicationContext, session, control = waiting.control)
             if (controlled) ScreenMirror.showShare(this, session)
             waiting.connection.reply(
                 waiting.id,
                 JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
-                    .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger()),
+                    .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger())
+                    .put(LowLatencyEncoder.PARAM, session.lowLatencyInUse),
             )
             // Control was turned off between the consent and now: the computer offers no input.
             if (!controlled && LinkControl.availableFor(applicationContext, waiting.connection)) {

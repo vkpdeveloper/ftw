@@ -374,6 +374,8 @@ export interface ScreenStarted {
   keyFrames?: boolean
   /** Newer phones (Android 8+): control.touch moves one finger on the phone as the pointer moves. */
   touch?: boolean
+  /** Newer phones: whether the low-latency encoder test mode runs. Left out by phones without it. */
+  lowLatency?: boolean
 }
 
 /** A part of a touch sent as it happens (control.touch): the press, a move, the release, or a release the window lost. */
@@ -492,10 +494,13 @@ export interface Requests {
   ]
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
-  /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. */
-  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number }, ScreenStarted]
-  /** Newer phones: a new size or bit rate for the running share, and keeping the phone awake while controlled. */
-  'screen.set': [{ maxSize?: number; bitrate?: number; awake?: boolean }, { width: number; height: number; awake?: boolean }]
+  /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. [lowLatency]: the encoder test mode (newer phones). */
+  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; lowLatency?: boolean }, ScreenStarted]
+  /** Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, and the encoder test mode. */
+  'screen.set': [
+    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean },
+    { width: number; height: number; awake?: boolean; lowLatency?: boolean },
+  ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]
   /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
