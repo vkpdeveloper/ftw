@@ -188,11 +188,11 @@ object ScreenMirror {
         else -> null
     }
 
-    @Volatile private var appLockShowing = false
+    @Volatile private var appLockOnTop = false
 
     /** ftw's app lock screen shows or goes; it keeps out of captures, so the computer says why it sees black. Main thread. */
     fun appLockShowing(showing: Boolean) {
-        appLockShowing = showing
+        appLockOnTop = showing
         running?.updateHidden()
     }
 
@@ -305,7 +305,7 @@ object ScreenMirror {
 
         private fun currentHidden(): String? {
             val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
-            return hiddenReason(interactive, contentVisible, appLockShowing)
+            return hiddenReason(interactive, contentVisible, appLockOnTop)
         }
 
         /** Tells the computer, with `screen.state`, when the share stops or starts showing the screen. Main thread. */
