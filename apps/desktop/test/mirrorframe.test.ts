@@ -476,19 +476,24 @@ describe('saved window choices', () => {
   })
 
   test('saved choices come back, and a named size uses its own share', () => {
-    expect(readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false })).toEqual({
+    expect(readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, delay: true })).toEqual({
       onTop: true,
       size: 'large',
       share: SIZE_SHARE.large,
       framed: false,
       awake: false,
+      delay: true,
     })
   })
 
   test('a custom share is kept within limits; broken values fall back', () => {
     expect(readMirrorPrefs({ size: 'custom', share: 5 }).share).toBe(MAX_SHARE)
     expect(readMirrorPrefs({ size: 'custom', share: 'big' }).share).toBe(DEFAULT_MIRROR_PREFS.share)
-    expect(readMirrorPrefs({ size: 'huge', onTop: 'yes' })).toEqual(DEFAULT_MIRROR_PREFS)
+    expect(readMirrorPrefs({ size: 'huge', onTop: 'yes', delay: 'on' })).toEqual(DEFAULT_MIRROR_PREFS)
+  })
+
+  test('the delay readout is off until chosen', () => {
+    expect(DEFAULT_MIRROR_PREFS.delay).toBe(false)
   })
 })
 
