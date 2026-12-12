@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.util.Range
 import android.util.Size
@@ -60,6 +61,8 @@ internal class WebcamSession(
     @Volatile private var deviceDegrees = 0
     @Volatile private var stopped = false
     @Volatile private var announced = false
+    private var bitrate = 0
+    private val keyAsks = KeyFrameAsks()
     @Volatile var torch = false
         private set
     var stream = 0
@@ -79,9 +82,10 @@ internal class WebcamSession(
                 val size = pickSize()
                 width = size.width
                 height = size.height
+                bitrate = (width * height * 5).coerceIn(1_500_000, 8_000_000)
                 val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, (width * height * 5).coerceIn(1_500_000, 8_000_000))
+                    setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
                     // A key frame every second: a computer that falls behind catches up fast.
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
@@ -97,6 +101,7 @@ internal class WebcamSession(
                 surface = encoder.createInputSurface()
                 encoder.start()
                 codec = encoder
+                LiveWifi.hold(context, this)
                 stream = connection.newStreamId()
                 connection.openStream(stream)
                 watchOrientation()
@@ -241,7 +246,7 @@ internal class WebcamSession(
 
     private fun drain(encoder: MediaCodec) {
         val info = MediaCodec.BufferInfo()
-        var waitForKey = false
+        val gate = LiveVideoGate()
         val chunk = ByteArray(LinkWire.MAX_CHUNK)
         while (!stopped && !connection.closed) {
             val index = try {
@@ -254,13 +259,10 @@ internal class WebcamSession(
             val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
             if (buffer != null && info.size > 0) {
-                // Behind by more than the window: skip frames until a key frame catches the computer up.
-                if (!config && connection.unacked(stream) > MAX_UNACKED_VIDEO) {
-                    if (!waitForKey) requestKeyFrame()
-                    waitForKey = true
-                }
-                if (config || !waitForKey || key) {
-                    if (key) waitForKey = false
+                val liveAck = LiveVideoGate.FEATURE in connection.remoteFeatures
+                val step = gate.step(config, key, info.size, connection.unacked(stream), liveAck, bitrate, SystemClock.elapsedRealtime())
+                if (step.askKey) requestKeyFrame()
+                if (step.send) {
                     buffer.position(info.offset)
                     var left = info.size
                     var first = true
@@ -284,6 +286,11 @@ internal class WebcamSession(
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
         stop(notify = true, reason = null)
+    }
+
+    /** `camera.key`: the computer lost its picture and wants a key frame to start again from. */
+    fun wantKey() {
+        if (keyAsks.take(SystemClock.elapsedRealtime())) requestKeyFrame()
     }
 
     private fun requestKeyFrame() {
@@ -362,6 +369,7 @@ internal class WebcamSession(
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
         runCatching { surface?.release() }
+        LiveWifi.release(this)
         capture = null
         device = null
         codec = null
@@ -377,7 +385,6 @@ internal class WebcamSession(
         const val TAG = "WebcamSession"
         const val HEADER = 8
         const val FPS = 30
-        const val MAX_UNACKED_VIDEO = 4L * 1024 * 1024
 
         /** A callback that runs only the first time. */
         fun <T> once(block: (T) -> Unit): (T) -> Unit {
@@ -494,7 +501,8 @@ class WebcamService : Service() {
             } else {
                 request.connection.reply(
                     request.id,
-                    session.state().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc"),
+                    session.state().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
+                        .put("keyFrames", true),
                 )
             }
         }

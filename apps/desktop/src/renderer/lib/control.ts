@@ -52,6 +52,62 @@ export function wheelSwipe(at: { x: number; y: number }, deltaX: number, deltaY:
   return Array.from({ length: steps + 1 }, (_, i) => ({ x: sx - (dx * i) / steps, y: sy - (dy * i) / steps, t: (ms * i) / steps }))
 }
 
+/** Wheel movement gathered for one swipe on the phone, and where it began. */
+export interface WheelBatch {
+  dx: number
+  dy: number
+  at: { x: number; y: number }
+}
+
+/**
+ * The wheel as swipes on the phone, one at a time: steps gather for [delayMs],
+ * then go as one swipe, and steps that come while a swipe plays on the phone
+ * join the next one instead of cutting it off. [fire] resolves once the phone
+ * has played the swipe.
+ */
+export class WheelGather {
+  private batch: WheelBatch | null = null
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private busy = false
+
+  constructor(
+    private readonly fire: (batch: WheelBatch) => Promise<unknown>,
+    private readonly delayMs = 90,
+  ) {}
+
+  add(dx: number, dy: number, at: { x: number; y: number }): void {
+    if (this.batch) {
+      this.batch.dx += dx
+      this.batch.dy += dy
+    } else {
+      this.batch = { dx, dy, at }
+    }
+    if (!this.timer && !this.busy) this.timer = setTimeout(() => this.flush(), this.delayMs)
+  }
+
+  /** Drops what was gathered and not sent. */
+  clear(): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.batch = null
+  }
+
+  private flush(): void {
+    this.timer = null
+    if (this.busy) return
+    const batch = this.batch
+    this.batch = null
+    if (!batch || (batch.dx === 0 && batch.dy === 0)) return
+    this.busy = true
+    void this.fire(batch)
+      .catch(() => {})
+      .finally(() => {
+        this.busy = false
+        if (this.batch && !this.timer) this.flush()
+      })
+  }
+}
+
 export type KeyAction = { kind: 'key'; key: ControlKey } | { kind: 'nav'; action: ControlNav } | { kind: 'text'; text: string } | { kind: 'paste' }
 
 /** What a key pressed in the mirror window does on the phone, or null to leave it to the computer. */

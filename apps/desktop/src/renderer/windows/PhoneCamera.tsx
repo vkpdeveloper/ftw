@@ -2,7 +2,7 @@ import { CameraRotated01Icon, FlashlightIcon } from '@hugeicons/core-free-icons'
 import { useEffect, useRef, useState } from 'react'
 import type { RequestOutcome, VirtualCameraStatus } from '../../shared/bridge'
 import type { CameraState } from '../../shared/protocol'
-import { AccessUnitAssembler, avcCodecString, parameterSets } from '../../shared/video'
+import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets } from '../../shared/video'
 import { calm, request, usePush } from '../lib/calm'
 import { Pill, RoundButton, Switch } from '../ui/kit'
 
@@ -33,6 +33,8 @@ export function PhoneCamera() {
   const assembler = useRef(new AccessUnitAssembler())
   const config = useRef<Uint8Array | null>(null)
   const waitingForKey = useRef(true)
+  /** Newer phones send a key frame when asked; older ones are waited for. */
+  const keys = useRef<KeyFrameAsker | null>(null)
 
   const update = (next: CameraState) => {
     state.current = next
@@ -51,6 +53,7 @@ export function PhoneCamera() {
         return
       }
       update(outcome.data)
+      keys.current = outcome.data.keyFrames === true ? new KeyFrameAsker(() => void request('camera.key', {}).catch(() => {})) : null
       setStage({ kind: 'live' })
     })
     return () => {
@@ -62,7 +65,7 @@ export function PhoneCamera() {
 
   const ensureDecoder = (codec: string) => {
     if (decoder.current && decoder.current.state !== 'closed') return decoder.current
-    const ctx = canvas.current?.getContext('2d')
+    const ctx = canvas.current?.getContext('2d', { desynchronized: true, alpha: false })
     const d = new VideoDecoder({
       output: (frame) => {
         const el = canvas.current
@@ -90,6 +93,7 @@ export function PhoneCamera() {
       error: () => {
         decoder.current = null
         waitingForKey.current = true
+        keys.current?.ask()
       },
     })
     d.configure({ codec, optimizeForLatency: true })
@@ -113,10 +117,19 @@ export function PhoneCamera() {
         if (!unit.key) continue
       }
       if (!config.current) continue
-      if (waitingForKey.current && !unit.key) continue
+      if (waitingForKey.current && !unit.key) {
+        keys.current?.ask()
+        continue
+      }
       const codec = avcCodecString(config.current)
       if (!codec) continue
       const d = ensureDecoder(codec)
+      // Behind: skip to a key frame instead of building latency; a skipped delta would smear the picture until then.
+      if (d.decodeQueueSize > 6 && !unit.key) {
+        waitingForKey.current = true
+        keys.current?.ask()
+        continue
+      }
       let data = unit.data
       if (unit.key && !unit.config) {
         data = new Uint8Array(config.current.length + unit.data.length)
@@ -124,7 +137,6 @@ export function PhoneCamera() {
         data.set(unit.data, config.current.length)
       }
       waitingForKey.current = false
-      if (d.decodeQueueSize > 6 && !unit.key) continue
       d.decode(new EncodedVideoChunk({ type: unit.key ? 'key' : 'delta', timestamp: unit.ptsUs, data }))
     }
   })

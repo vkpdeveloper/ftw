@@ -63,7 +63,7 @@ class ScreenMirrorStreamTest {
     fun `a tap on a frame that turned with the phone lands with no bars`() {
         val frame = ScreenMirror.Session.target(2560, 1152, 1280, 0)
         val plan = LinkControl.plan(listOf(LinkControl.Point(0.25f, 0.5f, 0), LinkControl.Point(0.25f, 0.5f, 50)), frame.width, frame.height, 2560, 1152)
-        assertEquals(LinkControl.Plan.Press(LinkControl.Px(640f, 576f), 50), plan)
+        assertEquals(LinkControl.Plan.Press(LinkControl.Px(640f, 576f), LinkControl.TAP_MS), plan)
     }
 
     @Test
