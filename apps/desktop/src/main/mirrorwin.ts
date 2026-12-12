@@ -25,6 +25,7 @@ import {
   type Turn,
 } from '../shared/mirrorframe'
 import { freePath } from './files'
+import { mirrorFloat } from './mirrorfloat'
 import { readJson, writeJson } from './store'
 import { createMirrorWindow, mirrorBackdrop, mirrorSeeThrough } from './windows'
 
@@ -193,7 +194,7 @@ export class MirrorFrame {
     writeJson(FILE, this.prefs)
     const win = this.win
     if (!win || win.isDestroyed()) return
-    if (before.onTop !== this.prefs.onTop) win.setAlwaysOnTop(this.prefs.onTop, 'floating')
+    if (before.onTop !== this.prefs.onTop) win.setAlwaysOnTop(this.prefs.onTop, mirrorFloat(process.platform).onTopLevel)
     this.host.push({ type: 'mirrorPrefs', prefs: this.choices }, win)
     if (before.share !== this.prefs.share || before.framed !== this.prefs.framed) this.layout(true)
   }
