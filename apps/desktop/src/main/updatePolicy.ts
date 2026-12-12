@@ -1,0 +1,60 @@
+/** How often CalmOS looks for a new version while it runs. */
+export const CHECK_EVERY_MS = 30 * 60_000
+
+/** How long the computer sits untouched before a ready update installs by itself. */
+export const IDLE_BEFORE_INSTALL_S = 5 * 60
+
+/** A quiet restart that started longer ago than this is stale and opens CalmOS as usual. */
+export const QUIET_RESTART_MAX_AGE_MS = 15 * 60_000
+
+export interface InstallMoment {
+  /** Seconds since the last keyboard or mouse input. */
+  idleSeconds: number
+  /** The screen is locked. */
+  locked: boolean
+  /** Something the person would notice is running: a transfer, the phone screen, a call or the camera. */
+  busy: boolean
+}
+
+/** A ready update installs by itself only while nobody is using the computer and nothing would be cut off. */
+export function canInstallNow({ idleSeconds, locked, busy }: InstallMoment) {
+  if (busy) return false
+  return locked || idleSeconds >= IDLE_BEFORE_INSTALL_S
+}
+
+/** True when CalmOS was restarted by its own update a moment ago, so it comes back hidden. */
+export function isQuietRestart(markedAt: number | null, now: number) {
+  if (markedAt == null || !Number.isFinite(markedAt)) return false
+  const age = now - markedAt
+  return age >= 0 && age <= QUIET_RESTART_MAX_AGE_MS
+}
+
+export interface FeedFile {
+  url: string
+}
+
+/**
+ * The macOS zip to install on this Mac. Releases only carry an Apple Silicon build today, so an Intel
+ * copy of CalmOS gets nothing rather than an app it cannot open. An Intel build of CalmOS running
+ * under Rosetta on Apple Silicon takes the Apple Silicon zip.
+ */
+export function pickMacZip<T extends FeedFile>(files: T[], arch: string, translated: boolean): T | undefined {
+  const zips = files.filter((f) => f.url.endsWith('.zip'))
+  const isArm = (f: FeedFile) => /arm64/i.test(f.url)
+  const isUniversal = (f: FeedFile) => /universal/i.test(f.url)
+  const appleSilicon = arch === 'arm64' || translated
+  if (appleSilicon) return zips.find(isArm) ?? zips.find(isUniversal) ?? zips.find((f) => !isArm(f))
+  return zips.find((f) => !isArm(f))
+}
+
+/** True when the version on the feed is newer than this one, so a staged update was not installed. */
+export function newerThan(next: string, current: string) {
+  const parse = (v: string) => v.split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0)
+  const a = parse(next)
+  const b = parse(current)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0)
+    if (d !== 0) return d > 0
+  }
+  return false
+}
