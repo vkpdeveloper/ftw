@@ -53,6 +53,7 @@ import {
   type Turn,
 } from '../../shared/mirrorframe'
 import {
+  frameShows,
   hasMore,
   isLauncherScreen,
   launcherMenuState,
@@ -90,6 +91,7 @@ import { TouchMark } from './touchmark'
 import { PINCH_OLD_PHONE, usePinch } from './usepinch'
 import './mirror.css'
 import { RecordBadge, SavedNote, useRecording } from './recording'
+import { MirrorStatusBar, useBlankTop } from './MirrorStatusBar'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
 let starting: ReturnType<typeof request<'screen.start'>> | null = null
@@ -164,6 +166,8 @@ export function Mirror() {
   /** True once the first picture is drawn: the connecting screen gives way to it then. */
   const [pictured, setPictured] = useState(false)
   const drawn = useRef(false)
+  /** Frames drawn so far, so the status bar check reads the picture only when it changed. */
+  const frames = useRef(0)
   const [frame, setFrame] = useState<Size | null>(null)
   const [turn, setTurn] = useState<Turn>(0)
   const [prefs, setPrefs] = useState<MirrorPrefs>(DEFAULT_MIRROR_PREFS)
@@ -232,6 +236,8 @@ export function Mirror() {
   const cover = mirrorCover(stage, hidden, pictured)
   const veil = cover?.kind === 'note' ? cover.note : null
   const connecting = cover?.kind === 'connecting'
+  // A blank top where the phone's status bar should be gets one drawn over it: upright and live only.
+  const topBlank = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape)
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
   // Drag and drop: files dropped on the window go to the phone; the screen drags out as a PNG,
   // never while a note covers it, as what the note hides stays hidden.
@@ -553,6 +559,7 @@ export function Mirror() {
             noteFrame(picture.displayWidth, picture.displayHeight)
           }
           ctx.drawImage(picture, 0, 0)
+          frames.current++
           const at = performance.now()
           meter.current?.drawn(picture.timestamp, at)
           diag.current?.decoded(at)
@@ -794,8 +801,14 @@ export function Mirror() {
   const chips = soundChip(handleBox, besideHandle, MAC)
   const titleBox = soundShown ? chips.title : besideHandle
   // Connecting looks like the phone's own screen, so the controls wait for the pointer; once the share is over they stay.
-  const showUi = pointerNear || stage.kind === 'ended'
-  const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
+  const shows = frameShows({
+    pointerNear,
+    ended: stage.kind === 'ended',
+    moreOpen,
+    moreButton: live && pill.some((b) => b.run.kind === 'more'),
+  })
+  const showUi = shows.controls
+  const moreShown = shows.more
   const morePlace = morePlacement(win, ui.nav.y, ui.nav.x + ui.nav.width, MORE_WIDTH)
   const chipPlace = delayPlace(win, ui.nav, relayed ? DELAY_WIDTH_RELAYED : DELAY_WIDTH)
   const name = phoneName?.trim() || 'Phone screen'
@@ -909,6 +922,7 @@ export function Mirror() {
               {...shot.screen}
             >
               <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} />
+              {topBlank ? <MirrorStatusBar screen={screen} hole={hole} /> : null}
               <Connecting shown={connecting} name={phoneName?.trim() || CONNECTING.anyPhone} hint={hint} />
               {veil ? (
                 <div className="mf-veil" role="status" aria-live="polite">

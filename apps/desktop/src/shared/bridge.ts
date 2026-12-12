@@ -350,7 +350,7 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
-  /** Starts a video of the phone screen in Movies (Videos elsewhere); false when it can't be written. */
+  /** Starts a video of the phone screen on the Desktop; false when it can't be written. */
   mirrorRecord(ext: RecordingExt): Promise<boolean>
   /** The video's next part, in order; false once it can't be written. */
   mirrorRecordChunk(bytes: Uint8Array): Promise<boolean>

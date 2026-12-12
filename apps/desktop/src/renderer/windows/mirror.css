@@ -93,8 +93,14 @@
   --mf-ui: 0.72;
 }
 
+/*
+ * The pop-up panels too, edge to edge: a drag area under a panel's padding
+ * would eat its clicks and, on a Mac, tell the page the pointer had left.
+ */
 .mf button,
-.mf-screen {
+.mf-screen,
+.mf-more,
+.mf-diag {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }

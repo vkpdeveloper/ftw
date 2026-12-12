@@ -1,0 +1,70 @@
+/*
+ * The status bar the window draws over a blank top of the picture: white
+ * text and icons with a soft shadow, as on a dark phone bar. Taps go through.
+ */
+.mf-status {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+  color: #fff;
+  font-size: var(--sb-font);
+  line-height: 1;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  user-select: none;
+  filter: drop-shadow(0 0.5px 1px rgb(0 0 0 / 0.6));
+}
+.mf-status-side {
+  position: absolute;
+  top: var(--sb-mid);
+  height: var(--sb-icon);
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--sb-icon) * 0.3);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.mf-status-right {
+  justify-content: flex-end;
+}
+.mf-status-time {
+  margin-right: calc(var(--sb-icon) * 0.2);
+}
+.mf-status-app {
+  width: calc(var(--sb-icon) * 0.9);
+  height: calc(var(--sb-icon) * 0.9);
+  border-radius: 28%;
+  flex: none;
+}
+.mf-status-more {
+  width: calc(var(--sb-icon) * 0.22);
+  height: calc(var(--sb-icon) * 0.22);
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.mf-status-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mf-status-battery {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--sb-icon) * 0.2);
+  flex: none;
+}
+.mf-status-cell {
+  height: calc(var(--sb-icon) * 0.62);
+  width: auto;
+  aspect-ratio: 25 / 12;
+  overflow: visible;
+}
+.mf-status-battery[data-low='true'] .mf-status-cell {
+  color: #ff5a4f;
+}
