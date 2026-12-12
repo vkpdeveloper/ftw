@@ -1671,9 +1671,19 @@ function watchNetwork() {
         .map((i) => i?.address),
     )
   let last = signature()
+  let pending: string | null = null
   setInterval(() => {
     const now = signature()
-    if (now === last) return
+    if (now === last) {
+      pending = null
+      return
+    }
+    // Act once the new addresses held for a second, so a blip while the Wi-Fi reconnects drops nothing.
+    if (now !== pending) {
+      pending = now
+      return
+    }
+    pending = null
     last = now
     const addresses = localAddresses()
     // Find the phone on the new network first, then move sessions to the better route.
@@ -1684,7 +1694,7 @@ function watchNetwork() {
       link.kick()
       void link.reroute(addresses)
     }
-  }, 5000)
+  }, 1000)
   powerMonitor.on('resume', () => {
     lastResume = Date.now()
     void discovery.refresh()
@@ -1733,11 +1743,15 @@ void app.whenReady().then(async () => {
 
   protocol.handle(ITEM_SCHEME, serveItem)
   protocol.handle(IMAGE_SCHEME, serveImage)
+  discovery.links = () => [...links.values()].map((l) => ({ id: l.phone.id, name: l.phone.name, host: l.sessionHost }))
   discovery.onChange = () => {
     changed()
-    // A phone that turned up on this Wi-Fi: dial it there if its session runs over Tailscale.
+    // A phone that turned up: dial it now if it is away, or move it to this Wi-Fi if its session runs over Tailscale.
     const addresses = localAddresses()
-    for (const link of links.values()) void link.reroute(addresses)
+    for (const link of links.values()) {
+      link.discovered()
+      void link.reroute(addresses)
+    }
   }
   discovery.start()
   if (local) for (const phone of phones) addLink(phone).start()

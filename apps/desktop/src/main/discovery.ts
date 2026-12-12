@@ -1,8 +1,9 @@
 import { Bonjour, type Browser, type Service } from 'bonjour-service'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
 import type { Candidate, PathKind } from '../shared/bridge'
-import { peekPhone, sweepLan } from './sweep'
+import { peekPhone, sweepLan, sweepTargets } from './sweep'
 
 export const PHONE_PORT = 47811
 
@@ -42,7 +43,7 @@ export interface TailscalePeer {
   fingerprint?: string
 }
 
-const sameTailnetName = (a: string | undefined, b: string | undefined) =>
+export const sameTailnetName = (a: string | undefined, b: string | undefined) =>
   !!a && !!b && a.replace(/\.$/, '').toLowerCase() === b.replace(/\.$/, '').toLowerCase()
 
 /**
@@ -216,6 +217,27 @@ function extraPhones(): LanPhone[] {
 const PEEK_EVERY_MS = 2 * 60_000
 /** How soon a tailnet phone that did not answer the key read is tried again. */
 const PEEK_RETRY_MS = 10_000
+/** How often the Wi-Fi is swept while every paired phone is connected over it. */
+export const SETTLED_SWEEP_MS = 5 * 60_000
+
+/** A paired phone, and the address its session runs over while connected. */
+export interface LinkView {
+  id: string
+  name: string
+  host: string | null
+}
+
+/**
+ * Whether the 30-second tick sweeps the Wi-Fi now. Only while mDNS sees no
+ * phone or the sweep found one, as mDNS tracks phones by itself; and once
+ * every paired phone is connected over Wi-Fi, only every few minutes. A
+ * phone that drops or moves to Tailscale brings the next tick back.
+ */
+export function sweepDue(state: { mdns: number; swept: number; links: LinkView[]; lastSweepAt: number; now: number }): boolean {
+  if (state.mdns > 0 && state.swept === 0) return false
+  const settled = state.links.length > 0 && state.links.every((l) => !!l.host && pathOf(l.host) === 'lan')
+  return !settled || state.now - state.lastSweepAt >= SETTLED_SWEEP_MS
+}
 
 /**
  * One entry per phone. A phone is known by its key, so the same phone seen on
@@ -280,8 +302,11 @@ export class Discovery {
   /** Tailnet address to the phone key read there, and when. */
   private readonly peeked = new Map<string, { fingerprint?: string; at: number }>()
   private sweeping = false
+  private lastSweepAt = 0
   private timer: ReturnType<typeof setInterval> | null = null
   onChange: () => void = () => {}
+  /** Paired phones and their sessions, set by the app: connected phones are not peeked again. */
+  links: () => LinkView[] = () => []
 
   start() {
     // bonjour-service throws on socket errors by default, which would take the
@@ -305,16 +330,28 @@ export class Discovery {
     await Promise.all([this.refreshTailnet(), this.sweep()])
   }
 
-  /** Sweeps only while mDNS sees no phone: with mDNS working it already tracks every phone and its address. */
   private async sweepIfQuiet() {
-    if (this.mdnsPhones().length === 0 || this.swept.length > 0) await this.sweep()
+    const state = { mdns: this.mdnsPhones().length, swept: this.swept.length, links: this.links(), lastSweepAt: this.lastSweepAt, now: Date.now() }
+    if (sweepDue(state)) await this.sweep()
   }
 
   private async sweep() {
     if (this.sweeping) return
     this.sweeping = true
+    this.lastSweepAt = Date.now()
     try {
-      const next = await sweepLan()
+      // A connected phone is not peeked: it stays listed as it was, or as its session knows it.
+      const busy = new Map(this.links().flatMap((l) => (l.host ? [[l.host, l] as const] : [])))
+      const targets = sweepTargets(networkInterfaces())
+      const kept = targets
+        .filter((host) => busy.has(host))
+        .map((host) => {
+          const link = busy.get(host)!
+          const before = this.swept.find((p) => p.addresses[0] === host && p.fingerprint === link.id)
+          return before ?? { name: link.name, fingerprint: link.id, addresses: [host], port: PHONE_PORT }
+        })
+      const found = await sweepLan(targets.filter((host) => !busy.has(host)))
+      const next = [...found, ...kept].sort((a, b) => a.addresses[0].localeCompare(b.addresses[0]))
       if (JSON.stringify(next) !== JSON.stringify(this.swept)) {
         this.swept = next
         this.onChange()
@@ -329,10 +366,17 @@ export class Discovery {
   private async refreshTailnet() {
     const peers = await tailscalePeers()
     const now = Date.now()
+    const connected = this.links().filter((l) => l.host)
     // Read each phone's key once in a while, so a phone seen on both Wi-Fi and Tailscale is one phone.
     const next = await Promise.all(
       peers.map(async (p) => {
         const cached = this.peeked.get(p.ip)
+        // A connected phone's key is known: its session runs over this address, or a read here found it before.
+        const live = connected.find((l) => l.host === p.ip || (!!cached?.fingerprint && cached.fingerprint === l.id))
+        if (live) {
+          this.peeked.set(p.ip, { fingerprint: live.id, at: now })
+          return { ...p, fingerprint: live.id }
+        }
         // A phone that did not answer is tried again soon: it may just have turned on Computers.
         const fresh = cached && now - cached.at < (cached.fingerprint ? PEEK_EVERY_MS : PEEK_RETRY_MS)
         if (fresh) return { ...p, fingerprint: cached?.fingerprint }
