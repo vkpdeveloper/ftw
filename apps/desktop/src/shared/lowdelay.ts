@@ -8,12 +8,14 @@
 // 3 to 16 by size and level: Chromium's hardware decoders (Windows, macOS,
 // VA-API) do exactly that, so a tap shows up several frames late, and on a
 // still screen, where the phone sends a frame only every 200 ms, most of a
-// second late. Baseline profile has no B frames, so nothing is ever
-// reordered and 0 is the truth. This is the same fix WebRTC applies to every
-// H.264 stream it sends.
+// second late. Baseline profile has no B frames, so an encoder that leaves
+// the field out reorders nothing and 0 is the truth. This is the fix WebRTC
+// applies to the H.264 streams it sends.
 //
-// Only Baseline SPSs are touched; anything this does not fully understand is
-// left exactly as it came.
+// Only Baseline SPSs are touched, and only where the field is left out (or
+// already 0 with a larger buffer than the reference frames need). An SPS that
+// says frames may be reordered (max_num_reorder_frames above 0) is believed
+// and left alone, as is anything this does not fully understand.
 
 /** NAL unit types. */
 const NAL_SLICE = 1
@@ -159,9 +161,9 @@ function copyHrd(r: BitReader, w: BitWriter): void {
 
 /**
  * One SPS NAL (header byte first, emulation prevention bytes in), with its
- * VUI saying that no frame is reordered. Null when it already says so, is not
- * Baseline, or holds anything this does not read; the caller then keeps the
- * NAL as it is.
+ * VUI saying that no frame is reordered. Null when it already says so, says
+ * that frames may be reordered, is not Baseline, or holds anything this does
+ * not read; the caller then keeps the NAL as it is.
  */
 export function lowDelaySps(nal: Uint8Array): Uint8Array | null {
   if (nal.length < 4 || (nal[0] & 0x1f) !== NAL_SPS || nal[1] !== PROFILE_BASELINE) return null
@@ -288,7 +290,9 @@ export function lowDelaySps(nal: Uint8Array): Uint8Array | null {
         mvV = r.ue()
         const reorder = r.ue()
         const buffering = r.ue()
-        if (reorder === 0 && buffering <= Math.max(1, maxRefFrames)) return null
+        // An encoder that says frames may come out of order is believed: only a left out field is filled in.
+        if (reorder !== 0) return null
+        if (buffering <= Math.max(1, maxRefFrames)) return null
       }
     }
     // Anything after the VUI is unknown to this reader: leave such an SPS alone.
