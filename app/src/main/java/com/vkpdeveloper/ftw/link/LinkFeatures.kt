@@ -55,6 +55,7 @@ object LinkFeatures {
             }
             add("screen")
             if (LinkControl.available(context)) add(LinkControl.FEATURE)
+            if (LinkPinch.available(context)) add(LinkPinch.FEATURE)
             if (camera(context)) add(LinkCamera.FEATURE)
         }
     }

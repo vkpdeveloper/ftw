@@ -50,6 +50,11 @@ object LinkHandlers {
                 LinkControl.touch(app, connection, message, if (message.has("id")) message.optInt("id") else null)
                 return true
             }
+            // A pinch as it happens, the same way, with two fingers.
+            "control.pinch" -> {
+                LinkPinch.pinch(app, connection, message, if (message.has("id")) message.optInt("id") else null)
+                return true
+            }
         }
         val id = if (message.has("id")) message.optInt("id") else return type in requests
         if (type !in requests) {

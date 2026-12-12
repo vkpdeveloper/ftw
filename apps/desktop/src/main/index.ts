@@ -36,6 +36,7 @@ import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { listSync } from '../shared/notesync'
 import { touchEvent } from '../shared/touch'
+import { pinchEvent } from '../shared/pinch'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd, quietWithPhone } from './dnd'
 import { connectNotice } from './notices'
@@ -1539,6 +1540,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const peer = mirrorPeer
     if (!peer || !fromMirror(event)) return
     const message = touchEvent(phase, path)
+    if (message) peer.send(message)
+  },
+  async controlPinch(phase, path) {
+    // As controlTouch, for the two fingers of a pinch.
+    const peer = mirrorPeer
+    if (!peer || !fromMirror(event)) return
+    const message = pinchEvent(phase, path)
     if (message) peer.send(message)
   },
   banner: (id, what) => {
