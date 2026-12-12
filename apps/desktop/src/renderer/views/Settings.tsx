@@ -76,6 +76,7 @@ function Phones({ snap, onAdd }: { snap: Snapshot; onAdd: () => void }) {
             }
           />
         ))}
+        {snap.notes.usb ? <Row title="USB cable" sub={snap.notes.usb} /> : null}
         {snap.keysAvailable ? (
           <Row title="Add a phone" leading={<Icon icon={Add01Icon} size={18} />} onClick={onAdd} />
         ) : (

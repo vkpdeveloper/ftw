@@ -27,6 +27,7 @@ import { Readable } from 'node:stream'
 import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, tailnetNameOf } from './discovery'
+import { usbNote } from './usb'
 import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
 import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
@@ -229,7 +230,7 @@ function snapshot(): Snapshot {
     settings,
     nearby: nearby.status(),
     transfers: transfers.list,
-    notes,
+    notes: { ...notes, usb: usbNote(discovery.usb.state()) },
     version: app.getVersion(),
     fingerprint: local ? fingerprint(local.key.publicKey) : '',
     extensionConnected: deep.extensionConnected,

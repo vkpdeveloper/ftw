@@ -1,3 +1,5 @@
+import type { PathKind } from '../../shared/bridge'
+
 export function minutesLabel(minutes: number): string {
   if (minutes < 60) return `${minutes} min`
   const h = Math.floor(minutes / 60)
@@ -31,12 +33,14 @@ export function durationLabel(ms: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-export const pathLabel = (path: 'lan' | 'tailscale' | null | undefined) =>
-  path === 'tailscale' ? 'Tailscale' : path === 'lan' ? 'Same Wi-Fi' : 'Not connected'
+export const pathLabel = (path: PathKind | null | undefined) =>
+  path === 'usb' ? 'USB cable' : path === 'tailscale' ? 'Tailscale' : path === 'lan' ? 'Same Wi-Fi' : 'Not connected'
 
-/** A phone found on more than one route: "Same Wi-Fi + Tailscale"; one route reads as [pathLabel]. */
-export const routesLabel = (path: 'lan' | 'tailscale', routes?: ('lan' | 'tailscale')[]) =>
-  routes?.includes('lan') && routes.includes('tailscale') ? 'Same Wi-Fi + Tailscale' : pathLabel(path)
+/** A phone found on more than one route: "Same Wi-Fi + Tailscale", fastest first; one route reads as [pathLabel]. */
+export const routesLabel = (path: PathKind, routes?: PathKind[]) => {
+  const found = (['usb', 'lan', 'tailscale'] as const).filter((r) => routes?.includes(r))
+  return found.length > 1 ? found.map((r) => pathLabel(r)).join(' + ') : pathLabel(path)
+}
 
 const DAY_MS = 24 * 60 * 60_000
 

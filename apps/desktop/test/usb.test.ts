@@ -1,0 +1,335 @@
+import { expect, test } from 'bun:test'
+import { generateKeyPair } from '../src/core/noise'
+import { dialHosts, mergeCandidates, pathOf, sweepDue } from '../src/main/discovery'
+import { PhoneLink, raceHosts, type RaceSteps, type RaceTiming } from '../src/main/link'
+import type { Discovery } from '../src/main/discovery'
+import type { PairedPhone } from '../src/main/store'
+import { adbCommands, endpointOf, isCabled, parseDevices, parseForwardPort, parseForwards, usbHost, usbNote, UsbRoutes, type Run } from '../src/main/usb'
+import { pathLabel, routesLabel } from '../src/renderer/lib/format'
+
+test('adb is looked for in the SDK, Android Studio, Homebrew and PATH on macOS', () => {
+  expect(adbCommands('darwin', {}, '/Users/me')).toEqual([
+    '/Users/me/Library/Android/sdk/platform-tools/adb',
+    '/opt/homebrew/bin/adb',
+    '/usr/local/bin/adb',
+    'adb',
+  ])
+  expect(adbCommands('darwin', { ANDROID_HOME: '/opt/sdk' }, '/Users/me')[0]).toBe('/opt/sdk/platform-tools/adb')
+})
+
+test('adb is looked for under %LOCALAPPDATA% on Windows, then PATH', () => {
+  expect(adbCommands('win32', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' }, 'C:\\Users\\me')).toEqual([
+    'C:\\Users\\me\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe',
+    'adb.exe',
+  ])
+  expect(adbCommands('win32', {}, 'C:\\Users\\me')[0]).toBe('C:\\Users\\me\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe')
+})
+
+test('adb is looked for in the SDK and system spots on Linux', () => {
+  expect(adbCommands('linux', { ANDROID_SDK_ROOT: '/sdk' }, '/home/me')).toEqual([
+    '/sdk/platform-tools/adb',
+    '/home/me/Android/Sdk/platform-tools/adb',
+    '/usr/bin/adb',
+    '/usr/local/bin/adb',
+    'adb',
+  ])
+})
+
+const DEVICES = `* daemon not running; starting now at tcp:5037
+* daemon started successfully
+List of devices attached
+0A1B2C3D4E5F6          device usb:1-1 product:oriole model:Pixel_6 device:oriole transport_id:3
+R58M12ABCDE            unauthorized usb:1-2 transport_id:4
+ZY22ABCD               no permissions (missing udev rules? user is in the plugdev group); see [http://developer.android.com/tools/device.html]
+192.168.1.20:5555      device product:oriole model:Pixel_6 device:oriole transport_id:5
+adb-0A1B2C3D-xyz._adb-tls-connect._tcp device product:oriole model:Pixel_6 device:oriole transport_id:6
+emulator-5554          device product:sdk_gphone64 model:sdk_gphone64_arm64 device:emu64a transport_id:7
+WIN0SERIAL	device product:a52q model:SM_A525F device:a52q transport_id:8
+
+`
+
+test('adb devices -l is parsed into serial, state and properties', () => {
+  const devices = parseDevices(DEVICES)
+  expect(devices.map((d) => [d.serial, d.state])).toEqual([
+    ['0A1B2C3D4E5F6', 'device'],
+    ['R58M12ABCDE', 'unauthorized'],
+    ['ZY22ABCD', 'no permissions'],
+    ['192.168.1.20:5555', 'device'],
+    ['adb-0A1B2C3D-xyz._adb-tls-connect._tcp', 'device'],
+    ['emulator-5554', 'device'],
+    ['WIN0SERIAL', 'device'],
+  ])
+  expect(devices[0]).toEqual({ serial: '0A1B2C3D4E5F6', state: 'device', usb: '1-1', product: 'oriole', model: 'Pixel 6', transportId: '3' })
+  // Windows lists no usb: field; the plain `adb devices` form has none of the properties.
+  expect(devices[6].model).toBe('SM A525F')
+  expect(parseDevices('List of devices attached\nABC\tdevice\n')).toEqual([{ serial: 'ABC', state: 'device' }])
+  expect(parseDevices('')).toEqual([])
+})
+
+test('only phones on a cable count: not wireless debugging, not an emulator', () => {
+  const cabled = parseDevices(DEVICES).filter(isCabled).map((d) => d.serial)
+  expect(cabled).toEqual(['0A1B2C3D4E5F6', 'R58M12ABCDE', 'ZY22ABCD', 'WIN0SERIAL'])
+})
+
+test('forwards to the phone link port are read per serial, and the port tcp:0 picked is read back', () => {
+  const list = '0A1B2C3D4E5F6 tcp:41234 tcp:47811\nR58M12ABCDE tcp:5000 tcp:8080\nWIN0SERIAL tcp:41300 tcp:47811\r\n'
+  expect([...parseForwards(list)]).toEqual([
+    ['0A1B2C3D4E5F6', 41234],
+    ['WIN0SERIAL', 41300],
+  ])
+  expect(parseForwardPort('41234\n')).toBe(41234)
+  expect(parseForwardPort('error: device offline\n')).toBeNull()
+})
+
+test('a USB address dials the forwarded port on this computer', () => {
+  expect(usbHost(41234)).toBe('usb:41234')
+  expect(pathOf('usb:41234')).toBe('usb')
+  expect(endpointOf('usb:41234', 47811)).toEqual({ host: '127.0.0.1', port: 41234 })
+  expect(endpointOf('192.168.1.20', 47811)).toEqual({ host: '192.168.1.20', port: 47811 })
+})
+
+test('Settings says how to use the cable, and how it is going', () => {
+  expect(usbNote({ adb: false, devices: [] })).toContain('Needs adb')
+  expect(usbNote({ adb: true, devices: [] })).toContain('USB debugging on')
+  expect(usbNote({ adb: true, devices: [{ serial: 'A', state: 'unauthorized' }] })).toContain('Allow USB debugging')
+  expect(usbNote({ adb: true, devices: [{ serial: 'A', state: 'device' }] })).toContain('used ahead of Wi-Fi')
+  // Wireless debugging is not the cable.
+  expect(usbNote({ adb: true, devices: [{ serial: '10.0.0.2:5555', state: 'device' }] })).not.toContain('used ahead')
+})
+
+test('the phone list names the cable, fastest route first', () => {
+  expect(pathLabel('usb')).toBe('USB cable')
+  expect(routesLabel('lan', ['lan', 'tailscale'])).toBe('Same Wi-Fi + Tailscale')
+  expect(routesLabel('lan', ['lan', 'tailscale', 'usb'])).toBe('USB cable + Same Wi-Fi + Tailscale')
+  expect(routesLabel('usb', ['usb'])).toBe('USB cable')
+})
+
+/** A fake adb: answers by argument list, and logs every call. */
+function fakeAdb(answers: { devices: string; forwards?: string; forward?: Record<string, string> }) {
+  const calls: string[][] = []
+  const run: Run = async (bin, args) => {
+    calls.push([bin, ...args])
+    if (args[0] === 'version') return { ok: bin === '/sdk/adb', stdout: 'Android Debug Bridge version 1.0.41' }
+    if (args[0] === 'devices') return { ok: true, stdout: answers.devices }
+    if (args[0] === 'forward') return { ok: true, stdout: answers.forwards ?? '' }
+    if (args[0] === '-s') return answers.forward?.[args[1]] ? { ok: true, stdout: answers.forward[args[1]] } : { ok: false, stdout: '' }
+    return { ok: false, stdout: '' }
+  }
+  return { run, calls }
+}
+
+test('a plugged-in phone gets a forward, reusing one that is there, and its key is read', async () => {
+  const adb = fakeAdb({
+    devices: 'List of devices attached\nAAA device usb:1-1 model:Pixel_6\nBBB device usb:1-2 model:Nord\nCCC unauthorized usb:1-3\n',
+    forwards: 'AAA tcp:41234 tcp:47811\n',
+    forward: { BBB: '41500\n' },
+  })
+  const peeks: number[] = []
+  const usb = new UsbRoutes(
+    async (_host, port) => {
+      peeks.push(port)
+      return port === 41234 ? { name: 'Pixel', fingerprint: 'aa11' } : null
+    },
+    adb.run,
+    () => ['/missing/adb', '/sdk/adb', 'adb'],
+    (path) => path === '/sdk/adb',
+  )
+  let changes = 0
+  usb.onChange = () => void changes++
+  await usb.poll()
+  // A full path that is not there is not even run.
+  expect(adb.calls.some((c) => c[0] === '/missing/adb')).toBe(false)
+  expect(adb.calls).toContainEqual(['/sdk/adb', '-s', 'BBB', 'forward', 'tcp:0', 'tcp:47811'])
+  expect(adb.calls.some((c) => c.includes('AAA') && c.includes('tcp:0'))).toBe(false)
+  expect(usb.list()).toEqual([
+    { serial: 'AAA', name: 'Pixel', host: 'usb:41234', fingerprint: 'aa11' },
+    // Its key is not read yet (the app is off, say): it is listed, but no phone dials it.
+    { serial: 'BBB', name: 'Nord', host: 'usb:41500', fingerprint: undefined },
+  ])
+  expect(changes).toBe(1)
+  expect(usb.state().adb).toBe(true)
+
+  // The next poll does not read the key again, and nothing changed.
+  peeks.length = 0
+  await usb.poll()
+  expect(peeks).toEqual([])
+  expect(changes).toBe(1)
+})
+
+test('without adb nothing runs again for minutes, and nothing is listed', async () => {
+  const calls: string[][] = []
+  const usb = new UsbRoutes(
+    async () => null,
+    async (bin, args) => {
+      calls.push([bin, ...args])
+      return { ok: false, stdout: '' }
+    },
+    () => ['adb'],
+    () => false,
+  )
+  await usb.poll()
+  await usb.poll()
+  expect(calls).toEqual([['adb', 'version']])
+  expect(usb.list()).toEqual([])
+  expect(usb.state().adb).toBe(false)
+})
+
+test('a pulled cable drops the phone from the list', async () => {
+  let devices = 'List of devices attached\nAAA device usb:1-1\n'
+  const usb = new UsbRoutes(
+    async () => ({ name: 'Pixel', fingerprint: 'aa11' }),
+    async (_bin, args) => {
+      if (args[0] === 'devices') return { ok: true, stdout: devices }
+      if (args[0] === 'forward') return { ok: true, stdout: 'AAA tcp:41234 tcp:47811\n' }
+      return { ok: true, stdout: '' }
+    },
+    () => ['adb'],
+  )
+  await usb.poll()
+  expect(usb.list().map((p) => p.host)).toEqual(['usb:41234'])
+  devices = 'List of devices attached\n'
+  await usb.poll()
+  expect(usb.list()).toEqual([])
+})
+
+test('a paired phone dials its cable first, then Wi-Fi, then Tailscale', () => {
+  const tailnet = [{ name: 'pixel', dnsName: 'pixel.tail1234.ts.net', ip: '100.101.2.3' }]
+  const hosts = dialHosts({ addresses: ['192.168.1.20', 'usb:40000'] }, [], tailnet, new Set(), ['usb:41234'])
+  // An old USB address that was saved is not dialed: only the cable plugged in now.
+  expect(hosts).toEqual(['usb:41234', '192.168.1.20', '100.101.2.3'])
+  expect(dialHosts({ addresses: ['192.168.1.20'] }, [], tailnet, new Set())).toEqual(['192.168.1.20', '100.101.2.3'])
+})
+
+test('a phone on the cable and the Wi-Fi is one entry; one on the cable alone is its own entry', () => {
+  const lan = [{ name: 'Nord', fingerprint: 'aa11', addresses: ['192.168.1.20'], port: 47811 }]
+  const usb = [
+    { serial: 'AAA', name: 'Nord', host: 'usb:41234', fingerprint: 'aa11' },
+    { serial: 'BBB', name: 'Pixel', host: 'usb:41500', fingerprint: 'bb22' },
+    { serial: 'CCC', name: 'Unknown', host: 'usb:41600' },
+  ]
+  const list = mergeCandidates(lan, [], new Set(['bb22']), new Set(), usb)
+  expect(list.map((c) => c.key)).toEqual(['lan:aa11', 'usb:bb22'])
+  expect(list[0]).toMatchObject({ host: '192.168.1.20', path: 'lan', routes: ['lan', 'usb'], usbHost: 'usb:41234' })
+  expect(list[1]).toMatchObject({ host: 'usb:41500', path: 'usb', routes: ['usb'], paired: true })
+})
+
+test('a phone on the cable needs no Wi-Fi sweeps more often than one on Wi-Fi', () => {
+  const now = 1_000_000
+  expect(sweepDue({ mdns: 0, swept: 1, lastSweepAt: now - 30_000, now, links: [{ id: 'a', name: 'A', host: 'usb:41234' }] })).toBe(false)
+})
+
+const timing: RaceTiming = { staggerMs: 30, usbAfterMs: 100, tailnetAfterMs: 120, lanGraceMs: 150, lanConnectMs: 400, tailnetConnectMs: 400 }
+
+function fakeSteps(plan: Record<string, { connect?: number; handshake?: number; fail?: 'connect' | 'handshake' }>) {
+  const log = { started: [] as Array<{ host: string; at: number }>, destroyed: new Set<string>() }
+  const t0 = Date.now()
+  const steps: RaceSteps<{ host: string }, string> = {
+    connect: (host, _timeoutMs, signal) =>
+      new Promise((resolve, reject) => {
+        log.started.push({ host, at: Date.now() - t0 })
+        const p = plan[host] ?? {}
+        const timer = setTimeout(() => (p.fail === 'connect' ? reject(new Error('refused')) : resolve({ host })), p.connect ?? 0)
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer)
+          log.destroyed.add(host)
+          reject(new Error('cancelled'))
+        })
+      }),
+    handshake: (socket, host, claim) =>
+      new Promise((resolve, reject) => {
+        const p = plan[host] ?? {}
+        setTimeout(() => {
+          if (log.destroyed.has(host)) return reject(new Error('connection closed'))
+          if (p.fail === 'handshake') return reject(new Error('the phone hung up'))
+          if (!claim()) return reject(new Error('another address answered first'))
+          resolve(`session over ${socket.host}`)
+        }, p.handshake ?? 0)
+      }),
+    destroy: (socket) => log.destroyed.add(socket.host),
+  }
+  return { steps, log }
+}
+
+test('the cable wins over a faster Wi-Fi address: Wi-Fi waits its turn', async () => {
+  const { steps, log } = fakeSteps({ 'usb:41234': { connect: 0, handshake: 40 }, '192.168.1.20': { connect: 0, handshake: 0 } })
+  const won = await raceHosts(['192.168.1.20', 'usb:41234'], steps, timing)
+  expect(won.host).toBe('usb:41234')
+  expect(log.started.map((s) => s.host)).toEqual(['usb:41234'])
+})
+
+test('Wi-Fi starts at once when the cable fails, as when it was just pulled', async () => {
+  const { steps, log } = fakeSteps({ 'usb:41234': { connect: 0, handshake: 5, fail: 'handshake' }, '192.168.1.20': { connect: 5, handshake: 5 } })
+  const won = await raceHosts(['usb:41234', '192.168.1.20', '100.101.2.3'], steps, timing)
+  expect(won.host).toBe('192.168.1.20')
+  expect(log.started.find((s) => s.host === '192.168.1.20')!.at).toBeLessThan(timing.usbAfterMs!)
+})
+
+test('Wi-Fi starts after the cable head start when the cable says nothing', async () => {
+  const { steps, log } = fakeSteps({ 'usb:41234': { connect: 0, handshake: 1000 }, '192.168.1.20': { connect: 5, handshake: 5 } })
+  const won = await raceHosts(['usb:41234', '192.168.1.20'], steps, { ...timing, lanGraceMs: 0 })
+  expect(won.host).toBe('192.168.1.20')
+  expect(log.started.find((s) => s.host === '192.168.1.20')!.at).toBeGreaterThanOrEqual(timing.usbAfterMs! - 5)
+  expect(log.destroyed.has('usb:41234')).toBe(true)
+})
+
+function linkWith(usb: Array<{ host: string; fingerprint?: string }>) {
+  const discovery = {
+    lanPhones: () => [],
+    tailnetPhones: () => [],
+    usbPhones: () => usb.map((p) => ({ serial: 'AAA', name: 'Pixel', ...p })),
+  } as unknown as Discovery
+  const phone: PairedPhone = { id: 'aa11', publicKey: '00', name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [] }
+  const local = { key: generateKeyPair(), name: 'Mac', platform: 'macos' as const, version: '1', features: () => [] }
+  const hooks = { onMessage() {}, onConnected() {}, onDisconnected() {}, onChange() {}, onUnpaired() {}, onPhoneUpdated() {} }
+  return new PhoneLink(phone, local, discovery, hooks)
+}
+
+test('a session over the cable ends as soon as the cable is gone from the list', async () => {
+  const usb = [{ host: 'usb:41234', fingerprint: 'aa11' }]
+  const link = linkWith(usb)
+  const closed: string[] = []
+  const peer = { close: (error?: Error) => closed.push(error?.message ?? '') }
+  Object.assign(link, { peer, host: 'usb:41234' })
+  await link.reroute([])
+  expect(closed).toEqual([])
+  usb.length = 0
+  await link.reroute([])
+  expect(closed).toEqual(['unplugged'])
+  link.stop()
+})
+
+test('a Wi-Fi session tries the cable once the phone is plugged in, and only this phone’s cable', async () => {
+  const usb = [{ host: 'usb:41500', fingerprint: 'someone-else' }]
+  const link = linkWith(usb)
+  const raced: string[][] = []
+  Object.assign(link, {
+    peer: { close() {} },
+    host: '192.168.1.20',
+    race: async (hosts: string[]) => {
+      raced.push(hosts)
+      throw new Error('no answer')
+    },
+  })
+  await link.reroute(['192.168.1.5'])
+  expect(raced).toEqual([])
+  usb.push({ host: 'usb:41234', fingerprint: 'aa11' })
+  await link.reroute(['192.168.1.5'])
+  expect(raced).toEqual([['usb:41234']])
+  link.stop()
+})
+
+test('a phone that gets plugged in while away is dialed at once', () => {
+  const usb: Array<{ host: string; fingerprint?: string }> = []
+  const link = linkWith(usb)
+  let kicks = 0
+  link.kick = () => void kicks++
+  link.discovered()
+  usb.push({ host: 'usb:41234' })
+  link.discovered()
+  expect(kicks).toBe(0)
+  usb[0].fingerprint = 'aa11'
+  link.discovered()
+  expect(kicks).toBe(1)
+  link.discovered()
+  expect(kicks).toBe(1)
+})
