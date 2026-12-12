@@ -53,11 +53,11 @@ import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
 import { safeToOpen } from './safeopen'
-import { MAX_BYTES, fitWithin, rawImageType, sampledHash } from './clipimage'
+import { MAX_BYTES, fitWithin, isPng, rawImageType, sampledHash } from './clipimage'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
 import { downloadEntries, uploadPaths } from './phonefiles'
-import { SEGMENT, parseRange, partialHeaders } from './range'
+import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { PeerError, type Peer, type Wire } from '../core/peer'
@@ -564,8 +564,11 @@ function receiveClipImage(peer: Peer, offer: FileOffer) {
       if (size <= MAX_BYTES) chunks.push(chunk)
     },
     end: async (ok) => {
-      const png = Buffer.concat(chunks)
-      if (!ok || size > MAX_BYTES || nativeImage.createFromBuffer(png).isEmpty()) return
+      const bytes = Buffer.concat(chunks)
+      const image = ok && size <= MAX_BYTES ? nativeImage.createFromBuffer(bytes) : null
+      if (!image || image.isEmpty()) return
+      // With clipjpeg a photo comes as the JPEG it is; the clipboard takes PNG.
+      const png = isPng(bytes) ? bytes : image.toPNG()
       while (clipBusy) await new Promise((resolve) => setTimeout(resolve, 50))
       clipBusy = true
       try {
@@ -929,7 +932,13 @@ async function serveVideo(item: PhoneItem, header: string | null): Promise<Respo
   if (!peer || item.kind === 'file') return new Response(null, { status: 404 })
   const ask = async (offset: number, length: number) =>
     (await peer.request('photos.get', { photoId: item.id, offset, length }, { timeoutMs: 20_000 })) as unknown as MediaPart
-  let part: MediaPart | null
+  // Taken at once, so a segment asked for ahead gathers its bytes while the player plays the one before.
+  const segmentOf = (part: MediaPart): Segment => {
+    const bytes = new SegmentBytes()
+    peer.acceptStream(part.stream, { data: (chunk) => bytes.push(new Uint8Array(chunk)), end: (ok) => bytes.end(ok) })
+    return { length: part.length ?? part.size, bytes, cancel: () => peer.cancelIncoming(part.stream) }
+  }
+  let part: MediaPart
   try {
     part = await ask(range.first, range.last === null ? SEGMENT : Math.min(SEGMENT, range.last - range.first + 1))
   } catch {
@@ -937,36 +946,13 @@ async function serveVideo(item: PhoneItem, header: string | null): Promise<Respo
   }
   const { size, mime } = part
   const last = Math.min(range.last ?? size - 1, size - 1)
-  let next = range.first
-  let current: number | null = null
-  let cancelled = false
-  // One segment per pull: the next is asked for only once the player has
-  // taken what came before, so at most one segment waits in memory.
+  const reader = new SegmentReader(segmentOf(part), range.first, last, async (offset, length) => segmentOf(await ask(offset, length)))
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const segment = part ?? (await ask(next, Math.min(SEGMENT, last - next + 1)))
-      part = null
-      if (cancelled) {
-        // The player let go while this was asked for: take the stream only to stop it.
-        peer.acceptStream(segment.stream, { data: () => {}, end: () => {} })
-        return peer.cancelIncoming(segment.stream)
-      }
-      next += segment.length ?? segment.size
-      current = segment.stream
-      await new Promise<void>((resolve, reject) =>
-        peer.acceptStream(segment.stream, {
-          data: (chunk) => controller.enqueue(new Uint8Array(chunk)),
-          end: (ok) => (ok ? resolve() : reject(new Error('The phone stopped the video'))),
-        }),
-      )
-      current = null
-      if (next > last) controller.close()
+      if (await reader.pull((chunk) => controller.enqueue(chunk))) controller.close()
     },
     // The player moved on (a seek, or the viewer closed): stop the phone sending the rest.
-    cancel: () => {
-      cancelled = true
-      if (current !== null) peer.cancelIncoming(current)
-    },
+    cancel: () => reader.stop(),
   })
   return new Response(body, { status: 206, headers: partialHeaders(range.first, last, size, mime || mimeOf(item.name)) })
 }

@@ -206,6 +206,13 @@ Either side sends one only to a peer whose `hello.features` has
 `clipimage`, so older apps never see the flag and never save a clipboard
 image to Downloads. The same switches as `clip.set` apply.
 
+JPEG clipboard images (`clipjpeg`, computer only): the phone keeps a copied
+photo as the JPEG it is instead of turning it into a PNG many times the
+size, and sends it as `mime: "image/jpeg"` (name `Clipboard.jpg`) only to a
+computer whose hello lists `clipjpeg`; that computer turns it into PNG for
+its clipboard. A computer without it still gets PNG bytes, as before. PNGs
+and screenshots always go as PNG.
+
 The phone sends new screenshots the same way, as a clipboard image only:
 nothing new on the wire.
 
@@ -370,4 +377,4 @@ Why `play` exists: publishing `full` on Play would need the SMS and Call Log Per
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`, `control`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `clipjpeg`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`, `control`.

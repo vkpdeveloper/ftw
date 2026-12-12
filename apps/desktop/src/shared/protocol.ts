@@ -12,6 +12,8 @@ export const FEATURES = [
   'calllog',
   'clipboard',
   'clipimage',
+  /** Computer only: a clipboard image may come as JPEG (a photo stays as taken); the computer turns it into PNG. */
+  'clipjpeg',
   'files',
   'links',
   'photos',
