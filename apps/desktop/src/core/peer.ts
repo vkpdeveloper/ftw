@@ -9,6 +9,8 @@ export const KIND_JSON_PART = 0x03
 export const MAX_STREAM_CHUNK = 60_000
 const ACK_EVERY = 1024 * 1024
 const MAX_UNACKED = 4 * 1024 * 1024
+/** Stream bytes allowed to wait in the socket's send buffer, so replies and acks queue behind little. */
+const MAX_QUEUED_STREAM_BYTES = 512 * 1024
 const MAX_JSON = 16 * 1024 * 1024
 const PING_EVERY_MS = 20_000
 const SILENCE_LIMIT_MS = 60_000
@@ -194,11 +196,14 @@ export class Peer {
           while (!state.cancelled && !this.closed && state.sent - state.acked > MAX_UNACKED) {
             await new Promise<void>((resolve) => (state.wake = resolve))
           }
+          // JSON is written straight away; stream chunks wait while the socket holds enough,
+          // so a big file never puts more than this in front of replies, acks and pings.
+          while (!state.cancelled && !this.closed && this.channel.pendingBytes > MAX_QUEUED_STREAM_BYTES) {
+            await this.channel.waitForRoom(MAX_QUEUED_STREAM_BYTES)
+          }
           if (state.cancelled || this.closed) return false
           this.channel.send(chunk)
           state.sent += chunk.length - 5
-          // Let the socket drain so one big file does not starve pings and replies.
-          if (this.channel.pendingBytes > 512 * 1024) await new Promise((resolve) => setImmediate(resolve))
         }
         hash.update(block)
         onProgress?.(state.sent)

@@ -29,9 +29,16 @@ class NoiseCipher internal constructor(private var key: ByteArray?) {
 
     val hasKey: Boolean get() = key != null
 
+    // Reused frame to frame; each init gets the next nonce, so no IV repeats under a key.
+    private var cipher: Cipher? = null
+    private var keySpec: SecretKeySpec? = null
+    private val iv = ByteArray(12)
+
     internal fun setKey(next: ByteArray) {
         key = next
         nonce = 0
+        cipher = null
+        keySpec = null
     }
 
     fun encrypt(ad: ByteArray, plaintext: ByteArray): ByteArray {
@@ -53,12 +60,12 @@ class NoiseCipher internal constructor(private var key: ByteArray?) {
     private fun gcm(mode: Int, k: ByteArray, ad: ByteArray): Cipher {
         // 2^64-1 is reserved; v1 closes well before that (see the protocol doc).
         if (nonce == Long.MAX_VALUE) throw NoiseException("Nonce used up")
-        val iv = ByteArray(12)
         for (i in 0 until 8) iv[4 + i] = (nonce ushr (56 - 8 * i)).toByte()
-        return Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(mode, SecretKeySpec(k, "AES"), GCMParameterSpec(128, iv))
-            updateAAD(ad)
-        }
+        val spec = keySpec ?: SecretKeySpec(k, "AES").also { keySpec = it }
+        val gcm = cipher ?: Cipher.getInstance("AES/GCM/NoPadding").also { cipher = it }
+        gcm.init(mode, spec, GCMParameterSpec(128, iv))
+        gcm.updateAAD(ad)
+        return gcm
     }
 
     private fun advance() {

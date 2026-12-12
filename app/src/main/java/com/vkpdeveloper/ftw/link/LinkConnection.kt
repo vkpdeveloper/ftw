@@ -12,8 +12,6 @@ import java.io.InputStream
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** A reply that failed: `{"t":"err","code":...,"msg":...}`. */
@@ -67,14 +65,14 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     private lateinit var sender: NoiseCipher
     private lateinit var receiver: NoiseCipher
     private var remoteStatic: ByteArray? = null
-    private val writeLock = Any()
     /**
-     * Every transport write runs here, in the order it was queued: callers
+     * Every transport write goes through here to one writer thread, which
+     * encrypts in the order it writes so nonces go out in order: callers
      * include the main thread (Pair, Unpair, broadcasts from receivers),
-     * which Android does not let touch a socket, and nonces must go out in order.
+     * which Android does not let touch a socket.
      */
-    private val writer = Executors.newSingleThreadExecutor { Thread(it, "link-write").apply { isDaemon = true } }
-    private val output = BufferedOutputStream(socket.getOutputStream())
+    private val outbox = LinkOutbox()
+    private val output = BufferedOutputStream(socket.getOutputStream(), OUTPUT_BUFFER)
     @Volatile var lastReceivedAt = System.currentTimeMillis()
         private set
 
@@ -84,6 +82,12 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     private val loggedUnknown = ConcurrentHashMap.newKeySet<String>()
     /** Streams whose announcement this computer may not get; their chunks are never sent. */
     private val blockedStreams = ConcurrentHashMap.newKeySet<Int>()
+
+    private val writer = Thread({ writeLoop() }, "link-write").apply { isDaemon = true }
+
+    init {
+        writer.start()
+    }
 
     private class IncomingStream(val sink: LinkStreamSink) {
         var received = 0L
@@ -244,6 +248,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
                 outgoing[id]?.let { stream ->
                     stream.cancelled = true
                     synchronized(stream.lock) { stream.lock.notifyAll() }
+                    outbox.wake()
                 }
             }
             // Streams must be set up before their first chunk is read, so these
@@ -279,14 +284,23 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         }
         val out = if (ready && type == "hello") LinkPermissions.filterHello(context, fingerprint, message) else message
         val bytes = out.toString().toByteArray(Charsets.UTF_8)
-        synchronized(writeLock) {
-            var at = 0
-            while (bytes.size - at > MAX_PLAIN - 1) {
-                writePlain(byteArrayOf(LinkWire.KIND_JSON_PART) + bytes.copyOfRange(at, at + MAX_PLAIN - 1))
-                at += MAX_PLAIN - 1
-            }
-            writePlain(byteArrayOf(LinkWire.KIND_JSON) + bytes.copyOfRange(at, bytes.size))
+        val parts = ArrayList<ByteArray>(1)
+        var at = 0
+        while (bytes.size - at > MAX_PLAIN - 1) {
+            parts += plainOf(LinkWire.KIND_JSON_PART, bytes, at, MAX_PLAIN - 1)
+            at += MAX_PLAIN - 1
         }
+        parts += plainOf(LinkWire.KIND_JSON, bytes, at, bytes.size - at)
+        // A stream's own messages (stream.end) stay behind its queued chunks.
+        val stream = if (type != "stream.ack" && out.has("stream")) out.optInt("stream") else null
+        outbox.putMessage(parts, stream)
+    }
+
+    private fun plainOf(kind: Byte, bytes: ByteArray, offset: Int, length: Int): ByteArray {
+        val plain = ByteArray(1 + length)
+        plain[0] = kind
+        System.arraycopy(bytes, offset, plain, 1, length)
+        return plain
     }
 
     fun reply(id: Int, data: JSONObject = JSONObject()) {
@@ -325,7 +339,8 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             }
         }
         if (closed || state.cancelled) return false
-        synchronized(writeLock) { writePlain(LinkWire.streamChunk(stream, bytes, offset, length)) }
+        // Waits for room in the outbox too, unless [wait] is false (live video never blocks).
+        if (!outbox.putChunk(stream, LinkWire.streamChunk(stream, bytes, offset, length), wait) { state.cancelled }) return false
         state.sent += length
         return true
     }
@@ -337,6 +352,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
 
     fun cancelStream(stream: Int) {
         outgoing.remove(stream)
+        outbox.dropStream(stream)
         send(JSONObject().put("t", "stream.cancel").put("stream", stream))
     }
 
@@ -361,24 +377,29 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         return true
     }
 
-    private fun writePlain(plain: ByteArray) {
-        if (closed) return
+    /** Runs on [writer] until the connection closes, then closes the socket. */
+    private fun writeLoop() {
         try {
-            // No closed check inside: what was queued before close still goes out.
-            writer.execute {
-                if (sender.nonce >= LinkWire.NONCE_LIMIT) {
-                    close()
-                    return@execute
+            while (true) {
+                // Flush only before waiting, and after JSON so replies never sit in the buffer.
+                val item = outbox.poll() ?: run {
+                    output.flush()
+                    outbox.take()
+                } ?: break
+                for (plain in item.plains) {
+                    if (sender.nonce >= LinkWire.NONCE_LIMIT) {
+                        close()
+                        return
+                    }
+                    LinkWire.writeFrame(output, sender.encrypt(EMPTY, plain), flush = false)
                 }
-                try {
-                    LinkWire.writeFrame(output, sender.encrypt(EMPTY, plain))
-                } catch (e: Exception) {
-                    if (!closed) Log.i(TAG, "Write failed: ${e.javaClass.simpleName}")
-                    close()
-                }
+                if (item.json) output.flush()
             }
-        } catch (e: RejectedExecutionException) {
-            // Closed meanwhile.
+        } catch (e: Exception) {
+            if (!closed) Log.i(TAG, "Write failed: ${e.javaClass.simpleName}")
+            close()
+        } finally {
+            runCatching { socket.close() }
         }
     }
 
@@ -386,8 +407,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         if (closed) return
         closed = true
         // Lets an unpair or pair.no already queued go out before the socket closes.
-        writer.execute { runCatching { socket.close() } }
-        writer.shutdown()
+        outbox.close()
         sinks.values.forEach { runCatching { it.sink.cancel() } }
         sinks.clear()
         outgoing.values.forEach { stream -> synchronized(stream.lock) { stream.lock.notifyAll() } }
@@ -402,5 +422,6 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         private const val ACK_EVERY = 1L shl 20
         private const val MAX_UNACKED = 4L shl 20
         private const val MAX_JSON = 16 shl 20
+        private const val OUTPUT_BUFFER = 128 * 1024
     }
 }
