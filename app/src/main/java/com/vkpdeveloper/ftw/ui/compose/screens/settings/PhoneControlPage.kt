@@ -179,7 +179,7 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
                         }
                         Step.READY -> StepRow(index + 1, readyTitle(item.state), item.state) {
                             if (item.state == State.ACTIVE) SolidButton("Turn on", onClick = ::switchOn)
-                            if (item.state == State.DONE) StepNote("Share the phone's screen from your computer and pick Show and let it control.")
+                            if (item.state == State.DONE) StepNote("Share the phone's screen from your computer. You can tap and type on it from there.")
                         }
                     }
                 }
@@ -322,8 +322,8 @@ private fun ComputersThatControl() {
 @Composable
 private fun HowToUse() {
     SettingsNote(
-        "Share the phone's screen from your computer and pick Show and let it control. Show only stays picked " +
-            "unless you change it. A red pill shows on the phone while a computer can control it; tap it to stop.",
+        "Share the phone's screen from your computer and you can control it from there. Turn a computer's " +
+            "switch off to only show it the screen. A red pill shows on the phone while a computer can control it; tap it to stop.",
     )
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         SettingsNote("Typing from the computer's keyboard needs Android 13 or newer. Taps and swipes work here.")
@@ -348,8 +348,8 @@ private fun DisclosureLines(name: String, controlLabel: String) {
     )
     SettingsNote(
         "It only replays what you do with the mouse and keyboard on that computer, and only during a screen share " +
-            "where you chose, on this phone, to let that computer control it. Every share asks again, and Show only is " +
-            "the default. It never acts on its own and never reads what is on your screen.",
+            "you allowed on this phone. Android asks every time. Each computer has its own switch to turn control off. " +
+            "It never acts on its own and never reads what is on your screen.",
     )
     SettingsNote(
         "The picture of your screen goes straight to your own computer over your Wi-Fi or Tailscale, encrypted. " +

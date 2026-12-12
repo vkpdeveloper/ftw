@@ -16,14 +16,14 @@ import kotlin.math.min
  * API for gestures.
  *
  * Only what the person does on the computer is replayed; the phone never acts
- * on its own. Five things gate it, all off until the person turns them on:
- * the Control from computers switch (behind its own disclosure and consent),
- * the separate accessibility service Android lists for it, a screen share
- * the person allowed on the phone for this session, their pick on the phone
- * to let that computer control it for this share (show only is the default),
- * and that share belonging to the computer that asks. While a computer can
- * control the phone, a pill stays on top of the phone's screen with a way to
- * stop it.
+ * on its own. Five things gate it: the Control from computers switch (off
+ * until the person turns it on, behind its own disclosure and consent), the
+ * separate accessibility service Android lists for it, that computer's
+ * Control the phone switch, a screen share the person allowed on the phone
+ * for this session, and that share belonging to the computer that asks.
+ * While the first three hold, every share a computer starts comes with
+ * control; otherwise it is view only. While a computer can control the
+ * phone, a pill stays on top of the phone's screen with a way to stop it.
  */
 object LinkControl {
     const val FEATURE = "control"
@@ -46,9 +46,15 @@ object LinkControl {
     /** The switch is on, its disclosure was accepted, and Android runs the service. */
     fun available(context: Context): Boolean = switchedOn(context) && PhoneControlService.running != null
 
-    /** [available], and Settings > Computers > (that computer) lets [connection] control the phone. */
+    /**
+     * [available], and Settings > Computers > (that computer) lets [connection] control the phone.
+     * A share that computer starts then comes with control; there is no ask per share.
+     */
     fun availableFor(context: Context, connection: LinkConnection): Boolean =
-        available(context) && LinkPermissions.allows(context, connection.fingerprint, REQUESTS.first())
+        sharesWithControl(available(context), LinkPermissions.allows(context, connection.fingerprint, REQUESTS.first()))
+
+    /** A share comes with control when control is on for the phone and for that computer; otherwise it is view only. */
+    fun sharesWithControl(phone: Boolean, computer: Boolean): Boolean = phone && computer
 
     fun switchedOn(context: Context): Boolean {
         val prefs = Prefs(context)
@@ -64,21 +70,11 @@ object LinkControl {
     }
 
     /**
-     * What the phone offers when a computer asks for the screen while control is available.
-     * The first, show only, stays picked unless the person picks the other.
+     * A screen share started; [ScreenMirrorService] asks this before it replies, so the reply can say.
+     * [control] is what [availableFor] said when the phone asked for consent; it is checked again here.
      */
-    fun shareChoices(computer: String): List<String> = listOf("Show only", "Show and let $computer control")
-
-    /** The computer's own name for the ask: one short line, so it cannot pose as one of the choices. */
-    fun askName(peerName: String): String =
-        peerName.replace(Regex("[\\s\\p{Cntrl}\\p{Z}]+"), " ").trim().take(40).ifBlank { "your computer" }
-
-    /** Control for one share: only when it is available and the person picked it for that share. */
-    fun grants(available: Boolean, picked: Boolean): Boolean = available && picked
-
-    /** A screen share started; [ScreenMirrorService] asks this before it replies, so the reply can say. */
-    internal fun onMirrorStarted(context: Context, session: ScreenMirror.Session, picked: Boolean): Boolean {
-        if (!grants(available(context), picked)) return false
+    internal fun onMirrorStarted(context: Context, session: ScreenMirror.Session, control: Boolean): Boolean {
+        if (!control || !availableFor(context, session.connection)) return false
         appContext = context.applicationContext
         active = session
         main.post { PhoneControlService.running?.showIndicator(session.connection.peerName.ifBlank { "your computer" }) }
