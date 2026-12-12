@@ -325,6 +325,8 @@ export interface Actions {
   cacheSize(): Promise<number>
   cacheClear(): Promise<void>
   closeWindow(): Promise<void>
+  /** The phone screen window's Phone sound choice, from its speaker button. */
+  mirrorSound(on: boolean): Promise<void>
   /** The phone screen window's saved choices. */
   mirrorPrefs(): Promise<MirrorPrefs>
   /** The phone's frame size from the stream (null while unknown) and the manual turn; the window sizes itself to them. */
@@ -333,8 +335,6 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
-  /** The phone screen window's Phone sound choice, from its speaker button. */
-  mirrorSound(on: boolean): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */

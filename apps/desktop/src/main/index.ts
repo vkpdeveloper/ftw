@@ -1524,6 +1524,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async closeWindow() {
     sendFromWindow(event)?.close()
   },
+  async mirrorSound(on) {
+    if (!fromMirror(event) || typeof on !== 'boolean') return
+    mirrorFrame.setSound(on)
+  },
   async mirrorPrefs() {
     return mirrorFrame.choices
   },
@@ -1539,10 +1543,6 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
     return mirrorFrame.shot(png, copy === true)
-  },
-  async mirrorSound(on) {
-    if (!fromMirror(event) || typeof on !== 'boolean') return
-    mirrorFrame.setSound(on)
   },
   banner: (id, what) => {
     if (what.type !== 'close') used(`banner_${what.type}`, 'banner')

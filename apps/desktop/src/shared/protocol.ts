@@ -376,17 +376,6 @@ export interface ScreenStarted {
   keyFrames?: boolean
 }
 
-/** The phone's sound during a share: on with its AAC stream, or off with why. */
-export interface ScreenAudio {
-  on: boolean
-  /** permission (no audio permission on the phone yet), failed, unsupported. */
-  reason?: string
-  stream?: number
-  codec?: 'aac'
-  rate?: number
-  channels?: number
-}
-
 /** A key typed into the phone's focused field. Android 13+ on the phone. */
 export type ControlKey =
   | 'backspace'
@@ -522,6 +511,17 @@ export interface Requests {
   'camera.set': [{ facing?: 'back' | 'front'; torch?: boolean }, CameraState]
   /** Newer phones (keyFrames in the camera.start reply): a key frame for a decoder that lost the picture. */
   'camera.key': [Empty, Empty]
+}
+
+/** The phone's sound during a share: on with its AAC stream, or off with why. */
+export interface ScreenAudio {
+  on: boolean
+  /** permission (no audio permission on the phone yet), failed, unsupported. */
+  reason?: string
+  stream?: number
+  codec?: 'aac'
+  rate?: number
+  channels?: number
 }
 
 /** Why a share can't show the phone's screen: off, the phone's own app lock on top, or a share of one app that is out of sight. */

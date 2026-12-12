@@ -22,6 +22,8 @@ import {
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
+import { soundChip } from '../../shared/mirroraudio'
+import { usePhoneSound } from '../lib/phonesound'
 import {
   antennaBands,
   chromeFor,
@@ -69,8 +71,6 @@ import type { ControlNav } from '../../shared/protocol'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
-import { usePhoneSound } from '../lib/phonesound'
-import { soundChip } from '../../shared/mirroraudio'
 import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
@@ -207,6 +207,7 @@ export function Mirror() {
     profile: hasProfiles ? (phone?.profile ?? null) : null,
   })
   const pill = live ? pillButtons({ control, launcher, caps, more: hasMore(more) }) : []
+  usePhoneSound({ live, offered: soundOffered, ready: prefsRead, on: prefs.sound, level: prefs.soundLevel, say })
 
   const noteFrame = (width: number, height: number) => {
     setFrame((now) => (now && now.width === width && now.height === height ? now : { width, height }))
@@ -539,7 +540,6 @@ export function Mirror() {
   }, [])
 
   const controls = useControl(screenEl, turn, live && control, () => setControl(false), say)
-  usePhoneSound({ live, offered: soundOffered, ready: prefsRead, on: prefs.sound, level: prefs.soundLevel, say })
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
